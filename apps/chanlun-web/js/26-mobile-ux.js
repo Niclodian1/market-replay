@@ -1,0 +1,569 @@
+// js/26-mobile-ux.js — 移动端原生 PWA 交互壳（<=768px 激活，桌面端零侵入）
+// · 底部 5-Tab Dock（图表 / 逻辑 / 交易 / 战绩 / 结构）驱动 .side 原生 iOS Bottom Sheet + 下滑关闭手势
+// · 盲测 / 复盘激活态自动切为「单手拇指操控坞」：48px 做多/做空/保本/下一根 + 长按连续步进 + 实时浮盈 R 条
+// · 顶栏「⋯ 更多」控制中心抽屉：单一数据源镜像真实按钮，无重复状态
+(function (root) {
+  'use strict';
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+  const MQ = window.matchMedia('(max-width: 768px)');
+  const isMobile = () => MQ.matches;
+
+  const DOCK_TABS = [
+    {
+      id: 'chart', label: '图表',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14V9M5 7V5M10 15v-3M10 6V4M15 13V8M15 6V3"/><rect x="3.5" y="7" width="3" height="4" rx=".6" fill="currentColor" stroke="none"/><rect x="8.5" y="6" width="3" height="6" rx=".6" fill="currentColor" stroke="none"/><rect x="13.5" y="6" width="3" height="4.5" rx=".6" fill="currentColor" stroke="none"/></svg>',
+    },
+    {
+      id: 'logic', label: '逻辑', badgeFrom: 'sideTabLogicBadge',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7"/><path d="m13.2 6.8-2 5-5 2 2-5 5-2Z" fill="currentColor" stroke="none"/></svg>',
+    },
+    {
+      id: 'trade', label: '交易', badgeFrom: 'sideTabPosBadge',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14.5 7.8 9.8l3.2 3.2L17 6.5"/><path d="M13 6.5h4v4"/></svg>',
+    },
+    {
+      id: 'practice', label: '战绩', badgeFrom: 'sideTabPracBadge',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8v4.5a4 4 0 0 1-8 0V4Z"/><path d="M6 6H4a1.5 1.5 0 0 0 0 3h2M14 6h2a1.5 1.5 0 0 1 0 3h-2M10 12.5V16M7 16h6"/></svg>',
+    },
+    {
+      id: 'struct', label: '结构', badgeFrom: 'sideTabStructBadge',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="13" height="10" rx="1.6" stroke-dasharray="3 2"/><path d="M4.5 13.5 9.5 8.5 13 11l3-4"/></svg>',
+    },
+  ];
+
+  const state = {
+    sheetOpen: false,
+    moreOpen: false,
+    activeTab: 'chart',
+    holdTimer: null,
+    holdInterval: null,
+    holdDidRepeat: false,
+    syncScheduled: false,
+  };
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+
+  function triggerResizeChart() {
+    if (typeof alignPanes === 'function') requestAnimationFrame(() => alignPanes());
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  function closeMoreSheet() {
+    if (!state.moreOpen) return;
+    state.moreOpen = false;
+    document.body.classList.remove('mob-more-open');
+    document.getElementById('mobMoreBtn')?.setAttribute('aria-expanded', 'false');
+    const sheet = document.getElementById('mobMoreSheet');
+    setTimeout(() => {
+      if (!state.moreOpen && sheet) sheet.hidden = true;
+      syncBackdrop();
+    }, 240);
+  }
+
+  function closeSideSheet() {
+    if (!state.sheetOpen) return;
+    state.sheetOpen = false;
+    state.activeTab = 'chart';
+    document.body.classList.remove('mob-sheet-open');
+    const side = document.getElementById('sidePanel');
+    if (side) side.style.transform = '';
+    syncDockActive();
+    setTimeout(syncBackdrop, 240);
+  }
+
+  function closeAllSheets() {
+    closeMoreSheet();
+    closeSideSheet();
+  }
+
+  function syncBackdrop() {
+    const bd = document.getElementById('mobBackdrop');
+    if (!bd) return;
+    bd.hidden = !(state.sheetOpen || state.moreOpen);
+  }
+
+  function openSideSheet(tab) {
+    if (!isMobile()) return;
+    if (state.moreOpen) closeMoreSheet();
+    const target = ['logic', 'trade', 'practice', 'struct'].includes(tab) ? tab : 'logic';
+    if (state.sheetOpen && state.activeTab === target) {
+      closeSideSheet();
+      return;
+    }
+    if (target === 'struct') window.LazyFeatures?.ensure('struct').catch(() => {});
+    if (target === 'logic') window.LazyFeatures?.ensure('logic').catch(() => {});
+    if (typeof setSideTab === 'function') setSideTab(target);
+    state.sheetOpen = true;
+    state.activeTab = target;
+    const bd = document.getElementById('mobBackdrop');
+    if (bd) bd.hidden = false;
+    const side = document.getElementById('sidePanel');
+    if (side) side.style.transform = '';
+    requestAnimationFrame(() => document.body.classList.add('mob-sheet-open'));
+    syncDockActive();
+  }
+
+  function openMoreSheet() {
+    if (!isMobile()) return;
+    if (state.sheetOpen) closeSideSheet();
+    if (state.moreOpen) { closeMoreSheet(); return; }
+    renderMoreSheet();
+    const sheet = document.getElementById('mobMoreSheet');
+    const bd = document.getElementById('mobBackdrop');
+    if (!sheet) return;
+    state.moreOpen = true;
+    sheet.hidden = false;
+    if (bd) bd.hidden = false;
+    document.getElementById('mobMoreBtn')?.setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(() => document.body.classList.add('mob-more-open'));
+  }
+
+  // ---- 1. 底部主导航 Dock ----
+  function renderDock() {
+    const dock = document.getElementById('mobDock');
+    if (!dock) return;
+    dock.innerHTML = DOCK_TABS.map(t => `
+      <button type="button" class="mob-dock-btn${t.id === state.activeTab ? ' active' : ''}" data-mob-tab="${t.id}" aria-label="${t.label}">
+        ${t.svg}
+        <span>${t.label}</span>
+        ${t.badgeFrom ? `<span class="mob-dock-badge" data-mob-badge="${t.badgeFrom}"></span>` : ''}
+      </button>
+    `).join('');
+    dock.addEventListener('click', e => {
+      const btn = e.target.closest('[data-mob-tab]');
+      if (!btn) return;
+      const tab = btn.dataset.mobTab;
+      if (tab === 'chart') closeAllSheets();
+      else openSideSheet(tab);
+    });
+  }
+
+  function syncDockActive() {
+    const dock = document.getElementById('mobDock');
+    if (!dock) return;
+    const active = state.sheetOpen ? state.activeTab : 'chart';
+    dock.querySelectorAll('[data-mob-tab]').forEach(b => {
+      b.classList.toggle('active', b.dataset.mobTab === active);
+    });
+    dock.querySelectorAll('[data-mob-badge]').forEach(el => {
+      const src = document.getElementById(el.dataset.mobBadge);
+      el.textContent = src ? src.textContent.trim() : '';
+    });
+  }
+
+  // ---- 2. 底部抽屉下滑关闭手势 ----
+  function setupSheetSwipe() {
+    const handle = document.getElementById('mobSheetHandle');
+    const side = document.getElementById('sidePanel');
+    if (!handle || !side) return;
+    let drag = null;
+    handle.addEventListener('pointerdown', e => {
+      if (!state.sheetOpen || !isMobile()) return;
+      drag = { id: e.pointerId, startY: e.clientY, startT: performance.now(), dy: 0 };
+      side.classList.add('mob-dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+    });
+    handle.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dy = Math.max(0, e.clientY - drag.startY);
+      drag.dy = dy;
+      side.style.transform = `translate3d(0, ${dy}px, 0)`;
+    });
+    const endDrag = e => {
+      if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
+      const dt = Math.max(1, performance.now() - drag.startT);
+      const vel = drag.dy / dt;
+      const shouldClose = drag.dy > 68 || vel > 0.45;
+      side.classList.remove('mob-dragging');
+      drag = null;
+      if (shouldClose) closeSideSheet();
+      else side.style.transform = '';
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+  }
+
+  // ---- 3. 盲测 / 复盘单手拇指操控坞 ----
+  function stopHoldRepeat() {
+    if (state.holdTimer) { clearTimeout(state.holdTimer); state.holdTimer = null; }
+    if (state.holdInterval) { clearInterval(state.holdInterval); state.holdInterval = null; }
+  }
+
+  function isTrainerActiveMode() {
+    const el = document.getElementById('trainerCtl');
+    return !!(el && el.style.display !== 'none');
+  }
+  function isReplayActiveMode() {
+    const el = document.getElementById('replayCtl');
+    return !!(el && el.style.display !== 'none');
+  }
+
+  function liveOpenPnlSummary() {
+    try {
+      if (typeof positions === 'undefined' || !Array.isArray(positions) || !positions.length) return null;
+      const bar = typeof curBar === 'function' ? curBar() : null;
+      if (!bar) return null;
+      let matched = 0, pnl = 0, riskSum = 0;
+      for (const p of positions) {
+        if (typeof posLayoutOk === 'function' && !posLayoutOk(p)) continue;
+        matched++;
+        if (typeof pnlOf === 'function') pnl += pnlOf(p, bar.close);
+        if (typeof ensureRisk === 'function') {
+          const r0 = ensureRisk(p);
+          if (r0 && r0 > 0) riskSum += r0;
+        }
+      }
+      if (!matched) return null;
+      const rTxt = riskSum > 0 ? `${pnl >= 0 ? '+' : ''}${(pnl / riskSum).toFixed(2)}R` : `${pnl >= 0 ? '+' : ''}${Math.round(pnl)}U`;
+      return { count: matched, pnl, text: `持仓${matched} · ${rTxt}` };
+    } catch { return null; }
+  }
+
+  function syncThumbBar() {
+    const bar = document.getElementById('mobThumbBar');
+    if (!bar) return;
+    if (!isMobile()) {
+      document.body.classList.remove('mob-active-mode');
+      bar.hidden = true;
+      stopHoldRepeat();
+      return;
+    }
+    const trOn = isTrainerActiveMode();
+    const rpOn = isReplayActiveMode();
+    const active = trOn || rpOn;
+    const prevActive = document.body.classList.contains('mob-active-mode');
+    document.body.classList.toggle('mob-active-mode', active);
+    bar.hidden = !active;
+    if (prevActive !== active) triggerResizeChart();
+    if (!active) { stopHoldRepeat(); return; }
+
+    const pnlInfo = liveOpenPnlSummary();
+    const pnlHtml = pnlInfo
+      ? `<button type="button" class="mtb-pill ${pnlInfo.pnl >= 0 ? 'is-up' : 'is-dn'}" data-mtb="trade">${esc(pnlInfo.text)}</button>`
+      : '';
+
+    if (trOn) {
+      const revealed = document.getElementById('trainerAgain')?.style.display !== 'none';
+      const progRaw = document.getElementById('trainerProgress')?.textContent?.trim() || '0/200';
+      const progShort = progRaw.split('·')[0].trim();
+      const elapsed = document.getElementById('trainerElapsed')?.textContent?.trim() || '00:00';
+      const beOn = document.getElementById('trainerBeBtn')?.style.display !== 'none';
+      const decOn = document.getElementById('trainerDecision')?.style.display !== 'none';
+      if (revealed) stopHoldRepeat();
+
+      bar.innerHTML = revealed
+        ? `<div class="mtb-status">
+            <span class="mtb-pill">已揭示 · ${esc(progShort)}</span>
+            <span class="mtb-pill">${esc(elapsed)}</span>
+            <span class="mtb-spacer"></span>
+            <button type="button" class="mtb-mini" data-mtb="practice">战绩</button>
+            <button type="button" class="mtb-mini" data-mtb="trade">复盘明细</button>
+          </div>
+          <div class="mtb-actions">
+            <button type="button" class="mtb-btn" data-mtb="tr-end">✕ 结束练习</button>
+            <button type="button" class="mtb-btn is-next" data-mtb="tr-again">🔄 再来一局</button>
+          </div>`
+        : `<div class="mtb-status">
+            <span class="mtb-pill">${esc(progShort)}</span>
+            <span class="mtb-pill">${esc(elapsed)}</span>
+            ${pnlHtml}
+            <span class="mtb-spacer"></span>
+            ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">记录判断</button>' : ''}
+            <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡信号K</button>
+            <button type="button" class="mtb-mini is-warn" data-mtb="tr-reveal">揭示</button>
+            <button type="button" class="mtb-mini" data-mtb="tr-quit">放弃</button>
+          </div>
+          <div class="mtb-actions">
+            <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
+            <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
+            ${beOn
+              ? '<button type="button" class="mtb-btn is-be" data-mtb="tr-be">🛡 保本</button>'
+              : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="trade">持仓(${pnlInfo.count})</button>` : '')}
+            <button type="button" class="mtb-btn is-next" data-mtb="tr-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
+          </div>`;
+    } else {
+      const infoTxt = document.getElementById('replayInfo')?.textContent?.trim() || '复盘中';
+      const playTxt = document.getElementById('replayPlay')?.textContent?.trim() || '▶ 播放';
+      const beOn = document.getElementById('replayBeBtn')?.style.display !== 'none';
+      bar.innerHTML = `<div class="mtb-status">
+          <span class="mtb-pill">${esc(infoTxt.slice(0, 26))}</span>
+          ${pnlHtml}
+          <span class="mtb-spacer"></span>
+          <button type="button" class="mtb-mini" data-mtb="rp-play">${esc(playTxt)}</button>
+          <button type="button" class="mtb-mini" data-mtb="trade">交易</button>
+          <button type="button" class="mtb-mini is-warn" data-mtb="rp-exit">退出</button>
+        </div>
+        <div class="mtb-actions">
+          <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
+          <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
+          ${beOn
+            ? '<button type="button" class="mtb-btn is-be" data-mtb="rp-be">🛡 保本</button>'
+            : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="trade">持仓(${pnlInfo.count})</button>` : '')}
+          <button type="button" class="mtb-btn is-step" data-mtb="rp-prev" aria-label="上一根">◀</button>
+          <button type="button" class="mtb-btn is-next" data-mtb="rp-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
+        </div>`;
+    }
+  }
+
+  function wireThumbBar() {
+    const bar = document.getElementById('mobThumbBar');
+    if (!bar) return;
+
+    // 长按「▶ 下一根」连续顺滑推进（360ms 起步，每 140ms 前进 1 根）
+    bar.addEventListener('pointerdown', e => {
+      const nextBtn = e.target.closest('[data-mtb="tr-next"], [data-mtb="rp-next"]');
+      if (!nextBtn) return;
+      stopHoldRepeat();
+      state.holdDidRepeat = false;
+      const targetId = nextBtn.dataset.mtb === 'tr-next' ? 'trainerNext' : 'replayNext';
+      state.holdTimer = setTimeout(() => {
+        state.holdDidRepeat = true;
+        state.holdInterval = setInterval(() => {
+          const real = document.getElementById(targetId);
+          if (!real || real.disabled || (targetId === 'trainerNext' && !isTrainerActiveMode())) {
+            stopHoldRepeat();
+            return;
+          }
+          real.click();
+        }, 140);
+      }, 360);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
+      bar.addEventListener(ev, stopHoldRepeat);
+    });
+
+    bar.addEventListener('click', e => {
+      const btn = e.target.closest('[data-mtb]');
+      if (!btn) return;
+      const act = btn.dataset.mtb;
+      if ((act === 'tr-next' || act === 'rp-next') && state.holdDidRepeat) {
+        state.holdDidRepeat = false;
+        return;
+      }
+      if (act === 'long') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('多'); }
+      else if (act === 'short') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('空'); }
+      else if (act === 'tr-next') document.getElementById('trainerNext')?.click();
+      else if (act === 'tr-be') document.getElementById('trainerBeBtn')?.click();
+      else if (act === 'tr-sig') document.getElementById('trainerSignal')?.click();
+      else if (act === 'tr-dec') document.getElementById('trainerDecision')?.click();
+      else if (act === 'tr-reveal') document.getElementById('trainerReveal')?.click();
+      else if (act === 'tr-quit') document.getElementById('trainerQuit')?.click();
+      else if (act === 'tr-end') document.getElementById('trainerEnd')?.click();
+      else if (act === 'tr-again') document.getElementById('trainerAgain')?.click();
+      else if (act === 'rp-next') document.getElementById('replayNext')?.click();
+      else if (act === 'rp-prev') document.getElementById('replayPrev')?.click();
+      else if (act === 'rp-play') document.getElementById('replayPlay')?.click();
+      else if (act === 'rp-be') document.getElementById('replayBeBtn')?.click();
+      else if (act === 'rp-exit') document.getElementById('replayExit')?.click();
+      else if (act === 'trade' || act === 'practice') openSideSheet(act);
+    });
+  }
+
+  // ---- 4. 「⋯ 更多」移动端控制中心抽屉 ----
+  function ovActive(ov) {
+    return !!document.querySelector(`#overlayToggle button[data-ov="${ov}"]`)?.classList.contains('active');
+  }
+  function ovVisible(ov) {
+    const el = document.querySelector(`#overlayToggle button[data-ov="${ov}"]`);
+    return !!(el && !el.hidden && el.style.display !== 'none');
+  }
+
+  function renderMoreSheet() {
+    const sheet = document.getElementById('mobMoreSheet');
+    if (!sheet) return;
+    const isDark = (document.documentElement.dataset.theme || 'dark') === 'dark';
+    const maVal = document.getElementById('maPeriods')?.value || '20,60,120';
+    const rpOn = isReplayActiveMode();
+    const trOn = isTrainerActiveMode();
+    const indCount = document.getElementById('indicatorCount')?.textContent?.trim() || '';
+    const drawCount = document.getElementById('drawCountBadge')?.textContent?.trim() || '';
+    const pracCnt = document.querySelector('#practiceCount b')?.textContent?.trim() || '0';
+
+    const tile = (act, ico, lbl, on = false) =>
+      `<button type="button" class="mms-tile${on ? ' active' : ''}" data-mms="${act}"><span class="mms-ico">${ico}</span><span>${esc(lbl)}</span></button>`;
+
+    sheet.innerHTML = `
+      <div class="mob-sheet-handle" data-mms="close"><span></span></div>
+      <div class="mms-head">
+        <b>图表与模式工具</b>
+        <button type="button" class="btn" data-mms="close">完成</button>
+      </div>
+      <div class="mms-sec">模式与工作台</div>
+      <div class="mms-grid">
+        ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
+        ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
+        ${tile('logic-studio', '🧭', '逻辑工坊', false)}
+      </div>
+      <div class="mms-sec">图表叠加层</div>
+      <div class="mms-grid">
+        ${tile('ov:ma', '〰', 'MA 均线', ovActive('ma'))}
+        ${tile('ov:vol', '📊', '成交量', ovActive('vol'))}
+        ${tile('ov:macd', '📉', 'MACD', ovActive('macd'))}
+        ${ovVisible('earn') ? tile('ov:earn', '📅', '财报标记', ovActive('earn')) : ''}
+        ${tile('ov:shelf', '▭', '极窄箱体', ovActive('shelf'))}
+      </div>
+      <div class="mms-ma-row">
+        <span>均线周期</span>
+        <input id="mobMaInput" type="text" inputmode="decimal" value="${esc(maVal)}" placeholder="20,60,120">
+        <button type="button" class="btn" data-mms="ma-apply">应用</button>
+      </div>
+      <div class="mms-sec">专业工具与外观</div>
+      <div class="mms-grid">
+        ${tile('indicators', '📈', indCount ? `技术指标 (${indCount})` : '技术指标', !!indCount)}
+        ${tile('draw', '✏️', drawCount ? `图表画线 (${drawCount})` : '图表画线', !!drawCount)}
+        ${tile('fit', '⛶', '适应全图', false)}
+        ${tile('theme', isDark ? '☀️' : '🌙', isDark ? '切换浅色' : '切换深色', false)}
+        ${tile('snapshot', '📷', '图表快照', false)}
+        ${tile('struct-tab', '📐', '结构标注', false)}
+      </div>
+    `;
+  }
+
+  function wireMoreSheet() {
+    document.getElementById('mobMoreBtn')?.addEventListener('click', e => {
+      e.stopPropagation();
+      openMoreSheet();
+    });
+    const sheet = document.getElementById('mobMoreSheet');
+    if (!sheet) return;
+    sheet.addEventListener('click', async e => {
+      const btn = e.target.closest('[data-mms]');
+      if (!btn) return;
+      const act = btn.dataset.mms;
+      if (act === 'close') { closeMoreSheet(); return; }
+      if (act.startsWith('ov:')) {
+        const ov = act.slice(3);
+        const real = document.querySelector(`#overlayToggle button[data-ov="${ov}"]`);
+        if (ov === 'shelf' && !window.LazyFeatures?.isLoaded('shelf')) {
+          await window.LazyFeatures?.ensure('shelf');
+        }
+        real?.click();
+        setTimeout(() => { if (state.moreOpen) renderMoreSheet(); }, 40);
+        return;
+      }
+      if (act === 'ma-apply') {
+        const mobInp = document.getElementById('mobMaInput');
+        const realInp = document.getElementById('maPeriods');
+        if (mobInp && realInp) {
+          realInp.value = mobInp.value.trim();
+          realInp.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        closeMoreSheet();
+        return;
+      }
+      closeMoreSheet();
+      if (act === 'replay') {
+        document.getElementById(isReplayActiveMode() ? 'replayExit' : 'replayBtn')?.click();
+      } else if (act === 'trainer') {
+        document.getElementById('trainerBtn')?.click();
+      } else if (act === 'logic-studio') {
+        await window.LazyFeatures?.ensure('logic');
+        window.openLogicStudio?.();
+      } else if (act === 'indicators') {
+        await window.LazyFeatures?.ensure('indicators');
+        setTimeout(() => document.getElementById('indicatorPopBtn')?.click(), 30);
+      } else if (act === 'draw') {
+        await window.LazyFeatures?.ensure('draw');
+        setTimeout(() => document.getElementById('drawPopBtn')?.click(), 30);
+      } else if (act === 'fit') {
+        document.getElementById('fitBtn')?.click();
+      } else if (act === 'theme') {
+        document.getElementById('themeBtn')?.click();
+      } else if (act === 'snapshot') {
+        document.getElementById('snapshotBtn')?.click();
+      } else if (act === 'struct-tab') {
+        openSideSheet('struct');
+      }
+    });
+  }
+
+  // ---- 5. 紧凑宏观折叠开关 ----
+  function syncCtxToggle() {
+    const strip = document.getElementById('ctxStrip');
+    const tog = document.getElementById('mobCtxToggle');
+    if (!strip || !tog) return;
+    const hasCtx = !strip.hidden && strip.children.length > 0 && !(typeof trLocked === 'function' && trLocked());
+    tog.hidden = !hasCtx;
+    const open = document.body.classList.contains('mob-ctx-open');
+    tog.setAttribute('aria-expanded', String(open));
+    tog.textContent = open ? '收起宏观 ▴' : '宏观 ▾';
+  }
+
+  function wireCtxToggle() {
+    const tog = document.getElementById('mobCtxToggle');
+    if (!tog) return;
+    tog.addEventListener('click', e => {
+      e.stopPropagation();
+      document.body.classList.toggle('mob-ctx-open');
+      syncCtxToggle();
+    });
+  }
+
+  // ---- 6. 统一轻量事件驱动同步（零轮询定时器） ----
+  function scheduleSync() {
+    if (state.syncScheduled) return;
+    state.syncScheduled = true;
+    requestAnimationFrame(() => {
+      state.syncScheduled = false;
+      syncDockActive();
+      syncThumbBar();
+      syncCtxToggle();
+    });
+  }
+
+  function setupObservers() {
+    const mo = new MutationObserver(scheduleSync);
+    ['trainerCtl', 'replayCtl', 'sideTabs', 'ctxStrip', 'jPositions'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) mo.observe(el, { attributes: true, childList: true, subtree: true, characterData: true });
+    });
+
+    // 监听桌面侧栏 tab 切换（例如点击「逻辑台」或「查看战绩」时自动同步移动端高亮）
+    document.getElementById('sideTabs')?.addEventListener('click', e => {
+      const tab = e.target.closest('[data-side-tab]')?.dataset.sideTab;
+      if (tab && state.sheetOpen) {
+        state.activeTab = tab;
+        syncDockActive();
+      }
+    });
+
+    document.getElementById('mobBackdrop')?.addEventListener('click', closeAllSheets);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && (state.sheetOpen || state.moreOpen)) closeAllSheets();
+    });
+
+    // 视口跨断点切换（桌面↔手机/旋转横竖屏）
+    const onMq = () => {
+      if (!isMobile()) closeAllSheets();
+      scheduleSync();
+      triggerResizeChart();
+    };
+    if (MQ.addEventListener) MQ.addEventListener('change', onMq);
+    else if (MQ.addListener) MQ.addListener(onMq);
+    window.addEventListener('orientationchange', () => setTimeout(onMq, 180));
+  }
+
+  function init() {
+    renderDock();
+    setupSheetSwipe();
+    wireThumbBar();
+    wireMoreSheet();
+    wireCtxToggle();
+    setupObservers();
+    scheduleSync();
+  }
+
+  root.MobileUX = {
+    openSheet: openSideSheet,
+    closeSheets: closeAllSheets,
+    openMore: openMoreSheet,
+    sync: scheduleSync,
+    isMobile,
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
+})(typeof window !== 'undefined' ? window : globalThis);

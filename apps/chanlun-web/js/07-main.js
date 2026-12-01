@@ -593,6 +593,8 @@ function syncThemeButton(theme){
     ? (window.UI_ICONS?.themeDark || '')
     : (window.UI_ICONS?.themeLight || '');
   btn.title = theme === 'dark' ? '切换浅色主题' : '切换深色主题';
+  const tc = document.getElementById('themeColorMeta');
+  if (tc) tc.setAttribute('content', theme === 'dark' ? '#090c10' : '#f8fafc');
 }
 window.syncThemeButton = syncThemeButton;
 document.getElementById('themeBtn').addEventListener('click', () => {

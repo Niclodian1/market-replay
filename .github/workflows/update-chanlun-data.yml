@@ -82,6 +82,9 @@ jobs:
           touch _site/.nojekyll
           cp apps/chanlun-web/index.html _site/
           cp apps/chanlun-web/sw.js _site/
+          cp apps/chanlun-web/manifest.webmanifest _site/
+          cp apps/chanlun-web/icon-192.png _site/
+          cp apps/chanlun-web/icon-512.png _site/
           cp apps/chanlun-web/lightweight-charts-v5.standalone.production.js _site/
           cp apps/chanlun-web/lightweight-charts.standalone.production.js _site/
           cp -r apps/chanlun-web/dist _site/dist

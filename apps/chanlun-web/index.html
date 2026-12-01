@@ -2,11 +2,17 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#090c10" id="themeColorMeta">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="复盘工坊">
 <meta name="chanlun-data-base" content="">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261201p2">
+<link rel="stylesheet" href="dist/main.min.css?v=20261201p3">
 </head>
 <body>
 <div id="app">
@@ -169,6 +175,9 @@
         <button type="button" class="btn tb-icon" id="kbdHelpBtn" title="键盘快捷键速查 (?)" aria-label="键盘快捷键速查"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.7c0 1-1.6 1.3-1.6 2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".8" fill="currentColor"/></svg></button>
         <button type="button" class="btn tb-icon" id="sideToggleBtn" title="收起/展开右侧面板" aria-label="切换右侧面板"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.35"/></svg><span class="tb-side-lbl">侧栏</span></button>
       </span>
+      <button type="button" class="btn tb-icon mob-more-btn" id="mobMoreBtn" aria-label="更多图表工具" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.2" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.8" cy="8" r="1.4" fill="currentColor"/></svg>
+      </button>
     </div>
 
     <!-- 动态上下文控制条: 仅在复盘或练习进行中展开, 平时彻底隐藏节省纵向视野 -->
@@ -227,6 +236,7 @@
             <span class="legend-fgi" id="legendFgi" hidden></span>
           </div>
           <div class="ctx-strip tnum" id="ctxStrip" hidden></div>
+          <button type="button" class="mob-ctx-toggle" id="mobCtxToggle" aria-expanded="false" hidden>宏观 ▾</button>
         </div>
         <div class="marker-tip" id="markerTip"></div>
         <div id="trainerBanner"></div>
@@ -332,7 +342,8 @@
     <!-- 可拖拽调整宽度的侧栏分隔条 -->
     <div id="sideResizer" class="side-resizer" role="separator" aria-label="调整右侧面板宽度" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="540" aria-valuenow="368" title="左右拖动调整侧栏宽度 · 双击恢复默认"></div>
 
-    <aside class="side">
+    <aside class="side" id="sidePanel">
+      <div class="mob-sheet-handle" id="mobSheetHandle" aria-hidden="true"><span></span></div>
       <div class="side-header">
         <div class="side-tabs" id="sideTabs" role="tablist" aria-label="右侧功能区">
           <i class="tab-indicator" aria-hidden="true"></i>
@@ -464,6 +475,12 @@
       </section>
     </aside>
   </main>
+
+  <!-- 移动端原生感底栏与拇指操控坞（桌面端 >768px 自动隐藏，零开销） -->
+  <div id="mobBackdrop" class="mob-backdrop" hidden></div>
+  <nav id="mobDock" class="mob-dock" aria-label="移动端主导航"></nav>
+  <div id="mobThumbBar" class="mob-thumb-bar" hidden></div>
+  <section id="mobMoreSheet" class="mob-more-sheet" role="dialog" aria-modal="true" aria-label="图表与模式工具" hidden></section>
 </div>
 
 <!-- 宽屏逻辑工坊挂载点 -->
@@ -472,7 +489,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261201p2"></script>
+<script src="dist/core.bundle.js?v=20261201p3"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

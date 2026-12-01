@@ -14,7 +14,7 @@ fs.mkdirSync(DIST, { recursive: true });
 function minifyCss(css) {
   return css
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\s*([{}:;,>+~])\s*/g, '$1')
+    .replace(/\s*([{}:;,>~])\s*/g, '$1')
     .replace(/;}/g, '}')
     .replace(/\s+/g, ' ')
     .trim();
@@ -64,6 +64,7 @@ const BUNDLES = {
     'js/23-market-context.js',
     'js/20-ui-polish.js',
     'js/07-main.js',
+    'js/26-mobile-ux.js',
   ],
   'feat-draw.bundle.js': [
     'lightweight-charts-drawing.standalone.production.js',
@@ -153,7 +154,7 @@ if (expIdx >= 0 && process.argv[expIdx + 1]) {
     `<meta name="chanlun-data-base" content="${dataBase}">`
   );
   writeCompressed(path.join(outDir, 'index.html'), Buffer.from(thinHtml, 'utf8'));
-  for (const rel of ['sw.js', 'serve.py', 'lightweight-charts-v5.standalone.production.js']) {
+  for (const rel of ['sw.js', 'serve.py', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'lightweight-charts-v5.standalone.production.js']) {
     const src = path.join(HERE, rel);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outDir, rel));
   }
