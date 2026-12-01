@@ -407,24 +407,60 @@ def _fetch_tencent_index(secid: str, start: str = '0') -> pd.DataFrame:
             .sort_values("time").reset_index(drop=True))
 
 
+METAL_EASTMONEY_FALLBACK = {
+    "XAUUSD_1day": "122.XAU",
+    "XAGUSD_1day": "122.XAG",
+}
+
+
 def update_metal(panel_id: str) -> None:
-    """贵金属日线增量(Dukascopy): provider 内部维护 market/ 缓存, 这里同步面板文件。"""
-    sys.path.insert(0, str(REPO / "apps" / "platform-api"))
-    from app.providers.dukascopy import DukascopyMetalProvider
-
+    """贵金属日线增量：优先 Dukascopy，不可用或滞后时自动回退东方财富伦敦现货(122.XAU/122.XAG)。"""
     pair, product = METAL_PANELS[panel_id]
-    candles = asyncio.run(DukascopyMetalProvider(pair, product).get_full_history(product, "1day"))
-
-    frame = pd.DataFrame(candles)[["time", "open", "high", "low", "close", "volume"]]
-    complete = _drop_incomplete_candle(frame)
-    if complete.empty or int(complete.time.max()) < int(pd.Timestamp.now(tz='UTC').normalize().timestamp())-4*DAY_SECONDS:
-        raise RuntimeError(f'{product} 原数据源未返回最近行情，保留原文件')
     metal_path = DATA_ROOT / "gold" / f"{panel_id}.parquet"
-    old = pd.read_parquet(metal_path) if metal_path.exists() else complete.iloc[0:0]
-    complete.to_parquet(metal_path, index=False)
+    old = pd.read_parquet(metal_path) if metal_path.exists() else pd.DataFrame(
+        columns=["time", "open", "high", "low", "close", "volume"]
+    )
+    stale_floor = int(pd.Timestamp.now(tz="UTC").normalize().timestamp()) - 4 * DAY_SECONDS
+
+    complete = pd.DataFrame()
+    source_tag = "dukascopy"
+    try:
+        sys.path.insert(0, str(REPO / "apps" / "platform-api"))
+        from app.providers.dukascopy import DukascopyMetalProvider
+
+        candles = asyncio.run(DukascopyMetalProvider(pair, product).get_full_history(product, "1day"))
+        frame = pd.DataFrame(candles)[["time", "open", "high", "low", "close", "volume"]]
+        complete = _drop_incomplete_candle(frame)
+    except Exception as exc:
+        print(f"[metal]  {product:<6} Dukascopy 异常({type(exc).__name__})，尝试伦敦现货备用源", flush=True)
+
+    if complete.empty or int(complete["time"].max()) < stale_floor:
+        secid = METAL_EASTMONEY_FALLBACK.get(panel_id)
+        if not secid:
+            raise RuntimeError(f"{product} 原数据源未返回最近行情，保留原文件")
+        start = (
+            "0"
+            if old.empty
+            else (pd.to_datetime(int(old["time"].max()), unit="s", utc=True) - pd.Timedelta(days=3)).strftime("%Y%m%d")
+        )
+        fresh = _drop_incomplete_candle(_fetch_eastmoney_index(secid, start))
+        if fresh.empty or int(fresh["time"].max()) < stale_floor:
+            raise RuntimeError(f"{product} 伦敦现货备用源也未返回最近行情，保留原文件")
+        # 严格保留既有历史 Dukascopy K 线，只向后增量追加更新的收盘日线
+        if not old.empty:
+            fresh = fresh[fresh["time"] > int(old["time"].max())].copy()
+            complete = pd.concat([old, fresh], ignore_index=True).drop_duplicates("time", keep="last").sort_values("time").reset_index(drop=True)
+        else:
+            complete = fresh
+        source_tag = f"eastmoney:{secid}"
+
+    metal_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = metal_path.with_suffix(".parquet.tmp")
+    complete.to_parquet(temporary, index=False)
+    temporary.replace(metal_path)
     added = len(complete) - len(old)
     last = pd.to_datetime(int(complete["time"].iloc[-1]), unit="s", utc=True).date()
-    print(f"[metal]  {product:<6} +{added:>4} bars → 截止 {last} (缓存 {product}_1d.parquet: {len(frame)} 行)")
+    print(f"[metal]  {product:<6} +{added:>4} bars → 截止 {last} ({source_tag}, 共 {len(complete)} 行)")
 
 
 def rebuild_manifest() -> None:

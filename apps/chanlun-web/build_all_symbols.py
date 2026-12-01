@@ -209,18 +209,34 @@ def build_auxiliary_bin(out_dir: Path = BIN_DIR, precompress: bool = True) -> di
     aux: dict = {}
     dv = _HERE / "data-view"
 
-    # 1. Fear & Greed JSON (~12 KB br)
+    # 1. Fear & Greed JSON (~9 KB br): merge local cache + live Alternative.me API so CI never 404s
+    fng_obj: dict[str, int] = {}
     fng_js = dv / "fng_data.js"
     if fng_js.exists():
         txt = fng_js.read_text(encoding="utf-8")
         i, j = txt.find("{"), txt.rfind("}")
         if i >= 0 and j > i:
-            obj = json.loads(txt[i : j + 1])
-            raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            aux["fng"] = {
-                "file": "fng.json",
-                **codec.write_asset(out_dir / "fng.json", raw, precompress=precompress),
-            }
+            try:
+                fng_obj.update(json.loads(txt[i : j + 1]))
+            except Exception:
+                pass
+    try:
+        import urllib.request
+        with urllib.request.urlopen("https://api.alternative.me/fng/?limit=0&format=json", timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        for item in payload.get("data") or []:
+            ts = int(item["timestamp"])
+            ymd = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            fng_obj[ymd] = int(item["value"])
+    except Exception:
+        pass
+    if fng_obj:
+        ordered = dict(sorted(fng_obj.items()))
+        raw = json.dumps(ordered, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        aux["fng"] = {
+            "file": "fng.json",
+            **codec.write_asset(out_dir / "fng.json", raw, precompress=precompress),
+        }
 
     # 2. MACD 3-seg summary JSON (~15 KB vs 5 MB full file)
     m3s_js = dv / "macd3seg_data.js"
