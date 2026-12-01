@@ -1,0 +1,207 @@
+// js/00-lazy-loader.js — 重型功能模块按需动态加载器 (首屏 0 KB / 0 解析耗时 / 0 内存)
+// 支持两种模式:
+//   - 生产打包模式 (默认): 加载 dist/feat-<name>.bundle.js (单个 .br 压缩包)
+//   - 开发源码模式 (?dev=1): 逐个加载原始 js/*.js 便于断点调试
+(function (root) {
+  'use strict';
+
+  const BUNDLE_V = '20261201p1';
+  const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
+
+  const FEATURES = {
+    draw: {
+      bundle: `dist/feat-draw.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['lightweight-charts-drawing.standalone.production.js', 'js/08-draw.js'],
+      onReady() {
+        if (typeof setupDrawings === 'function' && !window._drawingsBooted) {
+          window._drawingsBooted = true;
+          try { setupDrawings(); } catch (e) { console.warn('[lazy:draw]', e); }
+        }
+      },
+    },
+    logic: {
+      bundle: `dist/feat-logic.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/21-logic-core.js', 'js/22-logic-studio.js'],
+      onReady() {
+        if (typeof window.setupLogicStudio === 'function' && !window._logicBooted) {
+          window._logicBooted = true;
+          try { window.setupLogicStudio(); } catch (e) { console.warn('[lazy:logic]', e); }
+        }
+      },
+    },
+    struct: {
+      bundle: `dist/feat-struct.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/25-struct-core.js', 'js/25-struct-ui.js'],
+      onReady() {
+        if (typeof window.StructureAnnotator?.setup === 'function' && !window._structBooted) {
+          window._structBooted = true;
+          try { window.StructureAnnotator.setup(); } catch (e) { console.warn('[lazy:struct]', e); }
+        }
+      },
+    },
+    shelf: {
+      bundle: `dist/feat-shelf.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/24-shelf-core.js', 'js/24-shelf-overlay.js'],
+      onReady() {
+        if (typeof window.ShelfDetector?.setup === 'function' && !window._shelfBooted) {
+          window._shelfBooted = true;
+          try { window.ShelfDetector.setup(); } catch (e) { console.warn('[lazy:shelf]', e); }
+        }
+      },
+    },
+    indicators: {
+      bundle: `dist/feat-indicators.bundle.js?v=${BUNDLE_V}`,
+      devFiles: [
+        'js/12-ma-dual.js', 'js/13-cover67.js', 'js/13-annotation-signals.js',
+        'js/13-annotation-form.js', 'js/13-manual-evidence.js', 'js/13-manual.js',
+        'js/13-ma20-structure.js', 'js/13-annotate.js', 'js/14-cover67-indicator.js',
+        'js/15-ma20-structure.js', 'js/18-macd-3seg.js',
+      ],
+      onReady() {
+        if (typeof applySeries === 'function' && typeof _hasInitialData !== 'undefined' && _hasInitialData) {
+          try {
+            if (typeof cover67IndicatorRefresh === 'function') cover67IndicatorRefresh();
+            if (typeof ma20StructureRefresh === 'function') ma20StructureRefresh();
+            if (typeof macd3segRefresh === 'function') macd3segRefresh();
+            if (typeof candleSeries !== 'undefined' && typeof buildMarkers === 'function') {
+              candleSeries.setMarkers(buildMarkers(activeView));
+            }
+          } catch (e) { console.warn('[lazy:indicators]', e); }
+        }
+      },
+    },
+  };
+
+  const _loaded = new Set();
+  const _pending = new Map();
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = false;
+      s.onload = () => res();
+      s.onerror = () => rej(new Error('加载模块失败: ' + src));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensure(name) {
+    if (_loaded.has(name)) return true;
+    if (_pending.has(name)) return _pending.get(name);
+    const spec = FEATURES[name];
+    if (!spec) return false;
+
+    const p = (async () => {
+      if (DEV_MODE) {
+        for (const f of spec.devFiles) await loadScript(f);
+      } else {
+        try {
+          await loadScript(spec.bundle);
+        } catch {
+          // 若本地未构建 dist/ bundle, 自动回退逐文件加载源码
+          for (const f of spec.devFiles) await loadScript(f);
+        }
+      }
+      _loaded.add(name);
+      spec.onReady?.();
+      return true;
+    })();
+    _pending.set(name, p);
+    try {
+      return await p;
+    } finally {
+      _pending.delete(name);
+    }
+  }
+
+  function wireLazyTriggers() {
+    // 1. 画线菜单
+    document.getElementById('drawPopBtn')?.addEventListener('pointerenter', () => { ensure('draw').catch(() => {}); }, { once: true, passive: true });
+    document.getElementById('drawPopBtn')?.addEventListener('click', () => { ensure('draw').catch(() => {}); }, { capture: true, once: true });
+    document.getElementById('drawToggle')?.addEventListener('click', async e => {
+      if (_loaded.has('draw')) return;
+      const btn = e.target.closest('button[data-tool]');
+      if (!btn) return;
+      e.stopImmediatePropagation();
+      await ensure('draw');
+      btn.click();
+    }, true);
+
+    // 2. 指标菜单（MA突破 / 结构V3 / 三段背离）
+    document.getElementById('indicatorPopBtn')?.addEventListener('pointerenter', () => { ensure('indicators').catch(() => {}); }, { once: true, passive: true });
+    document.getElementById('indicatorPopBtn')?.addEventListener('click', () => { ensure('indicators').catch(() => {}); }, { capture: true, once: true });
+    document.getElementById('indicatorToggle')?.addEventListener('click', async e => {
+      if (_loaded.has('indicators')) return;
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      e.stopImmediatePropagation();
+      await ensure('indicators');
+      btn.click();
+    }, true);
+    ['annBtn', 'manualAddToolbar'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', async e => {
+        if (_loaded.has('indicators')) return;
+        const btn = e.currentTarget;
+        e.stopImmediatePropagation();
+        await ensure('indicators');
+        btn.click();
+      }, true);
+    });
+
+    // 3. 逻辑台按钮与快捷键 G
+    document.getElementById('logicStudioBtn')?.addEventListener('click', async e => {
+      if (_loaded.has('logic')) return;
+      e.stopImmediatePropagation();
+      await ensure('logic');
+      window.openLogicStudio?.();
+    }, true);
+
+    // 4. 结构工作台与「结构」Tab
+    document.querySelector('[data-side-tab="struct"]')?.addEventListener('click', () => { ensure('struct').catch(() => {}); }, { once: true });
+    document.getElementById('openStructStudioBtn')?.addEventListener('click', async e => {
+      if (_loaded.has('struct')) return;
+      e.stopImmediatePropagation();
+      await ensure('struct');
+      document.getElementById('openStructStudioBtn')?.click();
+    }, true);
+
+    // 5. 箱体按钮
+    document.querySelector('#overlayToggle button[data-ov="shelf"]')?.addEventListener('click', async e => {
+      if (_loaded.has('shelf')) return;
+      const btn = e.currentTarget;
+      e.stopImmediatePropagation();
+      await ensure('shelf');
+      btn.click();
+    }, true);
+
+    // 6. 首屏出图后的空闲预热: 仅加载用户已激活或默认可见的侧栏模块, 绝不阻塞 FCP
+    const idle = root.requestIdleCallback || (fn => setTimeout(fn, 180));
+    idle(() => {
+      // 默认首屏显示「逻辑」Tab, 空闲时悄然挂载侧栏内容
+      ensure('logic').catch(() => {});
+      try {
+        if (localStorage.getItem('chanlun.cover67.indicator.v1') === 'on' ||
+            localStorage.getItem('chanlun.macd3seg.v3') === 'on' ||
+            new URLSearchParams(location.search).get('cover67')) {
+          ensure('indicators').catch(() => {});
+        }
+        if (localStorage.getItem('chanlun.shelf.on.v1') === '1') {
+          ensure('shelf').catch(() => {});
+        }
+        if (localStorage.getItem('chan_drawings_v2') || localStorage.getItem('chan_drawings_v2:BTC')) {
+          ensure('draw').catch(() => {});
+        }
+        if (localStorage.getItem('chanlun.struct.v1')) {
+          ensure('struct').catch(() => {});
+        }
+      } catch {}
+    });
+  }
+
+  root.LazyFeatures = { ensure, isLoaded: n => _loaded.has(n), wireLazyTriggers };
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireLazyTriggers, { once: true });
+    else wireLazyTriggers();
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
