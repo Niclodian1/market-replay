@@ -496,17 +496,18 @@
     },
 
     async loadFng() {
-      if (root.FNG_DATA && root.FNG_DATA.values) return root.FNG_DATA;
+      if (root.CRYPTO_FNG && Object.keys(root.CRYPTO_FNG).length) return root.CRYPTO_FNG;
       if (this._fngPromise) return this._fngPromise;
       this._fngPromise = (async () => {
         try {
           const man = await this.manifest(false);
           const info = man?.aux?.fng;
           const json = await this._fetchWithCache(info?.file || 'fng.json', info?.sha || '', 'json');
+          root.CRYPTO_FNG = json;
           root.FNG_DATA = json;
           return json;
         } catch {
-          return root.FNG_DATA || null;
+          return root.CRYPTO_FNG || root.FNG_DATA || null;
         }
       })();
       return this._fngPromise;
