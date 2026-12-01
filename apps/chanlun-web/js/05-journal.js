@@ -24,13 +24,28 @@ const acctBal = () => {
   const a = acctLoad(), m = curModeKey();
   return typeof a[m] === 'number' ? a[m] : INIT_CAPITAL;
 };
+function syncCapitalToAvailMargin(){
+  const el = document.getElementById('jCapital');
+  if (!el) return;
+  const bal = Math.max(0, acctBal());
+  const avail = Math.floor(bal * 100) / 100;
+  el.value = avail > 0 ? String(Number(avail.toFixed(2))) : '0';
+  el.max = String(avail);
+}
+window.syncCapitalToAvailMargin = syncCapitalToAvailMargin;
 const acctAdj = d => {
   const a = acctLoad(), m = curModeKey();
   const base = typeof a[m] === 'number' ? a[m] : INIT_CAPITAL;
   a[m] = +(base + d).toFixed(6);
   acctSave(a);
+  syncCapitalToAvailMargin();
 };
-const acctResetTo = v => { const a = acctLoad(); a[curModeKey()] = v; acctSave(a); };
+const acctResetTo = v => {
+  const a = acctLoad();
+  a[curModeKey()] = v;
+  acctSave(a);
+  syncCapitalToAvailMargin();
+};
 const acctReset = () => acctResetTo(INIT_CAPITAL);
 
 let positions = [];      // 多笔持仓 [{id, sym, tf, side, stop, entries:[{t,price,capital,leverage,logic}]}]

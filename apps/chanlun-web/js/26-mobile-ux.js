@@ -270,6 +270,10 @@
             <span class="mtb-pill">${esc(progShort)}</span>
             <span class="mtb-pill">${esc(elapsed)}</span>
             ${pnlHtml}
+            <span class="mtb-zoom-grp" aria-label="缩放K线">
+              <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
+              <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
+            </span>
             <span class="mtb-spacer"></span>
             ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">记录判断</button>' : ''}
             <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡信号K</button>
@@ -289,8 +293,12 @@
       const playTxt = document.getElementById('replayPlay')?.textContent?.trim() || '▶ 播放';
       const beOn = document.getElementById('replayBeBtn')?.style.display !== 'none';
       bar.innerHTML = `<div class="mtb-status">
-          <span class="mtb-pill">${esc(infoTxt.slice(0, 26))}</span>
+          <span class="mtb-pill">${esc(infoTxt.slice(0, 22))}</span>
           ${pnlHtml}
+          <span class="mtb-zoom-grp" aria-label="缩放K线">
+            <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
+            <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
+          </span>
           <span class="mtb-spacer"></span>
           <button type="button" class="mtb-mini" data-mtb="rp-play">${esc(playTxt)}</button>
           <button type="button" class="mtb-mini" data-mtb="trade">交易</button>
@@ -345,6 +353,8 @@
       }
       if (act === 'long') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('多'); }
       else if (act === 'short') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('空'); }
+      else if (act === 'zoom-in') window.trainerZoomBy?.(0.72);
+      else if (act === 'zoom-out') window.trainerZoomBy?.(1.38);
       else if (act === 'tr-next') document.getElementById('trainerNext')?.click();
       else if (act === 'tr-be') document.getElementById('trainerBeBtn')?.click();
       else if (act === 'tr-sig') document.getElementById('trainerSignal')?.click();

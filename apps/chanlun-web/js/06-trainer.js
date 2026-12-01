@@ -509,10 +509,14 @@ function defaultTimeTickFormatter(ts, tickMarkType){
   if (tickMarkType === 4) return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`;
   return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
 }
-// 练习态锁定三面板滚动/缩放 + 主图时间轴刻度打码; 解锁时显式恢复真实日期刻度
+// 练习态时间轴刻度打码 + 窗口内安全自由缩放(双指捏合/滚轮/坐标轴拖拽; 因切片已截断, 零未来/零超界历史泄露)
 function trainerChartLock(on){
-  // 练习中完全锁定: 禁平移+禁缩放(2026-09 用户要求: 只展示练习窗口内的K线, 缩放会露出窗口外历史)
-  const o = on ? { handleScroll: false, handleScale: false } : { handleScroll: true, handleScale: true };
+  const o = on
+    ? {
+        handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+        handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: true },
+      }
+    : { handleScroll: true, handleScale: true };
   chart.applyOptions(o); volumeChart.applyOptions(o); macdChart.applyOptions(o);
   chart.timeScale().applyOptions({
     tickMarkFormatter: on
@@ -521,19 +525,26 @@ function trainerChartLock(on){
   });
 }
 
-// 视口锁定: 右缘锚定当前K线, 可见宽度 = 回看200根 + 已走步数(+缓冲)
+// 视口锚定: 右缘锚定当前K线, 保留用户缩放倍率(双指捏合或 +/- 按钮), 严格限制在练习窗口内
 // RIGHT_PAD: 最新K线与右缘价格轴的留白(根) —— 给持仓线轴标/弹层留出空间, 不遮挡最新走势
 const RIGHT_PAD = 10;
+const TR_MIN_SPAN = 18;
 let _lvLocking = false;
-function lockViewport(){
+let _trUserSpan = null;
+function lockViewport(resetZoom = false){
   if (!trLocked()) return;
+  if (resetZoom === true) _trUserSpan = null;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
   const n = Math.max(0, candlesFor(activeView).length - winOff);
   if (!n) return;
-  const maxW = TR.LOOKBACK + TR.step + RIGHT_PAD + 3;           // 练习窗口总宽 + 缓冲
-  const w = Math.min(TR.LOOKBACK + 5, maxW);
+  const left = practiceWindowStart();
+  const right = n + RIGHT_PAD;
+  const maxSpan = Math.max(TR_MIN_SPAN, right - left);
+  const mobileDefault = (typeof window !== 'undefined' && window.innerWidth <= 768) ? 80 : (TR.LOOKBACK + RIGHT_PAD + 5);
+  const defaultSpan = Math.min(maxSpan, mobileDefault);
+  const span = _trUserSpan != null ? Math.min(maxSpan, Math.max(TR_MIN_SPAN, _trUserSpan)) : defaultSpan;
   _lvLocking = true;
-  chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - w), to: n + RIGHT_PAD });
+  chart.timeScale().setVisibleLogicalRange({ from: Math.max(left, right - span), to: right });
   requestAnimationFrame(() => { _lvLocking = false; });
 }
 
@@ -544,17 +555,62 @@ function practiceWindowStart(){
   return Math.max(0, (TR.startIdx - TR.LOOKBACK) - winOff);
 }
 function enforcePracticeBounds(r){
-  if (!trLocked() || !r || _lvLocking || !TR.sym) return;   // TR.sym=未进入有效局时不修正
+  if (!trLocked() || !r || _lvLocking || (typeof _applyingSeries !== 'undefined' && _applyingSeries) || !TR.sym) return;   // TR.sym=未进入有效局时不修正
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
   const left = practiceWindowStart();
   const right = Math.max(0, candlesFor('raw').length - winOff) + RIGHT_PAD;
-  if (Math.abs(r.from - left) > 0.5 || Math.abs(r.to - right) > 0.5){
+  const maxSpan = Math.max(TR_MIN_SPAN, right - left);
+  const curSpan = r.to - r.from;
+  if (!Number.isFinite(curSpan) || curSpan <= 0) return;
+  const span = Math.min(maxSpan, Math.max(TR_MIN_SPAN, curSpan));
+  let from = r.from;
+  let to = r.to;
+  if (Math.abs(span - curSpan) > 0.25){
+    if (to >= right - 3){ to = right; from = right - span; }
+    else { const mid = (from + to) / 2; from = mid - span / 2; to = mid + span / 2; }
+  }
+  if (from < left){ from = left; to = Math.min(right, from + span); }
+  if (to > right){ to = right; from = Math.max(left, to - span); }
+  _trUserSpan = to - from;
+  if (Math.abs(from - r.from) > 0.5 || Math.abs(to - r.to) > 0.5){
     _lvLocking = true;
-    chart.timeScale().setVisibleLogicalRange({ from: left, to: right });
+    chart.timeScale().setVisibleLogicalRange({ from, to });
     requestAnimationFrame(() => { _lvLocking = false; });
   }
 }
 chart.timeScale().subscribeVisibleLogicalRangeChange(enforcePracticeBounds);
+
+// 供手机端单手快捷按钮或脚本调用的平滑缩放: factor<1 放大K线, factor>1 缩小看全局, factor=0 复位默认视野
+window.trainerZoomBy = function(factor){
+  const ts = chart.timeScale();
+  if (factor === 0){
+    if (trLocked()) lockViewport(true);
+    else if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
+    return;
+  }
+  const r = ts.getVisibleLogicalRange();
+  if (!r || !Number.isFinite(r.from) || !Number.isFinite(r.to)) return;
+  const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+  const n = Math.max(0, candlesFor(activeView).length - winOff);
+  const curSpan = Math.max(TR_MIN_SPAN, r.to - r.from);
+  if (trLocked()){
+    const left = practiceWindowStart();
+    const right = n + RIGHT_PAD;
+    const maxSpan = Math.max(TR_MIN_SPAN, right - left);
+    const nextSpan = Math.min(maxSpan, Math.max(TR_MIN_SPAN, curSpan * factor));
+    const to = Math.min(right, Math.max(left + nextSpan, r.to));
+    const from = Math.max(left, to - nextSpan);
+    _trUserSpan = to - from;
+    _lvLocking = true;
+    ts.setVisibleLogicalRange({ from, to });
+    requestAnimationFrame(() => { _lvLocking = false; });
+  } else {
+    const maxSpan = Math.max(TR_MIN_SPAN, n + RIGHT_PAD);
+    const nextSpan = Math.min(maxSpan, Math.max(TR_MIN_SPAN, curSpan * factor));
+    const to = Math.min(n + RIGHT_PAD, Math.max(nextSpan, r.to));
+    ts.setVisibleLogicalRange({ from: Math.max(0, to - nextSpan), to });
+  }
+};
 
 function trainerFit(tf, nBars, userSteps){
   const steps = Math.min(500, Math.max(20, Number(userSteps) || 200));
@@ -704,7 +760,8 @@ async function enterTrainer(opts = {}){
       if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
       startTrainerTimer();
       updateTrainerUI();
-      lockViewport();
+      lockViewport(true);
+      if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
       if (typeof setSideTab === 'function') setSideTab('trade');
       try {
         if (!localStorage.getItem('chanlun.trainer.hinted')) {
@@ -783,9 +840,11 @@ function revealTrainer(auto, note){
   document.getElementById('replayBtn').textContent = '进入复盘';
   document.getElementById('replayBtn').classList.remove('active');
   trainerChartLock(false);
+  _trUserSpan = null;
   applyBlind(false);
   TR.endCapital = endCapital;
   archiveSession(TR.endReason === '账户爆仓' ? '爆仓' : '完成');
+  if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();
   refreshAll();
   if (typeof window.StructureAnnotator?.onTrainerReveal === 'function') window.StructureAnnotator.onTrainerReveal(TR.archiveId);

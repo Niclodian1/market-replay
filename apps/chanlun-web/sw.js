@@ -1,5 +1,5 @@
 // sw.js — chanlun-web 离线秒开 Service Worker (Cache-First 静态与不可变 KBIN + Network-First manifest)
-const SHELL_CACHE = 'chanlun-shell-20261201p3';
+const SHELL_CACHE = 'chanlun-shell-20261202p1';
 const DATA_CACHE = 'chanlun-kbin-v1';
 
 const SHELL_ASSETS = [
@@ -7,9 +7,9 @@ const SHELL_ASSETS = [
   './index.html',
   './manifest.webmanifest',
   './icon-192.png',
-  './dist/main.min.css?v=20261201p3',
+  './dist/main.min.css?v=20261202p1',
   './lightweight-charts-v5.standalone.production.js',
-  './dist/core.bundle.js?v=20261201p3',
+  './dist/core.bundle.js?v=20261202p1',
 ];
 
 self.addEventListener('install', event => {

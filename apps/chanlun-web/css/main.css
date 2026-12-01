@@ -3726,6 +3726,10 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     min-height: 0;
     height: 100%;
   }
+  /* 将双指捏合缩放与横向拖拽原生透传给 Lightweight Charts v5 */
+  #chart, #chart canvas {
+    touch-action: none;
+  }
   .split-weekly-pane { display: none !important; }
 
   /* 紧凑 HUD + 宏观折叠胶囊，为竖屏释放 ~40px K 线视野 */
@@ -3976,6 +3980,27 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   }
   .mtb-mini.is-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
   .mtb-mini:active { transform: scale(0.95); }
+  .mtb-zoom-grp {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel);
+    overflow: hidden;
+    flex: 0 0 auto;
+  }
+  .mtb-zbtn {
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    font: 700 13px/1 var(--font-mono);
+    width: 26px;
+    height: 22px;
+    padding: 0;
+    cursor: pointer;
+  }
+  .mtb-zbtn + .mtb-zbtn { border-left: 1px solid var(--border); }
+  .mtb-zbtn:active { background: var(--accent-soft); color: var(--accent); }
 
   .mtb-actions {
     display: flex;

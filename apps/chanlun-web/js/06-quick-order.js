@@ -121,10 +121,23 @@ function qoOpen(side){
     QO.maLevels = {}; QO.touchedMaLevels = new Set();
     QO.stopMethod = 'bar';
     QO.stopPicked = false;
-  } else if (side && side !== QO.side){
-    if (QO.stopMethod === 'chart' || QO.stopMethod === 'manual'){
-      QO.stopMethod = 'bar';
-      QO.stopPicked = false;
+    // 开仓本金默认始终与当前可用保证金一致
+    if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+  } else {
+    // 同一根重开时保留手填金额，但若超出当前可用保证金或无效则自动对齐
+    const capEl = document.getElementById('jCapital');
+    if (capEl && typeof acctBal === 'function'){
+      const avail = Math.max(0, Math.floor(acctBal() * 100) / 100);
+      const curVal = +capEl.value;
+      if (!Number.isFinite(curVal) || curVal <= 0 || curVal > avail){
+        if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+      }
+    }
+    if (side && side !== QO.side){
+      if (QO.stopMethod === 'chart' || QO.stopMethod === 'manual'){
+        QO.stopMethod = 'bar';
+        QO.stopPicked = false;
+      }
     }
   }
   const wasClosed = !QO.open;
@@ -331,7 +344,7 @@ function qoRender(animateEnter = false){
       <span class="qo-dim">${stopPct}</span>
       ${research ? '' : qoStopBtns(false)}
       <span class="qo-sep"></span>
-      <label class="qo-k">本金<input class="qo-inp qo-margin" type="number" min="1" value="${margin}"></label>
+      <label class="qo-k" title="默认与当前可用保证金保持一致">本金<input class="qo-inp qo-margin" type="number" min="1" max="${typeof acctBal === 'function' ? Math.max(1, Math.floor(acctBal() * 100) / 100) : ''}" value="${margin}"></label>
       <label class="qo-k">杠杆<input class="qo-inp qo-lev" type="number" min="1" max="125" value="${lev}"></label>
       <button type="button" class="btn qo-risk-btn${counterSbg ? ' warn' : ''}" data-qo-act="size-by-risk" data-qo-rp="${riskPctAuto}" title="按账户净值 ${riskPctAuto}% 风险算仓">🎯 ${riskPctAuto}%</button>
       <button type="button" class="btn qo-risk-btn" data-qo-act="to-logic-gate" title="带入 30 秒开仓卡">🧭 开仓卡</button>
@@ -702,14 +715,14 @@ function qoAutoFillMarket(){
   return filled;
 }
 function setupQuickOrder(){
-  // 保证金/杠杆/预期记住上次值
+  // 杠杆/预期记住上次值；开仓本金始终与当前可用保证金保持一致
   try {
     const s = JSON.parse(localStorage.getItem(QO_SIZE_KEY) || '{}');
-    if (s.capital > 0) document.getElementById('jCapital').value = s.capital;
     if (s.leverage >= 1) document.getElementById('jLeverage').value = s.leverage;
     if (QO_EXPECTS.includes(s.expect)){ QO.expect = s.expect; const e = document.getElementById('jExpect'); if (e) e.value = s.expect; }
   } catch {}
-  const saveSize = () => { try { localStorage.setItem(QO_SIZE_KEY, JSON.stringify({ capital:+document.getElementById('jCapital').value || null, leverage:+document.getElementById('jLeverage').value || null, expect: QO.expect })); } catch {} };
+  if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+  const saveSize = () => { try { localStorage.setItem(QO_SIZE_KEY, JSON.stringify({ leverage:+document.getElementById('jLeverage').value || null, expect: QO.expect })); } catch {} };
   ['jCapital', 'jLeverage'].forEach(id => document.getElementById(id)?.addEventListener('change', saveSize));
 
   const box = document.querySelector('.chart-box');

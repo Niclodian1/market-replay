@@ -434,6 +434,7 @@ function enterReplay(ts){
   const idx = replayPos(times, replayT);
   document.getElementById('replayInfo').textContent =
     `${fmtTime(replayT)} · ${idx >= 0 ? idx + 1 : 0}/${times.length}`;
+  if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();   // 刷新复盘模式显示与按钮可用态
   refreshAll();
   if (typeof setSideTab === 'function') setSideTab('trade');
@@ -446,6 +447,7 @@ function exitReplay(){
   document.getElementById('replayBtn').classList.remove('active');
   document.getElementById('replayInfo').textContent = '';
   updateModeBadge();
+  if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();   // 退出复盘: 刷新模式显示与按钮可用态
   refreshAll();
   if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
