@@ -44,7 +44,7 @@ jobs:
       - name: Install Python build dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install numpy pandas pyarrow brotli requests yfinance
+          pip install numpy pandas pyarrow brotli requests yfinance pytest
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -71,7 +71,7 @@ jobs:
 
       - name: Run frontend syntax & binary roundtrip sanity checks
         run: |
-          python -m unittest apps/chanlun-web/tests/test_kbin_roundtrip.py
+          python -m pytest apps/chanlun-web/tests/test_kbin_roundtrip.py -q
           node --test apps/chanlun-web/tests/*.test.mjs
 
       - name: Stage thin static site for GitHub Pages
