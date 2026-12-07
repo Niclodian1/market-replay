@@ -266,7 +266,7 @@ class FastChanlunHandler(http.server.BaseHTTPRequestHandler):
             cc = cache_override
         elif "sha" in query or "v" in query:
             cc = "public, max-age=31536000, immutable"
-        elif ext in (".html", ".json"):
+        elif ext in (".html", ".json") or target.name == "sw.js":
             cc = "no-cache"
         else:
             cc = "public, max-age=300, must-revalidate"

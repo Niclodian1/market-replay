@@ -62,6 +62,7 @@ const BUNDLES = {
     'js/05-journal.js',
     'js/06-trainer.js',
     'js/23-market-context.js',
+    'js/27-replay-hud.js',
     'js/20-ui-polish.js',
     'js/07-main.js',
     'js/26-mobile-ux.js',

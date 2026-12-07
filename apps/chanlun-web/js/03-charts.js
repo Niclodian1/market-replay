@@ -26,7 +26,7 @@ function chartOptions(){
       horzLine: { color: T.muted, width: 1, lineStyle: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: T.panel, labelTextColor: T.ink },
     },
     rightPriceScale: { borderColor: T.border, minimumWidth: 68 },
-    timeScale: { borderColor: T.border, timeVisible: !isDateTf(), secondsVisible: false, rightOffset: 6, barSpacing: 8, minBarSpacing: 1.5 },
+    timeScale: { borderColor: T.border, timeVisible: !isDateTf(), secondsVisible: false, rightOffset: 6, barSpacing: (typeof window !== 'undefined' && window.innerWidth <= 768) ? 11 : 9.5, minBarSpacing: 2 },
     autoSize: true,
   };
 }
@@ -130,17 +130,66 @@ if (IS_LWC_V5){
   macdHistSeries.priceScale().applyOptions({ scaleMargins: { top: 0.25, bottom: 0.05 } });
 }
 
-// 默认高清晰视口范围: 长历史品种优先展示最近 ~180 根 K 线(而非把 64 年压成 0.1px 细线)
+// ---- 快速下单 Y 轴自动聚焦: 确保当前入场价 + 选中止损 + 合理候选止损永远处于主图可见范围内 ----
+let _qoPriceFocus = null;
+function computeStopFocusBounds(entry, selectedStop, candidateStops = []){
+  if (!Number.isFinite(entry) || entry <= 0) return null;
+  const pts = [entry];
+  if (Number.isFinite(selectedStop) && selectedStop > 0) pts.push(selectedStop);
+  for (const s of (Array.isArray(candidateStops) ? candidateStops : [])){
+    if (Number.isFinite(s) && s > 0 && Math.abs(s - entry) / entry <= 0.30){
+      pts.push(s);
+    }
+  }
+  if (pts.length < 2) return null;
+  const mn = Math.min(...pts);
+  const mx = Math.max(...pts);
+  const span = Math.max(mx - mn, entry * 0.015);
+  const pad = Math.max(span * 0.16, entry * 0.008);
+  return { min: Math.max(1e-12, mn - pad), max: mx + pad };
+}
+function setQuickOrderPriceFocus(entry, selectedStop, candidateStops){
+  _qoPriceFocus = entry == null ? null : computeStopFocusBounds(entry, selectedStop, candidateStops);
+  try {
+    candleSeries.applyOptions({
+      autoscaleInfoProvider: _qoPriceFocus
+        ? (baseImpl) => {
+            const base = typeof baseImpl === 'function' ? baseImpl() : null;
+            if (!base || !base.priceRange){
+              return { priceRange: { minValue: _qoPriceFocus.min, maxValue: _qoPriceFocus.max } };
+            }
+            return {
+              ...base,
+              priceRange: {
+                minValue: Math.min(base.priceRange.minValue, _qoPriceFocus.min),
+                maxValue: Math.max(base.priceRange.maxValue, _qoPriceFocus.max),
+              },
+            };
+          }
+        : undefined,
+    });
+    if (_qoPriceFocus){
+      candleSeries.priceScale().applyOptions({ autoScale: true });
+    }
+  } catch {}
+}
+window.computeStopFocusBounds = computeStopFocusBounds;
+window.setQuickOrderPriceFocus = setQuickOrderPriceFocus;
+
+// 默认高清晰视口范围: 长历史品种优先展示合适根数 K 线(移动端更宽大醒目, 桌面保持高信息密度)
 function setDefaultReadableRange(){
   const cs = candlesFor(activeView);
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
   const n = Math.max(0, cs.length - winOff);
   if (!n) return;
-  if (n <= 220){
+  const isMob = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const span = isMob
+    ? (activeTF === '1W' ? 52 : 68)
+    : (activeTF === '1W' ? 120 : 150);
+  if (n <= span + 15){
     chart.timeScale().fitContent();
   } else {
-    const span = activeTF === '1W' ? 140 : 180;
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - span), to: n + 6 });
+    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - span), to: n + (isMob ? 4 : 6) });
   }
 }
 

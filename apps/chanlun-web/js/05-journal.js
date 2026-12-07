@@ -165,6 +165,18 @@ function syncTopBeButtons(){
       btn.title = '持仓浮盈脱离成本后可一键推保本';
     }
   }
+  const posActBtn = document.getElementById('replayPosActBtn');
+  if (posActBtn){
+    posActBtn.style.display = show ? '' : 'none';
+    if (show){
+      const sumPnl = bar ? mine.reduce((a, p) => a + pnlOf(p, bar.close), 0) : 0;
+      posActBtn.classList.toggle('is-up', sumPnl >= 0);
+      posActBtn.classList.toggle('is-dn', sumPnl < 0);
+      posActBtn.textContent = `⚡ 减仓/全平(${mine.length})`;
+    } else if (typeof closeQuickPosPop === 'function'){
+      closeQuickPosPop();
+    }
+  }
 }
 function pushPosBreakeven(pos){
   if (!pos || !posLayoutOk(pos)) return false;
@@ -423,6 +435,7 @@ function renderJournal(){
         <button type="button" class="btn btn-outline pos-act-btn" data-act="stop-toggle" data-pid="${pos.id}">移止损</button>
         <button type="button" class="btn btn-outline pos-act-btn pos-act-exit" data-act="close-toggle" data-pid="${pos.id}">平仓</button>
       </div>
+      ${canCancelOpenPos(pos) ? `<button type="button" class="btn pos-cancel-open" data-act="cancel-open" data-pid="${pos.id}" title="当前仍在开仓同一根 K 线，可无痕取消开仓并退回保证金">↩ 取消开仓（未步进可撤回）</button>` : ''}
       <div class="sec-stop pos-subform" style="display:none;">
         <div class="pos-stop-row">
           <input type="number" class="inp-stop-quick" step="any" value="${pos.stop ?? ''}" placeholder="止损价 (留空取消)">
@@ -501,6 +514,7 @@ function renderJournal(){
   } else sumEl.textContent = '';
   refreshPositionLines();
   syncTopBeButtons();
+  if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render();
 }
 function updateExitEstimate(card, pos){
   if (!card || !pos) return;
@@ -600,9 +614,12 @@ function updateLivePnl(){
       if (addToggle) addToggle.classList.toggle('is-muted', b.avail <= 0);
       const beBtn = card.querySelector('[data-act="stop-be"]');
       if (beBtn) applyCardBeBtn(beBtn, posBeState(pos, bar));
+      const cancelBtn = card.querySelector('[data-act="cancel-open"]');
+      if (cancelBtn) cancelBtn.hidden = !canCancelOpenPos(pos);
     }
   }
   syncTopBeButtons();
+  window.MobileUX?.sync?.();
   // 图上快捷弹层(若打开): 浮盈随K线刷新
   if (posPopup){
     const p = posById(posPopup.pid);
@@ -863,6 +880,188 @@ function closeAllPositions(){
   for (const pos of [...mine]) closePosObj(pos, 1, '一键全部平仓', '一键全部平仓');
   if (others) flashBtn('snapshotBtn', `⚠ 另有 ${others} 笔异布局持仓未平`);
 }
+function canCancelOpenPos(pos){
+  if (!pos || !inReplay() || (TR.active && TR.revealed)) return false;
+  if (!positions.includes(pos)) return false;
+  if (!posLayoutOk(pos)) return false;
+  if (!Array.isArray(pos.entries) || pos.entries.length !== 1) return false;
+  const bar = curBar();
+  return !!(bar && bar.time === pos.entries[0].t);
+}
+function latestCancellableOpenPos(){
+  for (let i = positions.length - 1; i >= 0; i--){
+    if (canCancelOpenPos(positions[i])) return positions[i];
+  }
+  return null;
+}
+function dismissOpenUndoToasts(){
+  const host = document.getElementById('toastHost');
+  if (!host) return;
+  host.querySelectorAll('.toast-item[data-toast-tag^="pos-open-"]').forEach(el => {
+    if (typeof el._dismissToast === 'function') el._dismissToast();
+    else el.remove();
+  });
+}
+function cancelOpenPosition(posOrId){
+  const pos = typeof posOrId === 'object' && posOrId ? posOrId : posById(Number(posOrId));
+  if (!pos || !canCancelOpenPos(pos)){
+    window.showToast?.('已推进新 K 线，无法撤销开仓，请使用平仓', 'warn', 2200);
+    return false;
+  }
+  const margin = posMargin(pos);
+  acctAdj(margin);
+  positions = positions.filter(p => p !== pos);
+  if (typeof TR !== 'undefined' && TR.active && !TR.revealed && TR.research){
+    if (Array.isArray(TR.research.decisions)){
+      TR.research.decisions = TR.research.decisions.filter(d => d.positionId !== pos.id);
+    }
+    if (Array.isArray(TR.research.events)){
+      TR.research.events = TR.research.events.filter(ev => ev.positionId !== pos.id);
+    }
+    if (typeof recordEquity === 'function') recordEquity();
+  }
+  if (posPopup && posPopup.pid === pos.id) closePosPopup();
+  if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+  prCheckpoint();
+  renderJournal();
+  refreshAll({ light: true });
+  if (typeof updateTrainerUI === 'function') updateTrainerUI();
+  window.MobileUX?.sync?.();
+  window.dismissToastsByTag?.('pos-open-' + pos.id);
+  window.showToast?.(`↩ 已取消${pos.side === '空' ? '开空' : '开多'}，保证金 ${margin.toFixed(0)}U 已退回`, 'info', 2000);
+  return true;
+}
+window.canCancelOpenPos = canCancelOpenPos;
+window.latestCancellableOpenPos = latestCancellableOpenPos;
+window.cancelOpenPosition = cancelOpenPosition;
+window.dismissOpenUndoToasts = dismissOpenUndoToasts;
+
+// ---- 快捷持仓减仓 / 保本 / 全平弹层（桌面复盘条 & 手机拇指栏共用，无缝衔接 MA 偏离率减仓建议） ----
+let quickPosPopEl = null;
+let quickPosPopAnchor = null;
+function activeLayoutPositions(){
+  return positions.filter(p => posLayoutOk(p));
+}
+function quickReducePosition(posOrId, ratio, reason){
+  const pos = typeof posOrId === 'object' && posOrId ? posOrId : posById(Number(posOrId));
+  if (!pos || !posLayoutOk(pos)){
+    window.showToast?.('⚠ 当前品种/周期下没有可操作的持仓', 'warn', 2000);
+    return false;
+  }
+  const r = Math.min(1, Math.max(0.01, Number(ratio) || 1));
+  const lbl = reason || (r >= 0.999 ? '快捷全平' : (Math.abs(r - 1/3) < 0.02 ? '快捷减1/3' : (Math.abs(r - 0.5) < 0.02 ? '快捷减半' : `快捷减仓${Math.round(r * 100)}%`)));
+  closePosObj(pos, r, lbl);
+  closeQuickPosPop();
+  return true;
+}
+function closeQuickPosPop(){
+  if (quickPosPopEl){
+    quickPosPopEl.hidden = true;
+    quickPosPopEl.classList.remove('is-open');
+  }
+  quickPosPopAnchor = null;
+}
+function openQuickPosPop(anchorEl){
+  const list = activeLayoutPositions();
+  if (!list.length){
+    closeQuickPosPop();
+    window.showToast?.('当前暂无持仓', 'info', 1600);
+    return;
+  }
+  if (!quickPosPopEl){
+    quickPosPopEl = document.createElement('div');
+    quickPosPopEl.id = 'quickPosPop';
+    quickPosPopEl.className = 'quick-pos-pop';
+    quickPosPopEl.hidden = true;
+    document.body.appendChild(quickPosPopEl);
+    quickPosPopEl.addEventListener('click', e => {
+      const btn = e.target.closest('[data-qpp]');
+      if (!btn) return;
+      const act = btn.dataset.qpp;
+      const pid = Number(btn.dataset.pid);
+      const pos = posById(pid) || activeLayoutPositions().at(-1);
+      if (act === 'close'){ closeQuickPosPop(); return; }
+      if (act === 'detail'){
+        closeQuickPosPop();
+        if (window.MobileUX?.isMobile?.()) window.MobileUX.openSheet('trade');
+        else {
+          if (typeof setSideCollapsed === 'function') setSideCollapsed(false);
+          if (typeof setSideTab === 'function') setSideTab('trade');
+        }
+        return;
+      }
+      if (!pos) { closeQuickPosPop(); return; }
+      if (act === 'be'){ pushPosBreakeven(pos); closeQuickPosPop(); }
+      else if (act === 'cancel'){ cancelOpenPosition(pos); closeQuickPosPop(); }
+      else if (act === 'r33'){ quickReducePosition(pos, 1 / 3, '快捷减1/3'); }
+      else if (act === 'r50'){ quickReducePosition(pos, 0.5, '快捷减半'); }
+      else if (act === 'r100'){ quickReducePosition(pos, 1, '快捷全平'); }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!quickPosPopEl || quickPosPopEl.hidden) return;
+      if (quickPosPopEl.contains(e.target) || (quickPosPopAnchor && quickPosPopAnchor.contains(e.target))) return;
+      closeQuickPosPop();
+    });
+  }
+  if (!quickPosPopEl.hidden && quickPosPopAnchor === anchorEl){
+    closeQuickPosPop();
+    return;
+  }
+  quickPosPopAnchor = anchorEl || null;
+  const bar = curBar();
+  const rows = list.slice().reverse().map(pos => {
+    const u = bar ? pnlOf(pos, bar.close) : 0;
+    const r = bar ? rNow(pos, bar.close) : null;
+    const beSt = posBeState(pos, bar);
+    const canCancel = canCancelOpenPos(pos);
+    const rStr = r != null ? ` · ${fmtR(r)}` : '';
+    return `<div class="qpp-item">
+      <div class="qpp-head">
+        <span class="qpp-id" style="color:${posColor(pos)}">#${pos.id} ${pos.side === '空' ? '空' : '多'}</span>
+        <span class="qpp-pnl tnum ${u >= 0 ? 'up' : 'down'}">${u >= 0 ? '+' : ''}${u.toFixed(1)}U${rStr}</span>
+        ${pos.stop != null ? `<span class="qpp-stop tnum">损 ${fmt(pos.stop)}</span>` : ''}
+      </div>
+      <div class="qpp-btns">
+        ${canCancel ? `<button type="button" class="btn qpp-btn is-undo" data-qpp="cancel" data-pid="${pos.id}">↩ 撤单</button>` : ''}
+        ${!beSt.protected && beSt.canBe ? `<button type="button" class="btn qpp-btn is-be${beSt.ready ? ' is-be-ready' : ''}" data-qpp="be" data-pid="${pos.id}">🛡 保本</button>` : ''}
+        <button type="button" class="btn qpp-btn" data-qpp="r33" data-pid="${pos.id}">减 1/3</button>
+        <button type="button" class="btn qpp-btn" data-qpp="r50" data-pid="${pos.id}">减半</button>
+        <button type="button" class="btn qpp-btn is-all" data-qpp="r100" data-pid="${pos.id}">全平</button>
+      </div>
+    </div>`;
+  }).join('');
+  quickPosPopEl.innerHTML = `
+    <div class="qpp-top">
+      <b>快捷仓位操作</b>
+      <button type="button" class="qpp-link" data-qpp="detail">展开明细 ▸</button>
+      <button type="button" class="qpp-x" data-qpp="close" aria-label="关闭">✕</button>
+    </div>
+    ${rows}`;
+  quickPosPopEl.hidden = false;
+  quickPosPopEl.classList.add('is-open');
+  // 智能定位：锚点在下半屏时向上弹出，在上半屏时向下弹出
+  const popW = Math.min(340, window.innerWidth - 16);
+  quickPosPopEl.style.width = popW + 'px';
+  const popH = quickPosPopEl.offsetHeight || 130;
+  if (anchorEl && anchorEl.getBoundingClientRect){
+    const rc = anchorEl.getBoundingClientRect();
+    let left = rc.left + rc.width / 2 - popW / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
+    let top = rc.top > window.innerHeight * 0.5
+      ? Math.max(8, rc.top - popH - 8)
+      : Math.min(window.innerHeight - popH - 8, rc.bottom + 8);
+    quickPosPopEl.style.left = Math.round(left) + 'px';
+    quickPosPopEl.style.top = Math.round(top) + 'px';
+  } else {
+    quickPosPopEl.style.left = Math.round((window.innerWidth - popW) / 2) + 'px';
+    quickPosPopEl.style.top = Math.max(56, window.innerHeight - popH - 108) + 'px';
+  }
+}
+window.quickReducePosition = quickReducePosition;
+window.openQuickPosPop = openQuickPosPop;
+window.closeQuickPosPop = closeQuickPosPop;
+window.activeLayoutPositions = activeLayoutPositions;
+
 function openJournalPosition(opts = {}){
   let fail = message => { (opts.onError || alert)(message); return false; };
   if (!inReplay()) return fail('请先进入复盘模式');
@@ -873,16 +1072,19 @@ function openJournalPosition(opts = {}){
       return fail(gate.message);
     }
   }
-  // 市场环境没选时按当根数据自动判定(MA120方向/价格位置), 入场信号至少 1 个(所有开仓入口一致)
-  if (!ltSelected('entry').length) return fail('请至少选 1 个入场信号');
+  const researchMode = trLocked() && TR.research?.mode === 'research';
+  const allowNoSignal = !!opts.allowNoSignal && !researchMode;
+  // 市场环境没选时按当根数据自动判定(MA120方向/价格位置); 极速下单在非规则研究模式下可免选信号直接开单
+  if (!allowNoSignal && !ltSelected('entry').length) return fail('请至少选 1 个入场信号');
   const autoMarket = typeof qoAutoFillMarket === 'function' ? qoAutoFillMarket() : [];
   // 自动补的环境标签只用于本单: 开仓后(或失败返回时)撤掉, 下一单按新K线重新判定
   const clearAuto = () => autoMarket.forEach(v => document.querySelector(`#jLogicTags .logic-tag[data-cat="market"][data-val="${v}"]`)?.classList.remove('active'));
   const fail0 = fail;
   fail = m => { clearAuto(); if (typeof updateLtCounts === 'function') updateLtCounts(); return fail0(m); };
   const miss = ltMissing();
-  if (!opts.details && miss.length) return fail('还缺: ' + miss.join('、') + '（数据不足以自动判定时需手选）');
-  const logic = opts.logic ?? combineEntryLogic(selectedLogicTags(), document.getElementById('jLogic').value);
+  if (!opts.details && !allowNoSignal && miss.length) return fail('还缺: ' + miss.join('、') + '（数据不足以自动判定时需手选）');
+  const rawLogic = opts.logic ?? combineEntryLogic(selectedLogicTags(), document.getElementById('jLogic').value);
+  const logic = rawLogic || (allowNoSignal ? '快速开单' : '');
   if (!logic) return fail('请记录开仓理由');
   const bar = curBar();
   if (!bar) return fail('当前没有可用 K 线');
@@ -926,6 +1128,18 @@ function openJournalPosition(opts = {}){
   prCheckpoint();
   renderJournal();
   refreshAll({ light: true });
+  window.MobileUX?.sync?.();
+  if (!opts.silentToast){
+    const pid = np.id;
+    window.showToast?.(`✓ 已${side === '空' ? '开空' : '开多'} · ${expect}`, 'ok', {
+      ms: 6000,
+      tag: 'pos-open-' + pid,
+      action: {
+        label: '取消开仓',
+        onClick: () => cancelOpenPosition(pid),
+      },
+    });
+  }
   return true;
 }
 function updatePositionStop(pos, next, reason){
@@ -995,6 +1209,10 @@ function setupJournal(){
     el.addEventListener('change', updateStopLossEstimate);
   });
   document.getElementById('jOpen').addEventListener('click', () => openJournalPosition());
+  document.getElementById('replayPosActBtn')?.addEventListener('click', e => {
+    e.stopPropagation();
+    openQuickPosPop(e.currentTarget);
+  });
   // 持仓卡事件委托: 加仓/平仓表单切换 + 确认动作 + 重置本金 + 空闲快捷入口
   document.getElementById('jPositions').addEventListener('click', e => {
     const idleBtn = e.target.closest('[data-idle-act]');
@@ -1035,6 +1253,10 @@ function setupJournal(){
       case 'switch-sym': {
         const targetSym = b.dataset.sym;
         if (targetSym && typeof switchSymbol === 'function') switchSymbol(targetSym);
+        break;
+      }
+      case 'cancel-open': {
+        cancelOpenPosition(pos);
         break;
       }
       case 'cycle-expect': {
@@ -1298,8 +1520,11 @@ function openPosPopup(pos, point){
   posPopupEl.style.top = py + 'px';
 }
 
+let _posDragSuppressClickUntil = 0;
+
 // 点击命中检测: 视口 y 与各持仓入场/止损线的像素距离 <7px 视为点击该线
 chart.subscribeClick(param => {
+  if (Date.now() < _posDragSuppressClickUntil) return;
   if (prChartPicking()) return;
   if (typeof qoIsOpen === 'function' && qoIsOpen()) return;   // 快速下单条打开时, 点图 = 设止损
   if (posPopup && posPopupEl.style.display !== 'none'){
@@ -1320,6 +1545,139 @@ chart.subscribeClick(param => {
   if (!hit){ if (posPopup) closePosPopup(); return; }
   openPosPopup(hit, param.point);
 });
+
+// ---- 持仓止损线图上直接拖拽调整（鼠标 + 触屏通用，规则研究模式跳过） ----
+(function setupPositionStopDrag(){
+  const chartEl = document.getElementById('chart');
+  if (!chartEl) return;
+  let badgeEl = null;
+  const ensureBadge = () => {
+    if (!badgeEl){
+      badgeEl = document.getElementById('stopDragBadge');
+      if (!badgeEl){
+        badgeEl = document.createElement('div');
+        badgeEl.id = 'stopDragBadge';
+        badgeEl.className = 'stop-drag-badge tnum';
+        badgeEl.hidden = true;
+        document.querySelector('.chart-box')?.appendChild(badgeEl);
+      }
+    }
+    return badgeEl;
+  };
+  const drawToolActive = () => {
+    const tool = document.querySelector('#drawToggle button.active')?.dataset.tool;
+    return !!(tool && tool !== 'none');
+  };
+  const hitPosStop = (localY, tol) => {
+    if (!inReplay() || !positions.length) return null;
+    if (typeof qoIsOpen === 'function' && qoIsOpen()) return null;
+    if (trLocked() && TR.research?.mode === 'research') return null;
+    if (prChartPicking() || drawToolActive()) return null;
+    let best = null, bestD = tol + 0.001;
+    for (const l of posPriceLines){
+      if (l.kind !== 'stop') continue;
+      const pos = posById(l.pid);
+      if (!pos || !posLayoutOk(pos) || pos.stop == null) continue;
+      const py = candleSeries.priceToCoordinate(pos.stop);
+      if (py == null) continue;
+      const d = Math.abs(py - localY);
+      if (d < bestD){ bestD = d; best = { pos, lineObj: l }; }
+    }
+    return best;
+  };
+
+  let drag = null;
+  chartEl.addEventListener('pointermove', e => {
+    if (drag) return;
+    if (e.pointerType === 'touch') return;
+    const rc = chartEl.getBoundingClientRect();
+    const hit = hitPosStop(e.clientY - rc.top, 9);
+    chartEl.classList.toggle('pos-stop-hover', !!hit);
+  });
+  chartEl.addEventListener('pointerleave', () => {
+    if (!drag) chartEl.classList.remove('pos-stop-hover');
+  });
+
+  chartEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const rc = chartEl.getBoundingClientRect();
+    const localY = e.clientY - rc.top;
+    const tol = e.pointerType === 'touch' ? 16 : 10;
+    const hit = hitPosStop(localY, tol);
+    if (!hit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closePosPopup();
+    drag = {
+      id: e.pointerId,
+      pos: hit.pos,
+      lineObj: hit.lineObj,
+      startY: e.clientY,
+      moved: false,
+      price: hit.pos.stop,
+    };
+    chartEl.classList.add('stop-dragging');
+    try { chart.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
+    try { chartEl.setPointerCapture(e.pointerId); } catch {}
+  }, true);
+
+  const onMove = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const rc = chartEl.getBoundingClientRect();
+    const localY = Math.max(8, Math.min(rc.height - 8, e.clientY - rc.top));
+    if (Math.abs(e.clientY - drag.startY) >= 4) drag.moved = true;
+    const px = candleSeries.coordinateToPrice(localY);
+    if (!Number.isFinite(px) || px <= 0) return;
+    drag.price = +px.toPrecision(8);
+    const pos = drag.pos;
+    const avg = posAvgEntry(pos);
+    const estPnl = pnlOf(pos, drag.price);
+    const isLong = pos.side !== '空';
+    const isProt = isLong ? drag.price >= avg : drag.price <= avg;
+    try {
+      drag.lineObj.line.applyOptions({
+        price: drag.price,
+        color: isProt ? t().up : t().down,
+        lineWidth: 2,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+      });
+    } catch {}
+    const b = ensureBadge();
+    const pct = avg > 0 ? ((drag.price / avg - 1) * 100) : 0;
+    b.textContent = `↕ #${pos.id} 止损 ${fmt(drag.price)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${estPnl >= 0 ? '+' : ''}${estPnl.toFixed(0)}U)`;
+    b.classList.toggle('is-up', estPnl >= 0);
+    b.classList.toggle('is-dn', estPnl < 0);
+    b.style.top = Math.round(Math.max(8, Math.min(rc.height - 32, localY - 14))) + 'px';
+    b.hidden = false;
+  };
+
+  const endDrag = e => {
+    if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
+    const d = drag;
+    drag = null;
+    chartEl.classList.remove('stop-dragging', 'pos-stop-hover');
+    try { chart.applyOptions({ handleScroll: true, handleScale: true }); } catch {}
+    if (badgeEl) badgeEl.hidden = true;
+    if (!d.moved) return;
+    _posDragSuppressClickUntil = Date.now() + 260;
+    const nowBar = curBar();
+    const pos = d.pos;
+    if (nowBar && (pos.side === '多' ? d.price >= nowBar.close : d.price <= nowBar.close)){
+      window.showToast?.(`⚠ 止损须在现价 ${fmt(nowBar.close)} ${pos.side === '多' ? '下方' : '上方'}，已恢复原止损`, 'warn', 2200);
+      refreshPositionLines();
+      return;
+    }
+    updatePositionStop(pos, d.price, '图上拖拽');
+    ensureRisk(pos);
+    prCheckpoint();
+    renderJournal();
+    window.showToast?.(`✓ #${pos.id} 止损已拖至 ${fmt(d.price)}`, 'ok', 1800);
+  };
+
+  chartEl.addEventListener('pointermove', onMove);
+  chartEl.addEventListener('pointerup', endDrag);
+  chartEl.addEventListener('pointercancel', endDrag);
+})();
 
 posPopupEl.addEventListener('click', e => {
   const b = e.target.closest('button[data-pp]');

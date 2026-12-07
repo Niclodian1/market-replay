@@ -218,7 +218,7 @@
       }
       if (!matched) return null;
       const rTxt = riskSum > 0 ? `${pnl >= 0 ? '+' : ''}${(pnl / riskSum).toFixed(2)}R` : `${pnl >= 0 ? '+' : ''}${Math.round(pnl)}U`;
-      return { count: matched, pnl, text: `持仓${matched} · ${rTxt}` };
+      return { count: matched, pnl, text: `${matched}仓 ${rTxt}` };
     } catch { return null; }
   }
 
@@ -241,8 +241,9 @@
     if (!active) { stopHoldRepeat(); return; }
 
     const pnlInfo = liveOpenPnlSummary();
+    const cancelPos = typeof window.latestCancellableOpenPos === 'function' ? window.latestCancellableOpenPos() : null;
     const pnlHtml = pnlInfo
-      ? `<button type="button" class="mtb-pill ${pnlInfo.pnl >= 0 ? 'is-up' : 'is-dn'}" data-mtb="trade">${esc(pnlInfo.text)}</button>`
+      ? `<button type="button" class="mtb-pill ${pnlInfo.pnl >= 0 ? 'is-up' : 'is-dn'}" data-mtb="pos-pop" title="点击快捷减仓 / 保本 / 全平">${esc(pnlInfo.text.replace(' · ', ' '))}</button>`
       : '';
 
     if (trOn) {
@@ -268,48 +269,60 @@
           </div>`
         : `<div class="mtb-status">
             <span class="mtb-pill">${esc(progShort)}</span>
-            <span class="mtb-pill">${esc(elapsed)}</span>
-            ${pnlHtml}
+            ${pnlHtml || `<span class="mtb-pill">${esc(elapsed)}</span>`}
             <span class="mtb-zoom-grp" aria-label="缩放K线">
               <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
               <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
             </span>
             <span class="mtb-spacer"></span>
-            ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">记录判断</button>' : ''}
-            <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡信号K</button>
+            ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">判断</button>' : ''}
+            <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡K</button>
             <button type="button" class="mtb-mini is-warn" data-mtb="tr-reveal">揭示</button>
-            <button type="button" class="mtb-mini" data-mtb="tr-quit">放弃</button>
+            <button type="button" class="mtb-mini" data-mtb="tr-quit">弃</button>
           </div>
           <div class="mtb-actions">
             <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
             <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
-            ${beOn
-              ? '<button type="button" class="mtb-btn is-be" data-mtb="tr-be">🛡 保本</button>'
-              : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="trade">持仓(${pnlInfo.count})</button>` : '')}
+            ${cancelPos
+              ? '<button type="button" class="mtb-btn is-undo" data-mtb="cancel-open" title="当前仍在开仓同根 K 线，可无痕取消开仓">↩ 取消开仓</button>'
+              : (beOn
+                ? '<button type="button" class="mtb-btn is-be" data-mtb="tr-be">🛡 保本</button>'
+                : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="pos-pop">减/平(${pnlInfo.count})</button>` : ''))}
             <button type="button" class="mtb-btn is-next" data-mtb="tr-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
           </div>`;
     } else {
-      const infoTxt = document.getElementById('replayInfo')?.textContent?.trim() || '复盘中';
-      const playTxt = document.getElementById('replayPlay')?.textContent?.trim() || '▶ 播放';
+      const dateVal = document.getElementById('replayDate')?.value || '';
+      const infoRaw = document.getElementById('replayInfo')?.textContent?.trim() || '复盘中';
+      const dateShort = dateVal
+        ? dateVal.slice(2, 10)
+        : infoRaw.split('·')[0].trim().slice(2, 10) || '选日期';
+      const isPlaying = (document.getElementById('replayPlay')?.textContent || '').includes('暂停');
+      const spd = typeof window.getReplaySpeed === 'function' ? window.getReplaySpeed() : 1;
       const beOn = document.getElementById('replayBeBtn')?.style.display !== 'none';
       bar.innerHTML = `<div class="mtb-status">
-          <span class="mtb-pill">${esc(infoTxt.slice(0, 22))}</span>
+          <label class="mtb-pill is-btn mtb-date-pill" title="点击跳转到任意历史日期">
+            <span>📅 ${esc(dateShort)}</span>
+            <input type="date" class="mtb-date-inp" data-mtb-date value="${esc(dateVal.slice(0, 10))}" aria-label="选择复盘日期">
+          </label>
           ${pnlHtml}
           <span class="mtb-zoom-grp" aria-label="缩放K线">
             <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
             <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
           </span>
           <span class="mtb-spacer"></span>
-          <button type="button" class="mtb-mini" data-mtb="rp-play">${esc(playTxt)}</button>
-          <button type="button" class="mtb-mini" data-mtb="trade">交易</button>
+          <button type="button" class="mtb-mini" data-mtb="rp-play" title="${isPlaying ? '暂停播放' : '自动播放'}">${isPlaying ? '⏸' : '▶'}</button>
+          <button type="button" class="mtb-mini mtb-spd" data-mtb="rp-speed" title="切换播放倍速">${spd}x</button>
+          ${pnlInfo ? '' : '<button type="button" class="mtb-mini" data-mtb="trade">账本</button>'}
           <button type="button" class="mtb-mini is-warn" data-mtb="rp-exit">退出</button>
         </div>
         <div class="mtb-actions">
           <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
           <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
-          ${beOn
-            ? '<button type="button" class="mtb-btn is-be" data-mtb="rp-be">🛡 保本</button>'
-            : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="trade">持仓(${pnlInfo.count})</button>` : '')}
+          ${cancelPos
+            ? '<button type="button" class="mtb-btn is-undo" data-mtb="cancel-open" title="当前仍在开仓同根 K 线，可无痕取消开仓">↩ 取消开仓</button>'
+            : (beOn
+              ? '<button type="button" class="mtb-btn is-be" data-mtb="rp-be">🛡 保本</button>'
+              : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="pos-pop">减/平(${pnlInfo.count})</button>` : ''))}
           <button type="button" class="mtb-btn is-step" data-mtb="rp-prev" aria-label="上一根">◀</button>
           <button type="button" class="mtb-btn is-next" data-mtb="rp-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
         </div>`;
@@ -343,6 +356,12 @@
       bar.addEventListener(ev, stopHoldRepeat);
     });
 
+    bar.addEventListener('change', e => {
+      const inp = e.target.closest?.('[data-mtb-date]');
+      if (!inp || !inp.value) return;
+      if (typeof window.jumpReplayToYmd === 'function') window.jumpReplayToYmd(inp.value);
+    });
+
     bar.addEventListener('click', e => {
       const btn = e.target.closest('[data-mtb]');
       if (!btn) return;
@@ -353,6 +372,8 @@
       }
       if (act === 'long') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('多'); }
       else if (act === 'short') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('空'); }
+      else if (act === 'pos-pop') { e.stopPropagation(); window.openQuickPosPop?.(btn); }
+      else if (act === 'cancel-open') { const p = window.latestCancellableOpenPos?.(); if (p) window.cancelOpenPosition?.(p.id); }
       else if (act === 'zoom-in') window.trainerZoomBy?.(0.72);
       else if (act === 'zoom-out') window.trainerZoomBy?.(1.38);
       else if (act === 'tr-next') document.getElementById('trainerNext')?.click();
@@ -366,6 +387,7 @@
       else if (act === 'rp-next') document.getElementById('replayNext')?.click();
       else if (act === 'rp-prev') document.getElementById('replayPrev')?.click();
       else if (act === 'rp-play') document.getElementById('replayPlay')?.click();
+      else if (act === 'rp-speed') window.cycleReplaySpeed?.();
       else if (act === 'rp-be') document.getElementById('replayBeBtn')?.click();
       else if (act === 'rp-exit') document.getElementById('replayExit')?.click();
       else if (act === 'trade' || act === 'practice') openSideSheet(act);
@@ -422,6 +444,7 @@
       </div>
       <div class="mms-sec">专业工具与外观</div>
       <div class="mms-grid">
+        ${tile('focus-chart', '🔍', window.isFocusChartOn?.() ? '退出纯图' : '纯图模式', !!window.isFocusChartOn?.())}
         ${tile('indicators', '📈', indCount ? `技术指标 (${indCount})` : '技术指标', !!indCount)}
         ${tile('draw', '✏️', drawCount ? `图表画线 (${drawCount})` : '图表画线', !!drawCount)}
         ${tile('fit', '⛶', '适应全图', false)}
@@ -429,6 +452,11 @@
         ${tile('snapshot', '📷', '图表快照', false)}
         ${tile('struct-tab', '📐', '结构标注', false)}
       </div>
+      ${rpOn ? `<div class="mms-ma-row">
+        <span>复盘跳日</span>
+        <input id="mobReplayDateJump" type="date" value="${esc((document.getElementById('replayDate')?.value || '').slice(0, 10))}">
+        <button type="button" class="btn" data-mms="rp-date-go">定位</button>
+      </div>` : ''}
     `;
   }
 
@@ -464,8 +492,16 @@
         closeMoreSheet();
         return;
       }
+      if (act === 'rp-date-go') {
+        const inp = document.getElementById('mobReplayDateJump');
+        if (inp && inp.value) window.jumpReplayToYmd?.(inp.value);
+        closeMoreSheet();
+        return;
+      }
       closeMoreSheet();
-      if (act === 'replay') {
+      if (act === 'focus-chart') {
+        window.toggleFocusChart?.();
+      } else if (act === 'replay') {
         document.getElementById(isReplayActiveMode() ? 'replayExit' : 'replayBtn')?.click();
       } else if (act === 'trainer') {
         document.getElementById('trainerBtn')?.click();

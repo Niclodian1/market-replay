@@ -229,6 +229,7 @@ function refreshAll(opts = {}){
   applySeries(opts);
   updateLivePnl();   // 复盘持仓浮动盈亏随K线实时刷新(只改文本, 不重建表单)
   if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
+  if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render(null);
   if (typeof window.renderLegendBar === 'function' && (typeof syncT === 'undefined' || syncT == null)) {
     window.renderLegendBar(null);
   }
@@ -352,7 +353,35 @@ async function ensureChunkWindow(){
 // 数据访问器全部按 replayT 过滤(买卖点按 confirmedT), 因此截断后的
 // 笔/分型/中枢/信号 = 因果引擎在该时刻的真实所见, 无未来信息。
 let replayTimer = null;
-const REPLAY_STEP_MS = 400;   // 播放速度: 每根K线间隔
+const REPLAY_SPEEDS = [0.5, 1, 2, 4];
+let replaySpeed = 1;
+const replayStepMs = () => Math.max(80, Math.round(400 / replaySpeed));
+function setReplaySpeed(spd){
+  const v = Number(spd);
+  replaySpeed = REPLAY_SPEEDS.includes(v) ? v : 1;
+  const btn = document.getElementById('replaySpeed');
+  if (btn){
+    btn.textContent = `${replaySpeed}x`;
+    btn.classList.toggle('is-fast', replaySpeed > 1);
+    btn.classList.toggle('is-slow', replaySpeed < 1);
+  }
+  if (replayTimer){
+    stopPlay();
+    togglePlay();
+  }
+  window.MobileUX?.sync?.();
+  return replaySpeed;
+}
+function cycleReplaySpeed(){
+  const idx = REPLAY_SPEEDS.indexOf(replaySpeed);
+  const next = REPLAY_SPEEDS[(idx + 1) % REPLAY_SPEEDS.length];
+  setReplaySpeed(next);
+  window.showToast?.(`复盘倍速：${next}x`, 'info', 1200);
+  return next;
+}
+window.setReplaySpeed = setReplaySpeed;
+window.cycleReplaySpeed = cycleReplaySpeed;
+window.getReplaySpeed = () => replaySpeed;
 
 function allTimes(){
   if (chunkedActive()) return ChunkStore.win ? ChunkStore.win.times : [];
@@ -373,8 +402,17 @@ function setReplayT(ts){
   const shown = pos >= 0 ? pos + 1 : 0;
   document.getElementById('replayInfo').textContent =
     `${fmtTime(replayT)} · ${shown}/${times.length}`;
+  const inp = document.getElementById('replayDate');
+  if (inp){
+    const d = new Date(replayT * 1000);
+    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+    inp.value = chunkedActive()
+      ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
+      : ymd;
+  }
   checkStopAndLiquidate();   // 新K线: 检查止损/爆仓
   checkAccountBlowup();      // 账户级爆仓: 净值≤0 强平并结束本局
+  if (typeof window.dismissOpenUndoToasts === 'function') window.dismissOpenUndoToasts();
   refreshAll({ light: true, step: true });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
 }
 // 模式徽标与重点色: 复盘=蓝 / 练习=橙; body class 统一由这里维护
@@ -486,26 +524,32 @@ function togglePlay(){
     if (i >= times.length){ stopPlay(); return; }
     setReplayT(barAvailTs(times[i]));
   };
-  replayTimer = setInterval(tick, REPLAY_STEP_MS);
+  replayTimer = setInterval(tick, replayStepMs());
 }
+function jumpReplayToInputValue(v){
+  if (!v) return false;
+  const d = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
+  if (!d) return false;
+  stopPlay();
+  const targetTs = Date.UTC(+d[1], +d[2] - 1, +d[3], +(d[4] || 0), +(d[5] || 0)) / 1000;
+  if (inReplay()) setReplayT(targetTs);
+  else enterReplay(targetTs);
+  return true;
+}
+window.jumpReplayToYmd = jumpReplayToInputValue;
 function setupReplay(){
   const btn = document.getElementById('replayBtn');
   btn.addEventListener('click', () => inReplay() ? exitReplay() : enterReplay());
   const jumpToInputDate = () => {
     const v = document.getElementById('replayDate').value;
-    if (!v) return;
-    const d = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
-    if (!d) return;
-    stopPlay();
-    const targetTs = Date.UTC(+d[1], +d[2] - 1, +d[3], +(d[4] || 0), +(d[5] || 0)) / 1000;
-    if (inReplay()) setReplayT(targetTs);
-    else enterReplay(targetTs);
+    jumpReplayToInputValue(v);
   };
   document.getElementById('replayGo').addEventListener('click', jumpToInputDate);
   document.getElementById('replayDate').addEventListener('change', jumpToInputDate);
   document.getElementById('replayPrev').addEventListener('click', () => { stopPlay(); stepReplay(-1); });
   document.getElementById('replayNext').addEventListener('click', () => { stopPlay(); stepReplay(1); });
   document.getElementById('replayPlay').addEventListener('click', togglePlay);
+  document.getElementById('replaySpeed')?.addEventListener('click', cycleReplaySpeed);
   document.getElementById('replayExit').addEventListener('click', exitReplay);
 }
 

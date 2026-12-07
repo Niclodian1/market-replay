@@ -270,7 +270,18 @@
 
   // ---- 2. Legend 加密 FGI 情绪胶囊 ----
   function fngInfoForTs(ts) {
-    if (ts == null || typeof window.CRYPTO_FNG !== 'object' || !window.CRYPTO_FNG) return null;
+    if (ts == null) return null;
+    if (typeof window.ReplayHud?.fngAt === 'function') {
+      let useTs = ts;
+      if (typeof activeTF !== 'undefined' && activeTF === '1W' && typeof barAvailTs === 'function') {
+        useTs = barAvailTs(ts, '1W');
+      }
+      if (typeof inReplay === 'function' && inReplay() && typeof replayT === 'number' && replayT != null) {
+        useTs = Math.min(useTs, replayT);
+      }
+      return window.ReplayHud.fngAt(useTs, window.CRYPTO_FNG || window.FNG_DATA);
+    }
+    if (typeof window.CRYPTO_FNG !== 'object' || !window.CRYPTO_FNG) return null;
     const d = new Date(ts * 1000);
     const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
     const v = window.CRYPTO_FNG[ymd];
@@ -717,6 +728,7 @@
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
+              <div class="km-row"><span>专注纯图模式（隐藏副图与侧栏）</span><span><kbd>F</kbd></span></div>
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
             </div>
             <div class="km-sec">
@@ -724,8 +736,9 @@
               <div class="km-row"><span>快速做多 / 做空（再按收回）</span><span><kbd>B</kbd> / <kbd>S</kbd></span></div>
               <div class="km-row"><span>一键将浮盈持仓推至保本</span><span><kbd>E</kbd></span></div>
               <div class="km-row"><span>切换止损：本根 / 波段 / ATR</span><span><kbd>L</kbd> / <kbd>P</kbd> / <kbd>A</kbd></span></div>
+              <div class="km-row"><span>图上直接拖拽止损线调价</span><span>按住止损线拖动</span></div>
               <div class="km-row"><span>确认开仓</span><span><kbd>Enter</kbd></span></div>
-              <div class="km-row"><span>收起成一行不挡 K 线</span><span><kbd>H</kbd></span></div>
+              <div class="km-row"><span>展开 / 收起更多开仓设置</span><span><kbd>H</kbd></span></div>
               <div class="km-row"><span>练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
               <div class="km-row"><span>套用下单信号模板</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
             </div>
@@ -754,6 +767,45 @@
   window.isSymPaletteOpen = () => paletteOpen;
   window.isKbdModalOpen = () => kbdOpen;
 
+  // ---- 7b. 一键「纯图专注模式」（隐藏副图 + 侧栏 + 次要浮层，最大化 K 线视野） ----
+  let _focusChartOn = false;
+  let _focusPrevSideCollapsed = null;
+  function setFocusChart(on) {
+    const next = !!on;
+    if (next === _focusChartOn) return _focusChartOn;
+    _focusChartOn = next;
+    document.body.classList.toggle('focus-chart', next);
+    const btn = document.getElementById('focusChartBtn');
+    if (btn) {
+      btn.classList.toggle('active', next);
+      btn.setAttribute('aria-pressed', String(next));
+    }
+    const pill = document.getElementById('focusExitPill');
+    if (pill) pill.hidden = !next;
+    window.setSubPanePause?.('focus-chart', next);
+    const isMob = window.matchMedia?.('(max-width: 768px)')?.matches;
+    if (!isMob && typeof setSideCollapsed === 'function' && typeof isSideCollapsed === 'function') {
+      if (next) {
+        _focusPrevSideCollapsed = isSideCollapsed();
+        if (!_focusPrevSideCollapsed) setSideCollapsed(true);
+      } else if (_focusPrevSideCollapsed === false) {
+        setSideCollapsed(false);
+        _focusPrevSideCollapsed = null;
+      } else {
+        _focusPrevSideCollapsed = null;
+      }
+    }
+    if (next) window.MobileUX?.closeSheets?.();
+    window.MobileUX?.sync?.();
+    window.dispatchEvent(new Event('resize'));
+    showToast(next ? '已进入纯图模式（按 F 或点右上角退出）' : '已退出纯图模式', 'info', 1500);
+    return _focusChartOn;
+  }
+  function toggleFocusChart() { return setFocusChart(!_focusChartOn); }
+  window.setFocusChart = setFocusChart;
+  window.toggleFocusChart = toggleFocusChart;
+  window.isFocusChartOn = () => _focusChartOn;
+
   let _polishReady = false;
   function setupUiPolish() {
     if (_polishReady) return;
@@ -775,6 +827,8 @@
     document.getElementById('symTrigger')?.addEventListener('click', () => window.toggleSymPalette());
     document.getElementById('symSelect')?.addEventListener('change', () => setTimeout(syncSymTrigger, 20));
     document.getElementById('kbdHelpBtn')?.addEventListener('click', () => window.toggleKbdModal());
+    document.getElementById('focusChartBtn')?.addEventListener('click', () => toggleFocusChart());
+    document.getElementById('focusExitPill')?.addEventListener('click', () => setFocusChart(false));
 
     // 工具栏「已练 N 局」可直达战绩 Tab，收起侧栏时自动展开
     document.getElementById('practiceCount')?.addEventListener('click', () => {
@@ -808,6 +862,9 @@
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTrainerConfig?.(); return;
         }
         if (ctxTipEl && !ctxTipEl.hidden) { e.preventDefault(); closeCtxTip(); return; }
+        if (typeof window.ReplayHud?.isPopOpen === 'function' && window.ReplayHud.isPopOpen()) {
+          e.preventDefault(); window.ReplayHud.closePop(); return;
+        }
         const openPop = document.querySelector('[data-pop-panel]:not([hidden]):not(.is-closing)');
         if (openPop) { e.preventDefault(); window.closeToolbarPopovers?.(); return; }
         if (typeof qoIsOpen === 'function' && qoIsOpen()) {
@@ -819,6 +876,9 @@
         if (typeof closePosPopup === 'function' && typeof posPopup !== 'undefined' && posPopup) {
           e.preventDefault(); closePosPopup(); return;
         }
+        if (_focusChartOn) {
+          e.preventDefault(); setFocusChart(false); return;
+        }
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
@@ -826,6 +886,10 @@
       if (e.key === '?') {
         e.preventDefault();
         window.toggleKbdModal();
+      } else if (e.key.toLowerCase() === 'f') {
+        if (paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
+        e.preventDefault();
+        toggleFocusChart();
       } else if (e.key.toLowerCase() === 'g') {
         e.preventDefault();
         if (typeof window.toggleLogicStudio === 'function') window.toggleLogicStudio();

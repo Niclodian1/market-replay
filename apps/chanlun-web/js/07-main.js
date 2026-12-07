@@ -213,6 +213,7 @@ function _flushCrosshair(){
     syncT = null;
     if (_lastLegendTime !== null) renderLegendBar(null);
     if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
+    if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render(null);
     if (dist && dist.style.display !== 'none') dist.style.display = 'none';
     if (tip && tip.style.display !== 'none') tip.style.display = 'none';
     if (pointCardEl.style.display !== 'none'){ pointCardEl.style.display = 'none'; _lastDetailKey = null; }
@@ -222,6 +223,7 @@ function _flushCrosshair(){
   if (d.time !== _lastLegendTime){
     renderLegendBar(d);
     if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(d.time);
+    if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render(d.time);
   }
   const cs = candlesFor(activeView), i = idxMap[d.time];
   const last = cs.length ? cs[cs.length - 1] : null;
@@ -716,6 +718,7 @@ document.getElementById('maPeriods').addEventListener('change', () => {
   const val = document.getElementById('maPeriods').value.trim();
   try { localStorage.setItem(MA_PERIODS_KEY, val); } catch {}
   rebuildMA();
+  if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render();
   flashBtn('snapshotBtn', '✓ 均线周期已更新');
 });
 // MA 关闭/恢复: 隐藏时记住周期, 再点一键恢复
@@ -809,6 +812,7 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
     });
     KbinStore.loadFng().then(() => {
       if (typeof window.renderLegendBar === 'function' && _hasInitialData) window.renderLegendBar(null);
+      if (typeof window.ReplayHud?.render === 'function' && _hasInitialData) window.ReplayHud.render();
     });
   }
 }

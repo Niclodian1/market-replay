@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261202p1">
+<link rel="stylesheet" href="dist/main.min.css?v=20261202p8">
 </head>
 <body>
 <div id="app">
@@ -168,6 +168,7 @@
       <span class="tb-sep tb-view-sep"></span>
 
       <span class="tb-group tb-view-tools">
+        <button type="button" class="btn tb-icon" id="focusChartBtn" aria-pressed="false" title="专注纯图模式：一键收起副图与侧栏，最大化 K 线视野 (快捷键 F)" aria-label="纯图模式"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 10.5V7.5M8 11V5.5M10.5 9.8V6.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="tb-focus-lbl">纯图</span></button>
         <button type="button" class="btn tb-icon" id="fitBtn" title="缩放到显示全部 K 线" aria-label="适应视图"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tb-fit-lbl">适应</span></button>
         <button type="button" class="btn tb-icon" id="fsBtn" title="图表全屏" aria-label="切换全屏"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H2.5V6m7.5-3.5h3.5V6m0 4v3.5H10M6 13.5H2.5V10M2.8 2.8 6 6m7.2-3.2L10 6m3.2 7.2L10 10m-7.2 3.2L6 10" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button type="button" class="btn tb-icon" id="snapshotBtn" title="复制当前图表快照到剪贴板" aria-label="图表快照"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.2A1.2 1.2 0 0 1 3.7 4h1.6l.9-1.5h3.6l.9 1.5h1.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8.4" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg></button>
@@ -188,7 +189,9 @@
         <button class="btn" id="replayGo">定位</button>
         <button class="btn" id="replayPrev" title="上一根">◀</button>
         <button class="btn" id="replayPlay">▶ 播放</button>
+        <button class="btn tb-speed-btn" id="replaySpeed" title="切换复盘播放倍速 (0.5x / 1x / 2x / 4x)">1x</button>
         <button class="btn" id="replayNext" title="下一根">▶|</button>
+        <button class="btn top-pos-act-btn" id="replayPosActBtn" style="display:none;" title="快捷操作当前持仓：推保本 / 减1/3 / 减半 / 全平">⚡ 快捷平仓</button>
         <button class="btn top-be-btn" id="replayBeBtn" style="display:none;" title="一键将浮盈持仓止损推至保本均价 (快捷键 E)">🛡 推保本 <kbd>E</kbd></button>
         <button class="btn btn-outline" id="replayExit">退出复盘</button>
         <span id="replayInfo" class="tb-ctl-info"></span>
@@ -225,6 +228,7 @@
         <div class="pane-resizer" data-pane="macd" role="separator" tabindex="0" aria-label="调整 MACD 副图高度" aria-orientation="horizontal" aria-controls="macd" title="拖动调节 MACD 高度 · 双击复位"><span>MACD</span></div>
         <div id="macd"></div>
         <div class="dist-tag" id="distTag"></div>
+        <button type="button" id="focusExitPill" class="focus-exit-pill" hidden title="退出纯图专注模式 (快捷键 F 或 Esc)">✕ 退出纯图 <kbd>F</kbd></button>
         <button type="button" id="sideShowBtn" title="展开右侧面板" aria-label="展开右侧面板">« 侧栏</button>
         <div class="chart-hud-tl">
           <div class="legend">
@@ -236,6 +240,7 @@
             <span class="legend-fgi" id="legendFgi" hidden></span>
           </div>
           <div class="ctx-strip tnum" id="ctxStrip" hidden></div>
+          <div class="replay-hud tnum" id="replayHud" hidden></div>
           <button type="button" class="mob-ctx-toggle" id="mobCtxToggle" aria-expanded="false" hidden>宏观 ▾</button>
         </div>
         <div class="marker-tip" id="markerTip"></div>
@@ -489,10 +494,10 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261202p1"></script>
+<script src="dist/core.bundle.js?v=20261202p8"></script></script></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));
 }
 </script>
 </body>
