@@ -4,6 +4,7 @@ from app.api import (
     experiments_api,
     indicator_alerts_api,
     library_api,
+    live_api,
     auth_api,
     analysis_api,
     backtest_api,
@@ -38,6 +39,7 @@ api_router.include_router(stats_api.router, prefix="/stats", tags=["stats"])
 api_router.include_router(stats_api.events_router, prefix="/events", tags=["events"])
 api_router.include_router(experiments_api.router, prefix="/experiments", tags=["experiments"])
 api_router.include_router(library_api.router, prefix="/library", tags=["library"])
+api_router.include_router(live_api.router, prefix="/live", tags=["live"])
 api_router.include_router(indicator_alerts_api.router, prefix="/alerts", tags=["alerts"])
 api_router.include_router(watchlist_api.router, prefix="/watchlist", tags=["watchlist"])
 api_router.include_router(replay_notes_api.router, prefix="/replay/notes", tags=["replay_notes"])

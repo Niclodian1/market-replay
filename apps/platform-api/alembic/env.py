@@ -6,17 +6,19 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import settings
 from app.db.base import Base
-import app.models  # noqa: F401  确保所有表注册到 Base.metadata
+import app.models  # noqa: F401  确保所有研究表注册到 Base.metadata
+from app.live.models import LiveBase  # 独立元数据，绝不混入 app.models
 
 config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, LiveBase.metadata]
 
 
 def _sync_url() -> str:
-    url = settings.DATABASE_URL
+    configured = config.get_main_option("sqlalchemy.url")
+    url = configured if configured else settings.DATABASE_URL
     return url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", "")
 
 

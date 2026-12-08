@@ -82,6 +82,7 @@ export function Topbar() {
 
   const routeLabel: Record<string, string> = {
     '/': '总览',
+    '/live': '实盘复盘',
     '/watchlist': '自选',
     '/alerts': '告警',
     '/backtest': '回测',

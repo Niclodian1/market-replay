@@ -69,5 +69,17 @@ class Settings(BaseSettings):
     M3_SHADOW_INGEST_LIMIT: int = 200
     M3_SHADOW_LABEL_LIMIT: int = 200
 
+    # ── 模块一：币安双向持仓只读历史同步 + 飞书复盘推送 ──
+    BINANCE_READONLY_API_KEY: str = ""
+    BINANCE_READONLY_API_SECRET: str = ""
+    # 仅给币安请求使用（trust_env=False），绝不污染飞书直连
+    BINANCE_PROXY_URL: Optional[str] = None
+    LIVE_FEISHU_WEBHOOK_URL: Optional[str] = None
+    # "detailed" 显示盈亏明细；"minimal" 锁屏隐私模式隐藏具体金额
+    LIVE_NOTIFY_PRIVACY_MODE: str = "detailed"
+    LIVE_ACCOUNT_LABEL: str = "binance-main"
+    LIVE_RISK_DAY_TIMEZONE: str = "Asia/Shanghai"
+    LIVE_SEED_SYMBOLS: str = "BTCUSDT,ETHUSDT,SOLUSDT"
+
 
 settings = Settings()

@@ -1,7 +1,10 @@
-# 由 requirements.txt 解析生成（pip freeze 闭包 ∪ dry-run 补齐，2026-08-22）。
+# 由 requirements.txt 解析生成（含 alembic / psycopg2-binary / socksio）。
 # 升级依赖：改 requirements.txt 后重新生成；生产镜像安装本文件保证可重现。
 APScheduler==3.11.3
+Mako==1.4.1
+MarkupSafe==3.0.2
 akshare==1.18.94
+alembic==1.19.1
 annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.13.0
@@ -54,6 +57,7 @@ pytz==2025.2
 requests==2.32.4
 rich==15.0.0
 six==1.16.0
+socksio==1.0.0
 soupsieve==2.8.3
 sqlalchemy==2.0.49
 starlette==1.2.1

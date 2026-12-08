@@ -26,6 +26,11 @@ async def lifespan(application: FastAPI):
         # 启动时自动建表（开发阶段使用，生产环境换 alembic）
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        # 模块一实盘复盘独立 LiveBase（与 Base.metadata 完全隔离；DB_AUTO_DDL=false 时走 alembic 0005）
+        from app.live.models import LiveBase
+
+        async with engine.begin() as conn:
+            await conn.run_sync(LiveBase.metadata.create_all)
         # 为已存在的表补充新列（兼容旧数据库，IF NOT EXISTS 保证幂等）。
         # monitor_plans.timeframe 暂时保留，旧计划会在读取时自动转成单元素数组。
         for ddl in [

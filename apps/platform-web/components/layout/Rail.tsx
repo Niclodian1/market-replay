@@ -38,6 +38,16 @@ const NAV_ITEMS = [
     ),
   },
   {
+    key: 'live', href: '/live', label: '实盘复盘',
+    icon: (
+      <svg className="ico" viewBox="0 0 24 24">
+        <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2" />
+        <rect x="9" y="3" width="6" height="4" rx="1" />
+        <path d="M9 14l2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     key: 'watchlist', href: '/watchlist', label: '自选',
     icon: (
       <svg className="ico" viewBox="0 0 24 24">
