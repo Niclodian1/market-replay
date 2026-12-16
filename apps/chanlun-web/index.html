@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261202p9">
+<link rel="stylesheet" href="dist/main.min.css?v=20261202p11">
 </head>
 <body>
 <div id="app">
@@ -389,10 +389,10 @@
           <div id="jStopLoss" class="jf-hint"></div>
           <div class="logic-tags2" id="jLogicTags">
             <div class="lt-cats">
-              <button type="button" class="lt-cat" data-cat="market">市场环境<b class="lt-req lt-auto">自动</b><span class="lt-count" data-count="market">0</span></button>
+              <button type="button" class="lt-cat" data-cat="market" hidden>市场环境<b class="lt-req lt-auto">自动</b><span class="lt-count" data-count="market">0</span></button>
               <button type="button" class="lt-cat" data-cat="entry">入场信号<b class="lt-req">≥1</b><span class="lt-count" data-count="entry">0</span></button>
             </div>
-            <div class="lt-panel" data-panel="market" style="display:none;">
+            <div class="lt-panel" data-panel="market" hidden style="display:none;">
               <div class="lt-group"><span class="lt-glabel">MA120方向</span>
                 <button type="button" class="logic-tag" data-cat="market" data-group="ma120dir" data-val="MA120向上">MA120向上</button>
                 <button type="button" class="logic-tag" data-cat="market" data-group="ma120dir" data-val="MA120向下">MA120向下</button>
@@ -465,6 +465,7 @@
           </div>
           <div id="practiceBatchResults"></div>
         </details>
+        <div id="practiceSyncCard" class="ps-card" aria-label="多端云同步"></div>
         <div id="practiceStorageStatus" class="note" role="status"></div>
         <div class="card-actions">
           <button type="button" class="btn btn-ghost" id="prExport">导出练习 JSON</button>
@@ -494,7 +495,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261202p9"></script>
+<script src="dist/core.bundle.js?v=20261202p11"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

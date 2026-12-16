@@ -76,6 +76,7 @@ function trRecentPush(sym, tf, ts){
   const arr = trRecentLoad().filter(r => !(r.sym === sym && r.tf === tf && Math.abs(r.ts - ts) < 1));
   arr.unshift({ sym, tf, ts });
   localStorage.setItem(TRRECENT, JSON.stringify(arr.slice(0, 60)));
+  window.PracticeSync?.markPrefsDirty?.('recent');
 }
 function recentHit(cs, i, recent){
   if (!recent || !recent.length || i + 1 >= cs.length) return false;
@@ -1376,7 +1377,9 @@ function setupTrainer(){
   window.addEventListener('beforeunload', e => {
     if (trLocked()){ e.preventDefault(); e.returnValue = ''; }   // 防误关丢失本局
   });
+  window.refreshPracticeUI = () => { renderTrainerStats(); renderTrainerSessions(); };
   setupPracticeResearch();
+  window.PracticeSync?.setup?.();
   renderTrainerStats();
   renderTrainerSessions();
   PracticeStore.ready.then(()=>{renderTrainerStats();renderTrainerSessions();});

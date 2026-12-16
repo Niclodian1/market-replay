@@ -4,6 +4,8 @@ const PracticeStore = (() => {
   const parse=k=>{try{const v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)?v:[];}catch{return [];}};
   const cache=new Map([...parse(oldKey),...parse(fallbackKey)].filter(s=>s&&s.id!=null).map(s=>[s.id,s]));
   const touched=new Set();
+  const listeners=new Set();
+  const emit=ev=>{ for(const fn of listeners){ try{ fn(ev); }catch(e){ console.warn('[PracticeStore]',e); } } };
   let db, serial=Promise.resolve(), ownActive=null, cleared=false;
   const notify=msg=>{
     const el=document.getElementById('practiceStorageStatus');
@@ -61,10 +63,20 @@ const PracticeStore = (() => {
     });
     return serial;
   }
-  function put(s){
-    const row=structuredClone({...s,savedAt:Date.now()});
+  function put(s, opts){
+    const keepTs=!!(opts&&opts.preserveSavedAt&&Number.isFinite(s?.savedAt));
+    const row=structuredClone({...s,savedAt:keepTs?s.savedAt:Date.now()});
     cache.set(row.id,slimForMem(row));touched.add(row.id);
-    return run(store=>store.put(row));
+    const p=run(store=>store.put(row));
+    emit({type:'put',id:row.id,session:row,silent:!!(opts&&opts.silent)});
+    return p;
+  }
+  function remove(id, opts){
+    const had=cache.has(id);
+    cache.delete(id);touched.add(id);
+    const p=run(store=>store.delete(id));
+    if(had)emit({type:'remove',id,silent:!!(opts&&opts.silent)});
+    return p;
   }
   async function getFull(id){
     await ready;
@@ -73,16 +85,30 @@ const PracticeStore = (() => {
     }
     return cache.get(id) || null;
   }
+  async function getAllFull(){
+    await ready;
+    if(db){
+      try{ const rows=await transact('readonly',store=>store.getAll()); if(Array.isArray(rows)) return rows; }catch{}
+    }
+    return [...cache.values()];
+  }
   function list(includeActive=false){
     return [...cache.values()].filter(s=>includeActive||s.id!==ownActive||s.cond!=='进行中')
       .map(s=>s.cond==='进行中'&&s.id!==ownActive ? {...s,cond:'中断'} : s)
       .sort((a,b)=>b.ts-a.ts||b.id-a.id);
   }
-  function clear(){
+  function clear(opts){
     cleared=true;
+    const ids=[...cache.keys()];
     cache.forEach((_,id)=>touched.add(id));cache.clear();
     try{localStorage.removeItem(oldKey);localStorage.removeItem(fallbackKey);}catch{}
-    return run(store=>store.clear());
+    const p=run(store=>store.clear());
+    if(ids.length)emit({type:'clear',ids,silent:!!(opts&&opts.silent)});
+    return p;
   }
-  return {ready,put,getFull,list,clear,active:id=>{ownActive=id;}};
+  function onChange(fn){
+    if(typeof fn==='function')listeners.add(fn);
+    return ()=>listeners.delete(fn);
+  }
+  return {ready,put,remove,getFull,getAllFull,list,clear,onChange,active:id=>{ownActive=id;}};
 })();

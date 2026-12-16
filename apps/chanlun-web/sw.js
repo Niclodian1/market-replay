@@ -1,5 +1,5 @@
 // sw.js — chanlun-web 离线秒开 Service Worker (Cache-First 静态与不可变 KBIN + Network-First manifest)
-const SHELL_CACHE = 'chanlun-shell-20261202p9';
+const SHELL_CACHE = 'chanlun-shell-20261202p11';
 const DATA_CACHE = 'chanlun-kbin-v1';
 
 const SHELL_ASSETS = [
@@ -7,9 +7,9 @@ const SHELL_ASSETS = [
   './index.html',
   './manifest.webmanifest',
   './icon-192.png',
-  './dist/main.min.css?v=20261202p9',
+  './dist/main.min.css?v=20261202p11',
   './lightweight-charts-v5.standalone.production.js',
-  './dist/core.bundle.js?v=20261202p9',
+  './dist/core.bundle.js?v=20261202p11',
 ];
 
 self.addEventListener('install', event => {
@@ -31,8 +31,8 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // API 请求永远直连网络
-  if (url.pathname.startsWith('/api/')) return;
+  // 跨域请求（如 GitHub Gist API）与本地 API 请求永远直连网络
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
   // manifest.json / index.html: Network-First (离线回退缓存)
   if (url.pathname.endsWith('/manifest.json') || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html')) {

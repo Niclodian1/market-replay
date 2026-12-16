@@ -56,6 +56,8 @@ const BUNDLES = {
     'js/04-panels.js',
     'js/06-practice-core.js',
     'js/06-practice-store.js',
+    'js/06-practice-sync-core.js',
+    'js/06-practice-sync.js',
     'js/06-practice.js',
     'js/06-quick-core.js',
     'js/06-quick-order.js',

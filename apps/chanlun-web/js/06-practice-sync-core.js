@@ -1,0 +1,348 @@
+// js/06-practice-sync-core.js — 练习模式多端云同步纯逻辑（打包瘦身 / 月度分片 / 配对码 / 双向无损合并）
+// 零 DOM / 网络依赖，供浏览器端 06-practice-sync.js 与 Node 单测共同复用。
+(function (root) {
+  'use strict';
+
+  const FORMAT = 'chanlun-practice-sync-v1';
+  const SCHEMA = 1;
+  const GIST_MARKER = '[chanlun-practice-sync-v1]';
+  const GIST_DESC = `chanlun-web 练习模式云同步 ${GIST_MARKER}`;
+  const MANIFEST_FILE = 'manifest.json';
+  const PAIR_PREFIX = 'CLSYNC1:';
+  const RECENT_LIMIT = 60;
+  const TOMBSTONE_TTL_MS = 180 * 86400 * 1000;
+  const TOMBSTONE_SOFT_CAP = 500;
+
+  function fnv1aHex(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function bucketOf(session) {
+    const t = Number.isFinite(session?.ts) ? session.ts : (Number.isFinite(session?.id) ? session.id : 0);
+    if (t > 0 && t < 8.64e15) {
+      const d = new Date(t);
+      if (!Number.isNaN(d.getTime())) {
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        return `${y}-${m}`;
+      }
+    }
+    return 'legacy';
+  }
+
+  function bucketFileName(bucket) {
+    return `sessions_${String(bucket).replace(/[^0-9a-zA-Z_]/g, '_')}.json`;
+  }
+
+  function isSyncableSession(s) {
+    return !!(s && typeof s === 'object' && Number.isSafeInteger(s.id) && Number.isFinite(s.ts)
+      && Array.isArray(s.trades) && s.cond !== '进行中');
+  }
+
+  // 同步前瘦身：剥离可重建的大体积 K 线缓存与内存延迟占位字段，保留 100% 交易/标注/曲线/研究结论，兼容 prReadImport
+  function packSession(s) {
+    const { market, openPositions, ...rest } = s;
+    const out = { ...rest, savedAt: Number.isFinite(s.savedAt) ? s.savedAt : (Number.isFinite(s.ts) ? s.ts : Date.now()) };
+    if (out.research && typeof out.research === 'object') {
+      out.research = { ...out.research, bars: [] };
+    }
+    return out;
+  }
+
+  function pickNewerSession(local, remote) {
+    if (!local) return { winner: remote, source: 'remote' };
+    if (!remote) return { winner: local, source: 'local' };
+    const lt = Number.isFinite(local.savedAt) ? local.savedAt : 0;
+    const rt = Number.isFinite(remote.savedAt) ? remote.savedAt : 0;
+    if (rt > lt) return { winner: remote, source: 'remote' };
+    if (lt > rt) return { winner: local, source: 'local' };
+    const lTrades = Array.isArray(local.trades) ? local.trades.length : 0;
+    const rTrades = Array.isArray(remote.trades) ? remote.trades.length : 0;
+    if (rTrades > lTrades) return { winner: remote, source: 'remote' };
+    if (lTrades > rTrades) return { winner: local, source: 'local' };
+    if (remote.flag && !local.flag) return { winner: remote, source: 'remote' };
+    return { winner: local, source: 'local' };
+  }
+
+  function mergeRecent(localRecent, remoteRecent) {
+    const seen = new Set();
+    const merged = [];
+    const lItems = Array.isArray(localRecent?.items) ? localRecent.items : [];
+    const rItems = Array.isArray(remoteRecent?.items) ? remoteRecent.items : [];
+    const lt = Number.isFinite(localRecent?.updatedAt) ? localRecent.updatedAt : 0;
+    const rt = Number.isFinite(remoteRecent?.updatedAt) ? remoteRecent.updatedAt : 0;
+    const first = lt >= rt ? lItems : rItems;
+    const second = lt >= rt ? rItems : lItems;
+    for (const list of [first, second]) {
+      for (const it of list) {
+        if (!it || typeof it.sym !== 'string' || typeof it.tf !== 'string' || !Number.isFinite(it.ts)) continue;
+        const key = `${it.sym}|${it.tf}|${Math.round(it.ts)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push({ sym: it.sym, tf: it.tf, ts: it.ts });
+        if (merged.length >= RECENT_LIMIT) return { updatedAt: Math.max(lt, rt), items: merged };
+      }
+    }
+    return { updatedAt: Math.max(lt, rt), items: merged };
+  }
+
+  function mergeLwwValue(localBox, remoteBox, isNonEmpty) {
+    const lt = Number.isFinite(localBox?.updatedAt) ? localBox.updatedAt : 0;
+    const rt = Number.isFinite(remoteBox?.updatedAt) ? remoteBox.updatedAt : 0;
+    const lv = localBox?.value;
+    const rv = remoteBox?.value;
+    if (rt > lt) return { updatedAt: rt, value: rv, from: 'remote' };
+    if (lt > rt) return { updatedAt: lt, value: lv, from: 'local' };
+    if (!isNonEmpty(lv) && isNonEmpty(rv)) return { updatedAt: rt, value: rv, from: 'remote' };
+    return { updatedAt: lt, value: lv, from: 'local' };
+  }
+
+  function buildBuckets(sessions) {
+    const groups = new Map();
+    for (const s of sessions) {
+      const b = bucketOf(s);
+      if (!groups.has(b)) groups.set(b, []);
+      groups.get(b).push(s);
+    }
+    const meta = {};
+    const files = {};
+    const keys = [...groups.keys()].sort();
+    for (const b of keys) {
+      const list = groups.get(b).sort((a, b2) => (b2.ts - a.ts) || (b2.id - a.id));
+      const content = JSON.stringify(list);
+      let maxSavedAt = 0;
+      for (const s of list) if ((s.savedAt || 0) > maxSavedAt) maxSavedAt = s.savedAt || 0;
+      meta[b] = { count: list.length, maxSavedAt, hash: fnv1aHex(content) };
+      files[b] = content;
+    }
+    return { meta, files };
+  }
+
+  function pruneTombstones(map, now) {
+    const entries = Object.entries(map || {})
+      .filter(([, ts]) => Number.isFinite(ts) && ts > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const out = {};
+    for (let i = 0; i < entries.length; i++) {
+      const [id, ts] = entries[i];
+      if (i >= TOMBSTONE_SOFT_CAP && now - ts > TOMBSTONE_TTL_MS) continue;
+      out[id] = ts;
+    }
+    return out;
+  }
+
+  // 双向合并：返回 { manifest, bucketFiles, toWriteLocal, toDeleteLocal, localPrefsUpdates, patchFiles, stats }
+  function merge(local, remote, now = Date.now()) {
+    const localMap = new Map();
+    for (const s of (local?.sessions || [])) {
+      if (isSyncableSession(s)) localMap.set(s.id, packSession(s));
+    }
+    const remoteMap = new Map();
+    for (const s of (remote?.sessions || [])) {
+      if (isSyncableSession(s)) remoteMap.set(s.id, packSession(s));
+    }
+
+    const rawTombs = {};
+    for (const [k, v] of Object.entries(local?.tombstones || {})) {
+      if (Number.isFinite(v) && v > 0) rawTombs[String(k)] = v;
+    }
+    for (const [k, v] of Object.entries(remote?.tombstones || {})) {
+      if (Number.isFinite(v) && v > (rawTombs[String(k)] || 0)) rawTombs[String(k)] = v;
+    }
+    const tombstones = pruneTombstones(rawTombs, now);
+
+    const allIds = new Set([...localMap.keys(), ...remoteMap.keys()]);
+    const mergedSessions = [];
+    const toWriteLocal = [];
+    const toDeleteLocal = [];
+    let pulledCount = 0;
+    let pushedCount = 0;
+
+    for (const id of allIds) {
+      const key = String(id);
+      const delAt = tombstones[key] || 0;
+      const ls = localMap.get(id) || null;
+      const rs = remoteMap.get(id) || null;
+      const { winner, source } = pickNewerSession(ls, rs);
+      const winAt = winner ? (winner.savedAt || 0) : 0;
+
+      if (!winner || delAt >= winAt) {
+        if (ls) toDeleteLocal.push(id);
+        continue;
+      }
+      // 存在比删除标记更新的会话（例如用户点击了「撤销清零」），清除墓碑
+      if (delAt > 0) delete tombstones[key];
+      mergedSessions.push(winner);
+
+      if (source === 'remote' && (!ls || (rs.savedAt || 0) > (ls.savedAt || 0) || JSON.stringify(rs) !== JSON.stringify(ls))) {
+        toWriteLocal.push(winner);
+        pulledCount++;
+      } else if (source === 'local' && (!rs || (ls.savedAt || 0) > (rs.savedAt || 0) || JSON.stringify(ls) !== JSON.stringify(rs))) {
+        pushedCount++;
+      }
+    }
+
+    const recent = mergeRecent(local?.recent, remote?.recent);
+    const tplRes = mergeLwwValue(
+      { updatedAt: local?.templates?.updatedAt || 0, value: Array.isArray(local?.templates?.items) ? local.templates.items : [] },
+      { updatedAt: remote?.templates?.updatedAt || 0, value: Array.isArray(remote?.templates?.items) ? remote.templates.items : [] },
+      v => Array.isArray(v) && v.length > 0,
+    );
+    const sizingRes = mergeLwwValue(
+      { updatedAt: local?.sizing?.updatedAt || 0, value: local?.sizing?.value || null },
+      { updatedAt: remote?.sizing?.updatedAt || 0, value: remote?.sizing?.value || null },
+      v => !!(v && typeof v === 'object' && (v.leverage >= 1 || v.expect)),
+    );
+
+    const localPrefsUpdates = {};
+    if (JSON.stringify(recent.items) !== JSON.stringify(local?.recent?.items || [])) {
+      localPrefsUpdates.recent = recent;
+    }
+    if (tplRes.from === 'remote' && JSON.stringify(tplRes.value) !== JSON.stringify(local?.templates?.items || [])) {
+      localPrefsUpdates.templates = { updatedAt: tplRes.updatedAt, items: tplRes.value };
+    }
+    if (sizingRes.from === 'remote' && JSON.stringify(sizingRes.value) !== JSON.stringify(local?.sizing?.value || null)) {
+      localPrefsUpdates.sizing = { updatedAt: sizingRes.updatedAt, value: sizingRes.value };
+    }
+
+    const { meta: bucketMeta, files: bucketFiles } = buildBuckets(mergedSessions);
+    const remoteBucketMeta = remote?.manifest?.buckets || {};
+    const patchFiles = {};
+
+    for (const [b, content] of Object.entries(bucketFiles)) {
+      const prevHash = remoteBucketMeta[b]?.hash;
+      const prevRaw = remote?.bucketContents?.[b];
+      if (prevHash !== bucketMeta[b].hash || (typeof prevRaw === 'string' && prevRaw !== content)) {
+        patchFiles[bucketFileName(b)] = { content };
+      }
+    }
+    const existingRemoteBuckets = new Set([
+      ...Object.keys(remoteBucketMeta),
+      ...Object.keys(remote?.bucketContents || {}),
+    ]);
+    for (const b of existingRemoteBuckets) {
+      if (!bucketMeta[b]) {
+        patchFiles[bucketFileName(b)] = null; // 删除已清空的旧月度分片
+      }
+    }
+
+    const manifestCore = {
+      format: FORMAT,
+      schema: SCHEMA,
+      buckets: bucketMeta,
+      tombstones,
+      recent,
+      templates: { updatedAt: tplRes.updatedAt, items: tplRes.value },
+      sizing: { updatedAt: sizingRes.updatedAt, value: sizingRes.value },
+    };
+    const prevManifestCore = remote?.manifest ? {
+      format: remote.manifest.format,
+      schema: remote.manifest.schema,
+      buckets: remote.manifest.buckets || {},
+      tombstones: remote.manifest.tombstones || {},
+      recent: remote.manifest.recent || { updatedAt: 0, items: [] },
+      templates: remote.manifest.templates || { updatedAt: 0, items: [] },
+      sizing: remote.manifest.sizing || { updatedAt: 0, value: null },
+    } : null;
+
+    const manifestChanged = !prevManifestCore
+      || JSON.stringify(manifestCore) !== JSON.stringify(prevManifestCore)
+      || Object.keys(patchFiles).length > 0;
+
+    const manifest = {
+      ...manifestCore,
+      updatedAt: manifestChanged ? now : (remote?.manifest?.updatedAt || now),
+      deviceId: local?.deviceId || remote?.manifest?.deviceId || '',
+    };
+    if (manifestChanged) {
+      patchFiles[MANIFEST_FILE] = { content: JSON.stringify(manifest) };
+    }
+
+    return {
+      manifest,
+      bucketFiles,
+      tombstones,
+      toWriteLocal,
+      toDeleteLocal,
+      localPrefsUpdates,
+      patchFiles,
+      needsPush: Object.keys(patchFiles).length > 0,
+      stats: {
+        total: mergedSessions.length,
+        pulled: pulledCount,
+        pushed: pushedCount,
+        deletedLocal: toDeleteLocal.length,
+        bucketsChanged: Object.keys(patchFiles).filter(k => k !== MANIFEST_FILE).length,
+      },
+    };
+  }
+
+  function toBase64Url(str) {
+    let b64;
+    if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+      b64 = Buffer.from(str, 'utf8').toString('base64');
+    } else {
+      const bytes = new TextEncoder().encode(str);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      b64 = btoa(bin);
+    }
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromBase64Url(b64u) {
+    const pad = b64u.length % 4 === 0 ? '' : '='.repeat(4 - (b64u.length % 4));
+    const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/') + pad;
+    if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+      return Buffer.from(b64, 'base64').toString('utf8');
+    }
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function encodePairingCode(token, gistId) {
+    const t = String(token || '').trim();
+    const g = String(gistId || '').trim();
+    if (!t || !g) throw new Error('缺少 Token 或 Gist ID');
+    return PAIR_PREFIX + toBase64Url(JSON.stringify({ v: 1, t, g }));
+  }
+
+  function parseCredentialInput(raw) {
+    const s = String(raw || '').trim();
+    if (!s) throw new Error('请输入 GitHub Token 或配对码');
+    if (s.startsWith(PAIR_PREFIX)) {
+      let obj;
+      try {
+        obj = JSON.parse(fromBase64Url(s.slice(PAIR_PREFIX.length)));
+      } catch {
+        throw new Error('配对码格式无效，请完整复制后重试');
+      }
+      const token = String(obj?.t || '').trim();
+      const gistId = String(obj?.g || '').trim();
+      if (!token || !gistId || !/^[0-9a-fA-F]{16,64}$/.test(gistId)) {
+        throw new Error('配对码内容不完整或已损坏');
+      }
+      return { token, gistId, fromPairing: true };
+    }
+    if (/\s/.test(s) || s.length < 20) {
+      throw new Error('Token 格式不正确（应为 GitHub PAT 或 CLSYNC1: 开头的配对码）');
+    }
+    return { token: s, gistId: null, fromPairing: false };
+  }
+
+  const api = {
+    FORMAT, SCHEMA, GIST_MARKER, GIST_DESC, MANIFEST_FILE, PAIR_PREFIX,
+    fnv1aHex, bucketOf, bucketFileName, isSyncableSession, packSession,
+    merge, encodePairingCode, parseCredentialInput,
+  };
+
+  root.PracticeSyncCore = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : window);

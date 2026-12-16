@@ -898,6 +898,7 @@ body.trainer-blind .blind-overview-mask p { margin: 0; color: var(--muted); font
   padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px;
   background: transparent; color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer;
 }
+.lt-cat[hidden], .lt-panel[hidden] { display: none !important; }
 .lt-cat:hover { background: var(--hover); color: var(--ink); }
 .lt-cat.active { border-color: var(--accent); color: var(--accent); }
 .lt-cat .lt-req { font-size: 9px; font-weight: 400; color: var(--down); border: 1px solid var(--down); border-radius: 3px; padding: 0 3px; }
@@ -2675,7 +2676,7 @@ body.trainer-blind #sBgFloat { display: none !important; }
 /* =====================================================================
    复盘加仓/平仓精简终端 UI + 开仓预期标签（短线 / 中线 / 长线）
    ===================================================================== */
-.qo-exp button { padding: 2px 7px; font-size: 11px; font-weight: 600; }
+.qo-exp button { min-height: 32px; padding: 4px 14px; font-size: 13px; font-weight: 700; letter-spacing: .2px; }
 .qo-exp button.active.exp-short { background: rgba(245, 158, 11, .16); color: #f59e0b; box-shadow: inset 0 0 0 1px rgba(245, 158, 11, .45); }
 .qo-exp button.active.exp-mid   { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-border); }
 .qo-exp button.active.exp-long  { background: rgba(168, 85, 247, .16); color: #a855f7; box-shadow: inset 0 0 0 1px rgba(168, 85, 247, .45); }
@@ -4937,6 +4938,39 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     height: 36px;
     font-size: 13px;
   }
+  .qo-mob-exp-row {
+    display: flex;
+    align-items: center;
+  }
+  .qo-mob-exp-row .qo-exp {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+  }
+  .qo-mob-exp-row .qo-exp button {
+    width: 100%;
+    justify-content: center;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 14px;
+    font-weight: 700;
+    border-radius: 8px;
+  }
+  .qo-mob-tools-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .qo-mob-tools-row .qo-risk-btn {
+    justify-content: center;
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12.5px;
+    border-radius: 8px;
+  }
   .qo-mob-subrow {
     display: flex;
     align-items: center;
@@ -5083,6 +5117,182 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   .mtb-btn { font-size: 12px; border-radius: 8px; }
   .chart-hud-tl { top: 3px; left: 6px; }
   .legend { padding: 2px 5px; font-size: 10px; }
+}
+
+/* ---- 练习模式多端云同步卡片 (GitHub Private Gist) ---- */
+.ps-card {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ps-card:empty { display: none; }
+.ps-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ps-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.ps-dot.is-idle { background: var(--border-strong); }
+.ps-dot.is-ok { background: var(--up); box-shadow: 0 0 0 3px var(--up-soft); }
+.ps-dot.is-dirty { background: var(--mode-trainer); box-shadow: 0 0 0 3px var(--mode-trainer-soft); }
+.ps-dot.is-err { background: var(--down); box-shadow: 0 0 0 3px var(--down-soft); }
+.ps-dot.is-syncing {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: psPulse 1s ease-in-out infinite;
+}
+@keyframes psPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+.ps-title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ps-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.ps-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ps-acts {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ps-btn {
+  padding: 3px 9px;
+  min-height: 28px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 7px;
+  white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ps-btn.active {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.ps-btn-primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #fff;
+}
+.ps-btn-primary:hover:not(:disabled) { filter: brightness(1.08); color: #fff; }
+.ps-btn-accent {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+.ps-btn-accent:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.ps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.ps-meta {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.ps-meta code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--plane);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink);
+}
+.ps-divider {
+  height: 1px;
+  background: var(--border);
+  opacity: 0.7;
+}
+.ps-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ps-inp-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.ps-inp {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--plane);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.ps-inp:focus { border-color: var(--accent); outline: none; }
+.ps-eye {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+.ps-btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ps-link {
+  font-size: 11px;
+  color: var(--accent);
+  text-decoration: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ps-link:hover { text-decoration: underline; }
+.ps-hint {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+@media (max-width: 768px) {
+  .ps-btn { min-height: 34px; padding: 5px 11px; font-size: 12px; }
+  .ps-inp { height: 38px; font-size: 13px; }
+  .ps-eye { min-width: 40px; }
 }
 
 /* ---- 尊重系统「减少动态效果」 ---- */

@@ -840,8 +840,6 @@ function ltSelected(cat, group){
 }
 function ltMissing(){
   const miss = [];
-  if (!ltSelected('market', 'ma120dir').length) miss.push('MA120方向');
-  if (!ltSelected('market', 'pricepos').length) miss.push('价格位置');
   if (!ltSelected('entry').length) miss.push('入场信号');
   return miss;
 }

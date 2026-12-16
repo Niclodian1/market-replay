@@ -36,7 +36,7 @@ const qoAvailable = () => typeof inReplay === 'function' && inReplay() && !(TR.a
 const qoPractice = () => trLocked() && !!TR.research;
 const qoEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const qoTemplates = () => { try { return JSON.parse(localStorage.getItem(QO_TPL_KEY)) || []; } catch { return []; } };
-const qoSaveTemplates = arr => { try { localStorage.setItem(QO_TPL_KEY, JSON.stringify(arr.slice(0, 9))); } catch {} };
+const qoSaveTemplates = arr => { try { localStorage.setItem(QO_TPL_KEY, JSON.stringify(arr.slice(0, 9))); } catch {} window.PracticeSync?.markPrefsDirty?.('templates'); };
 // 右侧表单里的全部标签定义(唯一来源, 两边永远一致)
 function qoTagDefs(cat){
   return [...document.querySelectorAll(`#jLogicTags .logic-tag[data-cat="${cat}"]`)]
@@ -158,9 +158,9 @@ function qoOpen(side){
 function qoRecalc(fresh){
   const prevAuto = { entry:new Set(QO.auto.entry), pattern:new Set(QO.auto.pattern) };
   const cs = qoComputeAuto();
-  // 市场环境: 没被你改过的组跟随自动值
+  // 市场环境: 后台自动计算指标，始终跟随当前K线计算结果
   for (const g of ['ma120dir', 'pricepos'])
-    if (!QO.touchedMarket.has(g)) QO.sel.market[g] = QO.auto.market[g] || null;
+    QO.sel.market[g] = QO.auto.market[g] || null;
   // 信号: 去掉上一次自动预选但你没动过的, 换成新的自动预选
   for (const cat of ['entry', 'pattern']){
     if (fresh) QO.sel[cat] = new Set(QO.auto[cat]);
@@ -370,7 +370,7 @@ function qoFmtMobRisk(risk, eq){
   return `亏 <b class="qo-neg">${amt}</b>${pct}`;
 }
 function qoRenderMobile(animateEnter, ctx){
-  const { bar, research, practice, entry, margin, lev, risk, eq, stopPct, expBtns, sbg, counterSbg, riskPctAuto, groupRow, tpls } = ctx;
+  const { bar, research, practice, entry, margin, lev, risk, eq, expBtns, sbg, counterSbg, riskPctAuto, tpls } = ctx;
   const sigCount = QO.sel.entry.size;
   const sigList = [...QO.sel.entry].map(qoFmtEntry);
   const stopPxTxt = QO.stop != null ? qoFmtPx(QO.stop) : '未设';
@@ -409,6 +409,7 @@ function qoRenderMobile(animateEnter, ctx){
           <span class="qo-mob-sig-tag">${sigCount ? `已选${sigCount}` : (research ? '选信号(必填)' : '信号(可选)')}</span>
           ${qoMobileSignalsRow()}
         </div>
+        <div class="qo-mob-exp-row">${expBtns}</div>
         <div class="qo-mob-grid">
           <label class="qo-mob-field"><span>本金 U</span><input class="qo-inp qo-margin" type="number" min="1" max="${typeof acctBal === 'function' ? Math.max(1, Math.floor(acctBal() * 100) / 100) : ''}" value="${margin}"></label>
           <label class="qo-mob-field"><span>杠杆 x</span><input class="qo-inp qo-lev" type="number" min="1" max="125" value="${lev}"></label>
@@ -417,12 +418,10 @@ function qoRenderMobile(animateEnter, ctx){
             : `<label class="qo-mob-field"><span>开仓价</span><input class="qo-inp qo-entry" type="number" step="any" value="${QO.entry ?? ''}" placeholder="${prNumber(bar.close, 4)}"></label>`}
           <label class="qo-mob-field"><span>止损价（可在图上拖动）</span><input class="qo-inp qo-stop" type="number" step="any" value="${QO.stop ?? ''}" ${research ? 'disabled' : ''}></label>
         </div>
-        <div class="qo-mob-subrow">
-          ${expBtns}
+        <div class="qo-mob-tools-row">
           <button type="button" class="btn qo-risk-btn${counterSbg ? ' warn' : ''}" data-qo-act="size-by-risk" data-qo-rp="${riskPctAuto}">🎯 ${riskPctAuto}%算仓</button>
           <button type="button" class="btn qo-risk-btn" data-qo-act="to-logic-gate">🧭 开仓卡</button>
         </div>
-        <div class="qo-mob-subrow"><span class="qo-k">环境</span>${groupRow('ma120dir')}${groupRow('pricepos')}</div>
         ${tpls.length ? `<div class="qo-mob-subrow"><span class="qo-k">模板</span>${tpls.map((t, i) => `<span class="qo-tpl${QO.presetId === t.id ? ' on' : ''}"><button type="button" data-qo-tpl="${i}">${qoEsc(t.name)}</button><button type="button" class="qo-tpl-del" data-qo-tpl-del="${i}" title="删除模板">×</button></span>`).join('')}</div>` : ''}
         <input class="qo-inp qo-note qo-mob-note" maxlength="300" value="${qoEsc(QO.note || '')}" placeholder="${practice ? '备注 / 等待条件（点等待时必填）' : '开单备注（可选）'}">
       </div>` : ''}
@@ -455,15 +454,13 @@ function qoRender(animateEnter = false){
   const expBtns = `<div class="seg qo-exp">${QO_EXPECTS.map(x => `<button type="button" data-qo-expect="${x}" class="${QO.expect === x ? 'active ' + QO_EXP_CLS[x] : ''}">${x}</button>`).join('')}</div>`;
   QO.el.classList.toggle('qo-is-long', QO.side !== '空');
   QO.el.classList.toggle('qo-is-short', QO.side === '空');
-  const marketDefs = qoTagDefs('market');
-  const groupRow = g => marketDefs.filter(d => d.group === g).map(d => qoChip('market', d.val, g)).join('');
   const tpls = qoTemplates();
   const sbg = !trLocked() && typeof window.getCurrentSBg === 'function' ? window.getCurrentSBg() : null;
   const counterSbg = sbg && ((sbg.bias === 'bear' && QO.side === '多') || (sbg.bias === 'bull' && QO.side === '空'));
   const riskPctAuto = counterSbg ? 0.5 : 1.5;
 
   if (qoIsMobile()){
-    qoRenderMobile(animateEnter, { bar, research, practice, entry, margin, lev, risk, eq, riskTxt, stopPct, expBtns, sbg, counterSbg, riskPctAuto, groupRow, tpls });
+    qoRenderMobile(animateEnter, { bar, research, practice, entry, margin, lev, risk, eq, riskTxt, stopPct, expBtns, sbg, counterSbg, riskPctAuto, tpls });
     return;
   }
 
@@ -532,9 +529,8 @@ function qoRender(animateEnter = false){
       <button type="button" class="qo-x qo-minbtn" data-qo-act="toggle-min" title="收起为极简栏 (H)">▾ 精简 <kbd>H</kbd></button>
       <button type="button" class="qo-x" data-qo-act="close" title="关闭 (Esc)">✕</button>
     </div>
-    <div class="qo-row"><span class="qo-k qo-lbl">环境</span>${groupRow('ma120dir')}<span class="qo-gap"></span>${groupRow('pricepos')}
-      <span class="qo-dim qo-hint">${QO.auto.market.ma120dir ? '虚线框=系统预选 · 可直接在图上拖拽止损线' : '可直接在图上拖拽止损线'}</span></div>
-    <div class="qo-row"><span class="qo-k qo-lbl">均线${research ? '<b class="qo-req">≥1</b>' : '<b class="qo-opt">可选</b>'}</span>${qoCatRow('ma')}</div>
+    <div class="qo-row"><span class="qo-k qo-lbl">均线${research ? '<b class="qo-req">≥1</b>' : '<b class="qo-opt">可选</b>'}</span>${qoCatRow('ma')}
+      <span class="qo-dim qo-hint">虚线框=系统预选 · 可直接在图上拖拽止损线</span></div>
     <div class="qo-row"><span class="qo-k qo-lbl">裸K</span>${qoCatRow('kline')}<span class="qo-gap"></span><span class="qo-k qo-lbl qo-lbl-sm">动能</span>${qoCatRow('mom')}</div>
     <div class="qo-row"><span class="qo-k qo-lbl">结构</span>${qoCatRow('struct')}</div>
     <div class="qo-row"><span class="qo-k qo-lbl">模板</span>
@@ -635,10 +631,6 @@ function qoSubmit(choice){
   if (choice === 'buy'){
     const research = trLocked() && TR.research?.mode === 'research';
     if (research && !QO.sel.entry.size) return qoError('规则研究模式下至少选 1 个入场信号');
-    if (research){
-      const miss = ['ma120dir', 'pricepos'].filter(g => !QO.sel.market[g]);
-      if (miss.length) return qoError('市场环境无法自动判定, 请手选 MA120 方向和价格位置');
-    }
     if (!(entry > 0)) return qoError('开仓价须大于 0');
     if (QO.stop == null || (QO.side === '空' ? QO.stop <= entry : QO.stop >= entry))
       return qoError('没有有效止损: 多单止损须低于开仓价, 空单须高于开仓价');
@@ -724,6 +716,7 @@ function qoOnClick(e){
       const s = JSON.parse(localStorage.getItem(QO_SIZE_KEY) || '{}');
       localStorage.setItem(QO_SIZE_KEY, JSON.stringify({ ...s, expect: QO.expect }));
     } catch {}
+    window.PracticeSync?.markPrefsDirty?.('sizing');
     qoRender(); return;
   }
   const stopB = t.closest('[data-qo-stop]');
@@ -926,7 +919,15 @@ function setupQuickOrder(){
     if (QO_EXPECTS.includes(s.expect)){ QO.expect = s.expect; const e = document.getElementById('jExpect'); if (e) e.value = s.expect; }
   } catch {}
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
-  const saveSize = () => { try { localStorage.setItem(QO_SIZE_KEY, JSON.stringify({ leverage:+document.getElementById('jLeverage').value || null, expect: QO.expect })); } catch {} };
+  window.syncQuickOrderPrefs = v => { if (v && QO_EXPECTS.includes(v.expect)) QO.expect = v.expect; };
+  const saveSize = () => {
+    try {
+      const prev = localStorage.getItem(QO_SIZE_KEY);
+      const next = JSON.stringify({ leverage:+document.getElementById('jLeverage').value || null, expect: QO.expect });
+      localStorage.setItem(QO_SIZE_KEY, next);
+      if (prev !== next) window.PracticeSync?.markPrefsDirty?.('sizing');
+    } catch {}
+  };
   ['jCapital', 'jLeverage'].forEach(id => document.getElementById(id)?.addEventListener('change', saveSize));
 
   const pane = document.querySelector('.chart-pane') || document.querySelector('.chart-box');
