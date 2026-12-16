@@ -4646,7 +4646,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     max-height: 54dvh !important;
     border-radius: 14px 14px 0 0 !important;
     padding: 4px 10px calc(10px + env(safe-area-inset-bottom)) !important;
-    gap: 7px !important;
+    gap: 6px !important;
     z-index: 180 !important;
     background: var(--surface) !important;
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.32) !important;
@@ -4735,12 +4735,11 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   .qo-mob-strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 8px;
     flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    min-width: 0;
   }
-  .qo-mob-strip::-webkit-scrollbar { display: none; }
   .qo-mob-strip .qo-lev-pills {
     flex: 0 0 auto;
   }
@@ -4750,38 +4749,123 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     font-size: 11.5px;
   }
   .qo-mob-sig-pill {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     margin-left: auto;
-    padding: 3px 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 0 9px;
     border-radius: 99px;
-    border: 1px solid var(--accent-border);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font: 600 11.5px/1.2 inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  }
+  .qo-mob-sig-pill.has-sig {
+    border-color: var(--accent-border);
     background: var(--accent-soft);
     color: var(--accent);
-    font: 600 11px/1.2 inherit;
+  }
+  .qo-mob-sig-pill.is-req {
+    border-style: dashed;
+    border-color: var(--mode-trainer-border);
+    background: var(--mode-trainer-soft);
+    color: var(--mode-trainer);
+  }
+  .qo-mob-sig-pill.is-empty {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    background: transparent;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .qo-mob-sig-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.9;
+  }
+  .qo-mob-sig-txt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
+  }
+  .qo-mob-sig-cnt {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.25;
   }
   .qo-mob-meta {
     display: flex;
     align-items: center;
-    gap: 5px;
+    justify-content: space-between;
+    gap: 8px;
     flex-wrap: nowrap;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
     font-size: 11.5px;
-    color: var(--ink-2);
+    color: var(--muted);
     line-height: 1.25;
-    flex: 1 1 auto;
     min-width: 0;
   }
-  .qo-mob-meta span { white-space: nowrap; flex: 0 0 auto; }
-  .qo-mob-meta b { color: var(--ink); font-family: var(--font-mono); }
-  .qo-mob-meta em { font-style: normal; }
+  .qo-mob-stop-info {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qo-mob-meta-k {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .qo-mob-meta .qo-risk {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .qo-mob-meta b {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+  .qo-mob-meta b.qo-neg {
+    color: var(--down);
+  }
+  .qo-mob-meta em {
+    font-style: normal;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
   .qo-mob-drawer {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 8px 0 6px;
     border-top: 1px solid var(--border);
-    max-height: 29dvh;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 27dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
   }
@@ -4969,6 +5053,20 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     max-height: 100dvh !important;
     border-radius: 0 !important;
   }
+}
+
+/* ---- 超窄屏手机 (≤360px) 精细收紧，确保开仓栏顶行与损亏栏零截断 ---- */
+@media (max-width: 360px) {
+  .qo-mob-head { gap: 4px; }
+  .qo-mob-head .qo-side button { padding: 4px 7px; font-size: 12px; }
+  .qo-mob-head .qo-stopm button { padding: 3px 2px; font-size: 11px; gap: 2px; }
+  .qo-mob-head .qo-sdot { width: 6px; height: 6px; }
+  .qo-mob-more-btn { padding: 4px 7px; font-size: 11.5px; }
+  .qo-mob-strip { gap: 6px; }
+  .qo-mob-strip .qo-lev-pills button { padding: 2px 5px; font-size: 11px; }
+  .qo-mob-sig-pill { padding: 0 7px; font-size: 11px; gap: 4px; }
+  .qo-mob-meta { padding: 4px 8px; font-size: 11px; gap: 6px; }
+  .qo-mob-meta .qo-risk { font-size: 11px; }
 }
 
 /* ---- 手机横屏沉浸模式（高 < 500px 横屏）：收紧顶底，K 线满屏横向延展 ---- */

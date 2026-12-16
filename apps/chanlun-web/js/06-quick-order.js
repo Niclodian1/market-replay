@@ -393,11 +393,15 @@ function qoRenderMobile(animateEnter, ctx){
     </div>
     <div class="qo-mob-strip">
       ${qoLevBtns(lev)}
-      <div class="qo-mob-meta tnum">
-        <span>损 <b>${stopPxTxt}</b> <em class="qo-dim">${stopPctShort}</em></span>
-        <span class="qo-risk">${mobRiskTxt}</span>
-      </div>
-      ${sigCount ? `<button type="button" class="qo-mob-sig-pill" data-qo-act="toggle-mob-more" title="已选入场信号">${qoEsc(sigList[0])}${sigCount > 1 ? `+${sigCount - 1}` : ''}</button>` : ''}
+      <button type="button" class="qo-mob-sig-pill${sigCount ? ' has-sig' : (research ? ' is-req' : ' is-empty')}" data-qo-act="toggle-mob-more" title="${sigCount ? '已选入场信号：' + qoEsc(sigList.join('、')) : '点击选择入场标签'}">
+        ${sigCount || research ? '<span class="qo-mob-sig-dot" aria-hidden="true"></span>' : ''}
+        <span class="qo-mob-sig-txt">${sigCount ? qoEsc(sigList[0]) : (research ? '选入场信号' : '+ 入场标签')}</span>
+        ${sigCount > 1 ? `<span class="qo-mob-sig-cnt">+${sigCount - 1}</span>` : ''}
+      </button>
+    </div>
+    <div class="qo-mob-meta tnum">
+      <span class="qo-mob-stop-info"><span class="qo-mob-meta-k">止损</span><b>${stopPxTxt}</b><em class="qo-dim">${stopPctShort}</em></span>
+      <span class="qo-risk">${mobRiskTxt}</span>
     </div>
     ${moreOpen ? `
       <div class="qo-mob-drawer">
