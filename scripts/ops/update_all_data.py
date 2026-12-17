@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import time
 import zipfile
@@ -49,6 +50,95 @@ def merge_chart_history(old, fresh, seconds):
     """补齐平台主档不能改写图表早期时间口径，否则旧标注会错位。"""
     fresh_chart=fresh[fresh.time>=int(old.time.max())-2*seconds]
     return merge_frame(old,fresh_chart)
+
+
+def merge_alias_frame(alias_old, rows, seconds, cutoff):
+    """合并 API 主档，统一时间列为 datetime64[ns, UTC] 以兼容 pandas 2/3。"""
+    base=alias_old.copy()
+    base['open_time']=pd.to_datetime(base['open_time'],utc=True).dt.as_unit('ns')
+    if 'close_time' in base.columns:
+        base['close_time']=pd.to_datetime(base['close_time'],utc=True).dt.as_unit('ns')
+    raw=pd.DataFrame({
+        'open_time':pd.to_datetime([int(k[0]) for k in rows],unit='ms',utc=True).as_unit('ns'),
+        **{column:[float(k[i]) for k in rows] for i,column in enumerate(COLUMNS[1:],1)},
+        'close_time':pd.to_datetime([int(k[6]) for k in rows],unit='ms',utc=True).as_unit('ns'),
+        'quote_volume':[float(k[7]) for k in rows], 'trades':[int(k[8]) for k in rows],
+        'taker_buy_base':[float(k[9]) for k in rows], 'taker_buy_quote':[float(k[10]) for k in rows],
+    })
+    result=pd.concat([base,raw],ignore_index=True).drop_duplicates('open_time',keep='last').sort_values('open_time')
+    cutoff_ts=pd.Timestamp(cutoff-seconds,unit='s',tz='UTC')
+    return result[result['open_time']<=cutoff_ts].reset_index(drop=True)
+
+
+def _iter_cache_parquets(data_root, only_1d=False):
+    if only_1d:
+        return sorted(set(data_root.glob('*/*1day.parquet')) | set(data_root.glob('crypto/*1d.parquet')))
+    return sorted(data_root.glob('*/*.parquet'))
+
+
+def restore_parquet_cache(cache_dir, only_1d=False):
+    """用缓存中严格更新且通过校验的 parquet 覆盖工作区旧快照，避免上游瞬时失败或 push 回滚。"""
+    cache_root=Path(cache_dir)
+    if not cache_root.is_dir():
+        return 0
+    data_root=REPO/'data'
+    restored=0
+    for src in _iter_cache_parquets(cache_root,only_1d=only_1d):
+        rel=src.relative_to(cache_root)
+        dst=data_root/rel
+        if not dst.is_file():
+            continue
+        try:
+            cached=pd.read_parquet(src)
+            target=pd.read_parquet(dst)
+            if cached.empty or target.empty or set(cached.columns)!=set(target.columns):
+                continue
+            cached=cached[target.columns]
+            if 'time' in target.columns:
+                if not pd.api.types.is_integer_dtype(cached.time):
+                    continue
+                if int(cached.time.min())<int(target.time.min()) or int(cached.time.max())<=int(target.time.max()):
+                    continue
+                atomic_frame(cached,dst)
+            elif 'open_time' in target.columns:
+                c_ot=pd.to_datetime(cached.open_time,utc=True).dt.as_unit('ns')
+                t_ot=pd.to_datetime(target.open_time,utc=True).dt.as_unit('ns')
+                if c_ot.isna().any() or c_ot.duplicated().any() or not c_ot.is_monotonic_increasing:
+                    continue
+                if c_ot.min()<t_ot.min() or c_ot.max()<=t_ot.max():
+                    continue
+                cached=cached.copy()
+                cached['open_time']=c_ot
+                if 'close_time' in cached.columns:
+                    cached['close_time']=pd.to_datetime(cached.close_time,utc=True).dt.as_unit('ns')
+                temporary=dst.with_suffix('.parquet.tmp')
+                cached.to_parquet(temporary,index=False)
+                temporary.replace(dst)
+            else:
+                continue
+            restored+=1
+        except Exception as exc:
+            print(f'[cache] skip invalid {rel}: {exc}',flush=True)
+    print(f'[cache] restored {restored} newer parquet(s) from {cache_root}',flush=True)
+    return restored
+
+
+def save_parquet_cache(cache_dir, only_1d=False):
+    """保存当前工作区 parquet 到缓存目录，供后续 CI 运行复用。"""
+    cache_root=Path(cache_dir)
+    if cache_root.exists():
+        shutil.rmtree(cache_root)
+    cache_root.mkdir(parents=True,exist_ok=True)
+    data_root=REPO/'data'
+    saved=0
+    for src in _iter_cache_parquets(data_root,only_1d=only_1d):
+        rel=src.relative_to(data_root)
+        dst=cache_root/rel
+        dst.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(src,dst)
+        saved+=1
+    print(f'[cache] saved {saved} parquet(s) to {cache_root}',flush=True)
+    return saved
 
 
 def fetch_json(session, url, **kwargs):
@@ -103,15 +193,7 @@ def update_crypto(symbol, cutoff, only_1d=False):
         atomic_frame(merged,path)
         if alias_old is not None:
             # 保留 API 主档的扩展字段与 UTC 时间列，避免平台仍停在4月。
-            raw=pd.DataFrame({
-                'open_time':pd.to_datetime([int(k[0]) for k in rows],unit='ms',utc=True),
-                **{column:[float(k[i]) for k in rows] for i,column in enumerate(COLUMNS[1:],1)},
-                'close_time':pd.to_datetime([int(k[6]) for k in rows],unit='ms',utc=True),
-                'quote_volume':[float(k[7]) for k in rows], 'trades':[int(k[8]) for k in rows],
-                'taker_buy_base':[float(k[9]) for k in rows], 'taker_buy_quote':[float(k[10]) for k in rows],
-            })
-            result=pd.concat([alias_old,raw],ignore_index=True).drop_duplicates('open_time',keep='last').sort_values('open_time')
-            result=result[result.open_time.astype('int64')//10**9+seconds<=cutoff]
+            result=merge_alias_frame(alias_old,rows,seconds,cutoff)
             temporary=alias.with_suffix('.parquet.tmp');result.to_parquet(temporary,index=False);temporary.replace(alias)
         print(f'[crypto] {symbol} {tf}: {len(old)} -> {len(merged)}, latest {pd.to_datetime(int(merged.time.max()),unit="s",utc=True)}',flush=True)
     session.close()
@@ -137,6 +219,7 @@ def main():
     parser.add_argument('--no-backup',action='store_true',help='跳过本地 backup.zip 打包（CI/GitHub Actions 推荐）')
     parser.add_argument('--build-mode',choices=['fast','legacy','both'],default='fast',help='fast=构建 KBIN 二进制(约2.4秒), legacy=旧版全量JS, both=两者都建')
     parser.add_argument('--skip-metals',action='store_true',help='保留贵金属原数据，不请求其他来源')
+    parser.add_argument('--cache-dir',default='',help='跨次运行复用的 parquet 缓存目录（拉取前恢复更新项，拉取后写回）')
     parser.add_argument('--workers',type=int,default=3)
     args=parser.parse_args()
     if args.only_1d:
@@ -148,22 +231,28 @@ def main():
     if not args.skip_fetch:
         if not args.no_backup:
             backup(report_dir)
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            jobs={pool.submit(update_crypto,symbol,cutoff,args.only_1d):symbol for symbol in ['BTC','ETH','SOL','PEPE','HYPE']}
-            for job in as_completed(jobs):
-                try:job.result()
-                except Exception as exc:failures.append({'stage':'crypto','symbol':jobs[job],'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
-        for panels,subdir in [(daily.STOCK_PANELS,'stocks'),(daily.CN_PANELS,'cn_equity'),(daily.HK_PANELS,'hk_equity'),(daily.INDEX_PANELS,'indices'),(daily.FX_PANELS,'fx')]:
-            for panel,(symbol,*_) in panels.items():
-                try:daily.update_stock(panel,symbol,subdir=subdir)
-                except Exception as exc:failures.append({'stage':'daily','symbol':symbol,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
-        for panel in daily.CN_INDEX_PANELS:
-            try:daily.update_cn_index(panel)
-            except Exception as exc:failures.append({'stage':'index','symbol':panel,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
-        for panel in ([] if args.skip_metals else daily.METAL_PANELS):
-            try:daily.update_metal(panel)
-            except Exception as exc:failures.append({'stage':'metal','symbol':panel,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
-        daily.rebuild_manifest()
+        if args.cache_dir:
+            restore_parquet_cache(args.cache_dir,only_1d=args.only_1d)
+        try:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                jobs={pool.submit(update_crypto,symbol,cutoff,args.only_1d):symbol for symbol in ['BTC','ETH','SOL','PEPE','HYPE']}
+                for job in as_completed(jobs):
+                    try:job.result()
+                    except Exception as exc:failures.append({'stage':'crypto','symbol':jobs[job],'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
+            for panels,subdir in [(daily.STOCK_PANELS,'stocks'),(daily.CN_PANELS,'cn_equity'),(daily.HK_PANELS,'hk_equity'),(daily.INDEX_PANELS,'indices'),(daily.FX_PANELS,'fx')]:
+                for panel,(symbol,*_) in panels.items():
+                    try:daily.update_stock(panel,symbol,subdir=subdir)
+                    except Exception as exc:failures.append({'stage':'daily','symbol':symbol,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
+            for panel in daily.CN_INDEX_PANELS:
+                try:daily.update_cn_index(panel)
+                except Exception as exc:failures.append({'stage':'index','symbol':panel,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
+            for panel in ([] if args.skip_metals else daily.METAL_PANELS):
+                try:daily.update_metal(panel)
+                except Exception as exc:failures.append({'stage':'metal','symbol':panel,'error':str(exc)});print('[FAILED]',failures[-1],flush=True)
+            daily.rebuild_manifest()
+        finally:
+            if args.cache_dir:
+                save_parquet_cache(args.cache_dir,only_1d=args.only_1d)
     if not args.fetch_only:
         if args.build_mode in ('fast', 'both'):
             try:

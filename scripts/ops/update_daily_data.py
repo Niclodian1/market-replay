@@ -133,7 +133,7 @@ def _yahoo_frame(raw) -> pd.DataFrame:
     raw = raw.dropna(subset=["Open", "High", "Low", "Close"])
     if raw.empty:
         return pd.DataFrame(columns=["time", "open", "high", "low", "close", "volume"])
-    index = pd.to_datetime(raw.index, utc=True)
+    index = pd.to_datetime(raw.index, utc=True).floor("s").as_unit("s")
     o = raw["Open"].to_numpy(dtype=float)
     h = raw["High"].to_numpy(dtype=float)
     l = raw["Low"].to_numpy(dtype=float)
@@ -142,7 +142,7 @@ def _yahoo_frame(raw) -> pd.DataFrame:
     h_fix = np.maximum.reduce([o, h, l, c])
     l_fix = np.minimum.reduce([o, h, l, c])
     return pd.DataFrame({
-        "time": (index.astype("int64") // 10**9).astype("int64"),
+        "time": index.astype("int64").to_numpy(dtype="int64"),
         "open": o,
         "high": h_fix,
         "low": l_fix,
@@ -188,6 +188,9 @@ def update_stock(panel_id: str, symbol: str, overlap_days: int = 7, subdir: str 
     last_ts = int(old["time"].iloc[-1])
     start = pd.Timestamp(last_ts, unit="s", tz="UTC") - pd.Timedelta(days=overlap_days)
     fresh = _drop_incomplete_candle(_fetch_yahoo_increment(symbol, start))
+    min_expected = int(start.timestamp()) - 30 * DAY_SECONDS
+    if not fresh.empty and int(fresh["time"].min()) < min_expected:
+        raise ValueError(f"{symbol} 返回异常时间戳 {int(fresh['time'].min())}，保留原文件")
     merged = (
         pd.concat([old, fresh], ignore_index=True)
         .drop_duplicates("time", keep="last")

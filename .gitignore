@@ -38,6 +38,7 @@ data/market/daily_report_cache/
 data/experiments/
 data/*.xlsx
 reports/
+_cached_data/
 experiments/*.xlsx
 experiments/*.png
 scripts/backtests/data/

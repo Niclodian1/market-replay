@@ -2,8 +2,8 @@ name: Build & Deploy chanlun-web (KBIN + GitHub Pages)
 
 on:
   schedule:
-    # Daily 00:15 UTC (after crypto / US daily close)
-    - cron: '15 0 * * *'
+    # Daily 00:37 UTC (after crypto / US daily close; off-quarter-hour to reduce cron queue delay)
+    - cron: '37 0 * * *'
   push:
     branches: ['main']
     paths:
@@ -12,6 +12,7 @@ on:
       - 'packages/chanlun-core/**'
       - 'scripts/ops/build_context_data.py'
       - 'scripts/ops/update_all_data.py'
+      - 'scripts/ops/update_daily_data.py'
       - '.github/workflows/update-chanlun-data.yml'
   workflow_dispatch:
     inputs:
@@ -45,22 +46,97 @@ jobs:
       - name: Install Python build dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install numpy pandas pyarrow brotli requests yfinance pytest
+          pip install numpy "pandas>=2.2,<3.0" pyarrow brotli requests yfinance pytest
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
+      - name: Restore cached 1D parquet snapshot
+        if: github.event_name != 'workflow_dispatch' || inputs.skip_fetch != true
+        uses: actions/cache@v4
+        with:
+          path: _cached_data
+          key: chanlun-1d-v1-${{ hashFiles('data/*/*1day.parquet', 'data/crypto/*1d.parquet') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            chanlun-1d-v1-${{ hashFiles('data/*/*1day.parquet', 'data/crypto/*1d.parquet') }}-
+
       - name: Refresh 1D market data (graceful on upstream hiccups)
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.skip_fetch != true)
+        id: refresh-data
+        if: github.event_name != 'workflow_dispatch' || inputs.skip_fetch != true
+        timeout-minutes: 5
         continue-on-error: true
         run: |
-          python scripts/ops/update_all_data.py --only-1d --skip-intraday --no-backup --fetch-only
+          python scripts/ops/update_all_data.py --only-1d --skip-intraday --no-backup --fetch-only --cache-dir _cached_data
 
       - name: Build lossless KBIN binary market assets (46 symbols)
         run: |
           python apps/chanlun-web/build_all_symbols.py --mode fast
+
+      - name: Summarize data freshness & fetch failures
+        if: ${{ !cancelled() }}
+        env:
+          REFRESH_OUTCOME: ${{ steps.refresh-data.outcome }}
+          SKIP_FETCH: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_fetch == true }}
+        run: |
+          python - <<'PY'
+          import glob, json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          lines = ["### chanlun-web 数据刷新摘要", ""]
+          skip_fetch = os.environ.get("SKIP_FETCH") == "true"
+          refresh_outcome = os.environ.get("REFRESH_OUTCOME", "")
+          reports = sorted(glob.glob("reports/data-update-*/result.json"))
+          if reports:
+              rep = json.loads(Path(reports[-1]).read_text(encoding="utf-8"))
+              failures = rep.get("failures") or []
+              lines.append(f"- 拉取时间 (UTC): `{rep.get('startedAt', '')}` · 失败项: **{len(failures)}**")
+              for item in failures:
+                  msg = f"[{item.get('stage')}] {item.get('symbol')}: {item.get('error')}"
+                  print(f"::warning title=Market data fetch failed::{msg}")
+                  lines.append(f"  - `{item.get('stage')}` / `{item.get('symbol')}`: {item.get('error')}")
+          elif skip_fetch:
+              lines.append("- 本次构建按 `skip_fetch=true` 跳过上游行情拉取，直接复用仓库快照。")
+          elif refresh_outcome and refresh_outcome != "skipped":
+              msg = f"Refresh step ended with outcome={refresh_outcome} before writing result.json"
+              print(f"::warning title=Market data fetch incomplete::{msg}")
+              lines.append(f"- ⚠ {msg}")
+
+          man_path = Path("apps/chanlun-web/data-bin/manifest.json")
+          if man_path.is_file():
+              man = json.loads(man_path.read_text(encoding="utf-8"))
+              syms = man.get("symbols") or {}
+              btc = syms.get("BTC") or {}
+              dates = sorted(v.get("lastDate", "") for v in syms.values() if v.get("lastDate"))
+              lines.append(f"- KBIN `builtAt`: `{man.get('builtAt', '')}` · 品种数: **{len(syms)}**")
+              lines.append(f"- **BTC**: `lastDate={btc.get('lastDate')}` · `nBars={btc.get('nBars')}`")
+              if dates:
+                  lines.append(f"- 全品种 `lastDate` 范围: `{dates[0]}` .. `{dates[-1]}`")
+                  newest_dt = datetime.strptime(dates[-1], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                  lagging = sorted(
+                      (v["lastDate"], k)
+                      for k, v in syms.items()
+                      if v.get("lastDate")
+                      and (newest_dt - datetime.strptime(v["lastDate"], "%Y-%m-%d").replace(tzinfo=timezone.utc)).days > 7
+                  )
+                  if lagging and not skip_fetch:
+                      sample = ", ".join(f"{k}({d})" for d, k in lagging[:10])
+                      lines.append(f"- ⚠ 落后最新日期 >7 天 ({len(lagging)}): {sample}")
+              if btc.get("lastDate") and not skip_fetch:
+                  btc_dt = datetime.strptime(btc["lastDate"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                  lag_days = (datetime.now(timezone.utc) - btc_dt).days
+                  if lag_days > 2:
+                      print(f"::warning title=Stale BTC data::BTC lastDate={btc['lastDate']} ({lag_days}d behind UTC today)")
+
+          text = "\n".join(lines) + "\n"
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+          print(text, end="")
+          PY
 
       - name: Build CBIN macro/earnings/benchmark context binary
         run: |
