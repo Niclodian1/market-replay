@@ -668,7 +668,7 @@ async function enterTrainer(opts = {}){
       : (mktSel ? (MARKET_GROUPS[mktSel] || []).filter(s => syms.includes(s))
         : (coreOnly && window.MarketContext?.CORE_SYMBOLS?.length
           ? syms.filter(s => window.MarketContext.isCore(s)) : syms));
-    if (drillOnly && (!tfSel || tfSel === '1D')){
+    if (drillOnly && (!tfSel || tfSel === '1D' || tfSel === '1W')){
       const dSyms = Object.keys(DRILL_INCEPTION);
       pool = pool.filter(s => dSyms.includes(s));
       if (!pool.length && !symSel) pool = dSyms.filter(s => syms.includes(s));
@@ -692,8 +692,8 @@ async function enterTrainer(opts = {}){
       const fitFor = tf => {
         if (tfSel && tf !== tfSel) return null;
         const n = DATA.levels[tf]?.candles?.length || 0;
-        const req = (drillOnly && tf === '1D' && DRILL_INCEPTION[sym])
-          ? Math.min(userSteps, Math.max(DRILL_MIN_STEPS, n - 205))
+        const req = (drillOnly && (tf === '1D' || tf === '1W') && DRILL_INCEPTION[sym])
+          ? Math.min(userSteps, Math.max(DRILL_MIN_STEPS, n - (tf === '1W' ? 25 : 205)))
           : userSteps;
         return trainerFit(tf, n, req);
       };
@@ -757,12 +757,16 @@ async function enterTrainer(opts = {}){
         } else {
           const cs = arr.map(c => ({ time:c[0], open:c[1], high:c[2], low:c[3], close:c[4] }));
           let minLo = TR.LOOKBACK;
-          if (drillOnly && activeTF === '1D' && DRILL_INCEPTION[sym]){
-            const plan = fitDrillWindow(cs.map(c => c.time), minLo, TR.maxStep, DRILL_INCEPTION[sym]);
+          if (drillOnly && (activeTF === '1D' || activeTF === '1W') && DRILL_INCEPTION[sym]){
+            const isWk = activeTF === '1W';
+            const availTimes = cs.map(c => (isWk && typeof barAvailTs === 'function') ? barAvailTs(c.time, '1W') : c.time);
+            const plan = fitDrillWindow(availTimes, minLo, TR.maxStep, DRILL_INCEPTION[sym]);
+            const unitTxt = isWk ? '周' : '个交易日';
+            const tfName = isWk ? '周线' : '日线';
             if (!plan || !plan.ok){
               const avail = plan ? plan.avail : 0;
               drillShortMsg = symSel
-                ? `${sym} 可下钻区间约 ${avail} 个交易日（起点 ${_drillYmd(DRILL_INCEPTION[sym])}），不足最低 ${DRILL_MIN_STEPS} 步；请改用「进入复盘」`
+                ? `${sym} 可下钻区间约 ${avail} ${unitTxt}（起点 ${_drillYmd(DRILL_INCEPTION[sym])}），不足最低 ${DRILL_MIN_STEPS} 步；请改用「进入复盘」`
                 : `所选范围内可下钻区间不足最低 ${DRILL_MIN_STEPS} 步；请调整筛选条件或改用「进入复盘」`;
               if (symSel) break;
               continue;
@@ -771,8 +775,8 @@ async function enterTrainer(opts = {}){
             TR.maxStep = plan.steps;
             if (TR.maxStep < userSteps){
               const reason = plan.clamped
-                ? (symSel ? `${sym} 可下钻区间约 ${plan.avail} 个交易日（起点 ${_drillYmd(DRILL_INCEPTION[sym])}）` : `当前区间可下钻长度不足 ${userSteps} 步`)
-                : (symSel ? `${sym} 日线历史可用步数不足 ${userSteps} 步` : `当前标的日线历史不足 ${userSteps} 步`);
+                ? (symSel ? `${sym} 可下钻区间约 ${plan.avail} ${unitTxt}（起点 ${_drillYmd(DRILL_INCEPTION[sym])}）` : `当前区间可下钻长度不足 ${userSteps} 步`)
+                : (symSel ? `${sym} ${tfName}历史可用步数不足 ${userSteps} 步` : `当前标的${tfName}历史不足 ${userSteps} 步`);
               drillClampMsg = `${reason}，本局步数已自动调为 ${TR.maxStep} 步${plan.usedMinBg ? '（小周期背景已缩减）' : ''}`;
             }
           }
@@ -1461,7 +1465,7 @@ function syncTrainerConfigUI(){
     const tfTxt = tfSel?.value || '1D';
     const drillChk = document.getElementById('trDrillOnly');
     const drillWrap = document.getElementById('trDrillOnlyWrap');
-    const drillCan = tfTxt === '1D' && (!sym || !!DRILL_INCEPTION[sym]) && (!mkt || ['加密', '美股', '贵金属'].includes(mkt));
+    const drillCan = (tfTxt === '1D' || tfTxt === '1W') && (!sym || !!DRILL_INCEPTION[sym]) && (!mkt || ['加密', '美股', '贵金属'].includes(mkt));
     if (drillChk){ if (!drillCan) drillChk.checked = false; drillChk.disabled = !drillCan; }
     if (drillWrap) drillWrap.classList.toggle('is-disabled', !drillCan);
     const drillOnlyOn = !!(drillCan && drillChk?.checked);
@@ -1496,7 +1500,7 @@ function syncTrainerConfigUI(){
         : `从全市场 ${Math.max(0, (symSel?.options?.length || 1) - 1)} 个品种中随机抽取`;
       poolForHint = eff;
     }
-    const shortHint = drillOnlyOn && poolForHint.some(s => _estDrillDays(s) < steps)
+    const shortHint = drillOnlyOn && poolForHint.some(s => _estDrillDays(s, Date.now() / 1000, tfTxt) < steps)
       ? (sym ? '（区间较短，开局自动收缩步数）' : '（短区间标的自动收缩步数）')
       : '';
     const drillOnlyTxt = drillOnlyOn ? ` · 仅可下钻区间${shortHint}` : '';
@@ -1798,10 +1802,11 @@ function fitDrillWindow(times, lookback, reqSteps, inceptionSec, minBgSec = DRIL
   const steps = Math.max(DRILL_MIN_STEPS, Math.min(reqSteps, avail, target));
   return { ok: true, minLo, avail, steps, clamped: true, usedMinBg };
 }
-function _estDrillDays(sym, nowSec = Date.now() / 1000){
+function _estDrillDays(sym, nowSec = Date.now() / 1000, tf = '1D'){
   const inc = DRILL_INCEPTION[sym];
   if (!inc) return 0;
   const spanDays = Math.max(0, (nowSec - (inc + DRILL_PICK_BG_SEC)) / 86400 - 2);
+  if (tf === '1W') return Math.floor(spanDays / 7);
   const ratio = (sym === 'BTC' || sym === 'ETH' || sym === 'SOL') ? 1 : 0.68;
   return Math.floor(spanDays * ratio);
 }
@@ -1810,17 +1815,38 @@ function _drillYmd(tsSec){
   const p = n => (n < 10 ? '0' + n : '' + n);
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`;
 }
+function _drillDailyBars(d0Sec, endAvailSec){
+  const dLv = DATA?.levels?.['1D'];
+  const arr = dLv?.candles;
+  if (!Array.isArray(arr) || !arr.length) return [];
+  const vols = dLv?.volume;
+  const minT = d0Sec - 420 * 86400; // 约 260–420 根日线背景，供 MA120 / MACD 预热
+  const maxT = endAvailSec + 8 * 86400;
+  const out = [];
+  for (let i = 0; i < arr.length; i++){
+    const c = arr[i];
+    const t = Math.floor(c[0] / 86400) * 86400;
+    if (t < minT) continue;
+    if (t > maxT) break;
+    const rawV = vols && vols[i] != null ? vols[i] : c[5];
+    const volume = Array.isArray(rawV) ? (Number(rawV[1]) || 0) : (Number(rawV) || 0);
+    out.push({ time: t, open: c[1], high: c[2], low: c[3], close: c[4], volume });
+  }
+  return out;
+}
 
 function getDrillState(targetMode = null){
   const inTr = !!trLocked();
   const inRp = !!(typeof inReplay === 'function' && inReplay() && !TR.active);
   const mode = targetMode || (inTr ? 'trainer' : (inRp ? 'replay' : null));
   const active = mode === 'trainer' ? inTr : (mode === 'replay' ? inRp : false);
-  const visible = !!(active && activeTF === '1D' && !DATA?._isCaseDataset && !(mode === 'trainer' && TR.qbQuestion));
+  const isWeekly = activeTF === '1W';
+  const visible = !!(active && (activeTF === '1D' || isWeekly) && !DATA?._isCaseDataset && !(mode === 'trainer' && TR.qbQuestion));
   if (!visible) return { visible: false, enabled: false, mode, blind: mode === 'trainer', reason: 'hidden', title: '' };
   const blind = mode === 'trainer';
+  const tfWord = isWeekly ? '周线' : '日线';
   if (blind && TR.research?.mode === 'research'){
-    return { visible: true, enabled: false, mode, blind, reason: 'research_mode', title: '规则研究模式固定按日线收盘决策，请切至自由交易练习使用下钻' };
+    return { visible: true, enabled: false, mode, blind, reason: 'research_mode', title: `规则研究模式固定按${tfWord}收盘决策，请切至自由交易练习使用下钻` };
   }
   const sym = blind ? (TR.sym || currentSym) : currentSym;
   const inc = DRILL_INCEPTION[sym];
@@ -1833,31 +1859,34 @@ function getDrillState(targetMode = null){
     };
   }
   const bar = curBar();
+  const wall = bar ? (typeof barAvailTs === 'function' ? barAvailTs(bar.time, activeTF) : bar.time) : 0;
   const times = typeof allTimes === 'function' ? allTimes() : [];
   let remain = 0;
   if (blind){
     remain = Math.max(0, (TR.maxStep || 0) - (TR.step || 0));
   } else if (bar && times.length){
-    const curIdx = typeof replayPos === 'function' ? replayPos(times, bar.time) : times.indexOf(bar.time);
+    const curIdx = typeof replayPos === 'function' ? replayPos(times, wall) : times.indexOf(bar.time);
     remain = curIdx >= 0 ? Math.max(0, times.length - 1 - curIdx) : 0;
   }
   if (remain < 1){
-    return { visible: true, enabled: false, mode, blind, reason: 'no_future', title: blind ? '已达本局步数上限，无剩余日线可下钻' : '已到最新日线，无后续交易日可下钻' };
+    return { visible: true, enabled: false, mode, blind, reason: 'no_future', title: blind ? `已达本局步数上限，无剩余${tfWord}可下钻` : `已到最新${tfWord}，无后续${isWeekly ? '周线' : '交易日'}可下钻` };
   }
-  const d0 = bar ? Math.floor(bar.time / 86400) * 86400 : 0;
+  const d0 = bar ? Math.floor(wall / 86400) * 86400 : 0;
   if (!bar || d0 < inc + DRILL_MIN_BG_SEC){
+    const srcWord = (sym === 'BTC' || sym === 'ETH' || sym === 'SOL') ? '现货历史起点' : '永续合约历史起点';
     return {
       visible: true, enabled: false, mode, blind, reason: 'before_inception',
       title: blind
         ? '当前时段早于公开 15m/4H 历史起点，暂无法下钻'
-        : `${sym} 仅支持 ${_drillYmd(inc + DRILL_MIN_BG_SEC)} 之后下钻（永续合约历史起点 ${_drillYmd(inc)}）`,
+        : `${sym} 仅支持 ${_drillYmd(inc + DRILL_MIN_BG_SEC)} 之后下钻（${srcWord} ${_drillYmd(inc)}）`,
     };
   }
+  const subLabel = isWeekly ? '1D / 4H' : '4H / 1H / 15m';
   return {
     visible: true, enabled: true, mode, blind, reason: '',
     title: blind
-      ? '从收盘基准起按 4H / 1H / 15m 步进寻找窄止损买点（零未来函数，快捷键 D）'
-      : `从 ${_drillYmd(d0)} 收盘起按 4H / 1H / 15m 下钻寻找窄止损买点（快捷键 D）`,
+      ? `从${isWeekly ? '本周' : ''}收盘基准起按 ${subLabel} 步进寻找窄止损买点（零未来函数，快捷键 D）`
+      : `从 ${_drillYmd(d0)} ${isWeekly ? '周' : ''}收盘起按 ${subLabel} 下钻寻找窄止损买点（快捷键 D）`,
   };
 }
 function getTrainerDrillState(){ return getDrillState('trainer'); }
@@ -1876,33 +1905,60 @@ function getDrillContext(targetMode = null){
   if (!st.enabled) return null;
   const bar = curBar();
   if (!bar) return null;
-  const d0 = Math.floor(bar.time / 86400) * 86400;
+  const isWeekly = activeTF === '1W';
+  const wall = typeof barAvailTs === 'function' ? barAvailTs(bar.time, activeTF) : bar.time;
+  const d0 = Math.floor(wall / 86400) * 86400;
   const times = typeof allTimes === 'function' ? allTimes() : [];
   const curIdx = times.length
-    ? (typeof replayPos === 'function' ? replayPos(times, bar.time) : times.indexOf(bar.time))
+    ? (typeof replayPos === 'function' ? replayPos(times, wall) : times.indexOf(bar.time))
     : -1;
   const maxAvail = curIdx >= 0 ? Math.max(0, times.length - 1 - curIdx) : 0;
   const remainSteps = st.blind ? Math.min(Math.max(0, (TR.maxStep || 0) - (TR.step || 0)), maxAvail || 9999) : maxAvail;
   if (remainSteps < 1) return null;
-  const futureDayOpens = curIdx >= 0
-    ? times.slice(curIdx + 1, curIdx + 1 + Math.min(remainSteps, 600)).map(t => Math.floor(t / 86400) * 86400)
-    : null;
-  const lastDayOpen = futureDayOpens && futureDayOpens.length
-    ? futureDayOpens[futureDayOpens.length - 1]
-    : (d0 + remainSteps * 86400);
   const sym = st.blind ? (TR.sym || currentSym) : currentSym;
+  let futureDayOpens = null;
+  let futureWeeks = null;
+  let dailyBars = null;
+  let maxDayEndSec;
+  if (isWeekly){
+    const slice = curIdx >= 0 ? times.slice(curIdx + 1, curIdx + 1 + Math.min(remainSteps, 160)) : [];
+    futureWeeks = slice.map(t => {
+      const av = typeof barAvailTs === 'function' ? barAvailTs(t, '1W') : t;
+      return {
+        weekOpenSec: Math.floor(t / 86400) * 86400,
+        availDayOpenSec: Math.floor(av / 86400) * 86400,
+      };
+    });
+    const lastAvail = futureWeeks.length
+      ? futureWeeks[futureWeeks.length - 1].availDayOpenSec
+      : (d0 + remainSteps * 7 * 86400);
+    dailyBars = _drillDailyBars(d0, lastAvail);
+    maxDayEndSec = lastAvail + 86400;
+  } else {
+    futureDayOpens = curIdx >= 0
+      ? times.slice(curIdx + 1, curIdx + 1 + Math.min(remainSteps, 600)).map(t => Math.floor(t / 86400) * 86400)
+      : null;
+    const lastDayOpen = futureDayOpens && futureDayOpens.length
+      ? futureDayOpens[futureDayOpens.length - 1]
+      : (d0 + remainSteps * 86400);
+    maxDayEndSec = lastDayOpen + 86400;
+  }
   return {
     mode: st.mode,
     blind: st.blind,
+    parentTf: isWeekly ? '1W' : '1D',
     sym,
     label: st.blind ? '盲测' : (DATA?.meta?.symbol || sym),
+    baseWeekOpenSec: isWeekly ? Math.floor(bar.time / 86400) * 86400 : null,
     dayOpenSec: d0,
     refDayClose: bar.close,
     step: st.blind ? TR.step : Math.max(0, curIdx),
     maxStep: st.blind ? TR.maxStep : Math.max(0, times.length - 1),
     remainSteps,
     futureDayOpens,
-    maxDayEndSec: lastDayOpen + 86400,
+    futureWeeks,
+    dailyBars,
+    maxDayEndSec,
     archiveId: st.blind ? (TR.archiveId ?? null) : null,
     defaultMargin: +(document.getElementById('jCapital')?.value || 10000) || 10000,
     defaultLeverage: Math.min(50, Math.max(1, +(document.getElementById('jLeverage')?.value || 5) || 5)),

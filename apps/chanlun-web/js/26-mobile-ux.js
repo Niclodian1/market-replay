@@ -282,7 +282,7 @@
               <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
             </span>
             <span class="mtb-spacer"></span>
-            ${drillOn ? '<button type="button" class="mtb-mini" data-mtb="tr-drill" title="下钻 4H/1H/15m 找买点">🔬下钻</button>' : ''}
+            ${drillOn ? '<button type="button" class="mtb-mini" data-mtb="tr-drill" title="下钻小周期找买点">🔬下钻</button>' : ''}
             ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">判断</button>' : ''}
             <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡K</button>
             <button type="button" class="mtb-mini is-warn" data-mtb="tr-reveal">揭示</button>
@@ -320,7 +320,7 @@
             <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
           </span>
           <span class="mtb-spacer"></span>
-          ${rpDrillOn ? '<button type="button" class="mtb-mini" data-mtb="rp-drill" title="下钻 4H/1H/15m 找买点">🔬下钻</button>' : ''}
+          ${rpDrillOn ? '<button type="button" class="mtb-mini" data-mtb="rp-drill" title="下钻小周期找买点">🔬下钻</button>' : ''}
           <button type="button" class="mtb-mini" data-mtb="rp-play" title="${isPlaying ? '暂停播放' : '自动播放'}">${isPlaying ? '⏸' : '▶'}</button>
           <button type="button" class="mtb-mini mtb-spd" data-mtb="rp-speed" title="切换播放倍速">${spd}x</button>
           ${pnlInfo ? '' : '<button type="button" class="mtb-mini" data-mtb="trade">账本</button>'}

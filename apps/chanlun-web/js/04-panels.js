@@ -314,7 +314,7 @@ async function setTF(tf){
   const needChunkLoad = CHUNK_TFS.includes(tf) && !(ChunkStore.win && ChunkStore.win.key === `${currentSym}/${TF_DIR[tf]}`);
   if (!switching && !needChunkLoad) return;
   stopPlay();
-  if (tf !== '1D') window.closeDrillEntry?.({ force: true });
+  if (switching) window.closeDrillEntry?.({ force: true });
   _activeSubPane = null;
   activeTF = tf;
   window.updateReplayDrillUI?.();

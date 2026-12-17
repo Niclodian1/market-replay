@@ -728,7 +728,7 @@
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
-              <div class="km-row"><span>1D 复盘/练习下钻 4H/1H/15m 找买点</span><span><kbd>D</kbd></span></div>
+              <div class="km-row"><span>1D/1W 复盘/练习下钻找买点（支持分屏/MACD/浮盈加仓）</span><span><kbd>D</kbd></span></div>
               <div class="km-row"><span>手动复盘当前 K 线收入题库</span><span><kbd>M</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
               <div class="km-row"><span>专注纯图模式（隐藏副图与侧栏）</span><span><kbd>F</kbd></span></div>

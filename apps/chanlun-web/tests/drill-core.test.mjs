@@ -38,7 +38,8 @@ test('canDrill: 仅允许 26 个支持品种（3 加密 + 2 贵金属 + 21 美�
     assert.equal(DrillCore.canDrill({ sym: bad, tf: '1D', dayOpenSec: Date.UTC(2026, 10, 1) / 1000, remainSteps: 5 }).reason, 'unsupported_sym', `${bad} 应被拒绝`);
   }
   assert.equal(DrillCore.canDrill({ sym: 'AAPL', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).reason, 'before_inception');
-  assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1W', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_tf');
+  assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1W', dayOpenSec: D0, remainSteps: 5 }).ok, true);
+  assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '4H', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_tf');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 0 }).reason, 'no_future');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 5, researchMode: true }).reason, 'research_mode');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 5, isCaseDataset: true }).reason, 'case_dataset');
@@ -91,13 +92,13 @@ test('nextCursorEnd & nextDayEnd & computeReturnPlan: 对齐未收盘柱与返�
   assert.equal(DrillCore.nextDayEnd(D1 + 3 * H1_SEC, maxEnd), D1 + DAY_SEC);
 
   assert.deepEqual(DrillCore.computeReturnPlan(D1, D1), {
-    daysAdvanced: 0, targetDayEnd: D1, needFinishPartialDay: false, remainM15: 0,
+    daysAdvanced: 0, targetDayEnd: D1, needFinishPartialDay: false, remainM15: 0, remainSteps: 0,
   });
   assert.deepEqual(DrillCore.computeReturnPlan(D1, D1 + 4 * H1_SEC + M15_SEC), {
-    daysAdvanced: 1, targetDayEnd: D1 + DAY_SEC, needFinishPartialDay: true, remainM15: 79,
+    daysAdvanced: 1, targetDayEnd: D1 + DAY_SEC, needFinishPartialDay: true, remainM15: 79, remainSteps: 79,
   });
   assert.deepEqual(DrillCore.computeReturnPlan(D1, D1 + DAY_SEC), {
-    daysAdvanced: 1, targetDayEnd: D1 + DAY_SEC, needFinishPartialDay: false, remainM15: 0,
+    daysAdvanced: 1, targetDayEnd: D1 + DAY_SEC, needFinishPartialDay: false, remainM15: 0, remainSteps: 0,
   });
 });
 
@@ -173,7 +174,7 @@ test('loadInitialWindow: 币安主源命中缓存，失败自动回退 OKX', asy
   });
   assert.equal(st1.source, 'binance-15m');
   assert.equal(st1.bars15m.length, 960);
-  assert.equal(st1.bars4hBg.length, 186);
+  assert.equal(st1.bars4hBg.length, 726);
   const callsAfterFirst = calls;
   assert.equal(callsAfterFirst, 2); // 1 次 15m + 1 次 4h
 
@@ -337,3 +338,163 @@ test('TradFi 拉取链：ZIP 归档解压、OKX 覆盖早期/近期、06-trainer
     assert.equal(map[sym], DrillCore.SUPPORTED_SYMBOLS[sym].inceptionSec, `${sym} inceptionSec 不一致`);
   }
 });
+
+test('computeMacd: 与 02-data.js macdLocal 严格同口径且前缀因果', () => {
+  assert.deepEqual(DrillCore.computeMacd([]), { diff: [], dea: [], hist: [] });
+  const dataSrc = fs.readFileSync(new URL('../js/02-data.js', import.meta.url), 'utf8');
+  const m = dataSrc.match(/function macdLocal\(closes\)\{[\s\S]*?\n\}/);
+  assert.ok(m, '未找到 macdLocal');
+  const macdLocal = Function(`${m[0]}; return macdLocal;`)();
+
+  const closes = Array.from({ length: 80 }, (_, i) => 50000 + Math.sin(i / 5) * 1800 + i * 45);
+  const bars = closes.map((c, i) => ({ time: D0 + i * H4_SEC, open: c, high: c + 50, low: c - 50, close: c, volume: 10 }));
+  const got = DrillCore.computeMacd(bars);
+  const ref = macdLocal(closes);
+  for (let i = 0; i < closes.length; i++) {
+    assert.equal(got.diff[i].time, bars[i].time);
+    assert.ok(Math.abs(got.diff[i].value - ref.diff[i]) < 1e-9);
+    assert.ok(Math.abs(got.dea[i].value - ref.dea[i]) < 1e-9);
+    assert.ok(Math.abs(got.hist[i].value - ref.hist[i]) < 1e-9);
+  }
+});
+
+test('4H-only 模式: 120天 4H 背景、零 15m 请求、extendForward 仅拉 4H、ensure15mAround 按需切回', async () => {
+  assert.equal(DrillCore.INIT_H4_BG_DAYS, 120);
+  assert.equal(DrillCore.INIT_H4_FWD_DAYS, 30);
+  assert.equal(DrillCore.EXTEND_H4_DAYS, 60);
+  assert.deepEqual(DrillCore.TIMEFRAMES_1W, ['1D', '4H']);
+
+  DrillCore.clearCache();
+  const base = Date.UTC(2024, 5, 1) / 1000;
+  const baseEnd = base + DAY_SEC;
+  const maxEnd = baseEnd + 120 * DAY_SEC;
+  const requested = [];
+  const mockFetch = async url => {
+    const u = new URL(url);
+    const interval = u.searchParams.get('interval');
+    const st = Math.floor(Number(u.searchParams.get('startTime')) / 1000);
+    const en = Math.floor(Number(u.searchParams.get('endTime')) / 1000);
+    const step = interval === '4h' ? H4_SEC : M15_SEC;
+    requested.push({ interval, st, en });
+    const rows = [];
+    for (let t = st, k = 0; t <= en && k < 1000; t += step, k++) {
+      const px = 60000 + Math.floor((t - base) / DAY_SEC) * 10;
+      rows.push([t * 1000, String(px), String(px + 20), String(px - 20), String(px), '12']);
+    }
+    return { ok: true, json: async () => rows };
+  };
+
+  const state = await DrillCore.loadInitialWindow('BTC', base, {
+    h4Only: true,
+    refDayClose: 60000,
+    maxDayEndSec: maxEnd,
+    nowSec: Date.UTC(2026, 11, 17) / 1000,
+    fetchFn: mockFetch,
+  });
+  assert.equal(state.h4Only, true);
+  assert.equal(state.bars15m.length, 0);
+  assert.equal(requested.filter(r => r.interval === '15m').length, 0, '纯 4H 初始加载不应请求 15m');
+  assert.ok(state.bars4hBg.length >= 120 * 6, `4H 应包含 120 天背景+前瞻，实际 ${state.bars4hBg.length}`);
+  assert.equal(state.bars4hBg[0].time, base - 120 * DAY_SEC);
+
+  // 推进 25 天并续载，仍零 15m 请求
+  state.cursorEndSec = baseEnd + 25 * DAY_SEC;
+  await DrillCore.extendForward(state, { fetchFn: mockFetch });
+  assert.equal(requested.filter(r => r.interval === '15m').length, 0, '纯 4H 续载不应请求 15m');
+  assert.ok(state.loaded4hEndSec >= baseEnd + 60 * DAY_SEC);
+
+  // 切回 15m：按需拉取 cursorEndSec 附近窗口
+  const up = await DrillCore.ensure15mAround(state, state.cursorEndSec, { fetchFn: mockFetch });
+  assert.equal(up.fetched, true);
+  assert.equal(state.h4Only, false);
+  assert.ok(state.bars15m.length >= 6 * 96);
+  assert.ok(requested.filter(r => r.interval === '15m').length >= 1);
+
+  // 4H 序列在切回 15m 且处于盘中 00:30 时包含已收盘 4H + 1 根 forming 4H
+  const midCursor = state.cursorEndSec + 2 * M15_SEC;
+  const vis4h = DrillCore.buildVisibleSeries({
+    bars15m: state.bars15m, bars4hBg: state.bars4hBg, baseDayEnd: baseEnd, cursorEndSec: midCursor, tf: '4H',
+  });
+  assert.equal(vis4h[vis4h.length - 1].forming, true);
+  assert.equal(vis4h[vis4h.length - 2].forming, false);
+});
+
+test('1W 周线下钻: buildWeeklySessions、严格因果 1D forming 柱、周步进结算与 4H 风控', async () => {
+  const mon0 = Date.UTC(2026, 5, 8) / 1000;  // 2026-06-08 Mon
+  const fri0 = Date.UTC(2026, 5, 12) / 1000; // 2026-06-12 Fri (EDT -> 20:00 UTC)
+  const mon1 = Date.UTC(2026, 5, 15) / 1000; // 2026-06-15 Mon
+  const fri1 = Date.UTC(2026, 5, 19) / 1000; // 2026-06-19 Fri
+  const mon2 = Date.UTC(2026, 5, 22) / 1000; // 2026-06-22 Mon
+  const fri2 = Date.UTC(2026, 5, 26) / 1000; // 2026-06-26 Fri
+
+  const ws = DrillCore.buildWeeklySessions(mon0, fri0, [
+    { weekOpenSec: mon1, availDayOpenSec: fri1 },
+    { weekOpenSec: mon2, availDayOpenSec: fri2 },
+  ], 'us_et');
+  assert.equal(ws.length, 3);
+  assert.equal(ws[0].dayOpenSec, mon0);
+  assert.equal(ws[0].availDayOpenSec, fri0);
+  assert.equal(ws[0].closeSec, fri0 + 20 * 3600);
+  assert.equal(ws[1].dayOpenSec, mon1);
+  assert.equal(ws[1].closeSec, fri1 + 20 * 3600);
+
+  // 周中返回计划（周一 12:00 UTC 停在 W+1 内）
+  const midW1 = mon1 + 12 * 3600;
+  const plan = DrillCore.computeReturnPlan(ws[0].closeSec, midW1, ws, H4_SEC);
+  assert.equal(plan.daysAdvanced, 1);
+  assert.equal(plan.targetDayEnd, ws[1].closeSec);
+  assert.equal(plan.needFinishPartialDay, true);
+  assert.equal(plan.remainSteps, Math.ceil((ws[1].closeSec - midW1) / H4_SEC));
+
+  // 状态文案
+  assert.match(DrillCore.formatCursorStatus(ws[0].closeSec, fri0, ws[0].closeSec, { blind: true, sessions: ws, parentTf: '1W' }), /^W0 周收盘/);
+  assert.match(DrillCore.formatCursorStatus(ws[1].closeSec, fri0, ws[0].closeSec, { blind: true, sessions: ws, parentTf: '1W' }), /^W\+1 周收盘/);
+  assert.match(DrillCore.formatCursorStatus(ws[1].closeSec, fri0, ws[0].closeSec, { blind: false, session: 'us_et', sessions: ws, parentTf: '1W' }), /2026-06-19 周收盘/);
+
+  // 严格因果 1D forming 柱：篡改周一未收盘 1D OHLCV 绝不泄露
+  const bars1d = [
+    { time: fri0, open: 200, high: 205, low: 198, close: 202, volume: 100 },
+    { time: mon1, open: 99999, high: 99999, low: 1, close: 1, volume: 999999 },
+  ];
+  const bars4hBg = [
+    { time: mon1, open: 202, high: 206, low: 201, close: 204, volume: 10 },
+    { time: mon1 + 4 * 3600, open: 204, high: 208, low: 203, close: 207, volume: 15 },
+    { time: mon1 + 8 * 3600, open: 207, high: 209, low: 206, close: 208, volume: 12 },
+    { time: mon1 + 12 * 3600, open: 208, high: 9999, low: 1, close: 1, volume: 999 }, // 未来未收盘
+  ];
+  const vis1d = DrillCore.buildVisibleSeries({
+    bars15m: [], bars4hBg, bars1d, session: 'us_et', baseDayEnd: ws[0].closeSec, cursorEndSec: midW1, tf: '1D',
+  });
+  assert.equal(vis1d.length, 2);
+  assert.equal(vis1d[0].forming, false);
+  assert.equal(vis1d[1].time, mon1);
+  assert.equal(vis1d[1].forming, true);
+  assert.equal(vis1d[1].open, 202);
+  assert.equal(vis1d[1].high, 209);
+  assert.equal(vis1d[1].low, 201);
+  assert.equal(vis1d[1].close, 208);
+
+  // 4H 风控：EST 21:00 UTC 非 4H 对齐边界也能命中 20:00-24:00 柱
+  const friEst = Date.UTC(2026, 11, 4) / 1000;
+  const fromEst = friEst + 21 * 3600;
+  const toEst = friEst + 24 * 3600;
+  const mockState = {
+    h4Only: true,
+    bars15m: [],
+    bars4hBg: [{ time: friEst + 20 * 3600, open: 350, high: 352, low: 340, close: 345, volume: 5 }],
+  };
+  const rb = DrillCore.getRiskBarsBetween(mockState, fromEst, toEst);
+  assert.equal(rb.tfLabel, '4H');
+  assert.equal(rb.bars.length, 1);
+  const ev = DrillCore.evaluateBarRisk(
+    { side: '多', stop: 342, r0: 100, exactEntryEnd: fromEst },
+    rb.bars[0],
+    (p, px) => (px - 350) * 10,
+    () => 1000,
+    rb.stepSec,
+  );
+  assert.equal(ev.triggered, true);
+  assert.equal(ev.reason, '触发止损');
+  assert.equal(ev.execPx, 342);
+});
+

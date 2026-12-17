@@ -1,7 +1,7 @@
-// js/06-drill-core.js — 1D 复盘/练习模式小周期下钻（4H / 1H / 15m）纯逻辑与零后端按需拉取核心
+// js/06-drill-core.js — 1D / 1W 复盘与练习模式小周期下钻（4H / 1H / 15m 或 1D / 4H）纯逻辑与零后端按需拉取核心
 // 设计原则:
-//   1) 严格因果（零未来函数）: 仅暴露 bar.time + 900 <= cursorEndSec 的 15m 数据；
-//      1H / 4H 的未来区间完全由已揭示 15m 实时聚合（含未收盘 forming 柱）。
+//   1) 严格因果（零未来函数）: 仅暴露 bar.time + stepSec <= cursorEndSec 的已收盘 K 线；
+//      1H / 4H / 1D 的未来未收盘 forming 柱完全由已揭示更小周期实时聚合。
 //   2) 品种与数据源:
 //      - 加密现货 (BTC / ETH / SOL): data-api.binance.vision (CORS *) → OKX 永续回退。
 //      - 贵金属 (XAUUSD / XAGUSD) 与 21 只美股 (不含 FCX / PEPE / HYPE):
@@ -9,7 +9,7 @@
 //      绝不预装全量小周期到静态仓库。
 //   3) 交易日历与收盘切分:
 //      - 加密 / 贵金属按 UTC 24:00 (00:00) 切分；美股按 America/New_York 16:00 ET（自动处理夏/冬令时）。
-//      - 当传入主图 futureDayOpens 时，严格按真实交易日映射步进与落账时间（周末/休市 24/7 永续柱归入下一交易日）。
+//      - 当传入主图 futureDayOpens / futureWeeks 时，严格按真实交易日/周映射步进与落账时间。
 //   4) 零 DOM 依赖 UMD: 供浏览器 feat-drill.bundle.js 与 Node.js 单元测试共用。
 (function (root, factory) {
   const api = factory();
@@ -19,11 +19,13 @@
   'use strict';
 
   const DAY_SEC = 86400;
+  const D1_SEC = DAY_SEC;
   const M15_SEC = 900;
   const H1_SEC = 3600;
   const H4_SEC = 14400;
   const TIMEFRAMES = ['4H', '1H', '15m'];
-  const TF_SEC = { '15m': M15_SEC, '1H': H1_SEC, '4H': H4_SEC };
+  const TIMEFRAMES_1W = ['1D', '4H'];
+  const TF_SEC = { '15m': M15_SEC, '1H': H1_SEC, '4H': H4_SEC, '1D': D1_SEC };
   const ARCHIVE_LAG_SEC = 40 * H1_SEC; // data.binance.vision 日归档约 T+1~T+2 发布
 
   const utc = (y, m, d) => Date.UTC(y, m - 1, d) / 1000;
@@ -74,7 +76,9 @@
   const INIT_M15_BG_DAYS = 6;
   const INIT_M15_FWD_DAYS = 3;
   const EXTEND_M15_DAYS = 10;
-  const INIT_H4_BG_DAYS = 30;
+  const INIT_H4_BG_DAYS = 120;
+  const INIT_H4_FWD_DAYS = 30;
+  const EXTEND_H4_DAYS = 60;
   const MAX_CACHE_BARS = 14000;
 
   const _barCache = new Map(); // key: `${sym}|${interval}` -> sorted bar[]
@@ -171,8 +175,28 @@
     return list;
   }
 
-  function sessionForBarTime(barTimeSec, sessions, baseDayOpenSec, baseDayEndSec) {
-    const barEnd = barTimeSec + M15_SEC;
+  function buildWeeklySessions(baseWeekOpenSec, baseAvailDayOpenSec, futureWeeks, session = 'utc24', nowSec = Infinity) {
+    if (!Array.isArray(futureWeeks)) return null;
+    const w0 = dayOpenOf(baseWeekOpenSec);
+    const a0 = dayOpenOf(baseAvailDayOpenSec != null ? baseAvailDayOpenSec : w0);
+    const list = [{ step: 0, dayOpenSec: w0, availDayOpenSec: a0, closeSec: sessionCloseOf(a0, session) }];
+    let prevW = w0;
+    for (let i = 0; i < futureWeeks.length; i++) {
+      const fw = futureWeeks[i];
+      if (!fw) continue;
+      const wOpen = dayOpenOf(typeof fw === 'object' ? fw.weekOpenSec : fw);
+      const avail = dayOpenOf(typeof fw === 'object' && fw.availDayOpenSec != null ? fw.availDayOpenSec : wOpen);
+      if (!(wOpen > prevW)) continue;
+      const closeSec = sessionCloseOf(avail, session);
+      if (Number.isFinite(nowSec) && closeSec > nowSec) break;
+      list.push({ step: list.length, dayOpenSec: wOpen, availDayOpenSec: avail, closeSec });
+      prevW = wOpen;
+    }
+    return list;
+  }
+
+  function sessionForBarTime(barTimeSec, sessions, baseDayOpenSec, baseDayEndSec, stepSec = M15_SEC) {
+    const barEnd = barTimeSec + (stepSec || M15_SEC);
     if (Array.isArray(sessions) && sessions.length) {
       for (let i = 0; i < sessions.length; i++) {
         if (barEnd <= sessions[i].closeSec) return sessions[i];
@@ -188,7 +212,8 @@
   function canDrill({ sym, tf = '1D', dayOpenSec, isCaseDataset = false, researchMode = false, remainSteps = 1 }) {
     if (isCaseDataset) return { ok: false, reason: 'case_dataset' };
     if (researchMode) return { ok: false, reason: 'research_mode' };
-    if (String(tf).toUpperCase() !== '1D') return { ok: false, reason: 'unsupported_tf' };
+    const upTf = String(tf).toUpperCase();
+    if (upTf !== '1D' && upTf !== '1W') return { ok: false, reason: 'unsupported_tf' };
     const meta = getSymbolMeta(sym);
     if (!meta) return { ok: false, reason: 'unsupported_sym' };
     if (!(Number(remainSteps) >= 1)) return { ok: false, reason: 'no_future' };
@@ -506,14 +531,15 @@
     throw new Error('拉取小周期公开行情失败，请检查网络或稍后重试');
   }
 
-  function checkBasis(bars15m, baseDayEnd, refDayClose) {
+  function checkBasis(bars, baseDayEnd, refDayClose, stepSec = M15_SEC) {
     const ref = Number(refDayClose);
-    if (!Number.isFinite(ref) || ref <= 0 || !Array.isArray(bars15m) || !bars15m.length) {
+    const step = stepSec || M15_SEC;
+    if (!Number.isFinite(ref) || ref <= 0 || !Array.isArray(bars) || !bars.length) {
       return { ok: true, pct: 0, ratio: 1 };
     }
     let last = null;
-    for (let i = bars15m.length - 1; i >= 0; i--) {
-      if (bars15m[i].time + M15_SEC <= baseDayEnd) { last = bars15m[i]; break; }
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (bars[i].time + step <= baseDayEnd) { last = bars[i]; break; }
     }
     if (!last) return { ok: true, pct: 0, ratio: 1 };
     const pct = ((last.close - ref) / ref) * 100;
@@ -521,30 +547,101 @@
     return { ok: Math.abs(pct) <= 15, pct, ratio };
   }
 
+  function has15mCoverage(state, fromEndSec, toEndSec) {
+    if (!state || state.loaded15mStartSec == null || state.loaded15mEndSec == null) return false;
+    return fromEndSec >= state.loaded15mStartSec && toEndSec <= state.loaded15mEndSec;
+  }
+
+  function sanitizeDailyBars(dailyBars) {
+    if (!Array.isArray(dailyBars) || !dailyBars.length) return [];
+    const out = [];
+    for (let i = 0; i < dailyBars.length; i++) {
+      const b = dailyBars[i];
+      if (!b || !Number.isFinite(b.time) || !Number.isFinite(b.open) || !Number.isFinite(b.close)) continue;
+      if (b.open <= 0 || b.close <= 0) continue;
+      out.push({
+        time: dayOpenOf(b.time),
+        open: b.open,
+        high: Math.max(b.open, b.close, Number.isFinite(b.high) ? b.high : b.open),
+        low: Math.min(b.open, b.close, Number.isFinite(b.low) ? b.low : b.open),
+        close: b.close,
+        volume: Math.max(0, Number(b.volume) || 0),
+      });
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
   async function loadInitialWindow(sym, dayOpenSec, opts = {}) {
     const meta = getSymbolMeta(sym);
     if (!meta) throw new Error('当前品种暂不支持小周期下钻');
+    const parentTf = String(opts.parentTf || '1D').toUpperCase() === '1W' ? '1W' : '1D';
+    const isWeekly = parentTf === '1W';
+    const h4Only = isWeekly || opts.h4Only === true;
     const d0 = dayOpenOf(dayOpenSec);
+    const baseWeekOpen = isWeekly ? dayOpenOf(opts.baseWeekOpenSec != null ? opts.baseWeekOpenSec : d0) : null;
     const session = meta.session || 'utc24';
     const baseDayEnd = sessionCloseOf(d0, session);
     const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
-    const sessions = buildSessions(d0, opts.futureDayOpens, session, nowSec);
+    const sessions = isWeekly
+      ? buildWeeklySessions(baseWeekOpen, d0, opts.futureWeeks, session, nowSec)
+      : buildSessions(d0, opts.futureDayOpens, session, nowSec);
     let maxEndSec;
     if (sessions) {
-      if (sessions.length < 2) throw new Error('当前日期之后暂无已收盘的后续交易日');
+      if (sessions.length < 2) throw new Error(isWeekly ? '当前周线之后暂无已收盘的后续周线' : '当前日期之后暂无已收盘的后续交易日');
       maxEndSec = Math.min(sessions[sessions.length - 1].closeSec, Number.isFinite(opts.maxDayEndSec) ? opts.maxDayEndSec : Infinity);
     } else {
       const cappedNow = session === 'us_et' ? nowSec : dayOpenOf(nowSec);
       maxEndSec = Math.min(Number.isFinite(opts.maxDayEndSec) ? opts.maxDayEndSec : Infinity, cappedNow);
     }
     if (maxEndSec <= baseDayEnd) {
-      throw new Error('当前日期之后暂无可推进的未来 15m 行情');
+      throw new Error(h4Only ? '当前日期之后暂无可推进的未来 4H 行情' : '当前日期之后暂无可推进的未来 15m 行情');
     }
 
-    const firstNextClose = sessions && sessions.length > 1 ? sessions[1].closeSec : (baseDayEnd + DAY_SEC);
+    const firstNextClose = sessions && sessions.length > 1 ? sessions[1].closeSec : (baseDayEnd + (isWeekly ? 7 : 1) * DAY_SEC);
+    const h4Start = Math.max(meta.inceptionSec, d0 - INIT_H4_BG_DAYS * DAY_SEC);
+    const bars1d = isWeekly ? sanitizeDailyBars(opts.dailyBars) : [];
+
+    if (h4Only) {
+      const h4End = Math.min(maxEndSec, Math.max(baseDayEnd + INIT_H4_FWD_DAYS * DAY_SEC, firstNextClose));
+      const r4h = await fetchKlinesRange(meta.sym, '4h', h4Start, h4End, opts);
+      const fwdCount = r4h.bars.filter(b => b.time + H4_SEC > baseDayEnd && b.time + H4_SEC <= maxEndSec).length;
+      if (fwdCount < 1 && !bars1d.some(b => sessionCloseOf(b.time, session) > baseDayEnd && sessionCloseOf(b.time, session) <= maxEndSec)) {
+        throw new Error('该时段未获取到后续 4H K 线，暂无法下钻');
+      }
+      const basis = checkBasis(r4h.bars, baseDayEnd, opts.refDayClose, H4_SEC);
+      if (!basis.ok) {
+        const extra = meta.kind === 'us_stock' ? '（可能因历史拆股/大额分红前复权导致）' : '';
+        throw new Error(`4H 行情与当前${isWeekly ? '周线' : '日线'}价格偏差过大 (${basis.pct.toFixed(1)}%)${extra}，已中止下钻以防误判`);
+      }
+      const lastH4End = r4h.bars.length ? r4h.bars[r4h.bars.length - 1].time + H4_SEC : baseDayEnd;
+      const loaded4hEndSec = Math.min(maxEndSec, Math.max(h4End, lastH4End));
+      return {
+        sym: meta.sym,
+        kind: meta.kind,
+        session,
+        parentTf,
+        h4Only: true,
+        baseDayOpen: d0,
+        baseWeekOpen,
+        baseDayEnd,
+        cursorEndSec: baseDayEnd,
+        maxEndSec,
+        loadedEndSec: loaded4hEndSec,
+        loaded4hEndSec,
+        loaded15mStartSec: null,
+        loaded15mEndSec: null,
+        sessions,
+        bars15m: [],
+        bars4hBg: r4h.bars,
+        bars1d,
+        source: r4h.source,
+        basisPct: basis.pct,
+        basisRatio: basis.ratio,
+      };
+    }
+
     const m15Start = Math.max(meta.inceptionSec, d0 - INIT_M15_BG_DAYS * DAY_SEC);
     const m15End = Math.min(maxEndSec, Math.max(baseDayEnd + INIT_M15_FWD_DAYS * DAY_SEC, firstNextClose));
-    const h4Start = Math.max(meta.inceptionSec, d0 - INIT_H4_BG_DAYS * DAY_SEC);
     const h4End = baseDayEnd;
 
     const [r15, r4h] = await Promise.all([
@@ -556,47 +653,132 @@
     if (fwdCount < 1) {
       throw new Error('该时段未获取到后续 15m K 线，暂无法下钻');
     }
-    const basis = checkBasis(r15.bars, baseDayEnd, opts.refDayClose);
+    const basis = checkBasis(r15.bars, baseDayEnd, opts.refDayClose, M15_SEC);
     if (!basis.ok) {
       const extra = meta.kind === 'us_stock' ? '（可能因历史拆股/大额分红前复权导致）' : '';
       throw new Error(`小周期行情与当前日线价格偏差过大 (${basis.pct.toFixed(1)}%)${extra}，已中止下钻以防误判`);
     }
 
     const lastEnd = r15.bars[r15.bars.length - 1].time + M15_SEC;
+    const loaded15mEndSec = Math.min(maxEndSec, lastEnd);
+    const loaded15mStartSec = Math.min(m15Start, r15.bars[0].time);
+    const loaded4hEndSec = r4h.bars.length ? Math.min(maxEndSec, r4h.bars[r4h.bars.length - 1].time + H4_SEC) : h4Start;
     return {
       sym: meta.sym,
       kind: meta.kind,
       session,
+      parentTf: '1D',
+      h4Only: false,
       baseDayOpen: d0,
+      baseWeekOpen: null,
       baseDayEnd,
       cursorEndSec: baseDayEnd,
       maxEndSec,
       loadedEndSec: Math.min(maxEndSec, lastEnd),
+      loaded4hEndSec,
+      loaded15mStartSec,
+      loaded15mEndSec,
       sessions,
       bars15m: r15.bars,
       bars4hBg: r4h.bars,
+      bars1d: [],
       source: r15.source,
       basisPct: basis.pct,
       basisRatio: basis.ratio,
     };
   }
 
+  async function ensure4hTo(state, targetEndSec, opts = {}) {
+    if (!state) return { added: 0, state };
+    const meta = getSymbolMeta(state.sym);
+    const curLoaded = Number.isFinite(state.loaded4hEndSec)
+      ? state.loaded4hEndSec
+      : (state.bars4hBg?.length ? state.bars4hBg[state.bars4hBg.length - 1].time + H4_SEC : Math.max(meta ? meta.inceptionSec : 0, state.baseDayOpen - INIT_H4_BG_DAYS * DAY_SEC));
+    const wantEnd = Math.min(state.maxEndSec, Math.max(targetEndSec, curLoaded));
+    if (curLoaded >= wantEnd || curLoaded >= state.maxEndSec) {
+      state.loaded4hEndSec = Math.min(state.maxEndSec, Math.max(curLoaded, state.loaded4hEndSec || 0));
+      if (state.h4Only) state.loadedEndSec = state.loaded4hEndSec;
+      return { added: 0, state };
+    }
+    const fetchStart = Math.max(meta ? meta.inceptionSec : 0, Math.floor(curLoaded / H4_SEC) * H4_SEC);
+    const fetchEnd = Math.min(state.maxEndSec, wantEnd);
+    const res = fetchEnd > fetchStart
+      ? await fetchKlinesRange(state.sym, '4h', fetchStart, fetchEnd, opts)
+      : { bars: [] };
+    const before = state.bars4hBg.length;
+    if (res.bars.length) state.bars4hBg = mergeBars(state.bars4hBg, res.bars);
+    const lastEnd = state.bars4hBg.length ? state.bars4hBg[state.bars4hBg.length - 1].time + H4_SEC : curLoaded;
+    state.loaded4hEndSec = Math.min(state.maxEndSec, Math.max(wantEnd, lastEnd));
+    if (state.h4Only) state.loadedEndSec = state.loaded4hEndSec;
+    return { added: state.bars4hBg.length - before, state };
+  }
+
+  async function ensure15mAround(state, centerEndSec, opts = {}) {
+    if (!state) return { fetched: false, state };
+    if (state.parentTf === '1W') return { fetched: false, state };
+    const meta = getSymbolMeta(state.sym);
+    if (!meta) throw new Error('当前品种暂不支持 15m 下钻');
+    const center = Number.isFinite(centerEndSec) ? centerEndSec : state.cursorEndSec;
+    const nextClose = nextDayEnd(center, state.maxEndSec, state.sessions);
+    const needStart = Math.max(meta.inceptionSec, Math.floor((center - INIT_M15_BG_DAYS * DAY_SEC) / M15_SEC) * M15_SEC);
+    const needEnd = Math.min(state.maxEndSec, Math.max(center + INIT_M15_FWD_DAYS * DAY_SEC, nextClose));
+    if (state.loaded15mStartSec != null && state.loaded15mEndSec != null
+        && center >= state.loaded15mStartSec + DAY_SEC
+        && center + M15_SEC <= state.loaded15mEndSec) {
+      state.h4Only = false;
+      state.loadedEndSec = Math.min(state.maxEndSec, state.loaded15mEndSec);
+      return { fetched: false, state };
+    }
+    const res = await fetchKlinesRange(state.sym, '15m', needStart, needEnd, opts);
+    if (!res.bars.length) throw new Error('该时段未获取到 15m K 线，请继续使用纯 4H 模式');
+    const overlaps = state.loaded15mStartSec != null && state.loaded15mEndSec != null
+      && needStart <= state.loaded15mEndSec + H1_SEC
+      && needEnd >= state.loaded15mStartSec - H1_SEC;
+    if (overlaps) {
+      state.bars15m = mergeBars(state.bars15m, res.bars);
+      state.loaded15mStartSec = Math.min(state.loaded15mStartSec, needStart, res.bars[0].time);
+      const lastEnd = state.bars15m[state.bars15m.length - 1].time + M15_SEC;
+      state.loaded15mEndSec = Math.min(state.maxEndSec, Math.max(state.loaded15mEndSec, needEnd, lastEnd));
+    } else {
+      state.bars15m = res.bars;
+      state.loaded15mStartSec = Math.min(needStart, res.bars[0].time);
+      const lastEnd = res.bars[res.bars.length - 1].time + M15_SEC;
+      state.loaded15mEndSec = Math.min(state.maxEndSec, Math.max(needEnd, lastEnd));
+    }
+    state.h4Only = false;
+    state.loadedEndSec = state.loaded15mEndSec;
+    if (res.source && res.source !== 'cache') state.source = res.source;
+    return { fetched: true, added: res.bars.length, state };
+  }
+
   async function extendForward(state, opts = {}) {
-    if (!state || state.loadedEndSec >= state.maxEndSec) return { added: 0, state };
-    const startSec = Math.max(state.baseDayEnd, state.loadedEndSec);
+    if (!state) return { added: 0, state };
+    const useH4 = opts.h4Only === true || state.h4Only === true || state.parentTf === '1W';
+    if (useH4) {
+      const curLoaded = Number.isFinite(state.loaded4hEndSec) ? state.loaded4hEndSec : state.loadedEndSec;
+      const wantEnd = Number.isFinite(opts.untilSec)
+        ? Math.min(state.maxEndSec, opts.untilSec)
+        : Math.min(state.maxEndSec, Math.max(state.cursorEndSec, curLoaded) + EXTEND_H4_DAYS * DAY_SEC);
+      return ensure4hTo(state, wantEnd, opts);
+    }
+    if (state.loadedEndSec >= state.maxEndSec) return { added: 0, state };
+    const startSec = Math.max(state.baseDayEnd, state.loaded15mEndSec ?? state.loadedEndSec);
     const wantEnd = Number.isFinite(opts.untilSec)
       ? Math.min(state.maxEndSec, opts.untilSec)
       : Math.min(state.maxEndSec, startSec + EXTEND_M15_DAYS * DAY_SEC);
     if (wantEnd <= startSec) return { added: 0, state };
     const res = await fetchKlinesRange(state.sym, '15m', startSec, wantEnd, opts);
     if (!res.bars.length) {
+      state.loaded15mEndSec = wantEnd;
       state.loadedEndSec = wantEnd;
       return { added: 0, state };
     }
     const before = state.bars15m.length;
     state.bars15m = mergeBars(state.bars15m, res.bars);
+    if (state.loaded15mStartSec == null && state.bars15m.length) state.loaded15mStartSec = state.bars15m[0].time;
     const lastEnd = state.bars15m[state.bars15m.length - 1].time + M15_SEC;
-    state.loadedEndSec = Math.min(state.maxEndSec, Math.max(wantEnd, lastEnd));
+    state.loaded15mEndSec = Math.min(state.maxEndSec, Math.max(wantEnd, lastEnd));
+    state.loadedEndSec = state.loaded15mEndSec;
     return { added: state.bars15m.length - before, state };
   }
 
@@ -627,7 +809,7 @@
     return out;
   }
 
-  function buildVisibleSeries({ bars15m, bars4hBg = [], baseDayEnd, cursorEndSec, tf }) {
+  function buildVisibleSeries({ bars15m, bars4hBg = [], bars1d = [], session = 'utc24', baseDayEnd, cursorEndSec, tf }) {
     const revealed15m = [];
     if (Array.isArray(bars15m)) {
       for (let i = 0; i < bars15m.length; i++) {
@@ -639,12 +821,11 @@
     if (tf === '15m') return revealed15m.map(b => ({ ...b, forming: false }));
     if (tf === '1H') return aggregateBars(revealed15m, H1_SEC, cursorEndSec);
     if (tf === '4H') {
-      const splitSec = Math.min(Number.isFinite(baseDayEnd) ? baseDayEnd : cursorEndSec, cursorEndSec);
       const bg = [];
       if (Array.isArray(bars4hBg)) {
         for (let i = 0; i < bars4hBg.length; i++) {
           const b = bars4hBg[i];
-          if (b.time + H4_SEC > splitSec) break;
+          if (b.time + H4_SEC > cursorEndSec) break;
           bg.push({ ...b, forming: false });
         }
       }
@@ -653,15 +834,79 @@
       const fwd15 = revealed15m.filter(b => b.time >= fwdStart);
       return bg.concat(aggregateBars(fwd15, H4_SEC, cursorEndSec));
     }
+    if (tf === '1D') {
+      const out = [];
+      let next1dTime = null;
+      if (Array.isArray(bars1d)) {
+        for (let i = 0; i < bars1d.length; i++) {
+          const b = bars1d[i];
+          if (sessionCloseOf(b.time, session) <= cursorEndSec) {
+            out.push({ ...b, forming: false });
+          } else {
+            next1dTime = b.time;
+            break;
+          }
+        }
+      }
+      const lastClosedClose = out.length
+        ? sessionCloseOf(out[out.length - 1].time, session)
+        : (Number.isFinite(baseDayEnd) ? Math.min(baseDayEnd, cursorEndSec) : -Infinity);
+      if (cursorEndSec > lastClosedClose && Array.isArray(bars4hBg) && bars4hBg.length) {
+        let form = null;
+        for (let i = 0; i < bars4hBg.length; i++) {
+          const b = bars4hBg[i];
+          if (b.time + H4_SEC <= lastClosedClose) continue;
+          if (b.time + H4_SEC > cursorEndSec) break;
+          if (!form) {
+            form = { open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume || 0 };
+          } else {
+            if (b.high > form.high) form.high = b.high;
+            if (b.low < form.low) form.low = b.low;
+            form.close = b.close;
+            form.volume += b.volume || 0;
+          }
+        }
+        if (form) {
+          const prevT = out.length ? out[out.length - 1].time : -Infinity;
+          const fallbackT = dayOpenOf(Math.max(0, cursorEndSec - 1));
+          const formTime = (next1dTime != null && next1dTime > prevT)
+            ? next1dTime
+            : (fallbackT > prevT ? fallbackT : prevT + DAY_SEC);
+          out.push({ time: formTime, ...form, forming: true });
+        }
+      }
+      return out;
+    }
     return [];
   }
 
-  function latestRevealedBar(bars15m, cursorEndSec) {
-    if (!Array.isArray(bars15m)) return null;
-    for (let i = bars15m.length - 1; i >= 0; i--) {
-      if (bars15m[i].time + M15_SEC <= cursorEndSec) return bars15m[i];
+  function latestRevealedBar(bars, cursorEndSec, stepSec = M15_SEC) {
+    if (!Array.isArray(bars)) return null;
+    const step = stepSec || M15_SEC;
+    for (let i = bars.length - 1; i >= 0; i--) {
+      if (bars[i].time + step <= cursorEndSec) return bars[i];
     }
     return null;
+  }
+
+  function latestRevealedFromState(state) {
+    if (!state) return { bar: null, stepSec: M15_SEC };
+    const b4 = latestRevealedBar(state.bars4hBg, state.cursorEndSec, H4_SEC);
+    if (!state.h4Only && Array.isArray(state.bars15m) && state.bars15m.length) {
+      const b15 = latestRevealedBar(state.bars15m, state.cursorEndSec, M15_SEC);
+      if (b15 && (!b4 || b15.time + M15_SEC >= b4.time + H4_SEC)) {
+        return { bar: b15, stepSec: M15_SEC };
+      }
+    }
+    if (b4) return { bar: b4, stepSec: H4_SEC };
+    if (Array.isArray(state.bars1d) && state.bars1d.length) {
+      for (let i = state.bars1d.length - 1; i >= 0; i--) {
+        if (sessionCloseOf(state.bars1d[i].time, state.session || 'utc24') <= state.cursorEndSec) {
+          return { bar: state.bars1d[i], stepSec: DAY_SEC };
+        }
+      }
+    }
+    return { bar: null, stepSec: state.h4Only ? H4_SEC : M15_SEC };
   }
 
   function nextCursorEnd(cursorEndSec, tf, maxEndSec) {
@@ -685,22 +930,49 @@
     return Math.min(Number.isFinite(maxEndSec) ? maxEndSec : next, next);
   }
 
-  function sliceBarsBetween(bars15m, fromEndSec, toEndSec) {
+  function sliceBarsBetween(bars, fromEndSec, toEndSec, stepSec = M15_SEC, byClose = false) {
     const out = [];
-    if (!Array.isArray(bars15m) || toEndSec <= fromEndSec) return out;
-    for (let i = 0; i < bars15m.length; i++) {
-      const b = bars15m[i];
-      if (b.time < fromEndSec) continue;
-      if (b.time + M15_SEC > toEndSec) break;
+    const step = stepSec || M15_SEC;
+    if (!Array.isArray(bars) || toEndSec <= fromEndSec) return out;
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i];
+      if (byClose ? (b.time + step <= fromEndSec) : (b.time < fromEndSec)) continue;
+      if (b.time + step > toEndSec) break;
       out.push(b);
     }
     return out;
   }
 
-  function evaluateBarRisk(pos, bar, pnlOfFn, marginFn) {
+  function getRiskBarsBetween(state, fromEndSec, toEndSec) {
+    if (!state || toEndSec <= fromEndSec) return { bars: [], stepSec: M15_SEC, tfLabel: '15m' };
+    if (!state.h4Only && has15mCoverage(state, fromEndSec, toEndSec)) {
+      return {
+        bars: sliceBarsBetween(state.bars15m, fromEndSec, toEndSec, M15_SEC, false),
+        stepSec: M15_SEC,
+        tfLabel: '15m',
+      };
+    }
+    const h4Bars = sliceBarsBetween(state.bars4hBg, fromEndSec, toEndSec, H4_SEC, true);
+    if (h4Bars.length || !state.bars1d?.length) {
+      return { bars: h4Bars, stepSec: H4_SEC, tfLabel: '4H' };
+    }
+    const dBars = [];
+    const sess = state.session || 'utc24';
+    for (let i = 0; i < state.bars1d.length; i++) {
+      const b = state.bars1d[i];
+      const c = sessionCloseOf(b.time, sess);
+      if (c > fromEndSec && c <= toEndSec) dBars.push(b);
+    }
+    return { bars: dBars, stepSec: DAY_SEC, tfLabel: '1D' };
+  }
+
+  function evaluateBarRisk(pos, bar, pnlOfFn, marginFn, stepSec = M15_SEC) {
     if (!pos || !bar) return { triggered: false };
-    const barEnd = bar.time + M15_SEC;
-    if (pos.exactEntryEnd != null && bar.time < pos.exactEntryEnd) return { triggered: false };
+    const step = stepSec || M15_SEC;
+    const barEnd = bar.time + step;
+    if (pos.exactEntryEnd != null && (step === M15_SEC ? bar.time < pos.exactEntryEnd : barEnd <= pos.exactEntryEnd)) {
+      return { triggered: false };
+    }
     if (pos.drillSettledUntil != null && barEnd <= pos.drillSettledUntil) return { triggered: false };
     const long = pos.side === '多';
     const margin = marginFn(pos);
@@ -724,30 +996,35 @@
     return { triggered: true, reason: stopFirst ? '触发止损' : '单笔爆仓', execPx, pnl, maxR, minR, barTime: bar.time, barEnd };
   }
 
-  function computeReturnPlan(initialCursorEndSec, cursorEndSec, sessions = null) {
+  function computeReturnPlan(initialCursorEndSec, cursorEndSec, sessions = null, stepSec = M15_SEC) {
+    const step = stepSec || M15_SEC;
     if (cursorEndSec <= initialCursorEndSec) {
-      return { daysAdvanced: 0, targetDayEnd: initialCursorEndSec, needFinishPartialDay: false, remainM15: 0 };
+      return { daysAdvanced: 0, targetDayEnd: initialCursorEndSec, needFinishPartialDay: false, remainM15: 0, remainSteps: 0 };
     }
     if (Array.isArray(sessions) && sessions.length > 1) {
       let target = sessions[sessions.length - 1];
       for (let i = 1; i < sessions.length; i++) {
         if (sessions[i].closeSec >= cursorEndSec) { target = sessions[i]; break; }
       }
+      const diff = Math.max(0, target.closeSec - cursorEndSec);
       return {
         daysAdvanced: target.step,
         targetDayEnd: target.closeSec,
         needFinishPartialDay: target.closeSec > cursorEndSec,
-        remainM15: Math.max(0, Math.round((target.closeSec - cursorEndSec) / M15_SEC)),
+        remainM15: Math.round(diff / M15_SEC),
+        remainSteps: diff > 0 ? Math.max(1, Math.ceil(diff / step)) : 0,
       };
     }
     const rem = ((cursorEndSec % DAY_SEC) + DAY_SEC) % DAY_SEC;
     const targetDayEnd = rem === 0 ? cursorEndSec : cursorEndSec + (DAY_SEC - rem);
     const daysAdvanced = Math.round((targetDayEnd - initialCursorEndSec) / DAY_SEC);
+    const diff = Math.max(0, targetDayEnd - cursorEndSec);
     return {
       daysAdvanced,
       targetDayEnd,
       needFinishPartialDay: targetDayEnd > cursorEndSec,
-      remainM15: Math.max(0, Math.round((targetDayEnd - cursorEndSec) / M15_SEC)),
+      remainM15: Math.round(diff / M15_SEC),
+      remainSteps: diff > 0 ? Math.max(1, Math.ceil(diff / step)) : 0,
     };
   }
 
@@ -781,22 +1058,25 @@
     const blind = !opts || opts.blind !== false;
     const session = opts?.session || 'utc24';
     const sessions = opts?.sessions || null;
+    const isWeekly = String(opts?.parentTf || '1D').toUpperCase() === '1W';
+    const closeWord = isWeekly ? '周收盘' : '收盘';
     if (!blind) {
       const zone = session === 'us_et' ? 'ET' : 'UTC';
       const closeTag = session === 'us_et' ? '16:00 ET' : '24:00 UTC';
-      if (cursorEndSec <= baseDayEndSec) return `${ymdOf(baseDayOpenSec)} 收盘 (${closeTag} · 未推进)`;
+      if (cursorEndSec <= baseDayEndSec) return `${ymdOf(baseDayOpenSec)} ${closeWord} (${closeTag} · 未推进)`;
       if (Array.isArray(sessions)) {
         const hit = sessions.find(s => s.step >= 1 && s.closeSec === cursorEndSec);
-        if (hit) return `${ymdOf(hit.dayOpenSec)} 收盘 (${closeTag})`;
+        if (hit) return `${ymdOf(hit.availDayOpenSec || hit.dayOpenSec)} ${closeWord} (${closeTag})`;
       } else if (((cursorEndSec % DAY_SEC) + DAY_SEC) % DAY_SEC === 0) {
-        return `${ymdOf(cursorEndSec - DAY_SEC)} 收盘 (${closeTag})`;
+        return `${ymdOf(cursorEndSec - DAY_SEC)} ${closeWord} (${closeTag})`;
       }
       return `${formatRealLabel(cursorEndSec, session, false)} ${zone}`;
     }
-    if (cursorEndSec <= baseDayEndSec) return 'D0 收盘基准（未推进）';
+    const pref = isWeekly ? 'W' : 'D';
+    if (cursorEndSec <= baseDayEndSec) return `${pref}0 ${closeWord}基准（未推进）`;
     if (Array.isArray(sessions)) {
       const hit = sessions.find(s => s.step >= 1 && s.closeSec === cursorEndSec);
-      if (hit) return `D+${hit.step} 收盘`;
+      if (hit) return `${pref}+${hit.step} ${closeWord}`;
       return formatBlindLabel(cursorEndSec, baseDayOpenSec, false);
     }
     const rem = ((cursorEndSec % DAY_SEC) + DAY_SEC) % DAY_SEC;
@@ -819,6 +1099,33 @@
     return out;
   }
 
+  // 与 02-data.js macdLocal 完全同口径: EMA(12,26,9) 种子=首值, hist=diff-dea
+  function computeMacd(bars) {
+    if (!Array.isArray(bars) || !bars.length) return { diff: [], dea: [], hist: [] };
+    const k12 = 2 / 13;
+    const k26 = 2 / 27;
+    const k9 = 2 / 10;
+    const n = bars.length;
+    const diff = new Array(n);
+    const dea = new Array(n);
+    const hist = new Array(n);
+    let e12 = null;
+    let e26 = null;
+    let ed = null;
+    for (let i = 0; i < n; i++) {
+      const c = bars[i].close;
+      const t = bars[i].time;
+      e12 = e12 == null ? c : c * k12 + e12 * (1 - k12);
+      e26 = e26 == null ? c : c * k26 + e26 * (1 - k26);
+      const dv = e12 - e26;
+      ed = ed == null ? dv : dv * k9 + ed * (1 - k9);
+      diff[i] = { time: t, value: dv };
+      dea[i] = { time: t, value: ed };
+      hist[i] = { time: t, value: dv - ed };
+    }
+    return { diff, dea, hist };
+  }
+
   function estimateFriction(notional, r0, oneWayRate = 0.0005) {
     const n = Number(notional);
     if (!Number.isFinite(n) || n <= 0) return { costU: 0, costR: null, high: false };
@@ -835,10 +1142,12 @@
 
   return {
     DAY_SEC,
+    D1_SEC,
     M15_SEC,
     H1_SEC,
     H4_SEC,
     TIMEFRAMES,
+    TIMEFRAMES_1W,
     TF_SEC,
     SUPPORTED_SYMBOLS,
     SUPPORTED_LIST,
@@ -848,12 +1157,15 @@
     INIT_M15_FWD_DAYS,
     EXTEND_M15_DAYS,
     INIT_H4_BG_DAYS,
+    INIT_H4_FWD_DAYS,
+    EXTEND_H4_DAYS,
     normSym,
     getSymbolMeta,
     dayOpenOf,
     isUsEdt,
     sessionCloseOf,
     buildSessions,
+    buildWeeklySessions,
     sessionForBarTime,
     canDrill,
     mergeBars,
@@ -863,20 +1175,26 @@
     unzipFirstText,
     fetchKlinesRange,
     checkBasis,
+    has15mCoverage,
     loadInitialWindow,
+    ensure4hTo,
+    ensure15mAround,
     extendForward,
     aggregateBars,
     buildVisibleSeries,
     latestRevealedBar,
+    latestRevealedFromState,
     nextCursorEnd,
     nextDayEnd,
     sliceBarsBetween,
+    getRiskBarsBetween,
     evaluateBarRisk,
     computeReturnPlan,
     formatBlindLabel,
     formatRealLabel,
     formatCursorStatus,
     computeSma,
+    computeMacd,
     estimateFriction,
     clearCache,
   };

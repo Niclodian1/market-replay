@@ -848,7 +848,7 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null
     exit_time: fmtTimeReal(exitTs), exit_price: exitPrice,
     stop: pos.stop ?? '', initial_stop: pos.initialStop ?? null, opportunity_id: pos.opportunityId ?? null, logic_card_id: pos.logicCardId ?? null, logic: pos.entries[0].logic,
     adds: pos.entries.length - 1, ratio: +r.toFixed(2), partial: r < 1,
-    entries: pos.entries.map(e => ({t: fmtTimeReal(e.t), price: e.price, capital: e.capital, leverage: e.leverage, logic: e.logic, step: e.step ?? null })),
+    entries: pos.entries.map(e => ({t: fmtTimeReal(e.t), price: e.price, capital: e.capital, leverage: e.leverage, logic: e.logic, step: e.step ?? null, entry_tf: e.entry_tf || null, exact_t: e.exact_t ?? null })),
     exit_logic: exitLogic,
     tags: baseTags,
     review: null,
@@ -876,8 +876,8 @@ function checkStopAndLiquidate(){
   for (const pos of mine){
     // 开仓当根及之前的K线不检查(含复盘回退到开仓前): 持仓在那时尚不存在
     if (bar.time <= pos.entries[0].t) continue;
-    // 已在下钻子模式按逐根 15m 结清过的日线不再重复判定（防开仓前影线误止损）
-    if (pos.drillSettledUntil != null && activeTF === '1D' && bar.time < pos.drillSettledUntil) continue;
+    // 已在下钻子模式按逐根小周期结清过的日线/周线不再重复判定（防开仓前影线误止损）
+    if (pos.drillSettledUntil != null && (activeTF === '1D' || activeTF === '1W') && bar.time < pos.drillSettledUntil) continue;
     const margin = posMargin(pos);
     const long = pos.side === '多';
     const hitStop = pos.stop != null && (long ? bar.low <= pos.stop : bar.high >= pos.stop);
@@ -1248,7 +1248,7 @@ function openJournalPosition(opts = {}){
     exactEntryEnd: opts.exactEntryEnd ?? null,
     drillSettledUntil: opts.drillSettledUntil ?? null,
     logicCardId: opts.logicCardId ?? null,
-    entries:[{t:entryDayT, exact_t:opts.exactEntryT ?? null, price, capital:margin, leverage:entryLev,
+    entries:[{t:entryDayT, exact_t:opts.exactEntryT ?? null, entry_tf:opts.entryTf || null, price, capital:margin, leverage:entryLev,
       logic, step:entryStep}],
     tags: (window.TagCore && window.TagStore)
       ? window.TagCore.rebuildEntryTagBuckets(entryTagList, { market: ltSelected('market'), pattern: [], exit: [] }, window.TagStore.getCatalog())
@@ -1932,9 +1932,73 @@ window.DrillJournalBridge = {
     return acctBal() + used + fl;
   },
   pnlOf,
+  posCapital,
   posMargin,
   posAvgEntry,
   ensureRisk,
+  addBudget(pos, curPrice) {
+    if (!pos || !posLayoutOk(pos)) return { u: 0, used: 0, avail: 0 };
+    const px = Number(curPrice);
+    const u = Number.isFinite(px) && px > 0 ? pnlOf(pos, px) : 0;
+    const used = pos.entries.slice(1).reduce((a, e) => a + e.capital, 0);
+    return { u, used, avail: Math.max(0, u - used) };
+  },
+  add(pos, opts = {}) {
+    if (!pos || !positions.includes(pos) || !posLayoutOk(pos)) {
+      return { ok: false, msg: "持仓无效或与当前品种/周期不匹配" };
+    }
+    const px = Number(opts.price);
+    if (!Number.isFinite(px) || px <= 0) return { ok: false, msg: "加仓价格无效" };
+    const bd = this.addBudget(pos, px);
+    const wantCap = opts.fillMax ? bd.avail : Number(opts.capital);
+    if (!Number.isFinite(wantCap) || wantCap <= 0) {
+      return { ok: false, msg: "本笔订单暂无可加浮盈（或浮盈已全部投用）" };
+    }
+    if (wantCap > bd.avail + 0.01) {
+      return { ok: false, msg: `只能用本笔浮盈加仓：当前还可加 ${bd.avail.toFixed(2)}U` };
+    }
+    if (opts.stop != null && opts.stop !== "") {
+      const ns = Number(opts.stop);
+      if (!Number.isFinite(ns) || ns <= 0 || (pos.side === "多" ? ns >= px : ns <= px)) {
+        return { ok: false, msg: "新止损必须位于现价不利一侧" };
+      }
+    }
+    const cap = +(Math.min(wantCap, bd.avail)).toFixed(6);
+    const lastLev = pos.entries[pos.entries.length - 1]?.leverage || 5;
+    const lev = Math.min(125, Math.max(1, Number(opts.leverage) || lastLev));
+    const entryTf = opts.entryTf || null;
+    const logic = String(opts.logic || (entryTf ? `下钻 ${entryTf} 浮盈加仓` : "下钻浮盈加仓")).trim();
+    const wasTrainer = !!(TR.active && !TR.revealed);
+    const stepVal = opts.stepOverride != null ? opts.stepOverride : (wasTrainer ? TR.step : null);
+    const barTime = opts.barTime != null ? opts.barTime : (curBar()?.time ?? pos.entries[0].t);
+    const leg = {
+      t: barTime,
+      exact_t: opts.exactT ?? null,
+      entry_tf: entryTf,
+      price: px,
+      capital: cap,
+      leverage: lev,
+      logic,
+      step: stepVal,
+    };
+    pos.entries.push(leg);
+    if (opts.exactEntryEnd != null && Number.isFinite(Number(opts.exactEntryEnd))) {
+      pos.exactEntryEnd = Math.max(pos.exactEntryEnd ?? 0, Number(opts.exactEntryEnd));
+    }
+    if (opts.stop != null && opts.stop !== "") {
+      const ns = Number(opts.stop);
+      if (Number.isFinite(ns) && ns > 0) updatePositionStop(pos, ns, logic);
+    }
+    ensureRisk(pos); // 已有 r0 保持不变；无 r0 且新设止损时锁定
+    if (wasTrainer) {
+      TR.hadAdds = true;
+      prEvent("add", pos, { price: leg.price, capital: leg.capital, leverage: leg.leverage, reason: logic });
+      if (typeof recordEquity === "function") recordEquity();
+    }
+    prCheckpoint();
+    renderJournal();
+    return { ok: true, pos, leg, avg: posAvgEntry(pos) };
+  },
   open(opts) {
     const before = positions.length;
     const ok = openJournalPosition({ ...opts, allowNoSignal: true, skipRefresh: true, silentToast: true });

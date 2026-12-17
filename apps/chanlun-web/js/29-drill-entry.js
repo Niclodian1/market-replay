@@ -1,10 +1,14 @@
-// js/29-drill-entry.js — 1D 练习模式独立「精细入场下钻」子模式 (4H / 1H / 15m)
+// js/29-drill-entry.js — 1D / 1W 复盘与练习模式独立「精细入场下钻」子模式
+// 支持 4H | 15m / 1D | 4H 同屏联动、MACD 副图、浮盈加仓、120 天 4H 背景与纯 4H 步进。
 // 懒加载于 feat-drill.bundle.js，首屏 0 KB。严格因果、盲测脱敏、双主题适配。
 (function (root) {
   'use strict';
 
   const C = () => root.DrillCore;
   const B = () => root.DrillJournalBridge;
+  const MACD_PREF_KEY = 'chan_drill_macd_v1';
+  const readMacdPref = () => { try { return localStorage.getItem(MACD_PREF_KEY) !== '0'; } catch { return true; } };
+  const saveMacdPref = on => { try { localStorage.setItem(MACD_PREF_KEY, on ? '1' : '0'); } catch {} };
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   const isLight = () => document.documentElement.dataset.theme === 'light';
   const chartPalette = () => {
@@ -15,8 +19,10 @@
         grid: th?.grid || '#edf1f7', border: th?.border || '#e2e8f0',
         up: th?.up || '#089981', down: th?.down || '#e11d48',
         upVol: 'rgba(8,153,129,.30)', downVol: 'rgba(225,29,72,.30)',
+        macdUp: 'rgba(8,153,129,.74)', macdDn: 'rgba(225,29,72,.74)',
+        macdDiff: '#334155', macdDea: '#d97706',
         ma20: '#d97706', ma60: '#2563eb', ma120: '#7c3aed',
-        ref: '#64748b', entry: '#2563eb', stop: '#e11d48', draftStop: '#d97706',
+        ref: '#64748b', entry: '#2563eb', stop: '#e11d48', draftStop: '#d97706', add: '#d97706',
       };
     }
     return {
@@ -24,8 +30,10 @@
       grid: th?.grid || '#141923', border: th?.border || '#1f2736',
       up: th?.up || '#0d9f86', down: th?.down || '#ef4452',
       upVol: 'rgba(13,159,134,.32)', downVol: 'rgba(239,68,82,.32)',
+      macdUp: 'rgba(13,159,134,.74)', macdDn: 'rgba(239,68,82,.74)',
+      macdDiff: '#cbd5e1', macdDea: '#f59e0b',
       ma20: '#f59e0b', ma60: '#3b82f6', ma120: '#a855f7',
-      ref: '#6b7689', entry: '#60a5fa', stop: '#f87171', draftStop: '#fbbf24',
+      ref: '#6b7689', entry: '#60a5fa', stop: '#f87171', draftStop: '#fbbf24', add: '#fbbf24',
     };
   };
 
@@ -62,12 +70,15 @@
     open: false,
     loading: false,
     extending: false,
+    switchingMode: false,
     returning: false,
     confirmReturn: false,
     error: '',
-    ctx: null,          // getTrainerDrillContext()
+    ctx: null,          // getDrillContext()
     data: null,         // DrillCore window state
-    tf: '15m',          // '4H' | '1H' | '15m'
+    tf: '15m',          // 1D: '4H'|'1H'|'15m'; 1W: '1D'|'4H'
+    macdOn: readMacdPref(),
+    splitOn: false,
     precision: 2,
     maOn: { 20: true, 60: true, 120: true },
     side: '多',
@@ -87,9 +98,14 @@
     pickingStop: null,  // null | 'draft' | posId
     editStopPid: null,
     editStopStr: '',
-    events: [],         // { ts, text, kind }
-    markers: [],        // { exactT, side, text, color, pos }
+    addPosPid: null,
+    addCapStr: '',
+    addLevStr: '',
+    addStopStr: '',
+    events: [],         // { kind, tStr, text }
+    markers: [],        // { exactT, side, text, color, position, shape }
     openedCount: 0,
+    addedCount: 0,
     closedCount: 0,
     stoppedCount: 0,
     abortCtrl: null,
@@ -98,13 +114,24 @@
     candleSeries: null,
     volSeries: null,
     maSeries: {},
+    macdSeries: null,   // { hist, diff, dea }
     markersApi: null,
     priceLines: [],
     lastVisibleBars: [],
     barIdxMap: new Map(),
     hoverBar: null,
+    secChart: null,
+    secCandle: null,
+    secVol: null,
+    secMa: {},
+    secMacd: null,
+    secMarkersApi: null,
+    secPriceLines: [],
+    secBars: [],
+    secHoverBar: null,
+    syncingCross: false,
     distNodes: null,
-    chartGeom: { hostW: 600, hostH: 400, rightW: 68 },
+    chartGeom: { hostW: 600, hostH: 400, pane0H: 400, rightW: 68 },
     geomRo: null,
     crossRaf: 0,
     pendingCross: null,
@@ -117,35 +144,52 @@
     st.textContent = `
       #drillEntryRoot{position:fixed;inset:0;z-index:205;background:rgba(4,8,14,.76);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:12px}
       #drillEntryRoot[hidden]{display:none}
-      .de-modal{width:min(1440px,100%);height:min(880px,100%);background:var(--surface,#0f141d);color:var(--ink,#edf2f9);border:1px solid var(--border-strong,#2d384d);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow,0 20px 60px rgba(0,0,0,.6));font-variant-numeric:tabular-nums}
-      .de-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 14px;border-bottom:1px solid var(--border,#1e2635);background:var(--surface-2,#151b26);flex-shrink:0}
-      .de-hl,.de-hr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .de-modal{width:min(1480px,100%);height:min(900px,100%);background:var(--surface,#0f141d);color:var(--ink,#edf2f9);border:1px solid var(--border-strong,#2d384d);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow,0 20px 60px rgba(0,0,0,.6));font-variant-numeric:tabular-nums}
+      .de-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border,#1e2635);background:var(--surface-2,#151b26);flex-shrink:0}
+      .de-hl,.de-hr{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
       .de-title{font-weight:700;font-size:14px;display:inline-flex;align-items:center;gap:6px}
       .de-tag{font-size:11px;padding:2px 7px;border-radius:999px;background:var(--mode-trainer-soft,rgba(245,158,11,.14));color:var(--mode-trainer,#f59e0b);border:1px solid var(--mode-trainer-border,rgba(245,158,11,.4));font-weight:600}
       .de-tag.is-replay{background:var(--accent-soft,rgba(59,130,246,.14));color:var(--accent,#3b82f6);border-color:var(--accent-border,rgba(59,130,246,.4))}
+      .de-tag.is-week{background:rgba(168,85,247,.14);color:#c084fc;border-color:rgba(168,85,247,.42)}
+      :root[data-theme="light"] .de-tag.is-week{color:#7c3aed;background:rgba(124,58,237,.1)}
       .de-seg{display:inline-flex;background:var(--plane,#090c10);border:1px solid var(--border-strong,#2d384d);border-radius:8px;padding:2px;gap:2px}
-      .de-seg button{background:transparent;border:none;color:var(--muted,#6d788c);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px}
-      .de-seg button:hover{color:var(--ink,#edf2f9);background:var(--hover,rgba(148,163,184,.1))}
+      .de-seg button{background:transparent;border:none;color:var(--muted,#6d788c);padding:4px 9px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+      .de-seg button:hover:not(:disabled){color:var(--ink,#edf2f9);background:var(--hover,rgba(148,163,184,.1))}
       .de-seg button.active{background:var(--accent,#3b82f6);color:#fff}
+      .de-seg button.is-dim{opacity:.55}
+      .de-seg button:disabled{opacity:.4;cursor:not-allowed}
       .de-seg button kbd{font-size:10px;opacity:.7;font-family:var(--font-mono,monospace)}
-      .de-clock{font-size:12px;font-weight:600;padding:4px 9px;border-radius:7px;background:var(--plane,#090c10);border:1px solid var(--border,#1e2635);color:var(--ink-2,#aeb9cc)}
+      .de-tog{background:var(--plane,#090c10);border:1px solid var(--border-strong,#2d384d);color:var(--ink-2,#aeb9cc);border-radius:7px;padding:4px 8px;font-size:11.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;height:28px}
+      .de-tog:hover:not(:disabled){color:var(--ink,#edf2f9);border-color:var(--accent-border,rgba(59,130,246,.45))}
+      .de-tog.on{background:var(--accent-soft,rgba(59,130,246,.16));border-color:var(--accent,#3b82f6);color:var(--accent,#3b82f6)}
+      .de-tog.is-lite.on{background:var(--mode-trainer-soft,rgba(245,158,11,.15));border-color:var(--mode-trainer,#f59e0b);color:var(--mode-trainer,#f59e0b)}
+      .de-tog:disabled{opacity:.4;cursor:not-allowed}
+      .de-tog kbd{font-size:9.5px;opacity:.65;font-family:var(--font-mono,monospace)}
+      .de-clock{font-size:12px;font-weight:600;padding:4px 9px;border-radius:7px;background:var(--plane,#090c10);border:1px solid var(--border,#1e2635);color:var(--ink-2,#aeb9cc);white-space:nowrap}
       .de-clock.is-fwd{border-color:var(--accent-border,rgba(59,130,246,.42));color:var(--accent,#3b82f6)}
       .de-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:7px 14px;font-size:12px;background:var(--mode-trainer-soft,rgba(245,158,11,.14));border-bottom:1px solid var(--mode-trainer-border,rgba(245,158,11,.4));color:var(--ink,#edf2f9);flex-shrink:0}
       .de-banner.is-info{background:var(--accent-soft,rgba(59,130,246,.12));border-bottom-color:var(--accent-border,rgba(59,130,246,.35))}
       .de-banner-acts{display:flex;gap:6px;align-items:center}
-      .de-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 338px;overflow:hidden}
+      .de-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;overflow:hidden}
       .de-chart-wrap{position:relative;min-width:0;min-height:0;background:var(--plane,#090c10);display:flex;flex-direction:column}
-      .de-chart-wrap.is-picking{cursor:crosshair}
+      .de-charts{flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
+      .de-charts.is-split{grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)}
+      .de-pane{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
+      .de-pane-sec{border-right:1px solid var(--border-strong,#2d384d)}
+      .de-pane-sec[hidden],.de-pane-badge[hidden],.de-pick-tip[hidden],.de-state-mask[hidden],.de-add-box[hidden]{display:none}
+      .de-pane-main.is-picking{cursor:crosshair}
       .de-chart-host{flex:1;min-height:0;width:100%}
       .de-hud{position:absolute;top:8px;left:10px;right:72px;z-index:4;pointer-events:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-2,#aeb9cc)}
-      .de-hud-box{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;padding:3px 8px;border-radius:7px;background:color-mix(in srgb,var(--surface,#0f141d) 82%,transparent);backdrop-filter:blur(6px);border:1px solid var(--border,#1e2635);pointer-events:auto}
+      .de-charts.is-split .de-hud{right:72px;font-size:11px}
+      .de-hud-box{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 8px;border-radius:7px;background:color-mix(in srgb,var(--surface,#0f141d) 86%,transparent);backdrop-filter:blur(6px);border:1px solid var(--border,#1e2635);pointer-events:auto}
+      .de-hud-tf{font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:4px;background:var(--panel,#1b2230);border:1px solid var(--border-strong,#2d384d);color:var(--ink,#edf2f9);white-space:nowrap}
+      .de-hud-tf.is-main{background:var(--accent-soft,rgba(59,130,246,.16));border-color:var(--accent-border,rgba(59,130,246,.45));color:var(--accent,#3b82f6)}
       .de-forming{font-size:10.5px;padding:0 5px;border-radius:4px;background:var(--mode-trainer-soft,rgba(245,158,11,.16));color:var(--mode-trainer,#f59e0b);font-weight:600}
       .de-ma-btn{background:transparent;border:none;font-size:11px;font-weight:600;cursor:pointer;padding:1px 4px;border-radius:4px;opacity:.45}
       .de-ma-btn.on{opacity:1}
       .de-pick-tip{position:absolute;bottom:34px;left:50%;transform:translateX(-50%);z-index:5;padding:5px 12px;border-radius:999px;background:var(--mode-trainer,#f59e0b);color:#0b0e14;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.35);display:inline-flex;align-items:center;gap:8px}
       .de-pick-tip button{background:rgba(0,0,0,.18);border:none;color:#0b0e14;font-weight:700;padding:1px 7px;border-radius:999px;cursor:pointer;font-size:11px}
       .de-state-mask{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:color-mix(in srgb,var(--plane,#090c10) 90%,transparent);color:var(--ink,#edf2f9);padding:20px;text-align:center}
-      .de-pick-tip[hidden],.de-state-mask[hidden]{display:none}
       #drillDistTag{z-index:5}
       #drillChartHost.de-line-hover,#drillChartHost.de-line-hover canvas,#drillChartHost.de-stop-dragging,#drillChartHost.de-stop-dragging canvas{cursor:ns-resize!important}
       .de-state-mask p{margin:0;max-width:420px;font-size:13px;color:var(--ink-2,#aeb9cc)}
@@ -191,14 +235,20 @@
       .de-submit:disabled{opacity:.45;cursor:default}
       .de-note{font-size:11px;color:var(--muted,#6d788c);line-height:1.45}
       .de-pos{background:var(--plane,#090c10);border:1px solid var(--border,#1e2635);border-radius:8px;padding:8px 9px;display:flex;flex-direction:column;gap:5px;font-size:11.5px}
-      .de-pos-h{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .de-pos-h{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
       .de-pos-acts{display:flex;gap:4px;flex-wrap:wrap}
-      .de-pos-acts .btn{padding:2px 7px;font-size:11px;height:24px}
+      .de-pos-acts .btn{padding:2px 6.5px;font-size:11px;height:24px}
+      .de-pos-acts .btn:disabled{opacity:.4;cursor:not-allowed}
+      .de-add-box{margin-top:2px;padding:7px 8px;border-radius:7px;background:var(--surface-2,#151b26);border:1px solid var(--accent-border,rgba(59,130,246,.36));display:flex;flex-direction:column;gap:6px}
+      .de-add-box .de-inp{height:27px;font-size:12px}
+      .de-add-box .de-inp-wrap .de-chip{white-space:nowrap;flex-shrink:0;height:27px;padding:0 8px}
+      .de-add-prev{font-size:10.5px;color:var(--ink-2,#aeb9cc);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
       .de-log{display:flex;flex-direction:column;gap:4px;max-height:120px;overflow:auto;font-size:11px;color:var(--ink-2,#aeb9cc)}
       .de-log-row{display:flex;gap:6px;line-height:1.4}
       .de-log-row .t{color:var(--muted,#6d788c);white-space:nowrap}
       .de-log-row.stop{color:var(--down,#ef4452)}
       .de-log-row.open{color:var(--accent,#3b82f6)}
+      .de-log-row.add{color:var(--mode-trainer,#f59e0b)}
       .de-log-row.close{color:var(--up,#0d9f86)}
       .de-tags-wrap{display:flex;flex-wrap:wrap;gap:4px;max-height:110px;overflow:auto;padding-top:4px}
       .de-up{color:var(--up,#0d9f86)}.de-down{color:var(--down,#ef4452)}
@@ -210,8 +260,12 @@
         .de-modal{border-radius:0;border:0;height:100dvh;max-height:100dvh}
         .de-body{grid-template-columns:1fr;grid-template-rows:minmax(260px,46vh) minmax(0,1fr)}
         .de-side{border-left:none;border-top:1px solid var(--border,#1e2635)}
-        .de-head{padding:7px 10px;gap:6px}
-        .de-title span.de-title-txt,.de-seg button kbd,.de-stop-tiers button kbd{display:none}
+        .de-head{padding:7px 10px;gap:5px}
+        .de-title span.de-title-txt,.de-seg button kbd,.de-tog kbd,.de-stop-tiers button kbd,.de-hide-mob{display:none!important}
+        .de-charts.is-split{grid-template-columns:minmax(0,1fr)}
+        .de-pane-sec{display:none!important}
+        .de-clock{font-size:11px;padding:3px 7px}
+        .de-tog{font-size:11px;padding:3px 6px;height:25px}
       }
     `;
     document.head.appendChild(st);
@@ -237,21 +291,61 @@
     return el;
   }
 
-  function current15mBar() {
-    if (!ST.data) return null;
-    return C().latestRevealedBar(ST.data.bars15m, ST.data.cursorEndSec);
+  const isWeekly = () => (ST.data?.parentTf || ST.ctx?.parentTf) === '1W';
+  const isH4Only = () => !!(ST.data?.h4Only || isWeekly());
+  const availTfs = () => isWeekly() ? C().TIMEFRAMES_1W : C().TIMEFRAMES;
+  const canSplit = () => window.innerWidth > 960;
+  const secTf = () => isWeekly() ? '1D' : '4H';
+  const activeStepSec = () => isH4Only() ? C().H4_SEC : C().M15_SEC;
+  const parentWord = () => isWeekly() ? '周线' : '日线';
+  const baseTag = () => isWeekly() ? 'W0收' : 'D0收';
+  const isBlind = () => ST.ctx?.blind !== false;
+  function unitWord() {
+    if (isWeekly()) return '周';
+    return (!isBlind() && ST.data && ST.data.kind !== 'crypto') ? '日' : '天';
+  }
+  function remainText(plan) {
+    if (!plan.needFinishPartialDay) return '';
+    return isH4Only() ? ` · 余 ${plan.remainSteps} 根 4H` : ` · 余 ${plan.remainM15} 根`;
+  }
+  function formatLegTfs(pos) {
+    const def = isWeekly() ? '1W' : '1D';
+    const legs = Array.isArray(pos?.entries) && pos.entries.length
+      ? pos.entries.map(e => e.entry_tf || pos.entry_tf || def)
+      : [pos?.entry_tf || def];
+    if (legs.length === 1) return legs[0];
+    if (legs.length <= 3) return legs.join('+');
+    return `${legs[0]}+${legs[legs.length - 1]} · ${legs.length}笔`;
+  }
+  function previewAddAvg(pos, cap, lev, px) {
+    const entries = Array.isArray(pos?.entries) ? pos.entries : [];
+    let nv = 0;
+    let dn = 0;
+    for (const e of entries) {
+      const n = e.capital * e.leverage;
+      nv += e.price * n;
+      dn += n;
+    }
+    if (Number.isFinite(cap) && cap > 0 && Number.isFinite(lev) && lev > 0 && Number.isFinite(px) && px > 0) {
+      nv += px * cap * lev;
+      dn += cap * lev;
+    }
+    return { avg: dn > 0 ? nv / dn : 0, notional: dn };
+  }
+  function latestStateBar() {
+    if (!ST.data) return { bar: null, stepSec: C().M15_SEC };
+    return C().latestRevealedFromState(ST.data);
   }
   function currentPrice() {
-    const b = current15mBar();
-    return b ? b.close : (ST.ctx?.refDayClose || 0);
+    const r = latestStateBar();
+    return r.bar ? r.bar.close : (ST.ctx?.refDayClose || 0);
   }
-  const isBlind = () => ST.ctx?.blind !== false;
   function currentPlan() {
-    if (!ST.data) return { daysAdvanced: 0, targetDayEnd: 0, needFinishPartialDay: false, remainM15: 0 };
-    return C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec, ST.data.sessions);
+    if (!ST.data) return { daysAdvanced: 0, targetDayEnd: 0, needFinishPartialDay: false, remainM15: 0, remainSteps: 0 };
+    return C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec, ST.data.sessions, activeStepSec());
   }
-  function sessionForBar(barTimeSec) {
-    return C().sessionForBarTime(barTimeSec, ST.data?.sessions, ST.data?.baseDayOpen, ST.data?.baseDayEnd);
+  function sessionForBar(barTimeSec, stepSec) {
+    return C().sessionForBarTime(barTimeSec, ST.data?.sessions, ST.data?.baseDayOpen, ST.data?.baseDayEnd, stepSec || activeStepSec());
   }
   function fmtAxisLabel(tsSec, compact = false) {
     if (!ST.data) return '';
@@ -262,19 +356,34 @@
   function fmtStatus(tsSec) {
     if (!ST.data) return '';
     return C().formatCursorStatus(tsSec ?? ST.data.cursorEndSec, ST.data.baseDayOpen, ST.data.baseDayEnd, {
-      blind: isBlind(), session: ST.data.session || 'utc24', sessions: ST.data.sessions || null,
+      blind: isBlind(), session: ST.data.session || 'utc24', sessions: ST.data.sessions || null, parentTf: ST.data.parentTf || '1D',
     });
   }
-  function currentDailyStep() {
+  function currentParentStep() {
     if (!ST.ctx || !ST.data) return 0;
-    const bar = current15mBar();
-    const s = bar ? sessionForBar(bar.time) : { step: currentPlan().daysAdvanced };
+    const r = latestStateBar();
+    const s = r.bar ? sessionForBar(r.bar.time, r.stepSec) : { step: currentPlan().daysAdvanced };
     return ST.ctx.step + s.step;
   }
-  function currentDayOpenSec() {
-    if (!ST.data) return 0;
-    const bar = current15mBar();
-    return bar ? sessionForBar(bar.time).dayOpenSec : ST.data.baseDayOpen;
+
+  function findBarAtOrBefore(bars, t) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(t)) return null;
+    let lo = 0;
+    let hi = bars.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bars[mid].time <= t) { ans = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return ans >= 0 ? bars[ans] : null;
+  }
+  function findBarInBucket(bars, startT, bucketSec) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(startT)) return null;
+    const endT = startT + bucketSec;
+    const last = findBarAtOrBefore(bars, endT - 1);
+    if (last && last.time >= startT) return last;
+    return findBarAtOrBefore(bars, startT);
   }
 
   function logEvent(kind, text, tsSec) {
@@ -304,12 +413,41 @@
     const host = document.getElementById('drillChartHost');
     if (!host) return;
     const rc = host.getBoundingClientRect();
+    const hostH = rc.height || 400;
     ST.chartGeom.hostW = rc.width || 600;
-    ST.chartGeom.hostH = rc.height || 400;
+    ST.chartGeom.hostH = hostH;
+    let p0h = hostH;
+    try {
+      const p0 = ST.chart?.panes?.()?.[0];
+      const h = p0?.getHeight?.();
+      if (Number.isFinite(h) && h > 40) p0h = h;
+    } catch {}
+    ST.chartGeom.pane0H = Math.min(hostH, p0h);
     try {
       const rw = ST.chart?.priceScale?.('right')?.width?.();
       if (rw && Number.isFinite(rw)) ST.chartGeom.rightW = Math.max(54, rw);
     } catch {}
+  }
+
+  function syncCrossToSec(timeSec) {
+    if (ST.syncingCross || !ST.splitOn || !ST.secChart || !ST.secCandle || !ST.secBars.length) return;
+    ST.syncingCross = true;
+    try {
+      if (timeSec == null) {
+        ST.secChart.clearCrosshairPosition?.();
+        if (ST.secHoverBar !== null) { ST.secHoverBar = null; renderSecHud(); }
+      } else {
+        const b = findBarAtOrBefore(ST.secBars, Number(timeSec));
+        if (b) {
+          ST.secChart.setCrosshairPosition?.(b.close, b.time, ST.secCandle);
+          if (ST.secHoverBar !== b) { ST.secHoverBar = b; renderSecHud(); }
+        } else {
+          ST.secChart.clearCrosshairPosition?.();
+        }
+      }
+    } catch {} finally {
+      ST.syncingCross = false;
+    }
   }
 
   function flushCrosshair() {
@@ -321,21 +459,26 @@
       if (ST.hoverBar !== null) { ST.hoverBar = null; renderHud(); }
       hideDistTag();
       host?.classList.remove('de-line-hover');
+      syncCrossToSec(null);
       return;
     }
     const prevHover = ST.hoverBar;
     if (!param.time || !param.seriesData) {
       ST.hoverBar = null;
+      syncCrossToSec(null);
     } else {
       const d = param.seriesData.get(ST.candleSeries);
-      const idx = d ? ST.barIdxMap.get(d.time) : undefined;
+      const tKey = d ? d.time : param.time;
+      const idx = tKey != null ? ST.barIdxMap.get(tKey) : undefined;
       ST.hoverBar = idx != null ? ST.lastVisibleBars[idx] : null;
+      syncCrossToSec(tKey);
     }
     if (ST.hoverBar !== prevHover) renderHud();
 
     const pt = param.point;
     const refPx = currentPrice();
-    const inPane = !!(pt && pt.x >= 0 && pt.y >= 0 && pt.y <= ST.chartGeom.hostH);
+    const p0H = ST.chartGeom.pane0H || ST.chartGeom.hostH;
+    const inPane = !!(pt && pt.x >= 0 && pt.y >= 0 && pt.y <= p0H && (param.paneIndex == null || param.paneIndex === 0));
     if (host) {
       const hoverHit = !ST.pickingStop && !ST.dragStop && inPane && hitStopLine(pt.y, 9) != null;
       host.classList.toggle('de-line-hover', hoverHit);
@@ -362,7 +505,7 @@
     const wStr = Math.max(52, Math.round(ST.chartGeom.rightW) - 2) + 'px';
     if (dist.style.width !== wStr) dist.style.width = wStr;
     const tagH = nb > 0 ? 44 : 32;
-    const top = (pt.y > ST.chartGeom.hostH - tagH - 18)
+    const top = (pt.y > p0H - tagH - 18)
       ? Math.max(4, pt.y - tagH - 13)
       : (pt.y + 13);
     dist.style.top = Math.round(top) + 'px';
@@ -501,6 +644,8 @@
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       const rc = host.getBoundingClientRect();
       const localY = e.clientY - rc.top;
+      const p0H = ST.chartGeom.pane0H || rc.height;
+      if (localY < 0 || localY > p0H) return;
       const tol = e.pointerType === 'touch' ? 16 : 10;
       const hit = hitStopLine(localY, tol);
       if (!hit) return;
@@ -520,7 +665,8 @@
       const d = ST.dragStop;
       if (!d || e.pointerId !== d.id || !ST.candleSeries) return;
       const rc = host.getBoundingClientRect();
-      const localY = Math.max(8, Math.min(rc.height - 8, e.clientY - rc.top));
+      const p0H = ST.chartGeom.pane0H || rc.height;
+      const localY = Math.max(8, Math.min(p0H - 8, e.clientY - rc.top));
       if (Math.abs(e.clientY - d.startY) >= 4) d.moved = true;
       if (!d.moved) return;
       const rawPx = ST.candleSeries.coordinateToPrice(localY);
@@ -599,6 +745,168 @@
     };
   }
 
+  function createMacdBundle(chart, pal, L, on) {
+    if (!chart || !L) return null;
+    const pIdx = on ? 1 : 0;
+    const hist = chart.addSeries(L.HistogramSeries, {
+      priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, visible: !!on,
+    }, pIdx);
+    const diff = chart.addSeries(L.LineSeries, {
+      color: pal.macdDiff, lineWidth: 1.2, priceScaleId: 'right',
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
+    }, pIdx);
+    const dea = chart.addSeries(L.LineSeries, {
+      color: pal.macdDea, lineWidth: 1.2, priceScaleId: 'right',
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
+    }, pIdx);
+    return { hist, diff, dea };
+  }
+
+  function applyMacdLayout(chart, bundle, on) {
+    if (!chart || !bundle) return;
+    const targetIdx = on ? 1 : 0;
+    try {
+      for (const s of [bundle.hist, bundle.diff, bundle.dea]) {
+        s.applyOptions({ visible: !!on });
+        s.moveToPane?.(targetIdx);
+      }
+      const keep = on ? 2 : 1;
+      const panes = chart.panes?.() || [];
+      for (let i = panes.length - 1; i >= keep; i--) {
+        try { panes[i].setPreserveEmptyPane?.(false); } catch {}
+        try { chart.removePane?.(i); } catch {}
+      }
+      const cur = chart.panes?.() || [];
+      if (cur[0]) cur[0].setStretchFactor?.(on ? 3.5 : 1);
+      if (on && cur[1]) cur[1].setStretchFactor?.(1.15);
+      if (on) {
+        try { chart.priceScale?.('right', 1)?.applyOptions?.({ scaleMargins: { top: 0.2, bottom: 0.12 }, borderColor: chartPalette().border }); } catch {}
+      }
+    } catch {}
+  }
+
+  function setMacdData(bundle, bars, pal) {
+    if (!bundle) return;
+    if (!ST.macdOn || !Array.isArray(bars) || !bars.length) {
+      try { bundle.hist.setData([]); bundle.diff.setData([]); bundle.dea.setData([]); } catch {}
+      return;
+    }
+    const md = C().computeMacd(bars);
+    bundle.hist.setData(md.hist.map(h => ({ time: h.time, value: h.value, color: h.value >= 0 ? pal.macdUp : pal.macdDn })));
+    bundle.diff.setData(md.diff);
+    bundle.dea.setData(md.dea);
+  }
+
+  function buildChartOptions(pal, rightOffset = 10) {
+    return {
+      autoSize: true,
+      layout: { background: { color: pal.bg }, textColor: pal.ink, fontSize: 11, fontFamily: 'var(--font-mono), monospace' },
+      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
+      crosshair: { mode: 0 },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: {
+        borderColor: pal.border,
+        rightOffset,
+        timeVisible: true,
+        secondsVisible: false,
+        tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
+      },
+      localization: {
+        timeFormatter: ts => fmtAxisLabel(Number(ts), false),
+      },
+    };
+  }
+
+  function destroySecChart() {
+    ST.secPriceLines = [];
+    ST.secMarkersApi = null;
+    ST.secMa = {};
+    ST.secMacd = null;
+    ST.secCandle = null;
+    ST.secVol = null;
+    ST.secBars = [];
+    ST.secHoverBar = null;
+    if (ST.secChart) {
+      try { ST.secChart.remove(); } catch {}
+      ST.secChart = null;
+    }
+  }
+
+  function updateSplitDom() {
+    const active = !!(ST.splitOn && canSplit());
+    const box = document.getElementById('drillCharts');
+    const secPane = document.getElementById('drillSecPane');
+    const mainBadge = document.getElementById('drillMainBadge');
+    const secBadge = document.getElementById('drillSecBadge');
+    if (box) box.classList.toggle('is-split', active);
+    if (secPane) secPane.hidden = !active;
+    if (mainBadge) {
+      mainBadge.hidden = !active;
+      mainBadge.textContent = `${ST.tf} 执行`;
+    }
+    if (secBadge) secBadge.textContent = `${secTf()} 背景`;
+    if (!active && ST.secChart) destroySecChart();
+  }
+
+  function mountSecChart() {
+    destroySecChart();
+    if (!ST.splitOn || !canSplit() || !ST.data) return;
+    const host = document.getElementById('drillSecHost');
+    const L = root.LightweightCharts;
+    if (!host || !L) return;
+    const pal = chartPalette();
+    const minMove = Math.pow(10, -ST.precision);
+    ST.secChart = L.createChart(host, buildChartOptions(pal, 6));
+    ST.secCandle = ST.secChart.addSeries(L.CandlestickSeries, {
+      upColor: pal.up, downColor: pal.down,
+      borderUpColor: pal.up, borderDownColor: pal.down,
+      wickUpColor: pal.up, wickDownColor: pal.down,
+      priceFormat: { type: 'price', precision: ST.precision, minMove },
+    }, 0);
+    ST.secVol = ST.secChart.addSeries(L.HistogramSeries, {
+      priceFormat: { type: 'volume' },
+      priceScaleId: '',
+      lastValueVisible: false,
+      priceLineVisible: false,
+    }, 0);
+    ST.secVol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    for (const [period, color] of [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]]) {
+      ST.secMa[period] = ST.secChart.addSeries(L.LineSeries, {
+        color, lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false,
+        crosshairMarkerVisible: false, visible: !!ST.maOn[period],
+      }, 0);
+    }
+    ST.secMacd = createMacdBundle(ST.secChart, pal, L, ST.macdOn);
+    applyMacdLayout(ST.secChart, ST.secMacd, ST.macdOn);
+    if (typeof L.createSeriesMarkers === 'function') {
+      ST.secMarkersApi = L.createSeriesMarkers(ST.secCandle, []);
+    }
+    ST.secChart.subscribeCrosshairMove(param => {
+      if (ST.syncingCross) return;
+      if (!param || !param.time) {
+        if (ST.secHoverBar !== null) { ST.secHoverBar = null; renderSecHud(); }
+        if (ST.chart) {
+          ST.syncingCross = true;
+          try { ST.chart.clearCrosshairPosition?.(); } catch {} finally { ST.syncingCross = false; }
+        }
+        return;
+      }
+      const b = findBarAtOrBefore(ST.secBars, Number(param.time));
+      if (ST.secHoverBar !== b) { ST.secHoverBar = b; renderSecHud(); }
+      if (ST.chart && ST.candleSeries && ST.lastVisibleBars.length) {
+        const sStep = C().TF_SEC[secTf()] || C().H4_SEC;
+        const mb = findBarInBucket(ST.lastVisibleBars, Number(param.time), sStep);
+        ST.syncingCross = true;
+        try {
+          if (mb) ST.chart.setCrosshairPosition?.(mb.close, mb.time, ST.candleSeries);
+          else ST.chart.clearCrosshairPosition?.();
+        } catch {} finally {
+          ST.syncingCross = false;
+        }
+      }
+    });
+  }
+
   function destroyChart() {
     if (ST.crossRaf) { cancelAnimationFrame(ST.crossRaf); ST.crossRaf = 0; }
     ST.pendingCross = null;
@@ -611,12 +919,14 @@
     ST.stopFocus = null;
     ST.markersApi = null;
     ST.maSeries = {};
+    ST.macdSeries = null;
     ST.candleSeries = null;
     ST.volSeries = null;
     if (ST.chart) {
       try { ST.chart.remove(); } catch {}
       ST.chart = null;
     }
+    destroySecChart();
   }
 
   function mountChart() {
@@ -627,35 +937,19 @@
     const pal = chartPalette();
     ST.precision = calcPrecision(currentPrice());
     const minMove = Math.pow(10, -ST.precision);
-    ST.chart = L.createChart(host, {
-      autoSize: true,
-      layout: { background: { color: pal.bg }, textColor: pal.ink, fontSize: 11, fontFamily: 'var(--font-mono), monospace' },
-      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
-      crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: pal.border },
-      timeScale: {
-        borderColor: pal.border,
-        rightOffset: 10,
-        timeVisible: true,
-        secondsVisible: false,
-        tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
-      },
-      localization: {
-        timeFormatter: ts => fmtAxisLabel(Number(ts), false),
-      },
-    });
+    ST.chart = L.createChart(host, buildChartOptions(pal, 10));
     ST.candleSeries = ST.chart.addSeries(L.CandlestickSeries, {
       upColor: pal.up, downColor: pal.down,
       borderUpColor: pal.up, borderDownColor: pal.down,
       wickUpColor: pal.up, wickDownColor: pal.down,
       priceFormat: { type: 'price', precision: ST.precision, minMove },
-    });
+    }, 0);
     ST.volSeries = ST.chart.addSeries(L.HistogramSeries, {
       priceFormat: { type: 'volume' },
       priceScaleId: '',
       lastValueVisible: false,
       priceLineVisible: false,
-    });
+    }, 0);
     ST.volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
     for (const [period, color] of [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]]) {
@@ -666,8 +960,10 @@
         lastValueVisible: false,
         crosshairMarkerVisible: false,
         visible: !!ST.maOn[period],
-      });
+      }, 0);
     }
+    ST.macdSeries = createMacdBundle(ST.chart, pal, L, ST.macdOn);
+    applyMacdLayout(ST.chart, ST.macdSeries, ST.macdOn);
     if (typeof L.createSeriesMarkers === 'function') {
       ST.markersApi = L.createSeriesMarkers(ST.candleSeries, []);
     }
@@ -678,12 +974,16 @@
     }
     ST.hostCleanup = bindHostDrag(host);
     ST.chart.subscribeCrosshairMove(param => {
+      if (ST.syncingCross) return;
       ST.pendingCross = param;
       if (!ST.crossRaf) ST.crossRaf = requestAnimationFrame(flushCrosshair);
     });
     ST.chart.subscribeClick(param => {
       if (Date.now() < ST.dragSuppressUntil) return;
       if (!param?.point || !ST.candleSeries) return;
+      if (param.paneIndex != null && param.paneIndex !== 0) return;
+      const p0H = ST.chartGeom.pane0H || ST.chartGeom.hostH;
+      if (param.point.y > p0H) return;
       if (!ST.pickingStop) {
         const hit = hitStopLine(param.point.y, 9);
         if (hit && STOP_SPEC[hit]) selectStopTier(hit, false);
@@ -714,29 +1014,59 @@
     });
   }
 
-  function applyChartTheme() {
-    if (!ST.chart || !ST.candleSeries) return;
-    const pal = chartPalette();
-    ST.chart.applyOptions({
+  function applyThemeToInstance(chart, candle, vol, maMap, macd, bars, pal) {
+    if (!chart || !candle) return;
+    chart.applyOptions({
       layout: { background: { color: pal.bg }, textColor: pal.ink },
       grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
       rightPriceScale: { borderColor: pal.border },
       timeScale: { borderColor: pal.border },
     });
-    ST.candleSeries.applyOptions({
+    candle.applyOptions({
       upColor: pal.up, downColor: pal.down,
       borderUpColor: pal.up, borderDownColor: pal.down,
       wickUpColor: pal.up, wickDownColor: pal.down,
     });
-    if (ST.maSeries[20]) ST.maSeries[20].applyOptions({ color: pal.ma20 });
-    if (ST.maSeries[60]) ST.maSeries[60].applyOptions({ color: pal.ma60 });
-    if (ST.maSeries[120]) ST.maSeries[120].applyOptions({ color: pal.ma120 });
-    if (ST.volSeries && ST.lastVisibleBars.length) {
-      ST.volSeries.setData(ST.lastVisibleBars.map(b => ({
-        time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol,
-      })));
+    if (maMap[20]) maMap[20].applyOptions({ color: pal.ma20 });
+    if (maMap[60]) maMap[60].applyOptions({ color: pal.ma60 });
+    if (maMap[120]) maMap[120].applyOptions({ color: pal.ma120 });
+    if (vol && bars.length) {
+      vol.setData(bars.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol })));
     }
+    if (macd) {
+      macd.diff.applyOptions({ color: pal.macdDiff });
+      macd.dea.applyOptions({ color: pal.macdDea });
+      try { chart.priceScale?.('right', 1)?.applyOptions?.({ borderColor: pal.border }); } catch {}
+      setMacdData(macd, bars, pal);
+    }
+  }
+
+  function applyChartTheme() {
+    const pal = chartPalette();
+    applyThemeToInstance(ST.chart, ST.candleSeries, ST.volSeries, ST.maSeries, ST.macdSeries, ST.lastVisibleBars, pal);
+    applyThemeToInstance(ST.secChart, ST.secCandle, ST.secVol, ST.secMa, ST.secMacd, ST.secBars, pal);
     renderPriceLines();
+  }
+
+  function renderSecPriceLines() {
+    if (!ST.secCandle) return;
+    for (const pl of ST.secPriceLines) {
+      try { ST.secCandle.removePriceLine(pl); } catch {}
+    }
+    ST.secPriceLines = [];
+    const pal = chartPalette();
+    const add = (price, title, color, lineStyle = 2, lineWidth = 1) => {
+      if (!Number.isFinite(price) || price <= 0) return;
+      ST.secPriceLines.push(ST.secCandle.createPriceLine({ price, title, color, lineStyle, lineWidth, axisLabelVisible: true }));
+    };
+    if (ST.ctx?.refDayClose > 0) add(ST.ctx.refDayClose, baseTag(), pal.ref, 3, 1);
+    const bridge = B();
+    const openPos = bridge ? bridge.getPositions() : [];
+    for (const pos of openPos) {
+      const avg = bridge.posAvgEntry(pos);
+      add(avg, `#${pos.id}${pos.side}·${formatLegTfs(pos)}`, pal.entry, 2, 1);
+      if (pos.stop > 0) add(pos.stop, `#${pos.id}损`, pal.stop, 2, 1);
+    }
   }
 
   function renderPriceLines({ updateFocus = false, autoScaleNow = false } = {}) {
@@ -756,13 +1086,13 @@
       return pl;
     };
     if (ST.ctx?.refDayClose > 0) {
-      addLine(ST.ctx.refDayClose, 'D0收', pal.ref, 3, 1);
+      addLine(ST.ctx.refDayClose, baseTag(), pal.ref, 3, 1);
     }
     const bridge = B();
     const openPos = bridge ? bridge.getPositions() : [];
     for (const pos of openPos) {
       const avg = bridge.posAvgEntry(pos);
-      addLine(avg, `#${pos.id}${pos.side}${pos.entry_tf ? '·' + pos.entry_tf : ''}`, pal.entry, 2, 1);
+      addLine(avg, `#${pos.id}${pos.side}·${formatLegTfs(pos)}`, pal.entry, 2, 1);
       if (pos.stop > 0) addLine(pos.stop, `#${pos.id}损`, pal.stop, 2, 1);
     }
     const px = currentPrice();
@@ -791,37 +1121,96 @@
       }
     }
     if (updateFocus) applyStopFocus(px, draftValid ? draftStop : null, autoScaleNow);
+    renderSecPriceLines();
     requestAnimationFrame(refreshChartGeom);
   }
 
-  function renderMarkers() {
-    if (!ST.markersApi || !ST.data || !ST.lastVisibleBars.length) return;
-    const step = C().TF_SEC[ST.tf] || 900;
-    const validTimes = new Set(ST.lastVisibleBars.map(b => b.time));
+  function buildMarkersFor(bars, tf) {
+    if (!ST.data || !Array.isArray(bars) || !bars.length) return [];
+    const step = C().TF_SEC[tf] || 900;
+    const validTimes = new Set(bars.map(b => b.time));
+    const resolveT = t => {
+      const bk = Math.floor(t / step) * step;
+      if (validTimes.has(bk)) return bk;
+      const hit = findBarAtOrBefore(bars, t);
+      return hit ? hit.time : null;
+    };
     const list = [];
-    // D0 收盘基准柱标记
-    const d0Bucket = Math.floor((ST.data.baseDayEnd - 900) / step) * step;
-    if (validTimes.has(d0Bucket)) {
-      list.push({
-        time: d0Bucket, position: 'belowBar', color: chartPalette().ref, shape: 'circle', text: 'D0收',
-      });
+    const baseT = resolveT(ST.data.baseDayEnd - 900);
+    if (baseT != null) {
+      list.push({ time: baseT, position: 'belowBar', color: chartPalette().ref, shape: 'circle', text: baseTag() });
     }
     for (const m of ST.markers) {
-      const bk = Math.floor(m.exactT / step) * step;
-      if (!validTimes.has(bk)) continue;
-      list.push({ time: bk, position: m.position, color: m.color, shape: m.shape, text: m.text });
+      const mt = resolveT(m.exactT);
+      if (mt == null) continue;
+      list.push({ time: mt, position: m.position, color: m.color, shape: m.shape, text: m.text });
     }
     list.sort((a, b) => a.time - b.time);
-    ST.markersApi.setMarkers(list);
+    return list;
+  }
+
+  function renderMarkers() {
+    if (ST.markersApi) ST.markersApi.setMarkers(buildMarkersFor(ST.lastVisibleBars, ST.tf));
+    if (ST.secMarkersApi && ST.splitOn) ST.secMarkersApi.setMarkers(buildMarkersFor(ST.secBars, secTf()));
+  }
+
+  function applyRange(chart, len, tf, fitRange, rightPad) {
+    if (!chart || !len) return;
+    const span = tf === '1D' ? 90 : (tf === '4H' ? 110 : (tf === '1H' ? 84 : 96));
+    if (fitRange) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, len - span),
+        to: len + rightPad,
+      });
+    } else {
+      const vr = chart.timeScale().getVisibleLogicalRange();
+      if (vr && vr.to >= len - 12) {
+        const w = Math.max(20, vr.to - vr.from);
+        chart.timeScale().setVisibleLogicalRange({ from: len - w + 6, to: len + 6 });
+      }
+    }
+  }
+
+  function syncSecChartData(fitRange = false) {
+    updateSplitDom();
+    if (!ST.splitOn || !canSplit() || !ST.data) return;
+    if (!ST.secChart) mountSecChart();
+    if (!ST.secCandle) return;
+    const stf = secTf();
+    const bars = C().buildVisibleSeries({
+      bars15m: ST.data.bars15m,
+      bars4hBg: ST.data.bars4hBg,
+      bars1d: ST.data.bars1d,
+      session: ST.data.session,
+      baseDayEnd: ST.data.baseDayEnd,
+      cursorEndSec: ST.data.cursorEndSec,
+      tf: stf,
+    });
+    ST.secBars = bars;
+    const pal = chartPalette();
+    ST.secCandle.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    ST.secVol.setData(bars.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol })));
+    for (const p of [20, 60, 120]) {
+      if (ST.secMa[p]) {
+        ST.secMa[p].applyOptions({ visible: !!ST.maOn[p] });
+        ST.secMa[p].setData(C().computeSma(bars, p));
+      }
+    }
+    setMacdData(ST.secMacd, bars, pal);
+    applyRange(ST.secChart, bars.length, stf, fitRange, 6);
+    renderSecHud();
   }
 
   function syncChartData(fitRange = false) {
     if (!ST.data) return;
+    updateSplitDom();
     if (!ST.chart) mountChart();
     if (!ST.candleSeries) return;
     const bars = C().buildVisibleSeries({
       bars15m: ST.data.bars15m,
       bars4hBg: ST.data.bars4hBg,
+      bars1d: ST.data.bars1d,
+      session: ST.data.session,
       baseDayEnd: ST.data.baseDayEnd,
       cursorEndSec: ST.data.cursorEndSec,
       tf: ST.tf,
@@ -840,37 +1229,29 @@
         ST.maSeries[p].setData(C().computeSma(bars, p));
       }
     }
+    setMacdData(ST.macdSeries, bars, pal);
+    syncSecChartData(fitRange);
     renderPriceLines({ updateFocus: true, autoScaleNow: fitRange });
     renderMarkers();
-    if (fitRange && bars.length) {
-      const span = ST.tf === '4H' ? 72 : (ST.tf === '1H' ? 84 : 96);
-      ST.chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, bars.length - span),
-        to: bars.length + 8,
-      });
-    } else if (bars.length) {
-      const vr = ST.chart.timeScale().getVisibleLogicalRange();
-      if (vr && vr.to >= bars.length - 12) {
-        const w = Math.max(20, vr.to - vr.from);
-        ST.chart.timeScale().setVisibleLogicalRange({ from: bars.length - w + 6, to: bars.length + 6 });
-      }
-    }
+    applyRange(ST.chart, bars.length, ST.tf, fitRange, 8);
     renderHud();
   }
 
-  function renderHud() {
-    const el = document.getElementById('drillHud');
+  function renderHudBox(el, b, showMa, badge = null) {
     if (!el || !ST.data) return;
-    const b = ST.hoverBar || ST.lastVisibleBars[ST.lastVisibleBars.length - 1];
     if (!b) { el.innerHTML = ''; return; }
     const pal = chartPalette();
     const chg = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
     const cls = b.close >= b.open ? 'de-up' : 'de-down';
-    const maBtns = [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]].map(([p, col]) =>
+    const maBtns = showMa ? [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]].map(([p, col]) =>
       `<button type="button" class="de-ma-btn${ST.maOn[p] ? ' on' : ''}" data-de="ma" data-p="${p}" style="color:${col}">MA${p}</button>`
-    ).join('');
+    ).join('') : '';
+    const badgeHtml = badge
+      ? `<span class="de-hud-tf${badge.main ? ' is-main' : ''}" id="${esc(badge.id)}">${esc(badge.text)}</span>`
+      : '';
     el.innerHTML = `
       <div class="de-hud-box">
+        ${badgeHtml}
         <b>${esc(fmtAxisLabel(b.time, false))}</b>
         ${b.forming ? '<span class="de-forming">未收盘</span>' : ''}
         <span>开 <b>${fmtPx(b.open, ST.precision)}</b></span>
@@ -878,14 +1259,26 @@
         <span>低 <b>${fmtPx(b.low, ST.precision)}</b></span>
         <span>收 <b class="${cls}">${fmtPx(b.close, ST.precision)}</b></span>
         <span class="${cls}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>
-        <span>${maBtns}</span>
+        ${maBtns ? `<span>${maBtns}</span>` : ''}
       </div>`;
   }
 
+  function renderHud() {
+    const b = ST.hoverBar || ST.lastVisibleBars[ST.lastVisibleBars.length - 1];
+    const badge = (ST.splitOn && canSplit()) ? { id: 'drillMainBadge', text: `${ST.tf} 执行`, main: true } : null;
+    renderHudBox(document.getElementById('drillHud'), b, true, badge);
+  }
+
+  function renderSecHud() {
+    if (!ST.splitOn) return;
+    const b = ST.secHoverBar || ST.secBars[ST.secBars.length - 1];
+    renderHudBox(document.getElementById('drillSecHud'), b, false, { id: 'drillSecBadge', text: `${secTf()} 背景`, main: false });
+  }
+
   function renderPickBanner() {
-    const wrap = document.getElementById('drillChartWrap');
+    const pane = document.getElementById('drillMainPane') || document.getElementById('drillChartWrap');
     const tip = document.getElementById('drillPickTip');
-    if (wrap) wrap.classList.toggle('is-picking', !!ST.pickingStop);
+    if (pane) pane.classList.toggle('is-picking', !!ST.pickingStop);
     if (!tip) return;
     if (!ST.pickingStop) { tip.hidden = true; tip.innerHTML = ''; return; }
     tip.hidden = false;
@@ -897,35 +1290,53 @@
     if (!el) return;
     const d = ST.data;
     const blind = isBlind();
+    const wk = isWeekly();
+    const lite = isH4Only();
+    const busy = ST.loading || ST.returning || ST.switchingMode;
     const plan = currentPlan();
     const statusTxt = d ? fmtStatus(d.cursorEndSec) : '加载中…';
-    const atEnd = !d || d.cursorEndSec >= d.maxEndSec || ST.loading || ST.returning;
+    const atEnd = !d || d.cursorEndSec >= d.maxEndSec || busy;
     const nextLbl = ST.extending ? '续载中…' : `▶ 下一根 ${ST.tf}`;
-    const unit = (!blind && d && d.kind !== 'crypto') ? '日' : '天';
+    const unit = unitWord();
+    const pWord = parentWord();
     const retLbl = ST.returning ? '结算中…'
-      : (plan.daysAdvanced === 0 ? '返回日线'
+      : (plan.daysAdvanced === 0 ? `返回${pWord}`
         : (plan.needFinishPartialDay
-          ? `结清当天并返回 (+${plan.daysAdvanced}${unit})`
-          : `返回日线 (+${plan.daysAdvanced}${unit})`));
+          ? `结清本${wk ? '周' : '天'}并返回 (+${plan.daysAdvanced}${unit})`
+          : `返回${pWord} (+${plan.daysAdvanced}${unit})`));
     const zoneTag = d?.session === 'us_et' ? '16:00 ET' : 'UTC';
-    const kindTag = d && d.kind !== 'crypto' ? ' · 永续 24/7' : '';
+    const kindTag = d && d.kind !== 'crypto' ? ' · 永续' : '';
+    const wkBadge = wk ? `<span class="de-tag is-week">周线</span>` : '';
     const titleHtml = blind
-      ? `🔬 <span class="de-title-txt">精细入场下钻</span><span class="de-tag">盲测 · 仅向未来</span>`
-      : `🔬 <span class="de-title-txt">${esc(ST.ctx?.sym || '')} 下钻</span><span class="de-tag is-replay">复盘 · ${zoneTag}${kindTag}</span>`;
+      ? `🔬 <span class="de-title-txt">${wk ? '周线下钻' : '精细入场下钻'}</span>${wkBadge}<span class="de-tag">盲测</span>`
+      : `🔬 <span class="de-title-txt">${esc(ST.ctx?.sym || '')} 下钻</span>${wkBadge}<span class="de-tag is-replay">复盘 · ${zoneTag}${kindTag}</span>`;
+    const riskTf = lite ? '4H' : '15m';
+    const remCount = lite ? plan.remainSteps : plan.remainM15;
     const clockTip = plan.needFinishPartialDay
-      ? `当前交易日尚未收盘，剩余 ${plan.remainM15} 根 15m`
+      ? `当前${wk ? '周线' : '交易日'}尚未收盘，剩余 ${remCount} 根 ${riskTf}`
       : (blind ? '当前已揭示游标 (相对时间)' : `当前已揭示游标 (${zoneTag})`);
+    const tfs = availTfs();
+    const splitPair = wk ? '1D|4H' : '4H|15m';
+    const h4OnlyBtn = !wk
+      ? `<button type="button" class="de-tog is-lite${lite ? ' on' : ''}" data-de="toggle-h4only"${!d || busy ? ' disabled' : ''} title="纯 4H 步进（仅拉取 4H，省流量看多周行情；点 1H/15m 或分屏随时按需切回）">${ST.switchingMode && !lite ? '切换中…' : '纯4H'}</button>`
+      : '';
     el.innerHTML = `
       <div class="de-hl">
         <span class="de-title">${titleHtml}</span>
         <div class="de-seg" role="tablist" aria-label="下钻周期">
-          ${C().TIMEFRAMES.map((tf, i) => `<button type="button" data-de="tf" data-tf="${tf}" class="${ST.tf === tf ? 'active' : ''}"${ST.loading ? ' disabled' : ''}>${tf}<kbd>${i + 1}</kbd></button>`).join('')}
+          ${tfs.map((tf, i) => {
+            const dim = !wk && lite && (tf === '1H' || tf === '15m');
+            return `<button type="button" data-de="tf" data-tf="${tf}" class="${ST.tf === tf ? 'active' : ''}${dim ? ' is-dim' : ''}"${busy ? ' disabled' : ''}${dim ? ' title="点击按需加载当前附近 15m 窗口"' : ''}>${tf}<kbd>${i + 1}</kbd></button>`;
+          }).join('')}
         </div>
-        <span class="de-clock${plan.daysAdvanced > 0 ? ' is-fwd' : ''}" title="${esc(clockTip)}">${esc(statusTxt)}${plan.needFinishPartialDay ? ` · 余 ${plan.remainM15} 根` : ''}</span>
+        <button type="button" class="de-tog de-hide-mob${ST.splitOn ? ' on' : ''}" data-de="toggle-split"${!d || busy ? ' disabled' : ''} title="${splitPair} 同屏联动（快捷键 V）">${ST.splitOn ? `◫ ${splitPair}` : '◫ 分屏'}<kbd>V</kbd></button>
+        <button type="button" class="de-tog${ST.macdOn ? ' on' : ''}" data-de="toggle-macd"${!d || busy ? ' disabled' : ''} title="显示 / 隐藏 MACD (12,26,9) 副图">MACD</button>
+        ${h4OnlyBtn}
+        <span class="de-clock${plan.daysAdvanced > 0 ? ' is-fwd' : ''}" title="${esc(clockTip)}">${esc(statusTxt)}${esc(remainText(plan))}</span>
       </div>
       <div class="de-hr">
-        <button type="button" class="btn btn-primary" data-de="step"${atEnd || ST.extending ? ' disabled' : ''} title="快捷键 → 或空格（按当前周期推进 1 根，并逐根 15m 校验止损）">${nextLbl}</button>
-        <button type="button" class="btn" data-de="finish-day"${atEnd || ST.extending ? ' disabled' : ''} title="逐根 15m 推进至当前/下一交易日收盘">${plan.needFinishPartialDay ? '⏩ 收完本日' : '⏩ 推完1日'}</button>
+        <button type="button" class="btn btn-primary" data-de="step"${atEnd || ST.extending ? ' disabled' : ''} title="快捷键 → 或空格（按当前周期推进 1 根，并逐根 ${riskTf} 校验止损）">${nextLbl}</button>
+        <button type="button" class="btn" data-de="finish-day"${atEnd || ST.extending ? ' disabled' : ''} title="逐根 ${riskTf} 推进至当前/下一${wk ? '周线' : '交易日'}收盘">${plan.needFinishPartialDay ? `⏩ 收完本${wk ? '周' : '日'}` : `⏩ 推完1${wk ? '周' : '日'}`}</button>
         <button type="button" class="btn${plan.daysAdvanced > 0 ? ' btn-outline' : ''}" data-de="return"${ST.returning ? ' disabled' : ''} title="快捷键 Esc">${retLbl}</button>
       </div>`;
   }
@@ -935,11 +1346,17 @@
     if (!el) return;
     const parts = [];
     const blind = isBlind();
+    const wk = isWeekly();
+    const lite = isH4Only();
+    const pWord = parentWord();
+    const unit = unitWord();
     if (ST.confirmReturn && ST.data) {
       const plan = currentPlan();
-      const wkNote = (!blind && plan.remainM15 > 96) ? '（含周末/休市 24/7 永续时段）' : '';
+      const riskTf = lite ? '4H' : '15m';
+      const remCount = lite ? plan.remainSteps : plan.remainM15;
+      const wkNote = (!blind && !wk && !lite && plan.remainM15 > 96) ? '（含周末/休市 24/7 永续时段）' : '';
       parts.push(`<div class="de-banner">
-        <span>⚠ 当前停在 <b>${esc(fmtStatus(ST.data.cursorEndSec))}</b>，返回日线将自动用剩余 <b>${plan.remainM15}</b> 根 15m 走完本交易日${wkNote}并校验止损/爆仓（日线进度 +${plan.daysAdvanced} ${(!blind && ST.data.kind !== 'crypto') ? '日' : '天'}）。</span>
+        <span>⚠ 当前停在 <b>${esc(fmtStatus(ST.data.cursorEndSec))}</b>，返回${pWord}将自动用剩余 <b>${remCount}</b> 根 ${riskTf} 走完本${wk ? '周' : '交易日'}${wkNote}并校验止损/爆仓（${pWord}进度 +${plan.daysAdvanced} ${unit}）。</span>
         <div class="de-banner-acts">
           <button type="button" class="btn" data-de="cancel-ret">继续留在此处</button>
           <button type="button" class="btn btn-primary" data-de="confirm-ret">确认结清并返回</button>
@@ -952,7 +1369,7 @@
         ? '属永续/前复权分红或盘后差异'
         : ((!blind && ST.data.kind === 'metal') ? '属现货与永续基差' : '属数据源基差');
       parts.push(`<div class="de-banner is-info">
-        <span>ℹ 公开 ${esc(ST.data.source)} 与主图日线收盘基准存在 <b>${s}${ST.data.basisPct.toFixed(2)}%</b> 基差（${reason}），止损与成交均以小周期实价结算。</span>
+        <span>ℹ 公开 ${esc(ST.data.source)} 与主图${pWord}收盘基准存在 <b>${s}${ST.data.basisPct.toFixed(2)}%</b> 基差（${reason}），止损与成交均以小周期实价结算。</span>
       </div>`);
     }
     el.innerHTML = parts.join('');
@@ -961,12 +1378,19 @@
   function renderStateMask() {
     const el = document.getElementById('drillStateMask');
     if (!el) return;
+    const wk = isWeekly();
+    const pWord = parentWord();
     if (ST.loading) {
       el.hidden = false;
-      el.innerHTML = `<b>正在按需拉取 4H / 15m 公开行情…</b><p>仅拉取 D-6 ~ D+3 窗口（约 1 次请求，零后端、不预装全量数据）。</p>`;
+      el.innerHTML = wk
+        ? `<b>正在按需拉取周线下钻 4H 行情…</b><p>1D 复用本地主图数据，4H 拉取约 120 天背景 + 30 天前瞻（不下载 15m，零后端）。</p>`
+        : `<b>正在按需拉取 4H / 15m 公开行情…</b><p>4H 背景 120 天 + 15m 仅 D-6 ~ D+3 窗口（零后端、不预装全量数据）。</p>`;
+    } else if (ST.switchingMode) {
+      el.hidden = false;
+      el.innerHTML = `<b>正在按需拉取当前游标附近行情…</b><p>仅拉取所需窗口，请稍候。</p>`;
     } else if (ST.error) {
       el.hidden = false;
-      el.innerHTML = `<b>⚠ 无法加载小周期行情</b><p>${esc(ST.error)}</p><div class="de-banner-acts"><button type="button" class="btn btn-primary" data-de="retry">重试</button><button type="button" class="btn" data-de="return">返回日线</button></div>`;
+      el.innerHTML = `<b>⚠ 无法加载小周期行情</b><p>${esc(ST.error)}</p><div class="de-banner-acts"><button type="button" class="btn btn-primary" data-de="retry">重试</button><button type="button" class="btn" data-de="return">返回${pWord}</button></div>`;
     } else {
       el.hidden = true;
       el.innerHTML = '';
@@ -988,6 +1412,22 @@
     return `<div class="de-tags-wrap">${pills.join('')}</div>`;
   }
 
+  function buildAddPreviewText(pos, px) {
+    const cap = Math.max(0, parseFloat(ST.addCapStr) || 0);
+    const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+    const pv = previewAddAvg(pos, cap, lev, px);
+    if (!(cap > 0) || !(pv.avg > 0)) return `<span>输入加仓额后预览新均价</span><span></span>`;
+    return `<span>加后均价 <b>${fmtPx(pv.avg, ST.precision)}</b></span><span>总名义 <b>${fmtU(pv.notional)}</b></span>`;
+  }
+
+  function updateAddPreviewOnly() {
+    const box = document.getElementById('drillAddPrev');
+    if (!box || ST.addPosPid == null) return;
+    const pos = B()?.getPositions().find(p => p.id === ST.addPosPid);
+    if (!pos) return;
+    box.innerHTML = buildAddPreviewText(pos, currentPrice());
+  }
+
   function renderSide() {
     const el = document.getElementById('drillSide');
     if (!el) return;
@@ -996,6 +1436,11 @@
     const bal = bridge ? bridge.getBalance() : 0;
     const eq = bridge ? bridge.getEquity(px) : 0;
     const plan = currentPlan();
+    const wk = isWeekly();
+    const lite = isH4Only();
+    const pWord = parentWord();
+    const unit = unitWord();
+    const riskTf = lite ? '4H' : '15m';
     const remDays = Math.max(0, (ST.ctx?.remainSteps || 0) - plan.daysAdvanced);
     const isShort = ST.side === '空';
     const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
@@ -1018,10 +1463,15 @@
       const r0p = bridge.ensureRisk(pos);
       const rv = r0p ? pnl / r0p : null;
       const cls = pnl >= 0 ? 'de-up' : 'de-down';
+      const bd = bridge.addBudget ? bridge.addBudget(pos, px) : { u: 0, used: 0, avail: 0 };
+      const canAdd = bd.avail > 0.01 && px > 0;
       const editing = ST.editStopPid === pos.id;
-      return `<div class="de-pos">
+      const adding = ST.addPosPid === pos.id;
+      const legPill = formatLegTfs(pos);
+      const addCount = Math.max(0, (pos.entries?.length || 1) - 1);
+      return `<div class="de-pos" data-pid="${pos.id}">
         <div class="de-pos-h">
-          <span><b>#${pos.id}</b> <span class="${pos.side === '空' ? 'de-down' : 'de-up'}">${pos.side}</span> <span class="drill-tf-pill is-xs">${esc(pos.entry_tf || '1D')}</span></span>
+          <span><b>#${pos.id}</b> <span class="${pos.side === '空' ? 'de-down' : 'de-up'}">${pos.side}</span> <span class="drill-tf-pill is-xs">${esc(legPill)}</span>${addCount ? ` <span class="de-note">+${addCount}加</span>` : ''}</span>
           <b class="${cls}">${fmtU(pnl, true)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%${rv != null ? ' · ' + (rv >= 0 ? '+' : '') + rv.toFixed(2) + 'R' : ''})</b>
         </div>
         <div class="de-field-row de-note">
@@ -1029,17 +1479,52 @@
           <span>止损 <b>${pos.stop > 0 ? fmtPx(pos.stop, ST.precision) : '未设'}</b></span>
           <span>本金 <b>${fmtU(cap)}</b></span>
         </div>
+        ${bd.avail > 0.01 || bd.used > 0.01 ? `<div class="de-field-row de-note">
+          <span>可加浮盈 <b class="${canAdd ? 'de-up' : ''}">${fmtU(bd.avail)}</b></span>
+          <span>${bd.used > 0.01 ? `已滚仓 <b>${fmtU(bd.used)}</b>` : '并入同笔算总 R'}</span>
+        </div>` : ''}
         ${editing ? `<div class="de-inp-wrap">
           <input type="number" step="any" class="de-inp" id="drillEditStopInp" value="${esc(ST.editStopStr)}" placeholder="新止损价">
           <button type="button" class="btn" data-de="pick-pos-stop" data-pid="${pos.id}" title="点图选取">🎯</button>
           <button type="button" class="btn btn-primary" data-de="save-pos-stop" data-pid="${pos.id}">保存</button>
           <button type="button" class="btn" data-de="cancel-pos-stop">✕</button>
         </div>` : `<div class="de-pos-acts">
-          <button type="button" class="btn" data-de="be-pos" data-pid="${pos.id}">🛡 推保本</button>
+          <button type="button" class="btn${adding ? ' btn-primary' : ''}" data-de="toggle-add" data-pid="${pos.id}"${!canAdd && !adding ? ' disabled title="需本笔产生未用浮盈才可加仓"' : ' title="用本笔浮盈加仓（不扣可用余额、不改 1R 基准）"'}>＋ 加仓</button>
+          <button type="button" class="btn" data-de="be-pos" data-pid="${pos.id}">🛡 保本</button>
           <button type="button" class="btn" data-de="edit-pos-stop" data-pid="${pos.id}">✎ 改损</button>
           <button type="button" class="btn" data-de="close-pos" data-pid="${pos.id}" data-r="0.5">平50%</button>
           <button type="button" class="btn btn-danger" data-de="close-pos" data-pid="${pos.id}" data-r="1">全平</button>
         </div>`}
+        ${adding ? `<div class="de-add-box" id="drillAddBox">
+          <div class="de-field-row">
+            <b style="font-size:11.5px">浮盈加仓 · ${esc(ST.tf)}</b>
+            <span class="de-note">最多 ${fmtU(bd.avail)} · 不扣余额</span>
+          </div>
+          <div class="de-chips">
+            <button type="button" class="de-chip" data-de="add-frac" data-pid="${pos.id}" data-f="0.333333">1/3</button>
+            <button type="button" class="de-chip" data-de="add-frac" data-pid="${pos.id}" data-f="0.5">1/2</button>
+            <button type="button" class="de-chip" data-de="add-frac" data-pid="${pos.id}" data-f="1">全加</button>
+          </div>
+          <div class="de-grid2">
+            <label class="de-field">
+              <span>加仓浮盈 (U)</span>
+              <input type="number" step="any" min="0.01" class="de-inp" id="drillAddCapInp" value="${esc(ST.addCapStr)}" placeholder="≤ ${bd.avail.toFixed(1)}">
+            </label>
+            <label class="de-field">
+              <span>杠杆 (1–125x)</span>
+              <input type="number" step="1" min="1" max="125" class="de-inp" id="drillAddLevInp" value="${esc(ST.addLevStr)}">
+            </label>
+          </div>
+          <div class="de-inp-wrap">
+            <input type="number" step="any" class="de-inp" id="drillAddStopInp" value="${esc(ST.addStopStr)}" placeholder="可选：新止损价">
+            <button type="button" class="de-chip" data-de="add-new-be" data-pid="${pos.id}" title="填入加仓后新加权均价作为保本止损">新保本</button>
+          </div>
+          <div class="de-add-prev" id="drillAddPrev">${buildAddPreviewText(pos, px)}</div>
+          <div class="de-pos-acts" style="justify-content:flex-end">
+            <button type="button" class="btn" data-de="cancel-add">取消</button>
+            <button type="button" class="btn btn-primary" data-de="confirm-add" data-pid="${pos.id}"${!canAdd ? ' disabled' : ''}>确认加仓</button>
+          </div>
+        </div>` : ''}
       </div>`;
     }).join('') : '<div class="de-note">当前无持仓。按 <kbd>→</kbd> 步进观察结构，找到窄止损买点后开单。</div>';
 
@@ -1051,7 +1536,7 @@
       <div class="de-acct">
         <div><small>可用保证金</small><b>${fmtU(bal)}</b></div>
         <div><small>实时净值</small><b>${fmtU(eq)}</b></div>
-        <div><small>剩余日线</small><b>${remDays} 天</b></div>
+        <div><small>剩余${pWord}</small><b>${remDays} ${unit}</b></div>
       </div>
 
       <div class="de-card">
@@ -1119,14 +1604,14 @@
           <button type="button" class="de-chip${ST.tagsExpanded ? ' on' : ''}" data-de="toggle-tags">🏷 开仓标签${ST.selectedTags.size ? ` (${ST.selectedTags.size})` : ''}</button>
           ${renderTagPickerHtml()}
         </div>
-        ${atBase ? `<div class="de-note">提示：当前停在${isBlind() ? ' D0 ' : ''}收盘基准（与主图一致），点「下一根」可推进到后续行情。</div>` : ''}
-        <button type="button" class="de-submit ${isShort ? 'short' : 'long'}" data-de="open"${ST.loading || !ST.data || !(px > 0) ? ' disabled' : ''}>
+        ${atBase ? `<div class="de-note">提示：当前停在${isBlind() ? ` ${wk ? 'W0' : 'D0'} ` : ''}收盘基准（与主图一致），点「下一根」可推进到后续行情。</div>` : ''}
+        <button type="button" class="de-submit ${isShort ? 'short' : 'long'}" data-de="open"${ST.loading || ST.switchingMode || !ST.data || !(px > 0) ? ' disabled' : ''}>
           确认${ST.side === '空' ? '做空' : '做多'} · ${esc(ST.tf)}
         </button>
       </div>
 
       <div class="de-card">
-        <div class="de-card-h"><span>当前持仓 (${openPos.length})</span><span class="de-note">按 15m 逐根判止损</span></div>
+        <div class="de-card-h"><span>当前持仓 (${openPos.length})</span><span class="de-note">按 ${riskTf} 逐根判止损</span></div>
         ${posHtml}
       </div>
 
@@ -1144,10 +1629,18 @@
         <div id="drillBanners"></div>
         <div class="de-body">
           <div class="de-chart-wrap" id="drillChartWrap">
-            <div class="de-hud" id="drillHud"></div>
-            <div class="de-chart-host" id="drillChartHost"></div>
-            <div class="dist-tag" id="drillDistTag" aria-hidden="true"></div>
-            <div class="stop-drag-badge tnum is-dn" id="drillDragBadge" hidden></div>
+            <div class="de-charts" id="drillCharts">
+              <div class="de-pane de-pane-sec" id="drillSecPane" hidden>
+                <div class="de-hud de-hud-sec" id="drillSecHud"></div>
+                <div class="de-chart-host" id="drillSecHost"></div>
+              </div>
+              <div class="de-pane de-pane-main" id="drillMainPane">
+                <div class="de-hud" id="drillHud"></div>
+                <div class="de-chart-host" id="drillChartHost"></div>
+                <div class="dist-tag" id="drillDistTag" aria-hidden="true"></div>
+                <div class="stop-drag-badge tnum is-dn" id="drillDragBadge" hidden></div>
+              </div>
+            </div>
             <div class="de-pick-tip" id="drillPickTip" hidden></div>
             <div class="de-state-mask" id="drillStateMask" hidden></div>
           </div>
@@ -1173,22 +1666,24 @@
   function processStopsBetween(fromEndSec, toEndSec, silent = false) {
     const bridge = B();
     if (!bridge || !ST.data || toEndSec <= fromEndSec) return [];
-    const bars = C().sliceBarsBetween(ST.data.bars15m, fromEndSec, toEndSec);
+    const { bars, stepSec, tfLabel } = C().getRiskBarsBetween(ST.data, fromEndSec, toEndSec);
     const hits = [];
     for (const b of bars) {
       const openPos = bridge.getPositions();
       if (!openPos.length) break;
       for (const pos of openPos) {
-        const res = C().evaluateBarRisk(pos, b, bridge.pnlOf, bridge.posMargin);
+        const res = C().evaluateBarRisk(pos, b, bridge.pnlOf, bridge.posMargin, stepSec);
         if (res.maxR != null) pos.maxR = res.maxR;
         if (res.minR != null) pos.minR = res.minR;
         if (res.triggered) {
-          const sess = sessionForBar(b.time);
+          const sess = sessionForBar(b.time, stepSec);
           const dayOpen = sess.dayOpenSec;
           const stepAt = (ST.ctx?.step || 0) + sess.step;
-          const out = bridge.stopOut(pos, res.execPx, res.pnl, dayOpen, b.time, '15m', res.reason, stepAt);
+          const out = bridge.stopOut(pos, res.execPx, res.pnl, dayOpen, b.time, tfLabel, res.reason, stepAt);
           if (out) {
             ST.stoppedCount++;
+            if (ST.addPosPid === pos.id) ST.addPosPid = null;
+            if (ST.editStopPid === pos.id) ST.editStopPid = null;
             hits.push({ pos, res, rec: out.rec });
             ST.markers.push({
               exactT: b.time,
@@ -1197,13 +1692,13 @@
               shape: 'circle',
               text: `#${pos.id}${res.reason === '触发止损' ? '损' : '爆'}`,
             });
-            logEvent('stop', `#${pos.id} ${pos.side} ${res.reason} @ ${fmtPx(res.execPx, ST.precision)} (${fmtU(res.pnl, true)})`, b.time + C().M15_SEC);
+            logEvent('stop', `#${pos.id} ${pos.side} ${res.reason} @ ${fmtPx(res.execPx, ST.precision)} (${fmtU(res.pnl, true)})`, b.time + stepSec);
           }
         }
       }
     }
     if (hits.length && !silent) {
-      root.showToast?.(`⚠ 触发 ${hits.length} 笔止损/强平（按 15m 逐根判定）`, 'warn', 2600);
+      root.showToast?.(`⚠ 触发 ${hits.length} 笔止损/强平（按 ${tfLabel} 逐根判定）`, 'warn', 2600);
     }
     return hits;
   }
@@ -1213,14 +1708,17 @@
     if (ST.extending) return;
     ST.extending = true;
     renderHeader();
+    const lite = isH4Only();
+    const extSpan = (lite ? C().EXTEND_H4_DAYS : C().EXTEND_M15_DAYS) * C().DAY_SEC;
     try {
       await C().extendForward(ST.data, {
-        untilSec: Math.min(ST.data.maxEndSec, Math.max(targetEndSec, ST.data.loadedEndSec + C().EXTEND_M15_DAYS * C().DAY_SEC)),
+        h4Only: lite,
+        untilSec: Math.min(ST.data.maxEndSec, Math.max(targetEndSec, ST.data.loadedEndSec + extSpan)),
         signal: ST.abortCtrl?.signal,
       });
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        root.showToast?.('⚠ 续载后续 15m 行情失败：' + (err?.message || '网络异常'), 'warn', 2800);
+        root.showToast?.(`⚠ 续载后续 ${lite ? '4H' : '15m'} 行情失败：` + (err?.message || '网络异常'), 'warn', 2800);
       }
     } finally {
       ST.extending = false;
@@ -1240,29 +1738,165 @@
     ST.data.cursorEndSec = next;
     ST.confirmReturn = false;
     const hits = processStopsBetween(prev, next, silentStops);
-    // 距离已加载末尾 ≤ 12 小时时后台预续载
-    if (ST.data.loadedEndSec - ST.data.cursorEndSec <= 48 * C().M15_SEC && ST.data.loadedEndSec < ST.data.maxEndSec) {
-      ensureLoadedTo(ST.data.cursorEndSec + C().EXTEND_M15_DAYS * C().DAY_SEC);
+    const lite = isH4Only();
+    const lowWater = lite ? (3 * C().DAY_SEC) : (48 * C().M15_SEC);
+    const extSpan = (lite ? C().EXTEND_H4_DAYS : C().EXTEND_M15_DAYS) * C().DAY_SEC;
+    if (ST.data.loadedEndSec - ST.data.cursorEndSec <= lowWater && ST.data.loadedEndSec < ST.data.maxEndSec) {
+      ensureLoadedTo(ST.data.cursorEndSec + extSpan);
     }
     refreshAll();
     return hits;
   }
 
   async function stepOne() {
-    if (!ST.data || ST.loading || ST.returning || ST.extending) return;
+    if (!ST.data || ST.loading || ST.returning || ST.extending || ST.switchingMode) return;
     if (ST.data.cursorEndSec >= ST.data.maxEndSec) {
-      root.showToast?.('已达本局剩余步数上限，请点击「返回日线」结算', 'info', 2200);
+      root.showToast?.(`已达本局剩余步数上限，请点击「返回${parentWord()}」结算`, 'info', 2200);
       return;
     }
-    const next = C().nextCursorEnd(ST.data.cursorEndSec, ST.tf, ST.data.maxEndSec);
+    let next = null;
+    if (ST.tf === '1D' && Array.isArray(ST.data.bars1d) && ST.data.bars1d.length) {
+      const sess = ST.data.session || 'utc24';
+      for (let i = 0; i < ST.data.bars1d.length; i++) {
+        const c = C().sessionCloseOf(ST.data.bars1d[i].time, sess);
+        if (c > ST.data.cursorEndSec) { next = Math.min(ST.data.maxEndSec, c); break; }
+      }
+    }
+    if (next == null) next = C().nextCursorEnd(ST.data.cursorEndSec, ST.tf, ST.data.maxEndSec);
     await advanceTo(next);
   }
 
   async function finishCurrentDay() {
-    if (!ST.data || ST.loading || ST.returning || ST.extending) return;
+    if (!ST.data || ST.loading || ST.returning || ST.extending || ST.switchingMode) return;
     if (ST.data.cursorEndSec >= ST.data.maxEndSec) return;
     const next = C().nextDayEnd(ST.data.cursorEndSec, ST.data.maxEndSec, ST.data.sessions);
     await advanceTo(next);
+  }
+
+  async function exitH4Only() {
+    if (!ST.data || isWeekly() || !ST.data.h4Only) return true;
+    if (ST.switchingMode) return false;
+    ST.switchingMode = true;
+    renderHeader();
+    renderStateMask();
+    renderSide();
+    try {
+      const res = await C().ensure15mAround(ST.data, ST.data.cursorEndSec, { signal: ST.abortCtrl?.signal });
+      if (!ST.open) return false;
+      if (res.fetched) root.showToast?.('✓ 已按需加载当前附近 15m 窗口', 'info', 1600);
+      return true;
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        root.showToast?.('⚠ ' + (err?.message || '拉取 15m 失败，保持纯 4H 模式'), 'warn', 2600);
+      }
+      return false;
+    } finally {
+      ST.switchingMode = false;
+      renderStateMask();
+    }
+  }
+
+  async function toggleH4Only() {
+    if (!ST.data || isWeekly() || ST.loading || ST.returning || ST.switchingMode) return;
+    if (!ST.data.h4Only) {
+      ST.switchingMode = true;
+      renderHeader();
+      renderStateMask();
+      try {
+        const want = Math.min(ST.data.maxEndSec, ST.data.cursorEndSec + C().INIT_H4_FWD_DAYS * C().DAY_SEC);
+        await C().ensure4hTo(ST.data, want, { signal: ST.abortCtrl?.signal });
+        if (!ST.open) return;
+        ST.data.h4Only = true;
+        ST.data.loadedEndSec = ST.data.loaded4hEndSec;
+        ST.tf = '4H';
+        ST.hoverBar = null;
+        if (ST.splitOn) { ST.splitOn = false; destroySecChart(); }
+        root.showToast?.('✓ 已切至纯 4H 步进（后续不再拉取 15m）', 'info', 1800);
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          root.showToast?.('⚠ 切换纯 4H 失败：' + (err?.message || '网络异常'), 'warn', 2400);
+        }
+      } finally {
+        ST.switchingMode = false;
+      }
+      renderHeader();
+      renderBanners();
+      renderStateMask();
+      updateSplitDom();
+      syncChartData(true);
+      renderSide();
+    } else {
+      const ok = await exitH4Only();
+      if (!ST.open) return;
+      if (ok && ST.tf === '4H') ST.tf = '15m';
+      renderHeader();
+      renderBanners();
+      renderStateMask();
+      syncChartData(true);
+      renderSide();
+    }
+  }
+
+  async function switchTf(tf) {
+    if (!ST.data || ST.loading || ST.returning || ST.switchingMode) return;
+    if (!availTfs().includes(tf)) return;
+    const wasH4Only = !!ST.data.h4Only;
+    if (!isWeekly() && wasH4Only && (tf === '1H' || tf === '15m')) {
+      const ok = await exitH4Only();
+      if (!ok || !ST.open) { renderHeader(); renderSide(); return; }
+    }
+    const hadSplit = ST.splitOn && tf === secTf();
+    if (hadSplit) {
+      ST.splitOn = false;
+      destroySecChart();
+    }
+    if (tf !== ST.tf || wasH4Only || hadSplit) {
+      ST.tf = tf;
+      ST.hoverBar = null;
+      renderHeader();
+      renderBanners();
+      updateSplitDom();
+      syncChartData(true);
+      renderSide();
+    }
+  }
+
+  async function toggleSplit() {
+    if (!ST.data || ST.loading || ST.returning || ST.switchingMode || !canSplit()) return;
+    if (!ST.splitOn) {
+      if (!isWeekly() && ST.data.h4Only) {
+        const ok = await exitH4Only();
+        if (!ok || !ST.open) { renderHeader(); renderSide(); return; }
+      }
+      if (ST.tf === secTf()) ST.tf = isWeekly() ? '4H' : '15m';
+      ST.splitOn = true;
+    } else {
+      ST.splitOn = false;
+      destroySecChart();
+    }
+    renderHeader();
+    renderBanners();
+    updateSplitDom();
+    syncChartData(true);
+    renderSide();
+    requestAnimationFrame(refreshChartGeom);
+  }
+
+  function toggleMacd() {
+    if (!ST.data || ST.loading || ST.returning) return;
+    ST.macdOn = !ST.macdOn;
+    saveMacdPref(ST.macdOn);
+    const pal = chartPalette();
+    if (ST.chart && ST.macdSeries) {
+      applyMacdLayout(ST.chart, ST.macdSeries, ST.macdOn);
+      setMacdData(ST.macdSeries, ST.lastVisibleBars, pal);
+    }
+    if (ST.secChart && ST.secMacd) {
+      applyMacdLayout(ST.secChart, ST.secMacd, ST.macdOn);
+      setMacdData(ST.secMacd, ST.secBars, pal);
+    }
+    renderHeader();
+    requestAnimationFrame(() => requestAnimationFrame(refreshChartGeom));
   }
 
   function submitOpen() {
@@ -1280,10 +1914,10 @@
       root.showToast?.(`⚠ ${ST.side}单止损必须位于现价 ${fmtPx(px, ST.precision)} 的不利一侧`, 'warn', 2400);
       return;
     }
-    const bar = current15mBar();
-    const exactT = bar ? bar.time : (ST.data.cursorEndSec - C().M15_SEC);
-    const dayOpen = sessionForBar(exactT).dayOpenSec;
-    const stepAt = currentDailyStep();
+    const { bar, stepSec } = latestStateBar();
+    const exactT = bar ? bar.time : (ST.data.cursorEndSec - stepSec);
+    const dayOpen = sessionForBar(exactT, stepSec).dayOpenSec;
+    const stepAt = currentParentStep();
     const tags = [...ST.selectedTags];
     const logic = `下钻 ${ST.tf} 入场` + (tags.length ? ` · ${tags.join(' / ')}` : '');
     let errMsg = '';
@@ -1326,19 +1960,72 @@
     root.showToast?.(`✓ #${pos.id} ${ST.side}单已按 ${ST.tf} 价 ${fmtPx(px, ST.precision)} 开仓`, 'ok', 1800);
   }
 
+  function submitAddPos(pid) {
+    const bridge = B();
+    const px = currentPrice();
+    if (!bridge || !ST.data || !(px > 0) || typeof bridge.add !== 'function') return;
+    const pos = bridge.getPositions().find(p => p.id === pid);
+    if (!pos) return;
+    const cap = parseFloat(ST.addCapStr);
+    const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+    const stopRaw = ST.addStopStr.trim();
+    const newStop = stopRaw ? parseFloat(stopRaw) : null;
+    const { bar, stepSec } = latestStateBar();
+    const exactT = bar ? bar.time : (ST.data.cursorEndSec - stepSec);
+    const dayOpen = sessionForBar(exactT, stepSec).dayOpenSec;
+    const stepAt = currentParentStep();
+    const res = bridge.add(pos, {
+      price: px,
+      capital: cap,
+      leverage: lev,
+      stop: newStop,
+      barTime: dayOpen,
+      exactT,
+      entryTf: ST.tf,
+      exactEntryEnd: ST.data.cursorEndSec,
+      stepOverride: stepAt,
+      logic: `下钻 ${ST.tf} 浮盈加仓`,
+    });
+    if (!res?.ok) {
+      root.showToast?.('⚠ ' + (res?.msg || '加仓失败'), 'warn', 2400);
+      return;
+    }
+    ST.addedCount++;
+    ST.addPosPid = null;
+    ST.addCapStr = '';
+    ST.addStopStr = '';
+    const isShort = pos.side === '空';
+    ST.markers.push({
+      exactT,
+      position: isShort ? 'aboveBar' : 'belowBar',
+      color: chartPalette().add,
+      shape: isShort ? 'arrowDown' : 'arrowUp',
+      text: `#${pos.id}+${ST.tf}`,
+    });
+    logEvent('add', `#${pos.id} 浮盈加仓 ${ST.tf} @ ${fmtPx(px, ST.precision)} · +${fmtU(res.leg.capital)}×${res.leg.leverage}x · 新均价 ${fmtPx(res.avg, ST.precision)}`);
+    renderPriceLines();
+    renderMarkers();
+    renderSide();
+    root.showToast?.(`✓ #${pos.id} 已用浮盈加仓 +${fmtU(res.leg.capital)} · 新均价 ${fmtPx(res.avg, ST.precision)}`, 'ok', 2000);
+  }
+
   function submitClosePos(pid, ratio) {
     const bridge = B();
     const px = currentPrice();
     if (!bridge || !ST.data || !(px > 0)) return;
     const pos = bridge.getPositions().find(p => p.id === pid);
     if (!pos) return;
-    const bar = current15mBar();
-    const exactT = bar ? bar.time : (ST.data.cursorEndSec - C().M15_SEC);
-    const dayOpen = sessionForBar(exactT).dayOpenSec;
-    const stepAt = currentDailyStep();
+    const { bar, stepSec } = latestStateBar();
+    const exactT = bar ? bar.time : (ST.data.cursorEndSec - stepSec);
+    const dayOpen = sessionForBar(exactT, stepSec).dayOpenSec;
+    const stepAt = currentParentStep();
     const out = bridge.close(pos, ratio, px, dayOpen, exactT, ST.tf, ratio >= 1 ? `下钻 ${ST.tf} 平仓` : `下钻 ${ST.tf} 减仓`, stepAt);
     if (!out) return;
-    if (ratio >= 1) ST.closedCount++;
+    if (ratio >= 1) {
+      ST.closedCount++;
+      if (ST.addPosPid === pid) ST.addPosPid = null;
+      if (ST.editStopPid === pid) ST.editStopPid = null;
+    }
     ST.markers.push({
       exactT,
       position: pos.side === '多' ? 'aboveBar' : 'belowBar',
@@ -1359,12 +2046,18 @@
       return;
     }
     const plan = currentPlan();
+    const pWord = parentWord();
+    const wk = isWeekly();
     if (plan.daysAdvanced === 0) {
       const opened = ST.openedCount;
+      const added = ST.addedCount;
       const baseEnd = ST.data?.baseDayEnd;
       closeImmediate();
       root.commitDrillAdvance?.(0, baseEnd);
-      if (opened > 0) root.showToast?.(`✓ 已返回日线 · 新增 ${opened} 笔下钻仓位`, 'ok', 1800);
+      if (opened > 0 || added > 0) {
+        const msg = [opened ? `新增 ${opened} 笔` : '', added ? `加仓 ${added} 次` : ''].filter(Boolean).join(' / ');
+        root.showToast?.(`✓ 已返回${pWord} · ${msg}`, 'ok', 1800);
+      }
       return;
     }
     ST.returning = true;
@@ -1389,17 +2082,19 @@
       const targetDayEnd = plan.targetDayEnd;
       const daysAdv = plan.daysAdvanced;
       const opened = ST.openedCount;
+      const added = ST.addedCount;
       const stopped = ST.stoppedCount;
-      const unit = (!isBlind() && ST.data?.kind !== 'crypto') ? '日' : '天';
+      const unit = unitWord();
       closeImmediate();
       root.commitDrillAdvance?.(daysAdv, targetDayEnd);
       if (settleHits.length) {
-        root.showToast?.(`⚠ 返回日线 (+${daysAdv} ${unit}) · 结清当天剩余时段触发 ${settleHits.length} 笔止损/强平`, 'warn', 3200);
+        root.showToast?.(`⚠ 返回${pWord} (+${daysAdv} ${unit}) · 结清本${wk ? '周' : '天'}剩余时段触发 ${settleHits.length} 笔止损/强平`, 'warn', 3200);
       } else {
         const extra = [];
         if (opened) extra.push(`开仓 ${opened} 笔`);
+        if (added) extra.push(`加仓 ${added} 次`);
         if (stopped) extra.push(`止损 ${stopped} 笔`);
-        root.showToast?.(`✓ 已返回日线 (+${daysAdv} ${unit})${extra.length ? ' · ' + extra.join(' / ') : ''}`, 'ok', 2200);
+        root.showToast?.(`✓ 已返回${pWord} (+${daysAdv} ${unit})${extra.length ? ' · ' + extra.join(' / ') : ''}`, 'ok', 2200);
       }
     } finally {
       ST.returning = false;
@@ -1412,6 +2107,16 @@
     if (ST.pickingStop) {
       ST.pickingStop = null;
       renderPickBanner();
+      renderSide();
+      return;
+    }
+    if (ST.addPosPid != null) {
+      ST.addPosPid = null;
+      renderSide();
+      return;
+    }
+    if (ST.editStopPid != null) {
+      ST.editStopPid = null;
       renderSide();
       return;
     }
@@ -1431,10 +2136,13 @@
     ST.open = false;
     ST.loading = false;
     ST.extending = false;
+    ST.switchingMode = false;
     ST.returning = false;
     ST.confirmReturn = false;
     ST.pickingStop = null;
     ST.editStopPid = null;
+    ST.addPosPid = null;
+    ST.splitOn = false;
     destroyChart();
     if (ST.rootEl) {
       ST.rootEl.hidden = true;
@@ -1453,9 +2161,15 @@
     renderStateMask();
     renderSide();
     try {
+      const wk = ST.ctx.parentTf === '1W';
       ST.data = await C().loadInitialWindow(ST.ctx.sym, ST.ctx.dayOpenSec, {
+        parentTf: ST.ctx.parentTf || '1D',
+        h4Only: wk,
+        baseWeekOpenSec: ST.ctx.baseWeekOpenSec,
         refDayClose: ST.ctx.refDayClose,
         futureDayOpens: ST.ctx.futureDayOpens,
+        futureWeeks: ST.ctx.futureWeeks,
+        dailyBars: ST.ctx.dailyBars,
         maxDayEndSec: ST.ctx.maxDayEndSec,
         signal: ST.abortCtrl.signal,
       });
@@ -1467,6 +2181,7 @@
       renderStateMask();
       syncChartData(true);
       renderSide();
+      requestAnimationFrame(() => requestAnimationFrame(refreshChartGeom));
     } catch (err) {
       if (err?.name === 'AbortError' || !ST.open) return;
       ST.loading = false;
@@ -1491,10 +2206,17 @@
     ST.open = true;
     ST.ctx = ctx;
     ST.data = null;
+    ST.tf = ctx.parentTf === '1W' ? '4H' : '15m';
+    ST.splitOn = false;
+    ST.switchingMode = false;
     ST.error = '';
     ST.confirmReturn = false;
     ST.pickingStop = null;
     ST.editStopPid = null;
+    ST.addPosPid = null;
+    ST.addCapStr = '';
+    ST.addLevStr = '';
+    ST.addStopStr = '';
     ST.side = '多';
     ST.stopStr = '';
     ST.stopMethod = null;
@@ -1511,6 +2233,7 @@
     ST.events = [];
     ST.markers = [];
     ST.openedCount = 0;
+    ST.addedCount = 0;
     ST.closedCount = 0;
     ST.stoppedCount = 0;
     const el = ensureRoot();
@@ -1525,14 +2248,13 @@
     if (!btn) return;
     const act = btn.dataset.de;
     if (act === 'tf') {
-      const tf = btn.dataset.tf;
-      if (C().TIMEFRAMES.includes(tf) && tf !== ST.tf) {
-        ST.tf = tf;
-        ST.hoverBar = null;
-        renderHeader();
-        syncChartData(true);
-        renderSide();
-      }
+      switchTf(btn.dataset.tf);
+    } else if (act === 'toggle-split') {
+      toggleSplit();
+    } else if (act === 'toggle-macd') {
+      toggleMacd();
+    } else if (act === 'toggle-h4only') {
+      toggleH4Only();
     } else if (act === 'step') {
       stepOne();
     } else if (act === 'finish-day') {
@@ -1548,6 +2270,7 @@
       const p = Number(btn.dataset.p);
       ST.maOn[p] = !ST.maOn[p];
       if (ST.maSeries[p]) ST.maSeries[p].applyOptions({ visible: !!ST.maOn[p] });
+      if (ST.secMa[p]) ST.secMa[p].applyOptions({ visible: !!ST.maOn[p] });
       renderHud();
     } else if (act === 'side') {
       ST.side = btn.dataset.side === '空' ? '空' : '多';
@@ -1607,6 +2330,52 @@
       renderSide();
     } else if (act === 'open') {
       submitOpen();
+    } else if (act === 'toggle-add') {
+      const pid = Number(btn.dataset.pid);
+      if (ST.addPosPid === pid) {
+        ST.addPosPid = null;
+      } else {
+        const pos = B()?.getPositions().find(p => p.id === pid);
+        const bd = pos && B()?.addBudget ? B().addBudget(pos, currentPrice()) : { avail: 0 };
+        ST.addPosPid = pid;
+        ST.editStopPid = null;
+        ST.addCapStr = bd.avail > 0 ? String(Math.max(0.01, Math.floor(bd.avail * 50) / 100)) : '';
+        ST.addLevStr = String(pos?.entries?.at(-1)?.leverage || 5);
+        ST.addStopStr = '';
+      }
+      renderSide();
+      if (ST.addPosPid != null) {
+        requestAnimationFrame(() => document.getElementById('drillAddBox')?.scrollIntoView?.({ block: 'nearest' }));
+      }
+    } else if (act === 'cancel-add') {
+      ST.addPosPid = null;
+      renderSide();
+    } else if (act === 'add-frac') {
+      const pid = Number(btn.dataset.pid);
+      const frac = Number(btn.dataset.f) || 0.5;
+      const pos = B()?.getPositions().find(p => p.id === pid);
+      const bd = pos && B()?.addBudget ? B().addBudget(pos, currentPrice()) : { avail: 0 };
+      const val = frac >= 0.999 ? Math.floor(bd.avail * 100) / 100 : Math.floor(bd.avail * frac * 100) / 100;
+      ST.addCapStr = val > 0 ? String(val) : '';
+      const inp = document.getElementById('drillAddCapInp');
+      if (inp) inp.value = ST.addCapStr;
+      updateAddPreviewOnly();
+    } else if (act === 'add-new-be') {
+      const pid = Number(btn.dataset.pid);
+      const pos = B()?.getPositions().find(p => p.id === pid);
+      const px = currentPrice();
+      if (pos && px > 0) {
+        const cap = Math.max(0, parseFloat(ST.addCapStr) || 0);
+        const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+        const pv = previewAddAvg(pos, cap, lev, px);
+        if (pv.avg > 0) {
+          ST.addStopStr = String(+pv.avg.toFixed(ST.precision));
+          const inp = document.getElementById('drillAddStopInp');
+          if (inp) inp.value = ST.addStopStr;
+        }
+      }
+    } else if (act === 'confirm-add') {
+      submitAddPos(Number(btn.dataset.pid));
     } else if (act === 'be-pos') {
       const pid = Number(btn.dataset.pid);
       const pos = B()?.getPositions().find(p => p.id === pid);
@@ -1623,6 +2392,7 @@
       const pid = Number(btn.dataset.pid);
       const pos = B()?.getPositions().find(p => p.id === pid);
       ST.editStopPid = pid;
+      ST.addPosPid = null;
       ST.editStopStr = pos?.stop > 0 ? String(pos.stop) : '';
       renderSide();
     } else if (act === 'cancel-pos-stop') {
@@ -1671,6 +2441,14 @@
       updateRiskSummaryOnly();
     } else if (t.id === 'drillEditStopInp') {
       ST.editStopStr = t.value;
+    } else if (t.id === 'drillAddCapInp') {
+      ST.addCapStr = t.value;
+      updateAddPreviewOnly();
+    } else if (t.id === 'drillAddLevInp') {
+      ST.addLevStr = t.value;
+      updateAddPreviewOnly();
+    } else if (t.id === 'drillAddStopInp') {
+      ST.addStopStr = t.value;
     }
   }
 
@@ -1711,7 +2489,7 @@
 
   // 全局监听窗口内快捷键（焦点在 body 时也生效）
   window.addEventListener('keydown', e => {
-    if (!ST.open || ST.loading || ST.returning) return;
+    if (!ST.open || ST.loading || ST.returning || ST.switchingMode) return;
     if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
@@ -1721,15 +2499,15 @@
       e.stopImmediatePropagation();
       stepOne();
     } else if (e.key === '1' || e.key === '2' || e.key === '3') {
-      const tf = C().TIMEFRAMES[Number(e.key) - 1];
-      if (tf && tf !== ST.tf) {
+      const tf = availTfs()[Number(e.key) - 1];
+      if (tf) {
         e.preventDefault();
-        ST.tf = tf;
-        ST.hoverBar = null;
-        renderHeader();
-        syncChartData(true);
-        renderSide();
+        switchTf(tf);
       }
+    } else if (e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toggleSplit();
     } else if (e.key.toLowerCase() === 'b') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1758,6 +2536,18 @@
       selectStopTier('atr', true);
     }
   }, true);
+
+  window.addEventListener('resize', () => {
+    if (!ST.open) return;
+    if (ST.splitOn && !canSplit()) {
+      ST.splitOn = false;
+      destroySecChart();
+      updateSplitDom();
+      renderHeader();
+      renderHud();
+    }
+    requestAnimationFrame(refreshChartGeom);
+  });
 
   window.addEventListener('chanlun:theme-changed', () => {
     if (ST.open) applyChartTheme();
