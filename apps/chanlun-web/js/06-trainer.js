@@ -681,20 +681,26 @@ async function enterTrainer(opts = {}){
       return;
     }
     let drillShortMsg = '';
+    let drillClampMsg = '';
     for (let tries = 0; tries < 30; tries++){
+      drillClampMsg = '';
       const sym = rep ? rep.sym : pool[randInt(pool.length)];
       await switchSymbol(sym, true);
       if (currentSym !== sym) continue;   // 加载失败(switchSymbol 内部已 alert), 重抽
       let tfs = (DATA.meta.timeframes && DATA.meta.timeframes.length) ? [...DATA.meta.timeframes] : ['1D'];
       if (tfSel && !tfs.includes(tfSel)) continue;   // 该品种没有所选级别, 换一个
-      const ok = tfs.filter(tf => {
-        if (tfSel && tf !== tfSel) return false;
+      const fitFor = tf => {
+        if (tfSel && tf !== tfSel) return null;
         const n = DATA.levels[tf]?.candles?.length || 0;
-        return !!trainerFit(tf, n, userSteps);
-      });
+        const req = (drillOnly && tf === '1D' && DRILL_INCEPTION[sym])
+          ? Math.min(userSteps, Math.max(DRILL_MIN_STEPS, n - 205))
+          : userSteps;
+        return trainerFit(tf, n, req);
+      };
+      const ok = tfs.filter(tf => !!fitFor(tf));
       if (!ok.length) continue;
       const tf = tfSel || ok[randInt(ok.length)];
-      const fit = trainerFit(tf, DATA.levels[tf].candles.length, userSteps);
+      const fit = fitFor(tf);
       if (!fit) continue;
       TR.LOOKBACK = fit.lookback;
       TR.maxStep = fit.maxStep;
@@ -752,15 +758,23 @@ async function enterTrainer(opts = {}){
           const cs = arr.map(c => ({ time:c[0], open:c[1], high:c[2], low:c[3], close:c[4] }));
           let minLo = TR.LOOKBACK;
           if (drillOnly && activeTF === '1D' && DRILL_INCEPTION[sym]){
-            const needTs = DRILL_INCEPTION[sym] + DRILL_PICK_BG_SEC;
-            const fi = cs.findIndex(c => c.time >= needTs);
-            if (fi < 0 || fi > len - TR.maxStep - 2){
-              const avail = fi >= 0 ? Math.max(0, len - 2 - fi) : 0;
-              drillShortMsg = `${sym} 可下钻区间约 ${avail} 个交易日（起点 ${_drillYmd(DRILL_INCEPTION[sym])}），不足 ${TR.maxStep} 步；请调小步数或改用「进入复盘」`;
+            const plan = fitDrillWindow(cs.map(c => c.time), minLo, TR.maxStep, DRILL_INCEPTION[sym]);
+            if (!plan || !plan.ok){
+              const avail = plan ? plan.avail : 0;
+              drillShortMsg = symSel
+                ? `${sym} 可下钻区间约 ${avail} 个交易日（起点 ${_drillYmd(DRILL_INCEPTION[sym])}），不足最低 ${DRILL_MIN_STEPS} 步；请改用「进入复盘」`
+                : `所选范围内可下钻区间不足最低 ${DRILL_MIN_STEPS} 步；请调整筛选条件或改用「进入复盘」`;
               if (symSel) break;
               continue;
             }
-            minLo = Math.max(minLo, fi);
+            minLo = plan.minLo;
+            TR.maxStep = plan.steps;
+            if (TR.maxStep < userSteps){
+              const reason = plan.clamped
+                ? (symSel ? `${sym} 可下钻区间约 ${plan.avail} 个交易日（起点 ${_drillYmd(DRILL_INCEPTION[sym])}）` : `当前区间可下钻长度不足 ${userSteps} 步`)
+                : (symSel ? `${sym} 日线历史可用步数不足 ${userSteps} 步` : `当前标的日线历史不足 ${userSteps} 步`);
+              drillClampMsg = `${reason}，本局步数已自动调为 ${TR.maxStep} 步${plan.usedMinBg ? '（小周期背景已缩减）' : ''}`;
+            }
           }
           startIdx = pickStartByDrill(cs, minLo, len - TR.maxStep - 2,
             TR.maxStep, drill, avoid ? trRecentLoad() : null);
@@ -782,12 +796,16 @@ async function enterTrainer(opts = {}){
       lockViewport(true);
       if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
       if (typeof setSideTab === 'function') setSideTab('trade');
-      try {
-        if (!localStorage.getItem('chanlun.trainer.hinted')) {
-          localStorage.setItem('chanlun.trainer.hinted', '1');
-          window.showToast?.('盲测已开启：品种与日期已隐藏 · 按 → / 空格步进，B / S 快速下单', 'info', 3600);
-        }
-      } catch {}
+      if (drillClampMsg){
+        window.showToast?.('ℹ ' + drillClampMsg, 'info', 4200);
+      } else {
+        try {
+          if (!localStorage.getItem('chanlun.trainer.hinted')) {
+            localStorage.setItem('chanlun.trainer.hinted', '1');
+            window.showToast?.('盲测已开启：品种与日期已隐藏 · 按 → / 空格步进，B / S 快速下单', 'info', 3600);
+          }
+        } catch {}
+      }
       return;
     }
     notifyErr(rep
@@ -1444,22 +1462,43 @@ function syncTrainerConfigUI(){
     const drillCan = tfTxt === '1D' && (!sym || !!DRILL_INCEPTION[sym]) && (!mkt || ['加密', '美股', '贵金属'].includes(mkt));
     if (drillChk){ if (!drillCan) drillChk.checked = false; drillChk.disabled = !drillCan; }
     if (drillWrap) drillWrap.classList.toggle('is-disabled', !drillCan);
-    const drillOnlyTxt = (drillCan && drillChk?.checked) ? ' · 仅可下钻区间' : '';
-    const drillTxt = (drillSel?.value ? ` · 专项「${drillSel.value}」` : '') + drillOnlyTxt;
+    const drillOnlyOn = !!(drillCan && drillChk?.checked);
+    const allSyms = [...document.querySelectorAll('#symSelect option')].map(o => o.value);
+    const drillPool = arr => {
+      const f = arr.filter(s => !!DRILL_INCEPTION[s]);
+      return f.length ? f : Object.keys(DRILL_INCEPTION).filter(s => allSyms.includes(s));
+    };
     let scopeTxt = '';
+    let poolForHint = [];
     if (sym){
       const label = symSel.options[symSel.selectedIndex]?.textContent || sym;
       scopeTxt = `固定练习 ${label}`;
+      poolForHint = [sym];
     } else if (mkt){
-      const cnt = (MARKET_GROUPS[mkt] || []).length;
-      scopeTxt = `从「${mkt}」${cnt} 个品种中随机抽取`;
+      const base = (MARKET_GROUPS[mkt] || []).filter(s => allSyms.includes(s));
+      const eff = drillOnlyOn ? drillPool(base) : base;
+      scopeTxt = `从「${mkt}」${eff.length} 个${drillOnlyOn ? '可下钻' : ''}品种中随机抽取`;
+      poolForHint = eff;
     } else if (coreChk?.checked){
-      const cnt = window.MarketContext?.CORE_SYMBOLS?.length || 30;
-      scopeTxt = `从 ${cnt} 个 S/A 核心主池中随机抽取`;
+      const hasCore = !!window.MarketContext?.CORE_SYMBOLS?.length;
+      const base = hasCore ? allSyms.filter(s => window.MarketContext.isCore(s)) : allSyms;
+      const eff = drillOnlyOn ? drillPool(base) : base;
+      scopeTxt = drillOnlyOn
+        ? `从 ${eff.length} 个可下钻品种中随机抽取`
+        : `从 ${hasCore ? window.MarketContext.CORE_SYMBOLS.length : 30} 个 S/A 核心主池中随机抽取`;
+      poolForHint = eff;
     } else {
-      const cnt = Math.max(0, (symSel?.options?.length || 1) - 1);
-      scopeTxt = `从全市场 ${cnt} 个品种中随机抽取`;
+      const eff = drillOnlyOn ? drillPool(allSyms) : allSyms;
+      scopeTxt = drillOnlyOn
+        ? `从 ${eff.length} 个可下钻品种中随机抽取`
+        : `从全市场 ${Math.max(0, (symSel?.options?.length || 1) - 1)} 个品种中随机抽取`;
+      poolForHint = eff;
     }
+    const shortHint = drillOnlyOn && poolForHint.some(s => _estDrillDays(s) < steps)
+      ? (sym ? '（区间较短，开局自动收缩步数）' : '（短区间标的自动收缩步数）')
+      : '';
+    const drillOnlyTxt = drillOnlyOn ? ` · 仅可下钻区间${shortHint}` : '';
+    const drillTxt = (drillSel?.value ? ` · 专项「${drillSel.value}」` : '') + drillOnlyTxt;
     preview.textContent = `${scopeTxt} · ${tfTxt} ${steps} 步${drillTxt}`;
   }
 }
@@ -1533,7 +1572,7 @@ function setupTrainer(){
         .map(o => `<option value="${o.value}">${o.textContent}</option>`).join('');
     symSel.addEventListener('change', syncTrainerConfigUI);
   }
-  ['trMktSel', 'trCoreOnly', 'trDrillOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
+  ['trMktSel', 'trTfSel', 'trCoreOnly', 'trDrillOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
     document.getElementById(id)?.addEventListener('change', syncTrainerConfigUI));
   document.getElementById('trStepsInput')?.addEventListener('input', syncTrainerConfigUI);
   syncTrainerConfigUI();
@@ -1732,6 +1771,38 @@ const DRILL_INCEPTION = {
 };
 const DRILL_MIN_BG_SEC = 2 * 86400;
 const DRILL_PICK_BG_SEC = 25 * 86400;
+const DRILL_MIN_STEPS = 20;
+function fitDrillWindow(times, lookback, reqSteps, inceptionSec, minBgSec = DRILL_MIN_BG_SEC, pickBgSec = DRILL_PICK_BG_SEC){
+  const len = Array.isArray(times) ? times.length : 0;
+  if (!len || !Number.isFinite(inceptionSec)) return null;
+  const findLo = bgSec => {
+    const need = inceptionSec + bgSec;
+    let fi = -1;
+    for (let i = 0; i < len; i++){ if (times[i] >= need){ fi = i; break; } }
+    return fi < 0 ? -1 : Math.max(lookback, fi);
+  };
+  let minLo = findLo(pickBgSec);
+  let usedMinBg = false;
+  let avail = minLo >= 0 ? Math.max(0, len - 2 - minLo) : 0;
+  if (avail < DRILL_MIN_STEPS && minBgSec < pickBgSec){
+    const fbLo = findLo(minBgSec);
+    const fbAvail = fbLo >= 0 ? Math.max(0, len - 2 - fbLo) : 0;
+    if (fbAvail > avail){ minLo = fbLo; avail = fbAvail; usedMinBg = true; }
+  }
+  if (avail < DRILL_MIN_STEPS) return { ok: false, minLo, avail, steps: 0, clamped: false, usedMinBg };
+  if (avail >= reqSteps) return { ok: true, minLo, avail, steps: reqSteps, clamped: false, usedMinBg };
+  // 预留约 25% 给随机起点，避免每次固定落在同一天开局，向下取整到 5 步
+  const target = Math.floor((avail * 0.75) / 5) * 5;
+  const steps = Math.max(DRILL_MIN_STEPS, Math.min(reqSteps, avail, target));
+  return { ok: true, minLo, avail, steps, clamped: true, usedMinBg };
+}
+function _estDrillDays(sym, nowSec = Date.now() / 1000){
+  const inc = DRILL_INCEPTION[sym];
+  if (!inc) return 0;
+  const spanDays = Math.max(0, (nowSec - (inc + DRILL_PICK_BG_SEC)) / 86400 - 2);
+  const ratio = (sym === 'BTC' || sym === 'ETH' || sym === 'SOL') ? 1 : 0.68;
+  return Math.floor(spanDays * ratio);
+}
 function _drillYmd(tsSec){
   const d = new Date(tsSec * 1000);
   const p = n => (n < 10 ? '0' + n : '' + n);
