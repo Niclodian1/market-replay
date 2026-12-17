@@ -198,6 +198,13 @@
       { updatedAt: remote?.sizing?.updatedAt || 0, value: remote?.sizing?.value || null },
       v => !!(v && typeof v === 'object' && (v.leverage >= 1 || v.expect)),
     );
+    const hasLocalTags = !!(local?.tags && (local.tags.updatedAt > 0 || (local.tags.value && Array.isArray(local.tags.value.items))));
+    const hasRemoteTags = !!(remote?.tags && (remote.tags.updatedAt > 0 || (remote.tags.value && Array.isArray(remote.tags.value.items))));
+    const tagsRes = mergeLwwValue(
+      { updatedAt: local?.tags?.updatedAt || 0, value: local?.tags?.value || null },
+      { updatedAt: remote?.tags?.updatedAt || 0, value: remote?.tags?.value || null },
+      v => !!(v && typeof v === 'object' && Array.isArray(v.items) && v.items.length > 0),
+    );
 
     const localPrefsUpdates = {};
     if (JSON.stringify(recent.items) !== JSON.stringify(local?.recent?.items || [])) {
@@ -208,6 +215,10 @@
     }
     if (sizingRes.from === 'remote' && JSON.stringify(sizingRes.value) !== JSON.stringify(local?.sizing?.value || null)) {
       localPrefsUpdates.sizing = { updatedAt: sizingRes.updatedAt, value: sizingRes.value };
+    }
+    if ((hasLocalTags || hasRemoteTags) && tagsRes.from === 'remote' && tagsRes.value
+      && JSON.stringify(tagsRes.value) !== JSON.stringify(local?.tags?.value || null)) {
+      localPrefsUpdates.tags = { updatedAt: tagsRes.updatedAt, value: tagsRes.value };
     }
 
     const { meta: bucketMeta, files: bucketFiles } = buildBuckets(mergedSessions);
@@ -239,6 +250,9 @@
       recent,
       templates: { updatedAt: tplRes.updatedAt, items: tplRes.value },
       sizing: { updatedAt: sizingRes.updatedAt, value: sizingRes.value },
+      ...((hasLocalTags || hasRemoteTags || remote?.manifest?.tags)
+        ? { tags: { updatedAt: tagsRes.updatedAt, value: tagsRes.value } }
+        : {}),
     };
     const prevManifestCore = remote?.manifest ? {
       format: remote.manifest.format,
@@ -248,6 +262,9 @@
       recent: remote.manifest.recent || { updatedAt: 0, items: [] },
       templates: remote.manifest.templates || { updatedAt: 0, items: [] },
       sizing: remote.manifest.sizing || { updatedAt: 0, value: null },
+      ...((hasLocalTags || hasRemoteTags || remote.manifest.tags)
+        ? { tags: remote.manifest.tags || { updatedAt: 0, value: null } }
+        : {}),
     } : null;
 
     const manifestChanged = !prevManifestCore

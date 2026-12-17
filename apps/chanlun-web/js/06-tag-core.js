@@ -1,0 +1,1226 @@
+// js/06-tag-core.js — 统一双阶段标签目录（开仓前/平仓后）、去重聚合与历史统计纯计算模块。
+// 零 DOM / 网络依赖，供浏览器端 06-tag-store.js / 28-tag-studio.js 与 Node 单测共同复用。
+(function (root) {
+  'use strict';
+
+  const STORAGE_KEY = 'chanlun.tags.catalog.v1';
+  const SCHEMA = 1;
+  const MAX_LABEL_LEN = 20;
+  const MAX_GROUP_LEN = 16;
+  const MAX_DESC_LEN = 80;
+
+  const MA_SINGLE_LEVELS = ['MA20', 'MA60', 'MA120'];
+  const MA_MULTI_LEVELS = ['20/60', '60/120', '20/120', '20/60/120'];
+  const ALL_MA_LEVELS = new Set([...MA_SINGLE_LEVELS, ...MA_MULTI_LEVELS]);
+
+  const TONES = [
+    { key: 'blue', label: '靛蓝', swatch: '#3b82f6' },
+    { key: 'teal', label: '青绿', swatch: '#0d9f86' },
+    { key: 'emerald', label: '翠绿', swatch: '#10b981' },
+    { key: 'amber', label: '琥珀', swatch: '#f59e0b' },
+    { key: 'rose', label: '玫红', swatch: '#ef4452' },
+    { key: 'violet', label: '紫罗兰', swatch: '#8b5cf6' },
+    { key: 'cyan', label: '天青', swatch: '#06b6d4' },
+    { key: 'slate', label: '岩灰', swatch: '#64748b' },
+  ];
+  const TONE_KEYS = new Set(TONES.map(x => x.key));
+
+  const GROUP_KEY_BY_LABEL = {
+    '均线': 'ma',
+    '裸K': 'kline',
+    '结构': 'struct',
+    '动能': 'mom',
+  };
+  const BUILTIN_ENTRY_TONE = {
+    ma: 'blue',
+    kline: 'teal',
+    struct: 'violet',
+    mom: 'cyan',
+  };
+
+  // 与 06-quick-core.js 的 SIGNAL_CATALOG 严格一致，便于无 QuickCore 环境下单测独立运行
+  const FALLBACK_SIGNAL_CATALOG = [
+    {
+      key: 'ma', label: '均线', items: [
+        { id: '均线突破', short: '突破', maLevels: MA_SINGLE_LEVELS, defaultLevel: 'MA20' },
+        { id: '假突破收回', short: '假突破收回', maLevels: MA_SINGLE_LEVELS, defaultLevel: 'MA20' },
+        { id: '粘合后突破', short: '粘合后突破', maLevels: MA_MULTI_LEVELS, defaultLevel: '20/60' },
+        { id: '双均线突破', short: '双均线突破', maLevels: MA_MULTI_LEVELS, defaultLevel: '20/60' },
+        { id: '均线回踩', short: '均线回踩', maLevels: MA_SINGLE_LEVELS, defaultLevel: 'MA20' },
+      ],
+    },
+    {
+      key: 'kline', label: '裸K', items: [
+        { id: 'Pinbar', short: 'Pinbar' },
+        { id: '吞没', short: '吞没' },
+        { id: '大阳线', short: '大阳线' },
+        { id: '大阴线', short: '大阴线' },
+      ],
+    },
+    {
+      key: 'struct', label: '结构', items: [
+        { id: '蓄势', short: '蓄势' },
+        { id: '收敛突破', short: '收敛突破' },
+        { id: '区间反转', short: '区间反转' },
+        { id: '趋势线/前高突破', short: '趋势线/前高突破' },
+      ],
+    },
+    {
+      key: 'mom', label: '动能', items: [
+        { id: '背离', short: '背离' },
+        { id: '放量启动', short: '放量启动' },
+      ],
+    },
+  ];
+
+  const BUILTIN_EXIT_DEFS = [
+    { id: 'exit:提前止盈', label: '提前止盈', group: '止盈止损', tone: 'amber', desc: '未到目标位主动止盈离场' },
+    { id: 'exit:提前止损', label: '提前止损', group: '止盈止损', tone: 'rose', desc: '未触及计划止损提前砍仓' },
+    { id: 'exit:严格执行', label: '严格执行', group: '止盈止损', tone: 'teal', desc: '完全按开仓计划止盈或止损' },
+    { id: 'exit:拿不住', label: '拿不住', group: '止盈止损', tone: 'amber', desc: '持仓中途心态波动过早离场' },
+    { id: 'exit:推保本被打', label: '推保本被打', group: '止盈止损', tone: 'cyan', desc: '止损推至保本后被回撤扫出' },
+    { id: 'exit:移损锁利', label: '移损锁利', group: '止盈止损', tone: 'emerald', desc: '顺势移动止损锁定部分利润' },
+
+    { id: 'exit:利润回吐', label: '利润回吐', group: '持仓波动', tone: 'amber', desc: '浮盈明显回落后才平仓' },
+    { id: 'exit:大幅回吐', label: '大幅回吐', group: '持仓波动', tone: 'rose', desc: '大额浮盈坐过山车大幅回吐' },
+    { id: 'exit:浮盈转亏', label: '浮盈转亏', group: '持仓波动', tone: 'rose', desc: '曾有明显浮盈最终亏损离场' },
+    { id: 'exit:扛单', label: '扛单', group: '持仓波动', tone: 'rose', desc: '未按纪律止损、逆势硬扛' },
+    { id: 'exit:加仓成功', label: '加仓成功', group: '持仓波动', tone: 'emerald', desc: '浮盈加仓放大了最终收益' },
+    { id: 'exit:加仓拖累', label: '加仓拖累', group: '持仓波动', tone: 'amber', desc: '加仓拉高成本或放大回撤' },
+
+    { id: 'exit:典型好机会', label: '典型好机会', group: '机会复盘', tone: 'blue', desc: '符合系统的标准高质量机会' },
+    { id: 'exit:值得复盘', label: '值得复盘', group: '机会复盘', tone: 'violet', desc: '走势或持仓处理值得深入复盘' },
+    { id: 'exit:经典错题', label: '经典错题', group: '机会复盘', tone: 'rose', desc: '典型误判或违纪，需重点警惕' },
+    { id: 'exit:噪音单', label: '噪音单', group: '机会复盘', tone: 'slate', desc: '形态模棱两可的边缘交易' },
+    { id: 'exit:买点完美', label: '买点完美', group: '机会复盘', tone: 'teal', desc: '入场位置与时机把握极佳' },
+  ];
+
+  function fnv1aHex(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function groupKeyFor(group) {
+    const g = String(group || '').trim();
+    if (!g) return 'custom';
+    if (GROUP_KEY_BY_LABEL[g]) return GROUP_KEY_BY_LABEL[g];
+    if (g === '自定义') return 'custom';
+    return 'grp-' + fnv1aHex(g).slice(0, 6);
+  }
+
+  function cleanStr(v, maxLen) {
+    const s = String(v ?? '').trim().replace(/\s+/g, ' ');
+    return maxLen > 0 ? s.slice(0, maxLen) : s;
+  }
+
+  function safeTone(tone, fallback = 'blue') {
+    return TONE_KEYS.has(tone) ? tone : fallback;
+  }
+
+  function defaultEntryTags(signalCatalog) {
+    const src = Array.isArray(signalCatalog) && signalCatalog.length
+      ? signalCatalog
+      : (root.QuickCore?.SIGNAL_CATALOG || FALLBACK_SIGNAL_CATALOG);
+    const out = [];
+    let order = 0;
+    for (const cat of src) {
+      const gLabel = cleanStr(cat.label || cat.key, MAX_GROUP_LEN) || '自定义';
+      const tone = BUILTIN_ENTRY_TONE[cat.key] || 'blue';
+      for (const it of (cat.items || [])) {
+        out.push({
+          id: String(it.id),
+          phase: 'entry',
+          label: String(it.id),
+          short: String(it.short || it.id),
+          group: gLabel,
+          tone,
+          desc: '',
+          builtin: true,
+          signalId: String(it.id),
+          maLevels: Array.isArray(it.maLevels) ? [...it.maLevels] : null,
+          defaultLevel: it.defaultLevel || null,
+          order: order++,
+        });
+      }
+    }
+    return out;
+  }
+
+  function defaultExitTags() {
+    return BUILTIN_EXIT_DEFS.map((d, i) => ({
+      id: d.id,
+      phase: 'exit',
+      label: d.label,
+      short: d.label,
+      group: d.group,
+      tone: safeTone(d.tone, 'amber'),
+      desc: d.desc || '',
+      builtin: true,
+      signalId: null,
+      maLevels: null,
+      defaultLevel: null,
+      order: i,
+    }));
+  }
+
+  function createDefaultCatalog(now = Date.now(), signalCatalog) {
+    return {
+      schema: SCHEMA,
+      updatedAt: Number.isFinite(now) ? now : Date.now(),
+      items: [...defaultEntryTags(signalCatalog), ...defaultExitTags()],
+      removedBuiltins: [],
+    };
+  }
+
+  function normalizeItem(raw, builtinMap, fallbackOrder) {
+    if (!raw || typeof raw !== 'object') return null;
+    const phase = raw.phase === 'exit' ? 'exit' : 'entry';
+    const label = cleanStr(raw.label, MAX_LABEL_LEN);
+    if (!label) return null;
+    const id = cleanStr(raw.id, 64) || `${phase === 'exit' ? 'exit' : 'tag'}-${fnv1aHex(phase + ':' + label)}`;
+    const bi = builtinMap.get(id) || (raw.signalId ? builtinMap.get(String(raw.signalId)) : null);
+    const group = cleanStr(raw.group, MAX_GROUP_LEN) || (bi ? bi.group : '自定义');
+    const short = cleanStr(raw.short, MAX_LABEL_LEN) || label;
+    const tone = safeTone(raw.tone, bi ? bi.tone : (phase === 'exit' ? 'amber' : 'blue'));
+    const desc = cleanStr(raw.desc, MAX_DESC_LEN);
+    const maLevels = Array.isArray(raw.maLevels) && raw.maLevels.length
+      ? raw.maLevels.map(x => String(x)).filter(Boolean)
+      : (bi?.maLevels ? [...bi.maLevels] : null);
+    const defaultLevel = maLevels
+      ? (maLevels.includes(raw.defaultLevel) ? raw.defaultLevel : (bi?.defaultLevel || maLevels[0]))
+      : null;
+    return {
+      id,
+      phase,
+      label,
+      short,
+      group,
+      tone,
+      desc,
+      builtin: !!(bi || raw.builtin),
+      signalId: bi?.signalId || (raw.signalId ? String(raw.signalId) : null),
+      maLevels,
+      defaultLevel,
+      order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : fallbackOrder,
+    };
+  }
+
+  function normalizeCatalog(raw, signalCatalog) {
+    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags()];
+    const builtinMap = new Map(defaults.map(d => [d.id, d]));
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
+      return createDefaultCatalog(0, signalCatalog);
+    }
+    const removedSet = new Set(
+      (Array.isArray(raw.removedBuiltins) ? raw.removedBuiltins : []).map(x => String(x)).filter(Boolean),
+    );
+    const items = [];
+    const seenIds = new Set();
+    const seenPhaseLabels = new Set();
+    for (let i = 0; i < raw.items.length; i++) {
+      const it = normalizeItem(raw.items[i], builtinMap, i);
+      if (!it || seenIds.has(it.id)) continue;
+      const pk = `${it.phase}:${it.label.toLowerCase()}`;
+      if (seenPhaseLabels.has(pk)) continue;
+      seenIds.add(it.id);
+      seenPhaseLabels.add(pk);
+      removedSet.delete(it.id);
+      items.push(it);
+    }
+    // 补齐未来版本新增的默认内置标签（仅补未在 items 且未在 removedBuiltins 中的）
+    for (const def of defaults) {
+      if (seenIds.has(def.id) || removedSet.has(def.id)) continue;
+      const pk = `${def.phase}:${def.label.toLowerCase()}`;
+      if (seenPhaseLabels.has(pk)) continue;
+      seenIds.add(def.id);
+      seenPhaseLabels.add(pk);
+      items.push({ ...def, order: items.length });
+    }
+    return {
+      schema: SCHEMA,
+      updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
+      items,
+      removedBuiltins: [...removedSet],
+    };
+  }
+
+  function cloneCatalog(cat) {
+    return {
+      schema: SCHEMA,
+      updatedAt: Number(cat?.updatedAt) || 0,
+      items: (cat?.items || []).map(it => ({ ...it, maLevels: it.maLevels ? [...it.maLevels] : null })),
+      removedBuiltins: [...(cat?.removedBuiltins || [])],
+    };
+  }
+
+  function findItem(catalog, phase, idOrLabel) {
+    const target = String(idOrLabel || '').trim();
+    if (!target) return null;
+    const items = catalog?.items || [];
+    const low = target.toLowerCase();
+    return items.find(it => (!phase || it.phase === phase) && (it.id === target || it.signalId === target || it.label.toLowerCase() === low)) || null;
+  }
+
+  function listGroups(catalog, phase) {
+    const seen = new Set();
+    const out = [];
+    const seed = phase === 'exit' ? ['止盈止损', '持仓波动', '机会复盘'] : ['均线', '裸K', '结构', '动能'];
+    for (const g of seed) { seen.add(g); out.push(g); }
+    for (const it of (catalog?.items || [])) {
+      if (it.phase !== phase) continue;
+      const g = it.group || '自定义';
+      if (!seen.has(g)) { seen.add(g); out.push(g); }
+    }
+    if (!seen.has('自定义')) out.push('自定义');
+    return out;
+  }
+
+  function getEntryCatalogForQuickOrder(catalog) {
+    const groups = new Map();
+    const order = [];
+    const entryItems = (catalog?.items || [])
+      .filter(it => it.phase === 'entry')
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    for (const it of entryItems) {
+      const gLabel = it.group || '自定义';
+      const gKey = groupKeyFor(gLabel);
+      if (!groups.has(gKey)) {
+        groups.set(gKey, { key: gKey, label: gLabel, items: [] });
+        order.push(gKey);
+      }
+      groups.get(gKey).items.push({
+        id: it.id,
+        label: it.label,
+        short: it.short || it.label,
+        tone: it.tone || 'blue',
+        desc: it.desc || '',
+        signalId: it.signalId || null,
+        maLevels: it.maLevels ? [...it.maLevels] : undefined,
+        defaultLevel: it.defaultLevel || undefined,
+        builtin: !!it.builtin,
+      });
+    }
+    // 保证四个经典分组按 均线 / 裸K / 结构 / 动能 排在前列，其余自定义分组跟在后面
+    const preferred = ['ma', 'kline', 'struct', 'mom'];
+    order.sort((a, b) => {
+      const ia = preferred.indexOf(a);
+      const ib = preferred.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return 0;
+    });
+    return order.map(k => groups.get(k));
+  }
+
+  function formatEntryLabel(itemOrLabel, level) {
+    if (!itemOrLabel) return '';
+    if (typeof itemOrLabel === 'object') {
+      const base = itemOrLabel.label || itemOrLabel.id || '';
+      if (itemOrLabel.maLevels && itemOrLabel.maLevels.length) {
+        const lv = level && itemOrLabel.maLevels.includes(level) ? level : (itemOrLabel.defaultLevel || itemOrLabel.maLevels[0]);
+        return `${base}(${lv})`;
+      }
+      return String(base);
+    }
+    const base = String(itemOrLabel);
+    return level ? `${base}(${level})` : base;
+  }
+
+  // 解析存储的入场标签字符串（如 "均线突破(MA20)" → { raw, base, level, item }）。
+  // 仅当括号内容属于合法 MA 级别时才拆分，避免误拆用户自带括号的自定义标签如 "二买(强)"。
+  function parseEntryLabel(raw, catalog) {
+    const s = cleanStr(raw, 48);
+    if (!s) return { raw: '', base: '', level: null, item: null };
+    const m = s.match(/^(.+?)\(([^()]+)\)$/);
+    if (m) {
+      const base = cleanStr(m[1], MAX_LABEL_LEN);
+      const lv = cleanStr(m[2], 16);
+      const item = catalog ? findItem(catalog, 'entry', base) : null;
+      const isMaLv = ALL_MA_LEVELS.has(lv) || !!(item?.maLevels && item.maLevels.includes(lv));
+      if (isMaLv) return { raw: s, base, level: lv, item };
+    }
+    const item = catalog ? findItem(catalog, 'entry', s) : null;
+    return { raw: s, base: s, level: null, item };
+  }
+
+  function createTag(catalog, input, now = Date.now()) {
+    const phase = input?.phase === 'exit' ? 'exit' : 'entry';
+    const label = cleanStr(input?.label, MAX_LABEL_LEN);
+    if (!label) return { ok: false, error: '标签名称不能为空' };
+    if (/[|]/.test(label)) return { ok: false, error: '标签名称不能包含 | 符号' };
+    const next = cloneCatalog(catalog);
+    const dup = next.items.find(it => it.phase === phase && it.label.toLowerCase() === label.toLowerCase());
+    if (dup) return { ok: false, error: `「${label}」已存在于${phase === 'entry' ? '开仓前' : '平仓后'}标签中` };
+    const group = cleanStr(input?.group, MAX_GROUP_LEN) || '自定义';
+    const tone = safeTone(input?.tone, phase === 'exit' ? 'amber' : 'blue');
+    const desc = cleanStr(input?.desc, MAX_DESC_LEN);
+    const id = cleanStr(input?.id, 64) || `${phase === 'exit' ? 'xtag' : 'etag'}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const maxOrder = next.items.reduce((m, it) => (it.phase === phase ? Math.max(m, it.order ?? 0) : m), -1);
+    const item = {
+      id, phase, label, short: label, group, tone, desc,
+      builtin: false, signalId: null, maLevels: null, defaultLevel: null,
+      order: maxOrder + 1,
+    };
+    next.items.push(item);
+    next.removedBuiltins = next.removedBuiltins.filter(x => x !== id);
+    next.updatedAt = now;
+    return { ok: true, catalog: next, item };
+  }
+
+  function updateTag(catalog, id, patch, now = Date.now()) {
+    const next = cloneCatalog(catalog);
+    const idx = next.items.findIndex(it => it.id === id);
+    if (idx < 0) return { ok: false, error: '未找到要编辑的标签' };
+    const cur = next.items[idx];
+    const phase = cur.phase; // 避免跨阶段改类型造成历史归因错乱
+    const label = patch?.label !== undefined ? cleanStr(patch.label, MAX_LABEL_LEN) : cur.label;
+    if (!label) return { ok: false, error: '标签名称不能为空' };
+    if (/[|]/.test(label)) return { ok: false, error: '标签名称不能包含 | 符号' };
+    const dup = next.items.find((it, i) => i !== idx && it.phase === phase && it.label.toLowerCase() === label.toLowerCase());
+    if (dup) return { ok: false, error: `「${label}」已存在` };
+    const group = patch?.group !== undefined ? (cleanStr(patch.group, MAX_GROUP_LEN) || '自定义') : cur.group;
+    const tone = patch?.tone !== undefined ? safeTone(patch.tone, cur.tone) : cur.tone;
+    const desc = patch?.desc !== undefined ? cleanStr(patch.desc, MAX_DESC_LEN) : cur.desc;
+    const renamed = label !== cur.label;
+    const oldLabel = cur.label;
+    const updated = {
+      ...cur,
+      label,
+      short: renamed ? label : (cur.short || label),
+      group,
+      tone,
+      desc,
+    };
+    next.items[idx] = updated;
+    next.updatedAt = now;
+    return { ok: true, catalog: next, item: updated, renamed, oldLabel, newLabel: label };
+  }
+
+  function deleteTag(catalog, id, now = Date.now()) {
+    const next = cloneCatalog(catalog);
+    const idx = next.items.findIndex(it => it.id === id);
+    if (idx < 0) return { ok: false, error: '未找到要删除的标签' };
+    const [removed] = next.items.splice(idx, 1);
+    if (removed.builtin && !next.removedBuiltins.includes(removed.id)) {
+      next.removedBuiltins.push(removed.id);
+    }
+    next.updatedAt = now;
+    return { ok: true, catalog: next, removed };
+  }
+
+  function moveTag(catalog, id, dir, now = Date.now()) {
+    const next = cloneCatalog(catalog);
+    const target = next.items.find(it => it.id === id);
+    if (!target) return { ok: false, catalog };
+    const peers = next.items
+      .filter(it => it.phase === target.phase && it.group === target.group)
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const i = peers.findIndex(it => it.id === id);
+    const j = i + (dir < 0 ? -1 : 1);
+    if (i < 0 || j < 0 || j >= peers.length) return { ok: false, catalog };
+    const aOrd = peers[i].order ?? i;
+    const bOrd = peers[j].order ?? j;
+    peers[i].order = bOrd === aOrd ? j : bOrd;
+    peers[j].order = bOrd === aOrd ? i : aOrd;
+    next.updatedAt = now;
+    return { ok: true, catalog: next };
+  }
+
+  function restoreDefaultTags(catalog, now = Date.now(), signalCatalog) {
+    const next = cloneCatalog(catalog);
+    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags()];
+    const existingIds = new Set(next.items.map(it => it.id));
+    const existingLabels = new Set(next.items.map(it => `${it.phase}:${it.label.toLowerCase()}`));
+    let restored = 0;
+    for (const def of defaults) {
+      if (existingIds.has(def.id)) continue;
+      if (existingLabels.has(`${def.phase}:${def.label.toLowerCase()}`)) continue;
+      next.items.push({ ...def, order: next.items.length });
+      existingIds.add(def.id);
+      existingLabels.add(`${def.phase}:${def.label.toLowerCase()}`);
+      restored++;
+    }
+    next.removedBuiltins = [];
+    if (restored > 0) next.updatedAt = now;
+    return { catalog: next, restored };
+  }
+
+  function mergeImportedCatalog(localCatalog, importedRaw, now = Date.now(), signalCatalog) {
+    const base = cloneCatalog(normalizeCatalog(localCatalog, signalCatalog));
+    const incoming = normalizeCatalog(importedRaw, signalCatalog);
+    const existingIds = new Set(base.items.map(it => it.id));
+    const existingLabels = new Set(base.items.map(it => `${it.phase}:${it.label.toLowerCase()}`));
+    const removedSet = new Set(base.removedBuiltins);
+    let added = 0;
+    for (const it of incoming.items) {
+      if (it.builtin && removedSet.has(it.id)) continue;
+      if (existingIds.has(it.id)) continue;
+      const pk = `${it.phase}:${it.label.toLowerCase()}`;
+      if (existingLabels.has(pk)) continue;
+      base.items.push({ ...it, order: base.items.length });
+      existingIds.add(it.id);
+      existingLabels.add(pk);
+      added++;
+    }
+    if (added > 0) base.updatedAt = now;
+    return { catalog: base, added };
+  }
+
+  function dedupeStrings(arr) {
+    const seen = new Set();
+    const out = [];
+    for (const x of (arr || [])) {
+      const s = cleanStr(x, 48);
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function mapEntryString(raw, oldLabel, newLabel, catalog) {
+    const p = parseEntryLabel(raw, catalog);
+    if (p.base !== oldLabel) return raw;
+    if (newLabel == null) return null;
+    return p.level ? `${newLabel}(${p.level})` : newLabel;
+  }
+
+  function rebuildEntryTagBuckets(entryLabels, prevTags, catalog) {
+    const base = (prevTags && typeof prevTags === 'object') ? { ...prevTags } : {};
+    const entry = dedupeStrings(entryLabels);
+    const ma = [], kline = [], struct = [], mom = [], custom = [];
+    for (const raw of entry) {
+      const p = parseEntryLabel(raw, catalog);
+      const gk = p.item ? groupKeyFor(p.item.group) : 'custom';
+      if (gk === 'ma') ma.push(raw);
+      else if (gk === 'kline') kline.push(raw);
+      else if (gk === 'struct') struct.push(raw);
+      else if (gk === 'mom') mom.push(raw);
+      else custom.push(raw);
+    }
+    return {
+      ...base,
+      market: Array.isArray(base.market) ? [...base.market] : [],
+      entry,
+      ma,
+      kline,
+      struct,
+      mom,
+      custom,
+      pattern: Array.isArray(base.pattern) ? [...base.pattern] : [],
+      exit: Array.isArray(base.exit) ? dedupeStrings(base.exit) : [],
+    };
+  }
+
+  function transformTagInRecord(rec, { phase, oldLabel, newLabel, catalog }) {
+    if (!rec || typeof rec !== 'object' || !rec.tags || typeof rec.tags !== 'object') {
+      return { rec, changed: false };
+    }
+    if (phase === 'entry') {
+      const orig = Array.isArray(rec.tags.entry) ? rec.tags.entry : [];
+      if (!orig.length) return { rec, changed: false };
+      let changed = false;
+      const mapped = [];
+      for (const s of orig) {
+        const next = mapEntryString(s, oldLabel, newLabel, catalog);
+        if (next !== s) changed = true;
+        if (next != null) mapped.push(next);
+      }
+      if (!changed) return { rec, changed: false };
+      return {
+        rec: { ...rec, tags: rebuildEntryTagBuckets(mapped, rec.tags, catalog) },
+        changed: true,
+      };
+    }
+    const origExit = Array.isArray(rec.tags.exit) ? rec.tags.exit : [];
+    if (!origExit.length) return { rec, changed: false };
+    let changed = false;
+    const mapped = [];
+    for (const s of origExit) {
+      if (s === oldLabel) {
+        changed = true;
+        if (newLabel != null) mapped.push(newLabel);
+      } else {
+        mapped.push(s);
+      }
+    }
+    if (!changed) return { rec, changed: false };
+    return {
+      rec: { ...rec, tags: { ...rec.tags, exit: dedupeStrings(mapped) } },
+      changed: true,
+    };
+  }
+
+  function renameTagInRecords(records, opts) {
+    let changedCount = 0;
+    const out = (records || []).map(r => {
+      const res = transformTagInRecord(r, opts);
+      if (res.changed) changedCount++;
+      return res.rec;
+    });
+    return { records: out, changedCount };
+  }
+
+  function removeTagFromRecords(records, { phase, label, catalog }) {
+    return renameTagInRecords(records, { phase, oldLabel: label, newLabel: null, catalog });
+  }
+
+  function renameTagInTemplates(templates, oldLabel, newLabel, catalog) {
+    let changedCount = 0;
+    const out = (templates || []).map(tpl => {
+      if (!tpl || typeof tpl !== 'object') return tpl;
+      const orig = Array.isArray(tpl.entry) ? tpl.entry : [];
+      let changed = false;
+      const mapped = [];
+      for (const s of orig) {
+        const next = mapEntryString(s, oldLabel, newLabel, catalog);
+        if (next !== s) changed = true;
+        if (next != null) mapped.push(next);
+      }
+      if (!changed) return tpl;
+      changedCount++;
+      return { ...tpl, entry: dedupeStrings(mapped) };
+    });
+    return { templates: out, changedCount };
+  }
+
+  // ---- 去重键与持仓聚合 ----
+  function recKeyOf(r) {
+    if (!r || typeof r !== 'object') return '';
+    return [
+      r.symbol ?? '',
+      r.tf ?? '',
+      r.pid ?? '',
+      r.entry_ts ?? r.entry_time ?? '',
+      r.exit_ts ?? r.exit_time ?? '',
+      r.side ?? '',
+      Number(r.ratio ?? 1).toFixed(4),
+      Number(r.pnl_u ?? 0).toFixed(2),
+    ].join('|');
+  }
+
+  function posKeyOf(r) {
+    if (!r || typeof r !== 'object') return '';
+    if (r.pos_key) return String(r.pos_key);
+    if (r.pid == null) return `legacy|${recKeyOf(r)}`;
+    return [r.pid, r.symbol ?? '', r.tf ?? '', r.entry_ts ?? r.entry_time ?? '', r.side ?? ''].join('|');
+  }
+
+  function computeGiveback(maxR, rFinal) {
+    if (!Number.isFinite(maxR) || !Number.isFinite(rFinal)) return { givebackR: null, givebackPct: null };
+    if (maxR <= 0) return { givebackR: 0, givebackPct: 0 };
+    const gb = Math.max(0, +(maxR - rFinal).toFixed(2));
+    const pct = Math.min(999, Math.max(0, +(gb / maxR * 100).toFixed(1)));
+    return { givebackR: gb, givebackPct: pct };
+  }
+
+  function suggestExitTags(pos, catalog) {
+    const out = new Set();
+    if (!pos) return [];
+    const rFinal = Number.isFinite(pos.rFinal) ? pos.rFinal : null;
+    const maxR = Number.isFinite(pos.maxR) ? pos.maxR : null;
+    const gb = computeGiveback(maxR, rFinal);
+    if (maxR != null && maxR >= 1.0 && rFinal != null && rFinal <= 0) {
+      out.add('浮盈转亏');
+    } else if (gb.givebackR != null && gb.givebackR >= 1.0 && rFinal != null && rFinal > 0) {
+      out.add('利润回吐');
+      if (gb.givebackPct != null && gb.givebackPct >= 60) out.add('大幅回吐');
+    }
+    const reason = String(pos.exitReason || '');
+    const isLong = pos.side !== '空';
+    const avg = Number(pos.entryAvg);
+    const stop = Number(pos.finalStop);
+    if (reason.includes('止损') && Number.isFinite(avg) && avg > 0 && Number.isFinite(stop) && stop > 0) {
+      const eps = Math.max(1e-9, Math.abs(avg) * 1e-4);
+      const isProt = isLong ? stop >= avg - eps : stop <= avg + eps;
+      if (isProt && (rFinal == null || Math.abs(rFinal) <= 0.25)) out.add('推保本被打');
+      else if (isProt && rFinal != null && rFinal > 0.25) out.add('移损锁利');
+    }
+    if ((pos.adds || 0) > 0 && Number.isFinite(pos.addPnl)) {
+      if (pos.addPnl > 0.01) out.add('加仓成功');
+      else if (pos.addPnl < -0.01) out.add('加仓拖累');
+    }
+    // 仅保留当前目录中仍存在的标签名（若用户已改名则按 builtin id 映射）
+    if (catalog && Array.isArray(catalog.items)) {
+      const mapped = [];
+      for (const label of out) {
+        const hit = catalog.items.find(it => it.phase === 'exit' && (it.label === label || it.id === `exit:${label}`));
+        if (hit && !mapped.includes(hit.label)) mapped.push(hit.label);
+      }
+      return mapped;
+    }
+    return [...out];
+  }
+
+  function extractEntryTags(rec) {
+    if (!rec?.tags || typeof rec.tags !== 'object') return [];
+    if (Array.isArray(rec.tags.entry)) return dedupeStrings(rec.tags.entry);
+    return dedupeStrings([
+      ...(rec.tags.ma || []),
+      ...(rec.tags.kline || []),
+      ...(rec.tags.struct || []),
+      ...(rec.tags.mom || []),
+      ...(rec.tags.custom || []),
+    ]);
+  }
+
+  function extractExitTags(rec) {
+    if (!rec?.tags || typeof rec.tags !== 'object') return [];
+    return dedupeStrings(rec.tags.exit || []);
+  }
+
+  function isFinalLeg(r) {
+    return r.partial !== true && !(Number(r.ratio) > 0 && Number(r.ratio) < 1);
+  }
+
+  function summarizeLegs(legs, meta = {}) {
+    if (!legs || !legs.length) return null;
+    const sorted = legs.slice().sort((a, b) => (Number(a.exit_ts) || 0) - (Number(b.exit_ts) || 0));
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    let pnlU = 0, capital = 0, addPnl = 0, noAddPnl = 0, exitW = 0, exitDen = 0;
+    let r0 = null, maxR = null, minR = null, holdBars = null, closed = false;
+    let bestReview = null;
+    let bestTagLeg = null;
+    let bestTagTs = -1;
+    const recKeys = [];
+    const tradeIds = [];
+    for (const r of sorted) {
+      const pnl = Number(r.pnl_u) || 0;
+      const cap = Number(r.capital) || 0;
+      pnlU += pnl;
+      capital += cap;
+      addPnl += Number(r.add_pnl) || 0;
+      noAddPnl += Number(r.no_add_pnl) || 0;
+      const epx = Number(r.exit_price);
+      const w = cap > 0 ? cap : (Number(r.ratio) > 0 ? Number(r.ratio) : 1);
+      if (Number.isFinite(epx) && epx > 0) { exitW += epx * w; exitDen += w; }
+      if (r0 == null && Number.isFinite(Number(r.r0)) && Number(r.r0) > 0) r0 = Number(r.r0);
+      if (Number.isFinite(Number(r.max_r))) maxR = maxR == null ? Number(r.max_r) : Math.max(maxR, Number(r.max_r));
+      if (Number.isFinite(Number(r.min_r))) minR = minR == null ? Number(r.min_r) : Math.min(minR, Number(r.min_r));
+      if (Number.isFinite(Number(r.hold_bars))) holdBars = holdBars == null ? Number(r.hold_bars) : Math.max(holdBars, Number(r.hold_bars));
+      if (isFinalLeg(r)) closed = true;
+      const revTs = Number(r.review?.updatedAt) || 0;
+      if (r.review && (!bestReview || revTs >= (Number(bestReview.updatedAt) || 0))) {
+        bestReview = r.review;
+      }
+      if (revTs > bestTagTs || (!bestTagLeg && isFinalLeg(r))) {
+        bestTagTs = revTs;
+        bestTagLeg = r;
+      }
+      const rk = recKeyOf(r);
+      if (rk) recKeys.push(rk);
+      if (r.trade_id) tradeIds.push(String(r.trade_id));
+    }
+    const refLeg = bestTagLeg || last;
+    let entryTags = extractEntryTags(refLeg);
+    if (!entryTags.length && !bestReview) {
+      for (const r of sorted) {
+        const et = extractEntryTags(r);
+        if (et.length) { entryTags = et; break; }
+      }
+    }
+    let exitTags = extractExitTags(refLeg);
+    if (!exitTags.length && !bestReview) {
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const xt = extractExitTags(sorted[i]);
+        if (xt.length) { exitTags = xt; break; }
+      }
+    }
+    const rFinal = r0 ? +(pnlU / r0).toFixed(2) : (Number.isFinite(Number(last.r_final)) ? Number(last.r_final) : null);
+    const { givebackR, givebackPct } = computeGiveback(maxR, rFinal);
+    const entries = Array.isArray(first.entries) && first.entries.length
+      ? first.entries
+      : [{ t: first.entry_time, price: first.entry, capital, leverage: first.leverage || 1, logic: first.logic || '' }];
+    const entryAvg = Number(first.entry) || 0;
+    const exitAvg = exitDen > 0 ? +(exitW / exitDen).toPrecision(8) : (Number(last.exit_price) || 0);
+    const finalStop = last.stop !== '' && last.stop != null && Number.isFinite(Number(last.stop)) ? Number(last.stop) : null;
+    const initialStop = first.initial_stop !== '' && first.initial_stop != null && Number.isFinite(Number(first.initial_stop)) ? Number(first.initial_stop) : null;
+    const posKey = posKeyOf(first);
+    const uid = meta.sessionId != null ? `s:${meta.sessionId}:${posKey}` : `j:${posKey}`;
+    return {
+      uid,
+      posKey,
+      recKeys,
+      tradeIds,
+      sessionId: meta.sessionId ?? (first.session_id ?? null),
+      source: meta.source || (first.mode === 'trainer' ? 'trainer' : 'replay'),
+      sessionCond: meta.sessionCond || null,
+      isBlindActive: !!meta.isBlindActive,
+      sym: meta.sym || first.sym || String(first.symbol || '').split('/')[0] || '',
+      symbol: first.symbol || meta.sym || '',
+      tf: first.tf || meta.tf || '1D',
+      pid: first.pid ?? null,
+      side: first.side || '多',
+      expect: first.expect || '中线',
+      leverage: Number(first.leverage) || 1,
+      adds: Math.max(0, Number(last.adds ?? first.adds) || (entries.length - 1)),
+      closed,
+      entryTs: Number.isFinite(Number(first.entry_ts)) ? Number(first.entry_ts) : null,
+      exitTs: Number.isFinite(Number(last.exit_ts)) ? Number(last.exit_ts) : null,
+      entryTime: first.entry_time || '',
+      exitTime: last.exit_time || '',
+      entryStep: Number.isFinite(Number(entries[0]?.step)) ? Number(entries[0].step) : null,
+      holdBars,
+      entryAvg,
+      exitAvg,
+      capital: +capital.toFixed(2),
+      pnlU: +pnlU.toFixed(2),
+      pnlPct: capital > 0 ? +(pnlU / capital * 100).toFixed(2) : 0,
+      addPnl: +addPnl.toFixed(2),
+      noAddPnl: +noAddPnl.toFixed(2),
+      r0,
+      rFinal,
+      maxR,
+      minR,
+      givebackR,
+      givebackPct,
+      initialStop,
+      finalStop,
+      exitReason: last.exit_reason || '',
+      logic: first.logic || '',
+      entryTags,
+      exitTags,
+      reviewNote: cleanStr(bestReview?.note || '', 300),
+      reviewUpdatedAt: Number(bestReview?.updatedAt) || 0,
+      reviewSkipped: !!bestReview?.skipped,
+      entries,
+      exits: sorted.map(r => ({
+        tradeId: r.trade_id || null,
+        recKey: recKeyOf(r),
+        exitTime: r.exit_time || '',
+        exitTs: r.exit_ts ?? null,
+        exitPrice: Number(r.exit_price) || 0,
+        ratio: Number(r.ratio) || 1,
+        partial: !!r.partial,
+        capital: Number(r.capital) || 0,
+        pnlU: Number(r.pnl_u) || 0,
+        rFinal: Number.isFinite(Number(r.r_final)) ? Number(r.r_final) : null,
+        reason: r.exit_reason || '',
+        logic: r.exit_logic || '',
+      })),
+    };
+  }
+
+  function mapOpenPositions(openPositions, activeSessionId, isBlindActive) {
+    return (openPositions || []).filter(Boolean).map(pos => {
+      const entries = Array.isArray(pos.entries) ? pos.entries : [];
+      const nv = entries.reduce((a, e) => a + (Number(e.price) || 0) * (Number(e.capital) || 0) * (Number(e.leverage) || 1), 0);
+      const dn = entries.reduce((a, e) => a + (Number(e.capital) || 0) * (Number(e.leverage) || 1), 0);
+      const entryAvg = dn > 0 ? nv / dn : (Number(entries[0]?.price) || 0);
+      const margin = Number(entries[0]?.capital) || 0;
+      const entryTags = dedupeStrings(pos.tags?.entry || []);
+      return {
+        uid: `open:${pos.id}`,
+        pid: pos.id,
+        sessionId: activeSessionId ?? null,
+        isOpen: true,
+        isBlindActive: !!isBlindActive,
+        sym: pos.sym || '',
+        symbol: pos.symbol || pos.sym || '',
+        tf: pos.tf || '1D',
+        side: pos.side || '多',
+        expect: pos.expect || '中线',
+        leverage: Number(entries[0]?.leverage) || 1,
+        adds: Math.max(0, entries.length - 1),
+        margin: +margin.toFixed(2),
+        entryAvg: +entryAvg.toPrecision(8),
+        stop: pos.stop ?? null,
+        initialStop: pos.initialStop ?? null,
+        maxR: Number.isFinite(Number(pos.maxR)) ? Number(pos.maxR) : null,
+        currentPnlU: Number.isFinite(Number(pos.currentPnlU)) ? +Number(pos.currentPnlU).toFixed(2) : null,
+        currentR: Number.isFinite(Number(pos.currentR)) ? +Number(pos.currentR).toFixed(2) : null,
+        entryTs: entries[0]?.t ?? null,
+        entryStep: entries[0]?.step ?? null,
+        entryTags,
+        exitTags: [],
+        entries,
+      };
+    });
+  }
+
+  function collectPositions({
+    sessions = [],
+    journal = [],
+    activeSession = null,
+    openPositions = [],
+    includeAborted = false,
+  } = {}) {
+    const seenTradeIds = new Set();
+    const seenRecKeys = new Set();
+    const markSeen = r => {
+      if (r?.trade_id) seenTradeIds.add(String(r.trade_id));
+      const rk = recKeyOf(r);
+      if (rk) seenRecKeys.add(rk);
+    };
+    const isSeen = r => (r?.trade_id && seenTradeIds.has(String(r.trade_id))) || seenRecKeys.has(recKeyOf(r));
+
+    const groups = new Map();
+    const exitRows = [];
+    const addLeg = (r, meta) => {
+      const pk = posKeyOf(r);
+      const gk = meta.sessionId != null ? `s:${meta.sessionId}:${pk}` : `j:${pk}`;
+      if (!groups.has(gk)) groups.set(gk, { meta, legs: [] });
+      groups.get(gk).legs.push(r);
+      exitRows.push({ r, meta });
+    };
+
+    // 1. 当前进行中的练习局
+    if (activeSession && Array.isArray(activeSession.trades)) {
+      const meta = {
+        sessionId: activeSession.id,
+        source: 'trainer',
+        sessionCond: activeSession.cond || '进行中',
+        isBlindActive: !!activeSession.isBlind,
+        sym: activeSession.sym || '',
+        tf: activeSession.tf || '',
+      };
+      for (const r of activeSession.trades) {
+        if (!r || isSeen(r)) continue;
+        markSeen(r);
+        addLeg(r, meta);
+      }
+    }
+
+    // 2. 已归档练习局（跳过与进行中重复者；放弃/中断局也先登记 seen 避免经由 journal 回流）
+    for (const s of (sessions || [])) {
+      if (!s || !Array.isArray(s.trades)) continue;
+      if (activeSession && s.id === activeSession.id) continue;
+      const cond = s.cond || '完成';
+      const keep = cond === '完成' || cond === '爆仓' || (includeAborted && cond !== '进行中');
+      const meta = {
+        sessionId: s.id,
+        source: 'trainer',
+        sessionCond: cond,
+        isBlindActive: false,
+        sym: s.sym || '',
+        tf: s.tf || '',
+      };
+      for (const r of s.trades) {
+        if (!r) continue;
+        if (!keep) {
+          markSeen(r);
+          continue;
+        }
+        if (isSeen(r)) continue;
+        markSeen(r);
+        addLeg(r, meta);
+      }
+    }
+
+    // 3. 普通复盘日志（以及未落入 PracticeStore 的遗留练习记录）
+    for (const r of (journal || [])) {
+      if (!r || isSeen(r)) continue;
+      markSeen(r);
+      addLeg(r, {
+        sessionId: r.session_id ?? null,
+        source: r.mode === 'trainer' ? 'trainer' : 'replay',
+        sessionCond: null,
+        isBlindActive: false,
+        sym: r.sym || '',
+        tf: r.tf || '',
+      });
+    }
+
+    const closedPositions = [];
+    for (const { meta, legs } of groups.values()) {
+      const p = summarizeLegs(legs, meta);
+      if (p) closedPositions.push(p);
+    }
+    closedPositions.sort((a, b) => (b.exitTs || 0) - (a.exitTs || 0) || (b.entryTs || 0) - (a.entryTs || 0));
+
+    const singleExitPositions = exitRows
+      .map(({ r, meta }) => summarizeLegs([r], meta))
+      .filter(Boolean)
+      .sort((a, b) => (b.exitTs || 0) - (a.exitTs || 0));
+
+    const mappedOpen = mapOpenPositions(openPositions, activeSession?.id ?? null, !!activeSession?.isBlind);
+    const completedClosed = closedPositions.filter(p => p.closed);
+    const untaggedExitCount = completedClosed.filter(p => p.source === 'trainer' && p.exitTags.length === 0).length;
+    const untaggedEntryCount = completedClosed.filter(p => p.entryTags.length === 0).length;
+
+    return {
+      closedPositions: completedClosed,
+      allPositions: closedPositions,
+      exitRows: singleExitPositions,
+      openPositions: mappedOpen,
+      untaggedExitCount,
+      untaggedEntryCount,
+    };
+  }
+
+  function tagKeysOfPosition(pos, { expandMaLevels = false, catalog = null } = {}) {
+    const keys = [];
+    const seen = new Set();
+    for (const raw of (pos.entryTags || [])) {
+      const p = parseEntryLabel(raw, catalog);
+      if (!p.base) continue;
+      const disp = (expandMaLevels && p.level) ? `${p.base}(${p.level})` : p.base;
+      const k = `entry:${disp}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push({ key: k, phase: 'entry', label: disp, baseLabel: p.base, maLevel: expandMaLevels ? p.level : null });
+      }
+    }
+    for (const raw of (pos.exitTags || [])) {
+      const s = cleanStr(raw, MAX_LABEL_LEN);
+      if (!s) continue;
+      const k = `exit:${s}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push({ key: k, phase: 'exit', label: s, baseLabel: s, maLevel: null });
+      }
+    }
+    return keys;
+  }
+
+  function applyBaseFilters(positions, filters = {}) {
+    const q = cleanStr(filters.query || '', 60).toLowerCase();
+    return (positions || []).filter(p => {
+      if (filters.source && filters.source !== 'all' && p.source !== filters.source) return false;
+      if (filters.sym && p.sym !== filters.sym && p.symbol !== filters.sym) return false;
+      if (filters.side && p.side !== filters.side) return false;
+      if (q) {
+        const hay = [
+          p.isBlindActive ? '当前盲测' : `${p.sym} ${p.symbol}`,
+          p.side, p.expect, p.exitReason, p.logic, p.reviewNote,
+          ...(p.entryTags || []), ...(p.exitTags || []),
+        ].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function computeSummaryMetrics(list) {
+    const arr = (list || []).slice().sort((a, b) => (a.exitTs || 0) - (b.exitTs || 0));
+    const count = arr.length;
+    let wins = 0, losses = 0, flats = 0;
+    let totalPnl = 0, grossWin = 0, grossLoss = 0, totalAddPnl = 0;
+    let rSum = 0, rCnt = 0, maxRSum = 0, maxRCnt = 0, gbSum = 0, gbCnt = 0;
+    let holdSum = 0, holdCnt = 0;
+    let maxWin = null, maxLoss = null;
+    const equityCurve = [0];
+    let cum = 0;
+    for (const p of arr) {
+      const pnl = Number(p.pnlU) || 0;
+      totalPnl += pnl;
+      totalAddPnl += Number(p.addPnl) || 0;
+      cum += pnl;
+      equityCurve.push(+cum.toFixed(2));
+      if (pnl > 0) {
+        wins++;
+        grossWin += pnl;
+        maxWin = maxWin == null ? pnl : Math.max(maxWin, pnl);
+      } else if (pnl < 0) {
+        losses++;
+        grossLoss += pnl;
+        maxLoss = maxLoss == null ? pnl : Math.min(maxLoss, pnl);
+      } else {
+        flats++;
+      }
+      if (Number.isFinite(p.rFinal)) { rSum += p.rFinal; rCnt++; }
+      if (Number.isFinite(p.maxR)) { maxRSum += p.maxR; maxRCnt++; }
+      if (Number.isFinite(p.givebackR) && Number.isFinite(p.maxR) && p.maxR > 0) { gbSum += p.givebackR; gbCnt++; }
+      if (Number.isFinite(p.holdBars)) { holdSum += p.holdBars; holdCnt++; }
+    }
+    const winRate = count > 0 ? +(wins / count * 100).toFixed(1) : null;
+    const avgPnl = count > 0 ? +(totalPnl / count).toFixed(2) : null;
+    const avgWin = wins > 0 ? +(grossWin / wins).toFixed(2) : null;
+    const avgLoss = losses > 0 ? +(Math.abs(grossLoss) / losses).toFixed(2) : null;
+    const payoffRatio = (avgWin != null && avgLoss != null && avgLoss > 0) ? +(avgWin / avgLoss).toFixed(2) : null;
+    const profitFactor = grossLoss < 0 ? +(grossWin / Math.abs(grossLoss)).toFixed(2) : null;
+    return {
+      count, wins, losses, flats, winRate,
+      totalPnl: +totalPnl.toFixed(2),
+      grossWin: +grossWin.toFixed(2),
+      grossLoss: +grossLoss.toFixed(2),
+      totalAddPnl: +totalAddPnl.toFixed(2),
+      avgPnl, avgWin, avgLoss, payoffRatio, profitFactor,
+      avgR: rCnt > 0 ? +(rSum / rCnt).toFixed(2) : null,
+      avgMaxR: maxRCnt > 0 ? +(maxRSum / maxRCnt).toFixed(2) : null,
+      avgGivebackR: gbCnt > 0 ? +(gbSum / gbCnt).toFixed(2) : null,
+      avgHoldBars: holdCnt > 0 ? +(holdSum / holdCnt).toFixed(1) : null,
+      maxWin: maxWin != null ? +maxWin.toFixed(2) : null,
+      maxLoss: maxLoss != null ? +maxLoss.toFixed(2) : null,
+      equityCurve,
+    };
+  }
+
+  function computeTagStats({
+    positions = [],
+    openPositions = [],
+    catalog = null,
+    expandMaLevels = false,
+    filters = {},
+    sortBy = 'count',
+    includeZero = true,
+  } = {}) {
+    const filtered = applyBaseFilters(positions, filters);
+    const filteredOpen = applyBaseFilters(openPositions, { ...filters, source: 'all' });
+    const phaseFilter = filters.phase || 'all';
+    const buckets = new Map();
+    const openCounts = new Map();
+
+    for (const op of filteredOpen) {
+      for (const tk of tagKeysOfPosition(op, { expandMaLevels, catalog })) {
+        openCounts.set(tk.key, (openCounts.get(tk.key) || 0) + 1);
+      }
+    }
+
+    const ensureBucket = (key, meta) => {
+      if (!buckets.has(key)) {
+        buckets.set(key, {
+          key,
+          id: meta.id || null,
+          phase: meta.phase,
+          label: meta.label,
+          baseLabel: meta.baseLabel || meta.label,
+          maLevel: meta.maLevel || null,
+          group: meta.group || '已移除',
+          tone: meta.tone || 'slate',
+          desc: meta.desc || '',
+          removed: !!meta.removed,
+          builtin: !!meta.builtin,
+          rows: [],
+        });
+      }
+      return buckets.get(key);
+    };
+
+    if (includeZero && catalog && Array.isArray(catalog.items)) {
+      for (const it of catalog.items) {
+        if (phaseFilter !== 'all' && it.phase !== phaseFilter) continue;
+        ensureBucket(`${it.phase}:${it.label}`, {
+          id: it.id, phase: it.phase, label: it.label, baseLabel: it.label,
+          group: it.group, tone: it.tone, desc: it.desc, removed: false, builtin: !!it.builtin,
+        });
+      }
+    }
+
+    for (const p of filtered) {
+      for (const tk of tagKeysOfPosition(p, { expandMaLevels, catalog })) {
+        if (phaseFilter !== 'all' && tk.phase !== phaseFilter) continue;
+        const catItem = catalog ? catalog.items.find(it => it.phase === tk.phase && it.label === tk.baseLabel) : null;
+        const b = ensureBucket(tk.key, {
+          id: catItem?.id || null,
+          phase: tk.phase,
+          label: tk.label,
+          baseLabel: tk.baseLabel,
+          maLevel: tk.maLevel,
+          group: catItem?.group || '已移除',
+          tone: catItem?.tone || 'slate',
+          desc: catItem?.desc || '',
+          removed: !catItem,
+          builtin: !!catItem?.builtin,
+        });
+        b.rows.push(p);
+      }
+    }
+
+    const rows = [];
+    for (const b of buckets.values()) {
+      const m = computeSummaryMetrics(b.rows);
+      const openCount = openCounts.get(b.key) || 0;
+      if (!includeZero && m.count === 0 && openCount === 0) continue;
+      if (filters.onlyRemoved && !b.removed) continue;
+      rows.push({
+        key: b.key,
+        id: b.id,
+        phase: b.phase,
+        label: b.label,
+        baseLabel: b.baseLabel,
+        maLevel: b.maLevel,
+        group: b.group,
+        tone: b.tone,
+        desc: b.desc,
+        removed: b.removed,
+        builtin: b.builtin,
+        openCount,
+        ...m,
+      });
+    }
+
+    const numDesc = (a, b) => {
+      const av = Number.isFinite(a) ? a : -Infinity;
+      const bv = Number.isFinite(b) ? b : -Infinity;
+      return bv - av;
+    };
+    rows.sort((a, b) => {
+      if (sortBy === 'winRate') return numDesc(a.winRate, b.winRate) || (b.count - a.count);
+      if (sortBy === 'totalPnl') return numDesc(a.totalPnl, b.totalPnl) || (b.count - a.count);
+      if (sortBy === 'avgR') return numDesc(a.avgR, b.avgR) || (b.count - a.count);
+      if (sortBy === 'payoffRatio') return numDesc(a.payoffRatio, b.payoffRatio) || (b.count - a.count);
+      if (sortBy === 'avgGivebackR') return numDesc(a.avgGivebackR, b.avgGivebackR) || (b.count - a.count);
+      if (sortBy === 'name') return a.label.localeCompare(b.label, 'zh-CN');
+      return (b.count - a.count) || (b.openCount - a.openCount) || numDesc(a.totalPnl, b.totalPnl) || a.label.localeCompare(b.label, 'zh-CN');
+    });
+
+    const untaggedExit = filtered.filter(p => p.exitTags.length === 0).length;
+    const untaggedEntry = filtered.filter(p => p.entryTags.length === 0).length;
+    return { rows, filteredCount: filtered.length, untaggedExit, untaggedEntry };
+  }
+
+  function filterPositionsByTags(positions, selectedKeys, {
+    expandMaLevels = false,
+    catalog = null,
+    filters = {},
+    untaggedMode = null, // 'exit' | 'entry' | null
+  } = {}) {
+    const base = applyBaseFilters(positions, filters);
+    if (untaggedMode === 'exit') return base.filter(p => p.exitTags.length === 0);
+    if (untaggedMode === 'entry') return base.filter(p => p.entryTags.length === 0);
+    const want = Array.isArray(selectedKeys) ? selectedKeys.filter(Boolean) : [];
+    if (!want.length) return base;
+    return base.filter(p => {
+      const have = new Set(tagKeysOfPosition(p, { expandMaLevels, catalog }).map(x => x.key));
+      return want.every(k => have.has(k));
+    });
+  }
+
+  function countUsage(catalog, positions) {
+    const counts = new Map();
+    for (const p of (positions || [])) {
+      for (const tk of tagKeysOfPosition(p, { expandMaLevels: false, catalog })) {
+        counts.set(tk.key, (counts.get(tk.key) || 0) + 1);
+      }
+    }
+    const byId = {};
+    const orphans = [];
+    const knownKeys = new Set();
+    for (const it of (catalog?.items || [])) {
+      const k = `${it.phase}:${it.label}`;
+      knownKeys.add(k);
+      byId[it.id] = counts.get(k) || 0;
+    }
+    for (const [k, cnt] of counts.entries()) {
+      if (knownKeys.has(k)) continue;
+      const sep = k.indexOf(':');
+      orphans.push({ key: k, phase: k.slice(0, sep), label: k.slice(sep + 1), count: cnt });
+    }
+    orphans.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'));
+    return { byId, orphans };
+  }
+
+  const api = {
+    STORAGE_KEY, SCHEMA, MAX_LABEL_LEN, MAX_GROUP_LEN, MAX_DESC_LEN,
+    TONES, TONE_KEYS, MA_SINGLE_LEVELS, MA_MULTI_LEVELS, ALL_MA_LEVELS,
+    groupKeyFor, defaultEntryTags, defaultExitTags, createDefaultCatalog,
+    normalizeCatalog, cloneCatalog, findItem, listGroups,
+    getEntryCatalogForQuickOrder, formatEntryLabel, parseEntryLabel,
+    createTag, updateTag, deleteTag, moveTag, restoreDefaultTags, mergeImportedCatalog,
+    dedupeStrings, rebuildEntryTagBuckets, renameTagInRecords, removeTagFromRecords, renameTagInTemplates,
+    recKeyOf, posKeyOf, computeGiveback, suggestExitTags,
+    summarizeLegs, collectPositions, tagKeysOfPosition,
+    applyBaseFilters, computeSummaryMetrics, computeTagStats, filterPositionsByTags, countUsage,
+  };
+
+  root.TagCore = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : window);

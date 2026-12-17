@@ -330,7 +330,8 @@ function prRenderBatch(){
 }
 function prExport(){
   if(trLocked())return;
-  const json={format:'opportunity-practice-v2',exported_at:new Date().toISOString(),schema:2,sessions:PracticeStore.list(true)};
+  const tagCatalog=window.TagStore?.getStoredCatalogForSync?.()||window.TagStore?.getCatalog?.()||null;
+  const json={format:'opportunity-practice-v2',exported_at:new Date().toISOString(),schema:2,sessions:PracticeStore.list(true),...(tagCatalog?{tagCatalog}:{})};
   const url=URL.createObjectURL(new Blob([JSON.stringify(json,null,2)],{type:'application/json'}));
   const a=document.createElement('a');
   a.href=url;a.download='practice-research-'+new Date().toISOString().slice(0,10)+'.json';a.click();
@@ -413,7 +414,8 @@ function setupPracticeResearch(){
     const file=e.target.files[0];e.target.value='';
     if(!file||trLocked())return;
     try{
-      const rows=prReadImport(JSON.parse(await file.text()));
+      const doc=JSON.parse(await file.text());
+      const rows=prReadImport(doc);
       await PracticeStore.ready;
       if(trLocked())return;
       const existing=new Set(PracticeStore.list(true).map(s=>s.id));
@@ -423,7 +425,8 @@ function setupPracticeResearch(){
         if(s.cond==='进行中')s.cond='中断';
         await PracticeStore.put(s);existing.add(s.id);count++;
       }
-      prEl('practiceStorageStatus').textContent='已导入 '+count+' 局；已有记录按局号跳过。';
+      const tagRes=doc?.tagCatalog&&window.TagStore?.mergeImportedCatalog ? window.TagStore.mergeImportedCatalog(doc.tagCatalog) : {added:0};
+      prEl('practiceStorageStatus').textContent='已导入 '+count+' 局'+(tagRes.added>0?' · 新增 '+tagRes.added+' 个标签':'')+'；已有记录按局号跳过。';
       renderTrainerSessions();renderTrainerStats();
     }catch(err){prEl('practiceStorageStatus').textContent='导入失败：'+err.message;}
   });

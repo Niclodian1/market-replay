@@ -5,10 +5,20 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261217q7';
+  const BUNDLE_V = '20261217t1';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
+    tags: {
+      bundle: `dist/feat-tags.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/28-tag-studio.js'],
+      onReady() {
+        if (typeof window.setupTagStudio === 'function' && !window._tagsBooted) {
+          window._tagsBooted = true;
+          try { window.setupTagStudio(); } catch (e) { console.warn('[lazy:tags]', e); }
+        }
+      },
+    },
     draw: {
       bundle: `dist/feat-draw.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['lightweight-charts-drawing.standalone.production.js', 'js/08-draw.js'],
@@ -166,6 +176,14 @@
       await ensure('logic');
       window.openLogicStudio?.();
     }, true);
+
+    // 3b. 标签管理按钮与快捷键 T
+    document.getElementById('tagStudioBtn')?.addEventListener('pointerenter', () => { ensure('tags').catch(() => {}); }, { once: true, passive: true });
+    document.getElementById('tagStudioBtn')?.addEventListener('click', async e => {
+      e.preventDefault();
+      if (!_loaded.has('tags')) await ensure('tags');
+      window.toggleTagStudio?.();
+    });
 
     // 4. 结构工作台与「结构」Tab
     document.querySelector('[data-side-tab="struct"]')?.addEventListener('click', () => { ensure('struct').catch(() => {}); }, { once: true });

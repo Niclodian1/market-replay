@@ -395,7 +395,10 @@ function renderJournal(){
     const lastLev = pos.entries[pos.entries.length-1].leverage;
     const bdInit = addBudget(pos);
     const rv = ok && bar ? rNow(pos, bar.close) : null;
-    if (rv != null) pos.maxR = Math.max(pos.maxR ?? rv, rv);
+    if (rv != null) {
+      pos.maxR = Math.max(pos.maxR ?? rv, rv);
+      pos.minR = Math.min(pos.minR ?? rv, rv);
+    }
     const exp = pos.expect || '中线';
     const expCls = POS_EXP_CLS[exp] || 'exp-mid';
     const avgPx = posAvgEntry(pos);
@@ -501,8 +504,8 @@ function renderJournal(){
   const hist = jLoad().slice(-8).reverse();
   if (hist.length){
     html += `<div class="j-hist-title">最近平仓</div>
-      <table class="j-table"><thead><tr><th>时间</th><th>单子</th><th>入→出</th><th class="num">盈亏U</th></tr></thead><tbody>` +
-      hist.map(t => {
+      <table class="j-table"><thead><tr><th>时间</th><th>单子</th><th>入→出</th><th class="num">盈亏U</th><th class="num">标</th></tr></thead><tbody>` +
+      hist.map((t, hi) => {
         const col = t.pnl_u >= 0 ? 'var(--up)' : 'var(--down)';
         const tip = `${t.expect ? '[' + t.expect + '] ' : ''}${t.exit_reason || ''}${t.exit_logic ? ' · ' + t.exit_logic : ''}`.replace(/"/g,'&quot;');
         const wFirst = candlesFor('raw')[0]?.time;
@@ -510,8 +513,14 @@ function renderJournal(){
                       t.exit_ts >= wFirst && t.exit_ts <= (replayT ?? Infinity))
           ? trLabel(t.exit_ts) : t.exit_time;
         const expTag = t.expect ? `<span class="j-exp-dot ${POS_EXP_CLS[t.expect] || ''}">${t.expect[0]}</span>` : '';
+        const xCnt = Array.isArray(t.tags?.exit) ? t.tags.exit.length : 0;
+        const eCnt = Array.isArray(t.tags?.entry) ? t.tags.entry.length : 0;
+        const tagTitle = (xCnt || eCnt)
+          ? `开仓：${(t.tags?.entry || []).join('、') || '无'} | 平仓：${(t.tags?.exit || []).join('、') || '无'}${t.review?.note ? ' | ' + t.review.note : ''}`.replace(/"/g, '&quot;')
+          : '点击打标 / 补写复盘备注';
+        const tagBtn = `<button type="button" class="j-tag-btn${xCnt ? ' has-exit' : ''}" data-jtag-idx="${hi}" title="${tagTitle}">${xCnt ? `🏷${xCnt}` : '＋'}</button>`;
         return `<tr title="${tip}"><td>${tLbl}</td><td>${t.side}${t.adds > 0 ? '+'+t.adds : ''}${expTag}</td><td class="tnum">${t.entry}→${t.exit_price}</td>
-          <td class="num tnum" style="color:${col}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td></tr>`;
+          <td class="num tnum" style="color:${col}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td><td class="num">${tagBtn}</td></tr>`;
       }).join('') + '</tbody></table>';
   }
   box.innerHTML = html;
@@ -608,7 +617,10 @@ function updateLivePnl(){
     if (levP) levP.textContent = eqNow > 0 ? ' ' + (posValue(pos, bar.close) / eqNow).toFixed(2) + 'x' : '';
     const rEl = document.querySelector(`[data-r="${pos.id}"]`);
     const r = rNow(pos, bar.close);
-    if (r != null) pos.maxR = Math.max(pos.maxR ?? r, r);
+    if (r != null) {
+      pos.maxR = Math.max(pos.maxR ?? r, r);
+      pos.minR = Math.min(pos.minR ?? r, r);
+    }
     if (rEl){
       rEl.innerHTML = r != null ? `R ${fmtR(r)} <small>最大 ${fmtR(pos.maxR)}</small>` : '—';
       rEl.style.color = r != null ? (r >= 0 ? 'var(--up)' : 'var(--down)') : 'var(--muted)';
@@ -736,11 +748,12 @@ function closePosObj(pos, r, exitLogic, reason = '手动平仓', force = false){
     alert('当前K线早于该持仓的开仓时间（复盘已回退），请前进到开仓之后再平仓。');
     return false;
   }
+  const wasTrainer = !!(TR.active && !TR.revealed);
   const pnl = pnlOf(pos, bar.close) * r;
   const rec = makeRec(pos, r, bar.close, bar.time, pnl, exitLogic, reason);
   const arr = jLoad(); arr.push(rec); jSave(arr);
   if (r >= 1 && typeof window.onLogicTradeClosed === 'function') window.onLogicTradeClosed(rec, pos);
-  if (TR.active && !TR.revealed){   // 练习局: 记入本局战绩, 揭示时统一入账; 同步累计加仓贡献
+  if (wasTrainer){   // 练习局: 记入本局战绩, 揭示时统一入账; 同步累计加仓贡献
     TR.session.push(rec);
     prEvent('exit',pos,{price:rec.exit_price,fraction:r,pnl:rec.pnl_u,exitType:reason,reason:exitLogic});
     TR.addPnlRealized = (TR.addPnlRealized || 0) + (rec.add_pnl || 0);
@@ -749,37 +762,75 @@ function closePosObj(pos, r, exitLogic, reason = '手动平仓', force = false){
   acctAdj(posMargin(pos) * r + pnl);
   if (r >= 1) positions = positions.filter(p => p !== pos);
   else pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
-  if (TR.active && !TR.revealed && typeof recordEquity === 'function') recordEquity();
+  if (wasTrainer && typeof recordEquity === 'function') recordEquity();
   prCheckpoint();
   renderJournal();
   refreshAll({ light: true });   // 出场标记立即上图(练习局)
+  if (wasTrainer && r >= 1 && typeof window.onTradeClosedForTagging === 'function'){
+    window.onTradeClosedForTagging(rec, pos, {
+      source: reason,
+      sessionId: TR.archiveId,
+      sessionTrades: TR.session,
+      isBlind: trLocked(),
+      step: TR.step,
+    });
+  }
+  window.TagStore?.refreshTagBadges?.();
   return true;
+}
+function calcHoldBars(pos, exitTs){
+  const eStep = pos?.entries?.[0]?.step;
+  if (TR.active && !TR.revealed && Number.isFinite(Number(eStep)) && Number.isFinite(Number(TR.step))){
+    return Math.max(0, Number(TR.step) - Number(eStep));
+  }
+  if (typeof idxOfTime === 'function' && pos?.entries?.[0]?.t != null && exitTs != null){
+    const i0 = idxOfTime(pos.entries[0].t);
+    const i1 = idxOfTime(exitTs);
+    if (Number.isFinite(i0) && Number.isFinite(i1) && i1 >= i0) return i1 - i0;
+  }
+  return null;
 }
 function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason){
   const capClosed = posCapital(pos) * r;
   // 加仓效果对照: 仅首仓、同一出场价/比例下的盈亏; 与实际之差 = 加仓贡献
   const noAddPnl = pnlOf({ ...pos, entries: [pos.entries[0]] }, exitPrice) * r;
+  const isTrainer = !!(TR.active && !TR.revealed);
+  const symbolDisp = DATA.meta.symbol;
+  const entryTs0 = pos.entries[0].t;
+  const posKey = `${pos.id}|${symbolDisp}|${activeTF}|${entryTs0}|${pos.side}`;
+  const tradeId = `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const baseTags = pos.tags
+    ? { ...pos.tags, exit: Array.isArray(pos.tags.exit) ? [...pos.tags.exit] : [] }
+    : { market: [], entry: [], ma: [], kline: [], struct: [], mom: [], custom: [], pattern: [], exit: [] };
   return {
-    symbol: DATA.meta.symbol, tf: activeTF,
-    mode: TR.active && !TR.revealed ? 'trainer' : 'replay',
+    trade_id: tradeId,
+    pos_key: posKey,
+    session_id: isTrainer ? (TR.archiveId ?? null) : null,
+    sym: pos.sym || currentSym,
+    symbol: symbolDisp, tf: activeTF,
+    mode: isTrainer ? 'trainer' : 'replay',
     pid: pos.id,
     side: pos.side, expect: pos.expect || '中线', leverage: pos.entries[0].leverage, capital: +capClosed.toFixed(2),
-    entry_ts: pos.entries[0].t, exit_ts: exitTs,
+    entry_ts: entryTs0, exit_ts: exitTs,
+    hold_bars: calcHoldBars(pos, exitTs),
     entry_ts_list: pos.entries.map(e => e.t), entry_prices: pos.entries.map(e => e.price),
-    entry_time: fmtTimeReal(pos.entries[0].t), entry: +posAvgEntry(pos).toFixed(2),
+    entry_time: fmtTimeReal(entryTs0), entry: +posAvgEntry(pos).toFixed(2),
     exit_time: fmtTimeReal(exitTs), exit_price: exitPrice,
     stop: pos.stop ?? '', initial_stop: pos.initialStop ?? null, opportunity_id: pos.opportunityId ?? null, logic_card_id: pos.logicCardId ?? null, logic: pos.entries[0].logic,
     adds: pos.entries.length - 1, ratio: +r.toFixed(2), partial: r < 1,
     entries: pos.entries.map(e => ({t: fmtTimeReal(e.t), price: e.price, capital: e.capital, leverage: e.leverage, logic: e.logic, step: e.step ?? null })),
     exit_logic: exitLogic,
-    tags: pos.tags ?? null, quick: pos.quick ?? null,
+    tags: baseTags,
+    review: null,
+    quick: pos.quick ?? null,
     pnl_u: +pnl.toFixed(2), pnl_pct_capital: +(pnl/Math.max(capClosed,1e-9)*100).toFixed(2),
     no_add_pnl: +noAddPnl.toFixed(2),
     add_pnl: +(pnl - noAddPnl).toFixed(2),
-    // R 倍数: r0=止损打到的亏损金额(基准), r_final=本笔盈亏/R, max_r=持仓期间最大到达 R
+    // R 倍数: r0=止损打到的亏损金额(基准), r_final=本笔盈亏/R, max_r/min_r=持仓期间最大/最小到达 R
     r0: pos.r0 ?? null,
     r_final: pos.r0 ? +(pnl / pos.r0).toFixed(2) : null,
     max_r: pos.maxR != null ? +pos.maxR.toFixed(2) : null,
+    min_r: pos.minR != null ? +pos.minR.toFixed(2) : null,
     result: pnl > 0 ? '盈' : (pnl < 0 ? '亏' : '平'),
     exit_reason: reason + (r < 1 ? ` ${Math.round(r*100)}%` : ''),
   };
@@ -790,6 +841,7 @@ function checkStopAndLiquidate(){
   const mine = positions.filter(p => posLayoutOk(p));
   if (!bar || !mine.length) return;
   let changed = false;
+  const closedForTag = [];
   for (const pos of mine){
     // 开仓当根及之前的K线不检查(含复盘回退到开仓前): 持仓在那时尚不存在
     if (bar.time <= pos.entries[0].t) continue;
@@ -805,36 +857,55 @@ function checkStopAndLiquidate(){
     const stopFirst = hitStop && pnlOf(pos, stopPx) > -margin;
     const px = stopFirst ? stopPx : (hitStop ? stopPx : worst);
     const pnl = Math.max(stopFirst ? pnlOf(pos, px) : -margin, -margin);
+    const wasTrainer = !!(TR.active && !TR.revealed);
     const rec = makeRec(pos, 1, px, bar.time, pnl, '', stopFirst ? '触发止损' : '单笔爆仓');
     const arr = jLoad(); arr.push(rec); jSave(arr);
     if (typeof window.onLogicTradeClosed === 'function') window.onLogicTradeClosed(rec, pos);
-    if (TR.active && !TR.revealed){
+    if (wasTrainer){
       TR.session.push(rec);
       prEvent('exit',pos,{price:px,fraction:1,pnl:rec.pnl_u,exitType:rec.exit_reason});
       TR.addPnlRealized = (TR.addPnlRealized || 0) + (rec.add_pnl || 0);
       if (rec.adds > 0) TR.hadAdds = true;
+      closedForTag.push({ rec, pos, sessionId: TR.archiveId, isBlind: trLocked(), step: TR.step });
     }
     acctAdj(margin + pnl);
     positions = positions.filter(p => p !== pos);
-    if (TR.active && !TR.revealed && typeof recordEquity === 'function') recordEquity();
+    if (wasTrainer && typeof recordEquity === 'function') recordEquity();
     changed = true;
   }
-  if (changed) renderJournal();
+  if (changed){
+    renderJournal();
+    for (const item of closedForTag){
+      window.onTradeClosedForTagging?.(item.rec, item.pos, {
+        source: item.rec.exit_reason,
+        sessionId: item.sessionId,
+        sessionTrades: TR.session,
+        isBlind: item.isBlind,
+        step: item.step,
+      });
+    }
+    window.TagStore?.refreshTagBadges?.();
+  }
 }
 // 账户级爆仓: 净值≤0 → 强平全部; 练习直接强制揭示, 复盘提示后重置本金
 function checkAccountBlowup(){
   if (!inReplay()) return false;
   // 以净值为准(不设持仓数前置条件): 单笔满仓亏光后余额归零同样判定爆仓
   if (acctEquity() > 0) return false;
-  for (const pos of [...positions].filter(p => posLayoutOk(p)))
-    closePosObj(pos, 1, '账户净值归零, 全部强平', '账户爆仓', true);
-  acctSave({...acctLoad(), [curModeKey()]: 0});
-  if (TR.active && !TR.revealed){
-    revealTrainer(true, '💥 账户爆仓, 练习强制结束');
-  } else {
-    window.showToast?.('💥 账户净值 ≤ 0，已全部强平并重置本金为 100,000U', 'err', 4200);
-    acctReset();
-    renderJournal();
+  window.PostTradeTagCard?.setDeferred?.(true);
+  try {
+    for (const pos of [...positions].filter(p => posLayoutOk(p)))
+      closePosObj(pos, 1, '账户净值归零, 全部强平', '账户爆仓', true);
+    acctSave({...acctLoad(), [curModeKey()]: 0});
+    if (TR.active && !TR.revealed){
+      revealTrainer(true, '💥 账户爆仓, 练习强制结束');
+    } else {
+      window.showToast?.('💥 账户净值 ≤ 0，已全部强平并重置本金为 100,000U', 'err', 4200);
+      acctReset();
+      renderJournal();
+    }
+  } finally {
+    window.PostTradeTagCard?.setDeferred?.(false);
   }
   return true;
 }
@@ -842,10 +913,9 @@ function checkAccountBlowup(){
 function ltTagLabel(b){
   if (!b) return '';
   const val = b.dataset.val || '';
-  if (b.dataset.level && typeof QuickCore !== 'undefined' && QuickCore.formatSignal){
-    return QuickCore.formatSignal(val, b.dataset.level);
-  }
-  return b.dataset.level ? `${val}(${b.dataset.level})` : val;
+  const lbl = b.dataset.label || val;
+  if (b.dataset.level) return `${lbl}(${b.dataset.level})`;
+  return lbl;
 }
 function ltSelected(cat, group){
   const sel = group
@@ -862,15 +932,23 @@ function selectedLogicTags(){
   const parts = [];
   const market = ltSelected('market');
   if (market.length) parts.push('市场: ' + market.join('·'));
-  const groups = [
-    ['ma', '均线'],
-    ['kline', '裸K'],
-    ['struct', '结构'],
-    ['mom', '动能'],
-  ];
-  for (const [g, lbl] of groups){
-    const arr = ltSelected('entry', g);
-    if (arr.length) parts.push(`${lbl}: ${arr.join('、')}`);
+  const seen = new Set();
+  const groupEls = document.querySelectorAll('#jLogicTags .lt-panel[data-panel="entry"] .lt-group');
+  if (groupEls.length){
+    groupEls.forEach(ge => {
+      const first = ge.querySelector('.logic-tag');
+      const g = ge.dataset.groupKey || first?.dataset.group || '';
+      if (!g || seen.has(g)) return;
+      seen.add(g);
+      const lbl = ge.dataset.groupLabel || ge.querySelector('.lt-glabel')?.textContent?.trim() || g;
+      const arr = ltSelected('entry', g);
+      if (arr.length) parts.push(`${lbl}: ${arr.join('、')}`);
+    });
+  } else {
+    for (const [g, lbl] of [['ma', '均线'], ['kline', '裸K'], ['struct', '结构'], ['mom', '动能']]){
+      const arr = ltSelected('entry', g);
+      if (arr.length) parts.push(`${lbl}: ${arr.join('、')}`);
+    }
   }
   return parts.join(' | ');
 }
@@ -1127,19 +1205,23 @@ function openJournalPosition(opts = {}){
   const expectRaw = opts.expect || document.getElementById('jExpect')?.value || '中线';
   const expect = POS_EXPECTS.includes(expectRaw) ? expectRaw : '中线';
   const np = {
-    id: posSeq++, sym: currentSym, tf: activeTF, side, expect, stop, initialStop:stop, r0:null, maxR:null,
+    id: posSeq++, sym: currentSym, tf: activeTF, side, expect, stop, initialStop:stop, r0:null, maxR:null, minR:null,
     logicCardId: opts.logicCardId ?? null,
     entries:[{t:bar.time,price,capital:margin,leverage:Math.min(125,Math.max(1,+document.getElementById('jLeverage').value||10)),
       logic,step:trLocked()?TR.step:null}],
-    tags:{
-      market: ltSelected('market'),
-      entry: ltSelected('entry'),
-      ma: ltSelected('entry', 'ma'),
-      kline: ltSelected('entry', 'kline'),
-      struct: ltSelected('entry', 'struct'),
-      mom: ltSelected('entry', 'mom'),
-      pattern: [],
-    },
+    tags: (window.TagCore && window.TagStore)
+      ? window.TagCore.rebuildEntryTagBuckets(ltSelected('entry'), { market: ltSelected('market'), pattern: [], exit: [] }, window.TagStore.getCatalog())
+      : {
+        market: ltSelected('market'),
+        entry: ltSelected('entry'),
+        ma: ltSelected('entry', 'ma'),
+        kline: ltSelected('entry', 'kline'),
+        struct: ltSelected('entry', 'struct'),
+        mom: ltSelected('entry', 'mom'),
+        custom: [],
+        pattern: [],
+        exit: [],
+      },
     quick: opts.quick ?? (autoMarket.length ? { version:'quick-order/1', via:'form',
       tagSource:Object.fromEntries(autoMarket.map(v => [v, 'auto'])) } : null),
   };
@@ -1218,6 +1300,7 @@ function setupJournal(){
     if (document.getElementById('symPalette') && !document.getElementById('symPalette').hidden) return;
     const lsRoot = document.getElementById('logicStudioRoot');
     if (lsRoot && !lsRoot.hidden) return;
+    if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
     e.preventDefault();
@@ -1237,6 +1320,14 @@ function setupJournal(){
   });
   // 持仓卡事件委托: 加仓/平仓表单切换 + 确认动作 + 重置本金 + 空闲快捷入口
   document.getElementById('jPositions').addEventListener('click', e => {
+    const jTagBtn = e.target.closest('[data-jtag-idx]');
+    if (jTagBtn){
+      e.stopPropagation();
+      const idx = +jTagBtn.dataset.jtagIdx;
+      const rec = jLoad().slice(-8).reverse()[idx];
+      if (rec) window.PostTradeTagCard?.openForJournalRec?.(rec);
+      return;
+    }
     const idleBtn = e.target.closest('[data-idle-act]');
     if (idleBtn){
       document.getElementById(idleBtn.dataset.idleAct === 'trainer' ? 'trainerBtn' : 'replayBtn')?.click();
@@ -1429,10 +1520,16 @@ function setupJournal(){
   document.getElementById('jExport').addEventListener('click', () => {
     const arr = jLoad();
     if (!arr.length){ window.showToast?.('暂无交易历史记录可导出', 'info', 2000); return; }
-    const cols = ['symbol','tf','side','expect','leverage','capital','entry_time','entry','exit_time','exit_price','stop','initial_stop','opportunity_id','adds','exit_logic','pnl_u','pnl_pct_capital','result','exit_reason','logic','r0','r_final','max_r'];
+    const cols = ['symbol','tf','side','expect','leverage','capital','entry_time','entry','exit_time','exit_price','hold_bars','stop','initial_stop','opportunity_id','adds','exit_logic','pnl_u','pnl_pct_capital','result','exit_reason','logic','entry_tags','exit_tags','review_note','r0','r_final','max_r','min_r'];
     const esc = v => '"' + String(v ?? '').replace(/"/g,'""') + '"';
+    const valOf = (r, c) => {
+      if (c === 'entry_tags') return (r.tags?.entry || []).join(' | ');
+      if (c === 'exit_tags') return (r.tags?.exit || []).join(' | ');
+      if (c === 'review_note') return r.review?.note || '';
+      return r[c];
+    };
     const csv = '\ufeff' + cols.join(',') + '\n' +
-      arr.map(r => cols.map(c => esc(r[c])).join(',')).join('\n');
+      arr.map(r => cols.map(c => esc(valOf(r, c))).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

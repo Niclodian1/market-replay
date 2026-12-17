@@ -56,13 +56,22 @@ function qoMacdDivergence(side, t){
   } catch { return false; }
 }
 // ---- 信号格式化与自动判定 ----
+function qoEntryCatalog(){
+  return (window.TagStore && typeof window.TagStore.getEntryCatalog === 'function')
+    ? window.TagStore.getEntryCatalog()
+    : (QuickCore.SIGNAL_CATALOG || []);
+}
 function qoMaLevelOf(id){
-  const meta = QuickCore.SIGNAL_META?.[id];
+  const item = window.TagStore?.findItem?.('entry', id);
+  const meta = item || QuickCore.SIGNAL_META?.[id];
   if (!meta || !meta.maLevels) return null;
-  return QO.maLevels[id] || QO.autoMaLevels[id] || meta.defaultLevel;
+  return QO.maLevels[id] || QO.autoMaLevels[id] || meta.defaultLevel || meta.maLevels[0];
 }
 function qoFmtEntry(id){
   const lv = qoMaLevelOf(id);
+  if (window.TagStore && typeof window.TagStore.formatEntry === 'function') {
+    return window.TagStore.formatEntry(id, lv);
+  }
   return lv ? QuickCore.formatSignal(id, lv) : id;
 }
 function qoComputeAuto(){
@@ -73,7 +82,8 @@ function qoComputeAuto(){
   const det = QuickCore.detectSignals
     ? QuickCore.detectSignals(cs, QO.side, { macdDivergence: bar && qoMacdDivergence(QO.side, bar.time) })
     : { items: [], levels: {} };
-  QO.auto.entry = new Set(det.items.map(x => x.id));
+  const activeIds = new Set(qoEntryCatalog().flatMap(c => (c.items || []).map(x => x.id)));
+  QO.auto.entry = new Set(det.items.map(x => x.id).filter(id => !activeIds.size || activeIds.has(id)));
   QO.autoMaLevels = { ...(det.levels || {}) };
   QO.auto.pattern = new Set();
   return cs;
@@ -333,12 +343,19 @@ function qoMaChip(it){
     `</span>`;
 }
 function qoCatRow(key){
-  const cat = QuickCore.SIGNAL_CATALOG?.find(c => c.key === key);
+  const cat = qoEntryCatalog().find(c => c.key === key);
   if (!cat) return '';
-  return cat.items.map(it => it.maLevels ? qoMaChip(it) : qoChip('entry', it.id, key, it.short)).join('');
+  return cat.items.map(it => it.maLevels ? qoMaChip(it) : qoChip('entry', it.id, key, it.short || it.label)).join('');
+}
+function qoCustomCatRows(){
+  const coreKeys = new Set(['ma', 'kline', 'struct', 'mom']);
+  return qoEntryCatalog()
+    .filter(c => !coreKeys.has(c.key) && c.items && c.items.length)
+    .map(c => `<div class="qo-row"><span class="qo-k qo-lbl">${qoEsc(c.label)}</span>${c.items.map(it => it.maLevels ? qoMaChip(it) : qoChip('entry', it.id, c.key, it.short || it.label)).join('')}</div>`)
+    .join('');
 }
 function qoMobileSignalsRow(){
-  const cats = QuickCore.SIGNAL_CATALOG || [];
+  const cats = qoEntryCatalog();
   const all = [];
   for (const c of cats){
     for (const it of c.items) all.push({ catKey: c.key, it });
@@ -350,11 +367,12 @@ function qoMobileSignalsRow(){
     if (QO.side === '空' && it.id === '大阴线') return 2;
     if (QO.side === '多' && it.id === '大阴线') return 9;
     if (QO.side === '空' && it.id === '大阳线') return 9;
-    if (it.id === '均线突破' || it.id === '均线回踩' || it.id === 'Pinbar' || it.id === '吞没') return 3;
+    if (!it.builtin) return 3;
+    if (it.id === '均线突破' || it.id === '均线回踩' || it.id === 'Pinbar' || it.id === '吞没') return 4;
     return 5;
   };
   all.sort((a, b) => rank(a) - rank(b));
-  return all.map(({ catKey, it }) => (it.maLevels ? qoMaChip(it) : qoChip('entry', it.id, catKey, it.short))).join('');
+  return all.map(({ catKey, it }) => (it.maLevels ? qoMaChip(it) : qoChip('entry', it.id, catKey, it.short || it.label))).join('');
 }
 function qoFmtPx(v){
   const n = Number(v);
@@ -421,6 +439,7 @@ function qoRenderMobile(animateEnter, ctx){
         <div class="qo-mob-tools-row">
           <button type="button" class="btn qo-risk-btn${counterSbg ? ' warn' : ''}" data-qo-act="size-by-risk" data-qo-rp="${riskPctAuto}">🎯 ${riskPctAuto}%算仓</button>
           <button type="button" class="btn qo-risk-btn" data-qo-act="to-logic-gate">🧭 开仓卡</button>
+          <button type="button" class="btn qo-risk-btn" data-qo-act="manage-tags">🏷 管理标签</button>
         </div>
         ${tpls.length ? `<div class="qo-mob-subrow"><span class="qo-k">模板</span>${tpls.map((t, i) => `<span class="qo-tpl${QO.presetId === t.id ? ' on' : ''}"><button type="button" data-qo-tpl="${i}">${qoEsc(t.name)}</button><button type="button" class="qo-tpl-del" data-qo-tpl-del="${i}" title="删除模板">×</button></span>`).join('')}</div>` : ''}
         <input class="qo-inp qo-note qo-mob-note" maxlength="300" value="${qoEsc(QO.note || '')}" placeholder="${practice ? '备注 / 等待条件（点等待时必填）' : '开单备注（可选）'}">
@@ -532,9 +551,11 @@ function qoRender(animateEnter = false){
       <button type="button" class="qo-x" data-qo-act="close" title="关闭 (Esc)">✕</button>
     </div>
     <div class="qo-row"><span class="qo-k qo-lbl">均线${research ? '<b class="qo-req">≥1</b>' : '<b class="qo-opt">可选</b>'}</span>${qoCatRow('ma')}
-      <span class="qo-dim qo-hint">虚线框=系统预选 · 可直接在图上拖拽止损线</span></div>
+      <span class="qo-dim qo-hint">虚线框=系统预选 · 可直接在图上拖拽止损线</span>
+      <button type="button" class="qo-addtpl" data-qo-act="manage-tags" title="自定义增删改开仓/平仓标签">🏷 管理标签</button></div>
     <div class="qo-row"><span class="qo-k qo-lbl">裸K</span>${qoCatRow('kline')}<span class="qo-gap"></span><span class="qo-k qo-lbl qo-lbl-sm">动能</span>${qoCatRow('mom')}</div>
     <div class="qo-row"><span class="qo-k qo-lbl">结构</span>${qoCatRow('struct')}</div>
+    ${qoCustomCatRows()}
     <div class="qo-row"><span class="qo-k qo-lbl">模板</span>
       ${tpls.length ? tpls.map((t, i) => `<span class="qo-tpl${QO.presetId === t.id ? ' on' : ''}"><button type="button" data-qo-tpl="${i}" title="${qoEsc([...t.entry, ...t.pattern].join(' + '))}"><kbd>${i + 1}</kbd> ${qoEsc(t.name)}</button><button type="button" class="qo-tpl-del" data-qo-tpl-del="${i}" title="删除模板">×</button></span>`).join('')
         : '<span class="qo-dim">暂无模板</span>'}
@@ -608,7 +629,7 @@ function qoSyncForm(){
     const { cat, group, val } = b.dataset;
     const on = cat === 'market' ? QO.sel.market[group] === val : QO.sel[cat]?.has(val);
     b.classList.toggle('active', !!on);
-    if (cat === 'entry' && group === 'ma'){
+    if (cat === 'entry' && (group === 'ma' || b.dataset.level || b.querySelector('.lt-ma-lv'))){
       const lv = qoMaLevelOf(val);
       if (lv){
         b.dataset.level = lv;
@@ -670,15 +691,18 @@ function qoSubmit(choice){
 }
 function qoApplyTemplate(i){
   const t = qoTemplates()[i]; if (!t) return;
-  const validEntry = new Set(qoTagDefs('entry').map(d => d.val));
+  const validEntry = new Set(qoEntryCatalog().flatMap(c => (c.items || []).map(it => it.id)));
   const nextEntry = [];
   for (const raw of [...(t.entry || []), ...(t.pattern || [])]){
-    const p = QuickCore.parseSignal ? QuickCore.parseSignal(raw) : { id: raw, level: null };
-    if (!validEntry.has(p.id)) continue;
-    nextEntry.push(p.id);
+    const p = window.TagCore?.parseEntryLabel
+      ? window.TagCore.parseEntryLabel(raw, window.TagStore?.getCatalog?.())
+      : (QuickCore.parseSignal ? QuickCore.parseSignal(raw) : { id: raw, base: raw, level: null });
+    const resolved = window.TagStore?.resolveEntryId ? window.TagStore.resolveEntryId(raw) : (p.id || p.base);
+    if (!validEntry.has(resolved)) continue;
+    nextEntry.push(resolved);
     if (p.level){
-      QO.maLevels[p.id] = p.level;
-      QO.touchedMaLevels.add(p.id);
+      QO.maLevels[resolved] = p.level;
+      QO.touchedMaLevels.add(resolved);
     }
   }
   QO.sel.entry = new Set(nextEntry); QO.sel.pattern = new Set();
@@ -801,6 +825,7 @@ function qoOnClick(e){
   else if (act === 'toggle-min') qoToggleMin();
   else if (act === 'toggle-mob-more'){ QO.mobMore = !QO.mobMore; QO.keys++; qoRender(false); requestAnimationFrame(() => window.dispatchEvent(new Event('resize'))); }
   else if (act === 'save-tpl') qoSaveTemplate();
+  else if (act === 'manage-tags') window.TagStore?.openStudio?.({ tab: 'manage', phase: 'entry' });
   else if (act === 'size-by-risk'){
     const bar = curBar();
     const entry = bar ? qoEntry(bar) : null;
@@ -867,7 +892,9 @@ function qoTopModalOpen(){
     window.isSymPaletteOpen?.() ||
     window.isKbdModalOpen?.() ||
     window.isLogicStudioOpen?.() ||
-    window.isTrainerConfigOpen?.()
+    window.isTrainerConfigOpen?.() ||
+    window.isTagStudioOpen?.() ||
+    window.isPostTradeTagOpen?.()
   );
 }
 function qoOnKey(e){

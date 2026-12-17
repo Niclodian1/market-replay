@@ -34,6 +34,7 @@
             recent: Number(raw.prefsUpdatedAt?.recent) || 0,
             templates: Number(raw.prefsUpdatedAt?.templates) || 0,
             sizing: Number(raw.prefsUpdatedAt?.sizing) || 0,
+            tags: Number(raw.prefsUpdatedAt?.tags) || 0,
           },
         };
       }
@@ -41,7 +42,7 @@
     return {
       token: '', gistId: '', htmlUrl: '', lastSyncAt: 0, lastEtag: '',
       dirty: false, deviceId: genDeviceId(), tombstones: {},
-      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0 },
+      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0 },
     };
   }
 
@@ -166,6 +167,7 @@
       recent: manifest?.recent || { updatedAt: 0, items: [] },
       templates: manifest?.templates || { updatedAt: 0, items: [] },
       sizing: manifest?.sizing || { updatedAt: 0, value: null },
+      tags: manifest?.tags || { updatedAt: 0, value: null },
     };
   }
 
@@ -189,6 +191,7 @@
     const recentItems = readJsonLS(RECENT_KEY, []);
     const tplItems = readJsonLS(TPL_KEY, []);
     const sizingVal = readJsonLS(SIZE_KEY, null);
+    const tagsVal = window.TagStore?.getStoredCatalogForSync?.() || null;
     return {
       allFull,
       deviceId: cfg.deviceId,
@@ -197,6 +200,7 @@
       recent: { updatedAt: cfg.prefsUpdatedAt.recent || 0, items: Array.isArray(recentItems) ? recentItems : [] },
       templates: { updatedAt: cfg.prefsUpdatedAt.templates || 0, items: Array.isArray(tplItems) ? tplItems : [] },
       sizing: { updatedAt: cfg.prefsUpdatedAt.sizing || 0, value: sizingVal },
+      tags: { updatedAt: cfg.prefsUpdatedAt.tags || (tagsVal?.updatedAt || 0), value: tagsVal },
     };
   }
 
@@ -240,9 +244,14 @@
       if (expEl && upd.sizing.value?.expect) expEl.value = upd.sizing.value.expect;
       window.syncQuickOrderPrefs?.(upd.sizing.value);
     }
+    if (upd.tags && upd.tags.value) {
+      cfg.prefsUpdatedAt.tags = upd.tags.updatedAt || Date.now();
+      window.TagStore?.applyRemoteCatalog?.(upd.tags.value);
+    }
     cfg.tombstones = res.tombstones || {};
     if (changedSessions) {
       window.refreshPracticeUI?.();
+      window.TagStore?.refreshTagBadges?.();
     }
   }
 
@@ -552,7 +561,7 @@
             <button type="button" class="btn ps-btn ps-btn-primary" data-ps-act="connect" ${status === 'syncing' ? 'disabled' : ''}>${connected ? '更新并同步' : '连接并同步'}</button>
             <a class="ps-link" href="${TOKEN_CREATE_URL}" target="_blank" rel="noopener noreferrer">去 GitHub 生成 Token ↗</a>
           </div>
-          <p class="ps-hint">纯前端直连你自己的私密 GitHub Gist（0 服务器）。Token 仅存本机浏览器；配对码含 Token，仅限发给自己用于快速绑定手机/电脑。自动同步：练习局明细、错题标星、战绩统计、已练避重与下单模板。</p>
+          <p class="ps-hint">纯前端直连你自己的私密 GitHub Gist（0 服务器）。Token 仅存本机浏览器；配对码含 Token，仅限发给自己用于快速绑定手机/电脑。自动同步：练习局明细、错题标星、战绩统计、已练避重、自定义标签与下单模板。</p>
         </div>
       ` : ''}
     `;

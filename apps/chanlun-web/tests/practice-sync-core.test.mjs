@@ -164,3 +164,38 @@ test('encodePairingCode / parseCredentialInput: 往返与异常校验', () => {
   assert.throws(() => PracticeSyncCore.parseCredentialInput('CLSYNC1:!!!broken!!!'));
   assert.throws(() => PracticeSyncCore.encodePairingCode(tok, ''));
 });
+
+test('merge: 可选 tags 标签目录按 LWW 合并且双方缺失时不触发多余 manifest 变更', () => {
+  const init = PracticeSyncCore.merge(
+    { deviceId: 'dev-a', sessions: [], tombstones: {} },
+    { manifest: null, sessions: [], bucketContents: {}, tombstones: {} },
+    100,
+  );
+  assert.equal(init.manifest.tags, undefined);
+
+  const noop = PracticeSyncCore.merge(
+    { deviceId: 'dev-a', sessions: [], tombstones: {}, tags: { updatedAt: 0, value: null } },
+    { manifest: init.manifest, sessions: [], bucketContents: {}, tombstones: {} },
+    200,
+  );
+  assert.equal(noop.needsPush, false);
+  assert.equal(noop.localPrefsUpdates.tags, undefined);
+
+  const localCat = { schema: 1, updatedAt: 300, items: [{ id: 'x1', phase: 'exit', label: '自定义A' }], removedBuiltins: [] };
+  const push = PracticeSyncCore.merge(
+    { deviceId: 'dev-a', sessions: [], tombstones: {}, tags: { updatedAt: 300, value: localCat } },
+    { manifest: init.manifest, sessions: [], bucketContents: {}, tombstones: {} },
+    300,
+  );
+  assert.equal(push.needsPush, true);
+  assert.equal(push.manifest.tags.updatedAt, 300);
+
+  const remoteCat = { schema: 1, updatedAt: 500, items: [{ id: 'x1', phase: 'exit', label: '自定义A' }, { id: 'x2', phase: 'entry', label: '自定义B' }], removedBuiltins: [] };
+  const pull = PracticeSyncCore.merge(
+    { deviceId: 'dev-a', sessions: [], tombstones: {}, tags: { updatedAt: 300, value: localCat } },
+    { manifest: { ...push.manifest, tags: { updatedAt: 500, value: remoteCat } }, sessions: [], bucketContents: {}, tombstones: {}, tags: { updatedAt: 500, value: remoteCat } },
+    600,
+  );
+  assert.equal(pull.localPrefsUpdates.tags.updatedAt, 500);
+  assert.equal(pull.localPrefsUpdates.tags.value.items.length, 2);
+});

@@ -788,6 +788,7 @@ async function enterTrainer(opts = {}){
 
 function trainerStep(){
   if (!trLocked()) return;
+  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.()) return;
   if(prDraft){
     const hint=prPick?prEl('practicePickHint'):prEl('prDecisionError');
     hint.textContent='请先完成选点并保存判断，或关闭判断面板。';
@@ -823,6 +824,7 @@ function revealTrainer(auto, note){
   if (!TR.active || TR.revealed) return;
   hideQbankPrompt();
   prCloseDecision();
+  window.PostTradeTagCard?.setDeferred?.(true);
   while (positions.length) closePosObj(positions[0], 1, auto ? '步数走满，按收盘结算' : '主动揭示，按收盘结算', '练习结束结算', true);
   prFinish();
   recordEquity();                  // 全部平仓后的终值点
@@ -864,6 +866,7 @@ function revealTrainer(auto, note){
   showAnswerBanner();
   updateTrainerUI();
   if (typeof setSideTab === 'function') setSideTab('practice');
+  window.PostTradeTagCard?.setDeferred?.(false);
 }
 
 function endTrainer(){
@@ -1238,8 +1241,10 @@ function updatePracticeCount(){
 let prHistoryLimit=40;
 function renderTrainerSessions(){
   updatePracticeCount();
+  window.TagStore?.refreshTagBadges?.();
   const box = document.getElementById('trHistory');
   if (!box) return;
+  const prevExpanded = new Set([...box.querySelectorAll('.ts-item.is-expanded')].map(el => el.dataset.tsid));
   if(prEl('practiceBatch')?.open&&!trLocked())prRenderBatch();
   const only = !!document.getElementById('trOnlyFlagged')?.checked;
   let arr = tsLoad();
@@ -1267,11 +1272,29 @@ function renderTrainerSessions(){
       ? `<div class="ts-meta-line">加仓效果：贡献 <b class="tnum" style="color:${(s.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(s.addGain || 0) >= 0 ? '+' : ''}${(s.addGain || 0).toFixed(2)}U</b>（实际 vs 仅首仓·同出场时点） · 最大回撤 实际 <b>${(s.ddActual || 0).toFixed(1)}%</b> vs 不加仓 <b>${(s.ddCf || 0).toFixed(1)}%</b></div>`
       : '';
     const hasR = s.trades.some(t => t.max_r != null);
+    const colSpan = 5 + (s.hadAdds ? 1 : 0) + (hasR ? 1 : 0);
+    const seenPosTag = new Set();
     const table = s.trades.length
       ? '<table class="j-table"><thead><tr><th>时间</th><th>方向</th><th>入场→出场</th><th>比例</th><th class="num">盈亏U</th>' + (s.hadAdds ? '<th class="num">加仓</th>' : '') + (hasR ? '<th class="num">R/最大收盘</th>' : '') + '</tr></thead><tbody>' +
-        s.trades.map(t => `<tr><td>${prEscape(t.exit_time)}</td><td>${prEscape(t.side)}${t.adds > 0 ? '+'+t.adds : ''}</td><td class="tnum">${t.entry}→${t.exit_price}</td><td class="tnum">${t.partial ? (t.ratio*100)+'%' : '100%'}</td><td class="num tnum" style="color:${t.pnl_u >= 0 ? 'var(--up)' : 'var(--down)'}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td>` +
-          (s.hadAdds ? `<td class="num tnum" style="color:${(t.add_pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(t.add_pnl || 0) >= 0 ? '+' : ''}${(+t.add_pnl || 0).toFixed(1)}</td>` : '') +
-          (hasR ? `<td class="num tnum" style="color:${(t.r_final ?? 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${t.r_final != null ? (t.r_final >= 0 ? '+' : '') + t.r_final.toFixed(1) : '—'} / ${t.max_r != null ? (t.max_r >= 0 ? '+' : '') + t.max_r.toFixed(1) : '—'}</td>` : '') + '</tr>').join('') + '</tbody></table>'
+        s.trades.map(t => {
+          const isFinal = t.partial !== true && !(Number(t.ratio) > 0 && Number(t.ratio) < 1);
+          const pk = window.TagCore?.posKeyOf ? window.TagCore.posKeyOf(t) : '';
+          let tagRow = '';
+          if (isFinal && pk && !seenPosTag.has(pk)) {
+            seenPosTag.add(pk);
+            const eTags = Array.isArray(t.tags?.entry) ? t.tags.entry : [];
+            const xTags = Array.isArray(t.tags?.exit) ? t.tags.exit : [];
+            const note = t.review?.note ? `<span class="ts-tag-note" title="${prEscape(t.review.note)}">“${prEscape(t.review.note)}”</span>` : '';
+            const pills = [
+              ...eTags.map(lbl => `<span class="tg-pill tone-${prEscape(window.TagStore?.toneOf?.('entry', lbl) || 'blue')}"><i class="tg-ph">开</i>${prEscape(lbl)}</span>`),
+              ...xTags.map(lbl => `<span class="tg-pill tone-${prEscape(window.TagStore?.toneOf?.('exit', lbl) || 'amber')}"><i class="tg-ph">平</i>${prEscape(lbl)}</span>`),
+            ].join('');
+            tagRow = `<tr class="ts-tag-subrow"><td colspan="${colSpan}"><div class="ts-tag-line">${pills || ''}<button type="button" class="ts-tag-btn${xTags.length ? '' : ' is-pend'}" data-act="edit-tag" data-pk="${prEscape(pk)}">${xTags.length ? '🏷 改标' : '＋ 补平仓标'}</button>${note}</div></td></tr>`;
+          }
+          return `<tr><td>${prEscape(t.exit_time)}</td><td>${prEscape(t.side)}${t.adds > 0 ? '+'+t.adds : ''}</td><td class="tnum">${t.entry}→${t.exit_price}</td><td class="tnum">${t.partial ? (t.ratio*100)+'%' : '100%'}</td><td class="num tnum" style="color:${t.pnl_u >= 0 ? 'var(--up)' : 'var(--down)'}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td>` +
+            (s.hadAdds ? `<td class="num tnum" style="color:${(t.add_pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(t.add_pnl || 0) >= 0 ? '+' : ''}${(+t.add_pnl || 0).toFixed(1)}</td>` : '') +
+            (hasR ? `<td class="num tnum" style="color:${(t.r_final ?? 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${t.r_final != null ? (t.r_final >= 0 ? '+' : '') + t.r_final.toFixed(1) : '—'} / ${t.max_r != null ? (t.max_r >= 0 ? '+' : '') + t.max_r.toFixed(1) : '—'}</td>` : '') + '</tr>' + tagRow;
+        }).join('') + '</tbody></table>'
       : '<div class="ts-muted">本局未开单。</div>';
     const descRow = `<div class="ts-meta-line">题目: <b>${prEscape(s.desc || '—')}</b>${s.transition ? ` · 趋势转换: <b>${prEscape(s.transition)}</b>` : (s.desc ? ' · 无趋势转换' : '')} · 用时 <b>${fmtDur(s.durSec)}</b></div>`;
     const im = markImpact(s);
@@ -1310,6 +1333,16 @@ function renderTrainerSessions(){
       </div>
     </div>`;
   }).join('')+(arr.length>prHistoryLimit?'<button class="btn btn-outline ts-more" data-history-more>查看更多历史</button>':'');
+  if (prevExpanded.size){
+    prevExpanded.forEach(sid => {
+      const it = box.querySelector(`.ts-item[data-tsid="${CSS.escape(sid)}"]`);
+      if (it){
+        it.classList.add('is-expanded');
+        const det = it.querySelector('.ts-detail');
+        if (det) det.style.display = '';
+      }
+    });
+  }
 }
 
 function renderTrainerStats(){
@@ -1470,7 +1503,7 @@ function setupTrainer(){
   document.getElementById('trStepsInput')?.addEventListener('input', syncTrainerConfigUI);
   syncTrainerConfigUI();
   // 历史练习明细: 点击行展开/收起; 行内按钮=标记错题 / 同区间重练(委托挂在静态父容器上)
-  document.getElementById('trHistory')?.addEventListener('click', e => {
+  document.getElementById('trHistory')?.addEventListener('click', async e => {
     if (e.target.closest('[data-start-trainer]')){ openTrainerConfig(); return; }
     if(e.target.closest('[data-history-more]')){prHistoryLimit+=40;renderTrainerSessions();return;}
     const act = e.target.closest('[data-act]');
@@ -1479,8 +1512,15 @@ function setupTrainer(){
       const arr = tsLoad();
       const s = arr.find(x => x.id === +item?.dataset.tsid);
       if (!s) return;
+      if (act.dataset.act === 'edit-tag'){
+        e.stopPropagation();
+        window.PostTradeTagCard?.openForSessionPos?.(s.id, act.dataset.pk || '');
+        return;
+      }
       if (act.dataset.act === 'flag'){
-        PracticeStore.put({...s,flag:!s.flag}); renderTrainerSessions();
+        const full = typeof PracticeStore.getFull === 'function' ? (await PracticeStore.getFull(s.id)) || s : s;
+        await PracticeStore.put({...full, flag: !full.flag});
+        renderTrainerSessions();
       } else if (act.dataset.act === 'curate'){
         if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(s.id));
         else window.QBankUI?.curateSession(s.id);
@@ -1625,6 +1665,7 @@ function setupTrainer(){
       return;
     }
     if (!trLocked()||prDraft) return;
+    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }
@@ -1632,10 +1673,11 @@ function setupTrainer(){
   window.addEventListener('beforeunload', e => {
     if (trLocked()){ e.preventDefault(); e.returnValue = ''; }   // 防误关丢失本局
   });
-  window.refreshPracticeUI = () => { renderTrainerStats(); renderTrainerSessions(); };
+  window.refreshPracticeUI = () => { renderTrainerStats(); renderTrainerSessions(); window.TagStore?.refreshTagBadges?.(); };
   setupPracticeResearch();
+  window.TagStore?.setup?.();
   window.PracticeSync?.setup?.();
   renderTrainerStats();
   renderTrainerSessions();
-  PracticeStore.ready.then(()=>{renderTrainerStats();renderTrainerSessions();});
+  PracticeStore.ready.then(()=>{renderTrainerStats();renderTrainerSessions();window.TagStore?.refreshTagBadges?.();});
 }

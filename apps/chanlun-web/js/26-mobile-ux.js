@@ -433,6 +433,7 @@
         ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
         ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
         ${tile('logic-studio', '🧭', '逻辑工坊', false)}
+        ${tile('tag-studio', '🏷', (() => { const b = document.getElementById('tagStudioBadge')?.textContent?.trim(); return b ? `标签管理 (${b})` : '标签管理'; })(), false)}
       </div>
       <div class="mms-sec">图表叠加层</div>
       <div class="mms-grid">
@@ -513,6 +514,9 @@
       } else if (act === 'logic-studio') {
         await window.LazyFeatures?.ensure('logic');
         window.openLogicStudio?.();
+      } else if (act === 'tag-studio') {
+        await window.LazyFeatures?.ensure('tags');
+        window.openTagStudio?.({ tab: 'stats' });
       } else if (act === 'indicators') {
         await window.LazyFeatures?.ensure('indicators');
         setTimeout(() => document.getElementById('indicatorPopBtn')?.click(), 30);
@@ -583,6 +587,7 @@
 
     document.getElementById('mobBackdrop')?.addEventListener('click', closeAllSheets);
     window.addEventListener('keydown', e => {
+      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.()) return;
       if (e.key === 'Escape' && (state.sheetOpen || state.moreOpen)) closeAllSheets();
     });
 
@@ -611,6 +616,7 @@
     openSheet: openSideSheet,
     closeSheets: closeAllSheets,
     openMore: openMoreSheet,
+    stopHoldRepeat,
     sync: scheduleSync,
     isMobile,
   };

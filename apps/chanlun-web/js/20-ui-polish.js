@@ -727,6 +727,7 @@
               <h4>导航与工作台</h4>
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
+              <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
               <div class="km-row"><span>专注纯图模式（隐藏副图与侧栏）</span><span><kbd>F</kbd></span></div>
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
@@ -853,6 +854,18 @@
         return;
       }
       if (e.key === 'Escape') {
+        const tagOpen = typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen();
+        const ptagOpen = typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen();
+        const tagOverPtag = tagOpen && !!document.getElementById('tagStudioRoot')?.classList.contains('is-over-ptag');
+        if (tagOverPtag) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
+        }
+        if (ptagOpen) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.PostTradeTagCard?.close?.(false); return;
+        }
+        if (tagOpen) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
+        }
         if (paletteOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeSymPalette(); return; }
         if (kbdOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeKbdModal(); return; }
         if (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen()) {
@@ -883,20 +896,30 @@
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+      const tagModalOpen = (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
+        || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen());
       if (e.key === '?') {
+        if (tagModalOpen) return;
         e.preventDefault();
         window.toggleKbdModal();
       } else if (e.key.toLowerCase() === 'f') {
-        if (paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
+        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
         e.preventDefault();
         toggleFocusChart();
       } else if (e.key.toLowerCase() === 'g') {
+        if (tagModalOpen) return;
         e.preventDefault();
         if (typeof window.toggleLogicStudio === 'function') window.toggleLogicStudio();
         else window.LazyFeatures?.ensure('logic').then(() => window.toggleLogicStudio?.());
+      } else if (e.key.toLowerCase() === 't') {
+        if (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen()) return;
+        if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+        e.preventDefault();
+        if (typeof window.toggleTagStudio === 'function') window.toggleTagStudio();
+        else window.LazyFeatures?.ensure('tags').then(() => window.toggleTagStudio?.());
       } else if (typeof inReplay === 'function' && inReplay() && !(typeof trLocked === 'function' && trLocked())) {
         // 普通复盘模式键盘控制：← / → 前后步进，Space 播放/暂停（无弹层打开时）
-        if (paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
+        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
         if (e.key === 'ArrowRight') { e.preventDefault(); stopPlay?.(); stepReplay?.(1); }
         else if (e.key === 'ArrowLeft') { e.preventDefault(); stopPlay?.(); stepReplay?.(-1); }
