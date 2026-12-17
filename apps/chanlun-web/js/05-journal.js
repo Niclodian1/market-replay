@@ -48,8 +48,28 @@ const acctResetTo = v => {
 };
 const acctReset = () => acctResetTo(INIT_CAPITAL);
 
+const RPOS_KEY = 'chan_replay_positions_v1';
 let positions = [];      // 多笔持仓 [{id, sym, tf, side, stop, entries:[{t,price,capital,leverage,logic}]}]
 let posSeq = 1;
+function saveReplayPositions(){
+  if (typeof TR !== 'undefined' && TR.active) return;
+  try {
+    if (positions.length) localStorage.setItem(RPOS_KEY, JSON.stringify(positions));
+    else localStorage.removeItem(RPOS_KEY);
+  } catch {}
+}
+function restoreReplayPositions(){
+  if (typeof TR !== 'undefined' && TR.active) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(RPOS_KEY) || 'null');
+    if (!Array.isArray(raw)) return;
+    const valid = raw.filter(p => p && typeof p === 'object' && p.sym && p.tf && Array.isArray(p.entries) && p.entries.length > 0 && ['多', '空'].includes(p.side));
+    if (!valid.length) return;
+    positions = valid;
+    const maxId = valid.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0);
+    if (maxId >= posSeq) posSeq = maxId + 1;
+  } catch {}
+}
 const posById = id => positions.find(p => p.id === id);
 // 持仓绑定开仓时的品种+周期: 结算/浮盈/止损只在匹配的布局下执行,
 // 否则切品种后 curBar 取到别品种价格 → 入场/出场价混源(天文数字盈亏 bug 的根源)
@@ -505,7 +525,7 @@ function renderJournal(){
   const hist = jLoad().slice(-8).reverse();
   if (hist.length){
     html += `<div class="j-hist-title">最近平仓</div>
-      <table class="j-table"><thead><tr><th>时间</th><th>单子</th><th>入→出</th><th class="num">盈亏U</th><th class="num">标</th></tr></thead><tbody>` +
+      <table class="j-table"><thead><tr><th>时间</th><th>单子</th><th>入→出</th><th class="num">盈亏U</th><th class="num">操作</th></tr></thead><tbody>` +
       hist.map((t, hi) => {
         const col = t.pnl_u >= 0 ? 'var(--up)' : 'var(--down)';
         const tip = `${t.expect ? '[' + t.expect + '] ' : ''}${t.exit_reason || ''}${t.exit_logic ? ' · ' + t.exit_logic : ''}`.replace(/"/g,'&quot;');
@@ -520,12 +540,15 @@ function renderJournal(){
           ? `开仓：${(t.tags?.entry || []).join('、') || '无'} | 平仓：${(t.tags?.exit || []).join('、') || '无'}${t.review?.note ? ' | ' + t.review.note : ''}`.replace(/"/g, '&quot;')
           : '点击打标 / 补写复盘备注';
         const tagBtn = `<button type="button" class="j-tag-btn${xCnt ? ' has-exit' : ''}" data-jtag-idx="${hi}" title="${tagTitle}">${xCnt ? `🏷${xCnt}` : '＋'}</button>`;
+        const qbBtn = (t.mode === 'replay' && !trLocked())
+          ? `<button type="button" class="j-tag-btn j-qb-btn" data-jqb-idx="${hi}" title="将这笔手动复盘交易收入题库">⭐</button>` : '';
         const dtf = t.entry_tf ? `<span class="drill-tf-pill is-xs" title="小周期下钻入场">${t.entry_tf}</span>` : '';
         return `<tr title="${tip}"><td>${tLbl}</td><td>${t.side}${t.adds > 0 ? '+'+t.adds : ''}${expTag}${dtf}</td><td class="tnum">${t.entry}→${t.exit_price}</td>
-          <td class="num tnum" style="color:${col}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td><td class="num">${tagBtn}</td></tr>`;
+          <td class="num tnum" style="color:${col}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td><td class="num"><span class="j-act-pair">${tagBtn}${qbBtn}</span></td></tr>`;
       }).join('') + '</tbody></table>';
   }
   box.innerHTML = html;
+  saveReplayPositions();
   const closed = jLoad();
   const sumEl = document.getElementById('jSummary');
   const expBtn = document.getElementById('jExport');
@@ -1271,6 +1294,7 @@ function updatePositionStop(pos, next, reason){
   prEvent('stop_change',pos,{from:old,to:next,reason});
 }
 function setupJournal(){
+  restoreReplayPositions();
   document.getElementById('jLogicTags').addEventListener('click', e => {
     const catBtn = e.target.closest('.lt-cat');
     if (catBtn){
@@ -1344,6 +1368,19 @@ function setupJournal(){
       const idx = +jTagBtn.dataset.jtagIdx;
       const rec = jLoad().slice(-8).reverse()[idx];
       if (rec) window.PostTradeTagCard?.openForJournalRec?.(rec);
+      return;
+    }
+    const jQbBtn = e.target.closest('[data-jqb-idx]');
+    if (jQbBtn){
+      e.stopPropagation();
+      const idx = +jQbBtn.dataset.jqbIdx;
+      const rec = jLoad().slice(-8).reverse()[idx];
+      if (rec){
+        const sym = rec.sym || currentSym;
+        const tf = rec.tf || activeTF || '1D';
+        const candles = (sym === currentSym && DATA?.levels?.[tf]?.candles) ? DATA.levels[tf].candles : null;
+        window.openReplayCapture?.({ trade: rec, sym, tf, candles });
+      }
       return;
     }
     const idleBtn = e.target.closest('[data-idle-act]');

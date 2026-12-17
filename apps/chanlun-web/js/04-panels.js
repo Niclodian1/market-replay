@@ -348,6 +348,7 @@ async function setTF(tf){
   if (inReplay()) rebaseReplayCursor();
   if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
   refreshAll();
+  updateReplayResumeUI();
   if (inReplay()){
     requestAnimationFrame(alignPanes);
     return;
@@ -387,7 +388,345 @@ let replayTimer = null;
 const REPLAY_SPEEDS = [0.5, 1, 2, 4];
 let replaySpeed = 1;
 const replayStepMs = () => Math.max(80, Math.round(400 / replaySpeed));
-function setReplaySpeed(spd){
+
+// ---- 手动复盘断点持久化（按品种/周期自动记住进度 + 命名断点列表 + 倍速）----
+const REPLAY_STATE_KEY = 'chan_replay_state_v1';
+const REPLAY_BP_MAX = 200;
+function _fmtBpDate(tsSec, tf){
+  if (!Number.isFinite(tsSec)) return '—';
+  const d = new Date(tsSec * 1000);
+  const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+  return (tf === '1D' || tf === '1W' || !tf) ? ymd : `${ymd} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+}
+function _escBp(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function normalizeReplayState(raw){
+  const out = { v: 1, speed: 1, cursors: {}, bookmarks: [] };
+  if (!raw || typeof raw !== 'object') return out;
+  if (REPLAY_SPEEDS.includes(Number(raw.speed))) out.speed = Number(raw.speed);
+  if (raw.cursors && typeof raw.cursors === 'object'){
+    for (const [sym, tfs] of Object.entries(raw.cursors)){
+      if (!sym || !tfs || typeof tfs !== 'object') continue;
+      for (const [tf, entry] of Object.entries(tfs)){
+        if (!tf || !entry || typeof entry !== 'object') continue;
+        const ts = Number(entry.ts);
+        if (!Number.isFinite(ts) || ts <= 0) continue;
+        if (!out.cursors[sym]) out.cursors[sym] = {};
+        out.cursors[sym][tf] = {
+          ts,
+          barIdx: Math.max(0, Math.floor(Number(entry.barIdx) || 0)),
+          total: Math.max(0, Math.floor(Number(entry.total) || 0)),
+          updatedAt: Number(entry.updatedAt) || 0,
+        };
+      }
+    }
+  }
+  if (Array.isArray(raw.bookmarks)){
+    const seen = new Set();
+    for (const b of raw.bookmarks){
+      if (!b || typeof b !== 'object' || !b.sym || !b.tf) continue;
+      const ts = Number(b.ts);
+      if (!Number.isFinite(ts) || ts <= 0) continue;
+      const k = `${b.sym}|${b.tf}|${ts}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.bookmarks.push({
+        id: typeof b.id === 'string' && b.id ? b.id : `bp-${b.sym}-${b.tf}-${ts}`,
+        sym: String(b.sym),
+        tf: String(b.tf),
+        ts,
+        label: String(b.label || '').trim().slice(0, 60),
+        updatedAt: Number(b.updatedAt) || 0,
+      });
+    }
+    out.bookmarks.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (out.bookmarks.length > REPLAY_BP_MAX) out.bookmarks.length = REPLAY_BP_MAX;
+  }
+  return out;
+}
+function isManualReplayActive(){
+  return !!(typeof inReplay === 'function' && inReplay()
+    && !(typeof TR !== 'undefined' && TR.active)
+    && !DATA?._isCaseDataset
+    && typeof currentSym === 'string' && currentSym
+    && typeof activeTF === 'string' && activeTF);
+}
+window.isManualReplayActive = isManualReplayActive;
+
+const ReplayProgress = (() => {
+  let _cache = null;
+  let _saveTimer = null;
+  function load(){
+    if (_cache) return _cache;
+    try {
+      const raw = JSON.parse(localStorage.getItem(REPLAY_STATE_KEY) || 'null');
+      _cache = normalizeReplayState(raw);
+    } catch {
+      _cache = normalizeReplayState(null);
+    }
+    return _cache;
+  }
+  function persist(){
+    if (_saveTimer){ clearTimeout(_saveTimer); _saveTimer = null; }
+    try { localStorage.setItem(REPLAY_STATE_KEY, JSON.stringify(load())); } catch {}
+  }
+  function getCursor(sym, tf){
+    if (!sym || !tf) return null;
+    return load().cursors?.[sym]?.[tf] || null;
+  }
+  function setCursor(sym, tf, ts, barIdx, total, immediate = true){
+    if (!sym || !tf || !Number.isFinite(ts) || ts <= 0) return;
+    const st = load();
+    if (!st.cursors[sym]) st.cursors[sym] = {};
+    st.cursors[sym][tf] = {
+      ts,
+      barIdx: Math.max(0, Math.floor(barIdx || 0)),
+      total: Math.max(0, Math.floor(total || 0)),
+      updatedAt: Date.now(),
+    };
+    if (immediate) persist();
+    else if (!_saveTimer) _saveTimer = setTimeout(persist, 260);
+  }
+  function clearCursor(sym, tf){
+    const st = load();
+    if (st.cursors?.[sym]?.[tf]){
+      delete st.cursors[sym][tf];
+      if (!Object.keys(st.cursors[sym]).length) delete st.cursors[sym];
+      persist();
+      return true;
+    }
+    return false;
+  }
+  function listCursors(){
+    const st = load();
+    const out = [];
+    for (const [sym, tfs] of Object.entries(st.cursors || {})){
+      for (const [tf, c] of Object.entries(tfs || {})){
+        out.push({ sym, tf, ...c });
+      }
+    }
+    return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+  function addBookmark(sym, tf, ts, label = ''){
+    if (!sym || !tf || !Number.isFinite(ts) || ts <= 0) return null;
+    const st = load();
+    const clean = String(label || '').trim().slice(0, 60);
+    const now = Date.now();
+    const existing = st.bookmarks.find(b => b.sym === sym && b.tf === tf && b.ts === ts);
+    if (existing){
+      existing.label = clean || existing.label || _fmtBpDate(ts, tf);
+      existing.updatedAt = now;
+      st.bookmarks.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      persist();
+      return { item: existing, updated: true };
+    }
+    const item = { id: `bp-${sym}-${tf}-${ts}`, sym, tf, ts, label: clean || _fmtBpDate(ts, tf), updatedAt: now };
+    st.bookmarks.unshift(item);
+    if (st.bookmarks.length > REPLAY_BP_MAX) st.bookmarks.length = REPLAY_BP_MAX;
+    persist();
+    return { item, updated: false };
+  }
+  function removeBookmark(id){
+    const st = load();
+    const n0 = st.bookmarks.length;
+    st.bookmarks = st.bookmarks.filter(b => b.id !== id);
+    if (st.bookmarks.length !== n0){ persist(); return true; }
+    return false;
+  }
+  function listBookmarks(sym = null, tf = null){
+    const arr = load().bookmarks;
+    return arr.filter(b => (!sym || b.sym === sym) && (!tf || b.tf === tf));
+  }
+  function setSpeed(v){
+    if (!REPLAY_SPEEDS.includes(Number(v))) return;
+    load().speed = Number(v);
+    persist();
+  }
+  function getSpeed(){ return load().speed; }
+  function saveCurrent(immediate = true){
+    if (!isManualReplayActive()) return;
+    const times = allTimes();
+    if (!times.length) return;
+    const pos = replayPos(times, replayT);
+    if (pos < 0) return;
+    setCursor(currentSym, activeTF, times[pos], pos, times.length, immediate);
+  }
+  function saveCurrentBookmark(label = ''){
+    if (!isManualReplayActive()) return null;
+    const times = allTimes();
+    const pos = replayPos(times, replayT);
+    if (pos < 0) return null;
+    saveCurrent(true);
+    return addBookmark(currentSym, activeTF, times[pos], label);
+  }
+  function resetCache(){ _cache = null; }
+  return {
+    getCursor, setCursor, clearCursor, listCursors,
+    addBookmark, removeBookmark, listBookmarks,
+    getSpeed, setSpeed, saveCurrent, saveCurrentNow: () => saveCurrent(true),
+    saveCurrentBookmark, persist, resetCache,
+  };
+})();
+window.ReplayProgress = ReplayProgress;
+
+function updateReplayResumeUI(){
+  const btn = document.getElementById('replayBtn');
+  const saveQb = document.getElementById('replaySaveQbBtn');
+  const bpPop = document.getElementById('replayBpPop');
+  const manualOn = isManualReplayActive();
+  if (saveQb) saveQb.style.display = manualOn ? '' : 'none';
+  if (bpPop) bpPop.style.display = manualOn ? '' : 'none';
+  if (!manualOn && document.querySelector('#replayBpPanel:not([hidden])')){
+    window.closeToolbarPopovers?.();
+  }
+  if (btn && !(typeof inReplay === 'function' && inReplay())){
+    const saved = (!DATA?._isCaseDataset && typeof currentSym === 'string' && typeof activeTF === 'string')
+      ? ReplayProgress.getCursor(currentSym, activeTF) : null;
+    if (saved){
+      const pct = saved.total > 0 ? Math.min(100, Math.round(((saved.barIdx + 1) / saved.total) * 100)) : 0;
+      btn.textContent = '继续复盘';
+      btn.title = `接续上次复盘断点：${_fmtBpDate(saved.ts, activeTF)}${saved.total ? ` (${saved.barIdx + 1}/${saved.total} · ${pct}%)` : ''}`;
+    } else {
+      btn.textContent = '进入复盘';
+      btn.title = '从任意日期开始逐根回放, 可模拟开平仓';
+    }
+  }
+}
+window.updateReplayResumeUI = updateReplayResumeUI;
+
+function applyReplayChrome(tsWall){
+  const times = allTimes();
+  const idx = replayPos(times, tsWall);
+  const ctl = document.getElementById('replayCtl');
+  if (ctl) ctl.style.display = 'flex';
+  const btn = document.getElementById('replayBtn');
+  if (btn){ btn.textContent = '复盘中…'; btn.classList.add('active'); }
+  const inp = document.getElementById('replayDate');
+  if (inp && Number.isFinite(tsWall)){
+    const d = new Date(tsWall * 1000);
+    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+    inp.value = chunkedActive()
+      ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
+      : ymd;
+  }
+  const info = document.getElementById('replayInfo');
+  if (info && Number.isFinite(tsWall)){
+    info.textContent = `${fmtTime(tsWall)} · ${idx >= 0 ? idx + 1 : 0}/${times.length}`;
+  }
+}
+window.applyReplayChrome = applyReplayChrome;
+
+function renderReplayBpPopover(){
+  const panel = document.getElementById('replayBpPanel');
+  if (!panel) return;
+  if (!isManualReplayActive()){
+    panel.innerHTML = '<div class="rbp-empty">仅在手动复盘模式下管理断点。</div>';
+    return;
+  }
+  const times = allTimes();
+  const pos = replayPos(times, replayT);
+  const curTs = pos >= 0 ? times[pos] : null;
+  const pct = times.length && pos >= 0 ? Math.min(100, Math.round(((pos + 1) / times.length) * 100)) : 0;
+  const bps = ReplayProgress.listBookmarks(currentSym, activeTF);
+  const cursors = ReplayProgress.listCursors().slice(0, 14);
+  panel.innerHTML = `
+    <div class="rbp-cur"><b>${_escBp(currentSym)} · ${_escBp(activeTF)}</b><span>${curTs ? _fmtBpDate(curTs, activeTF) : '—'} · ${pct}%</span></div>
+    <div class="rbp-add">
+      <input type="text" id="rbpLabelInp" maxlength="60" placeholder="断点备注（留空自动填日期）">
+      <button type="button" class="btn btn-primary" data-rbp="save">保存</button>
+    </div>
+    <div class="rbp-quick">
+      <button type="button" class="btn" data-rbp="jump-start" title="跳到第 200 根（保留左侧均线/结构回看）">从头 +200</button>
+      <button type="button" class="btn" data-rbp="jump-80" title="跳到默认 80% 位置">跳至 80%</button>
+      <button type="button" class="btn" data-rbp="clear-cur" title="清除本品种自动续刷断点">清除进度</button>
+    </div>
+    <div class="rbp-sec"><span>本品种已存断点</span><span>${bps.length}</span></div>
+    <div class="rbp-list">${bps.length ? bps.map(b => `
+      <div class="rbp-item">
+        <button type="button" class="rbp-go" data-rbp="go-bp" data-ts="${b.ts}" title="跳转到 ${_fmtBpDate(b.ts, b.tf)}">
+          <span class="rbp-go-lbl">${_escBp(b.label || _fmtBpDate(b.ts, b.tf))}</span>
+          <span class="rbp-go-meta">${_fmtBpDate(b.ts, b.tf)}</span>
+        </button>
+        <button type="button" class="rbp-del" data-rbp="del-bp" data-id="${_escBp(b.id)}" title="删除断点" aria-label="删除断点">×</button>
+      </div>`).join('') : '<div class="rbp-empty">暂无命名断点（当前游标会自动保存，退出/刷新后点「继续复盘」即可接续）</div>'}
+    </div>
+    <div class="rbp-sec"><span>最近复盘进度（跨品种）</span><span>${cursors.length}</span></div>
+    <div class="rbp-list">${cursors.length ? cursors.map(c => {
+      const cp = c.total > 0 ? Math.min(100, Math.round(((c.barIdx + 1) / c.total) * 100)) : 0;
+      const isCur = c.sym === currentSym && c.tf === activeTF;
+      return `<div class="rbp-item">
+        <button type="button" class="rbp-go" data-rbp="go-cur" data-sym="${_escBp(c.sym)}" data-tf="${_escBp(c.tf)}" data-ts="${c.ts}">
+          <span class="rbp-go-lbl">${isCur ? '● ' : ''}${_escBp(c.sym)} ${c.tf}</span>
+          <span class="rbp-go-meta">${_fmtBpDate(c.ts, c.tf)} · ${cp}%</span>
+        </button>
+        <button type="button" class="rbp-del" data-rbp="del-cur" data-sym="${_escBp(c.sym)}" data-tf="${_escBp(c.tf)}" title="清除该品种进度" aria-label="清除进度">×</button>
+      </div>`;
+    }).join('') : '<div class="rbp-empty">暂无进度记录</div>'}
+    </div>`;
+}
+window.renderReplayBpPopover = renderReplayBpPopover;
+
+async function jumpToReplayTarget(sym, tf, ts){
+  window.closeToolbarPopovers?.();
+  stopPlay();
+  if (sym === currentSym){
+    if (tf && tf !== activeTF && typeof setTF === 'function') await setTF(tf);
+    enterReplay(ts, { silent: true });
+    window.showToast?.(`📌 已定位至 ${sym} ${_fmtBpDate(ts, activeTF)}`, 'info', 1800);
+  } else if (typeof switchSymbol === 'function'){
+    await switchSymbol(sym, false, { replayTs: ts, replayTf: tf });
+  }
+}
+window.jumpToReplayTarget = jumpToReplayTarget;
+
+async function openReplayCapture(opts = {}){
+  const isTrade = !!(opts && opts.trade && typeof opts.trade === 'object');
+  if (typeof trLocked === 'function' && trLocked()){
+    window.showToast?.('⚠ 盲测练习进行中暂不可直接收藏，请结束后从战绩收入题库', 'warn', 2400);
+    return;
+  }
+  if (!isTrade && !isManualReplayActive()){
+    window.showToast?.('⚠ 请先进入手动复盘模式', 'warn', 2000);
+    return;
+  }
+  stopPlay();
+  let payload;
+  if (isTrade){
+    const t = opts.trade;
+    const sym = opts.sym || t.sym || (typeof currentSym === 'string' ? currentSym : '');
+    const tf = opts.tf || t.tf || (typeof activeTF === 'string' ? activeTF : '1D');
+    let candles = Array.isArray(opts.candles) ? opts.candles : ((sym === currentSym && DATA?.levels?.[tf]?.candles) ? DATA.levels[tf].candles : null);
+    if (!candles && typeof KbinStore !== 'undefined' && sym){
+      try {
+        const d = await KbinStore.loadSymbol(sym, false);
+        candles = d?.levels?.[tf]?.candles || null;
+      } catch {}
+    }
+    payload = { trade: t, sym, tf, candles };
+  } else {
+    const bar = typeof curBar === 'function' ? curBar() : null;
+    const candles = (typeof L === 'function' ? L()?.candles : null) || null;
+    const mine = (typeof positions !== 'undefined' && Array.isArray(positions) && typeof posLayoutOk === 'function')
+      ? positions.filter(p => posLayoutOk(p)) : [];
+    payload = { sym: currentSym, tf: activeTF, bar, candles, openPos: mine[0] || null };
+  }
+  try {
+    if (typeof window.QBankUI?.openReplayCaptureModal !== 'function' && typeof LazyFeatures !== 'undefined'){
+      await LazyFeatures.ensure('qbank');
+    }
+    if (typeof window.QBankUI?.openReplayCaptureModal !== 'function'){
+      window.showToast?.('⚠ 题库模块未就绪，请刷新重试', 'warn', 2400);
+      return;
+    }
+    await window.QBankUI.openReplayCaptureModal(payload);
+  } catch (e){
+    window.showToast?.('⚠ 打开入题库弹窗失败：' + (e?.message || e), 'warn', 2600);
+  }
+}
+window.openReplayCapture = openReplayCapture;
+
+function setReplaySpeed(spd, opts = {}){
   const v = Number(spd);
   replaySpeed = REPLAY_SPEEDS.includes(v) ? v : 1;
   const btn = document.getElementById('replaySpeed');
@@ -396,6 +735,7 @@ function setReplaySpeed(spd){
     btn.classList.toggle('is-fast', replaySpeed > 1);
     btn.classList.toggle('is-slow', replaySpeed < 1);
   }
+  if (!opts.silent) ReplayProgress.setSpeed(replaySpeed);
   if (replayTimer){
     stopPlay();
     togglePlay();
@@ -416,7 +756,7 @@ window.getReplaySpeed = () => replaySpeed;
 
 function allTimes(){
   if (chunkedActive()) return ChunkStore.win ? ChunkStore.win.times : [];
-  return L().candles.map(c => c[0]);
+  return (L() ? L().candles : []).map(c => c[0]);
 }
 function replayPos(times, wall){
   let pos = -1;
@@ -446,6 +786,7 @@ function setReplayT(ts){
   if (typeof window.dismissOpenUndoToasts === 'function') window.dismissOpenUndoToasts();
   refreshAll({ light: true, step: true });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
   window.updateReplayDrillUI?.();
+  if (isManualReplayActive()) ReplayProgress.saveCurrent(!replayTimer);
 }
 // 模式徽标与重点色: 复盘=蓝 / 练习=橙; body class 统一由这里维护
 function updateModeBadge(){
@@ -464,6 +805,7 @@ function updateModeBadge(){
   el.textContent = txt;
   el.className = 'mode-badge' + (cls ? ' ' + cls : '');
   window.updateReplayDrillUI?.();
+  updateReplayResumeUI();
 }
 function resolveBarTime(ts){
   const times = allTimes();
@@ -487,36 +829,42 @@ function rebaseReplayCursor(){
     ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
     : ymd;
 }
-function enterReplay(ts){
+function enterReplay(ts, opts = {}){
   stopPlay();
-  replayT = resolveBarTime(ts == null ? ts : barAvailTs(ts));
-  document.getElementById('replayCtl').style.display = 'flex';
-  document.getElementById('replayBtn').textContent = '复盘中…';
-  document.getElementById('replayBtn').classList.add('active');
-  updateModeBadge();
-  {
-    const d = new Date(replayT * 1000);
-    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-    document.getElementById('replayDate').value = chunkedActive()
-      ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
-      : ymd;
+  let target = ts;
+  let resumed = null;
+  if (target == null && !(typeof TR !== 'undefined' && TR.active) && !DATA?._isCaseDataset && !opts.ignoreSaved && typeof currentSym === 'string' && typeof activeTF === 'string'){
+    const saved = ReplayProgress.getCursor(currentSym, activeTF);
+    const times0 = allTimes();
+    if (saved && times0.length && saved.ts >= times0[0] && saved.ts <= times0[times0.length - 1]){
+      target = saved.ts;
+      resumed = saved;
+    }
   }
-  const times = allTimes();
-  const idx = replayPos(times, replayT);
-  document.getElementById('replayInfo').textContent =
-    `${fmtTime(replayT)} · ${idx >= 0 ? idx + 1 : 0}/${times.length}`;
+  replayT = resolveBarTime(target == null ? target : barAvailTs(target));
+  applyReplayChrome(replayT);
+  updateModeBadge();
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();   // 刷新复盘模式显示与按钮可用态
   refreshAll();
   window.updateReplayDrillUI?.();
+  if (isManualReplayActive()) ReplayProgress.saveCurrentNow();
+  updateReplayResumeUI();
   if (typeof setSideTab === 'function') setSideTab('trade');
+  if (resumed && !opts.silent){
+    window.showToast?.(`↩ 已接续上次复盘断点：${_fmtBpDate(resumed.ts, activeTF)}`, 'info', 2200);
+  }
 }
-function exitReplay(){
+function exitReplay(opts = {}){
+  const wasManual = isManualReplayActive();
   stopPlay();
+  if (wasManual) ReplayProgress.saveCurrentNow();
+  window.closeToolbarPopovers?.();
   window.closeDrillEntry?.({ force: true });
+  const openMine = (wasManual && typeof positions !== 'undefined' && Array.isArray(positions) && typeof posLayoutOk === 'function')
+    ? positions.filter(p => posLayoutOk(p)).length : 0;
   replayT = null;
   document.getElementById('replayCtl').style.display = 'none';
-  document.getElementById('replayBtn').textContent = '进入复盘';
   document.getElementById('replayBtn').classList.remove('active');
   document.getElementById('replayInfo').textContent = '';
   updateModeBadge();
@@ -524,13 +872,19 @@ function exitReplay(){
   renderJournal();   // 退出复盘: 刷新模式显示与按钮可用态
   refreshAll();
   window.updateReplayDrillUI?.();
+  updateReplayResumeUI();
   if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
   chart.timeScale().fitContent();
+  if (wasManual && openMine > 0 && !opts.silent){
+    window.showToast?.(`ℹ 已保存断点与 ${openMine} 笔未平仓持仓，下次点击「继续复盘」可继续`, 'info', 2800);
+  }
 }
 function stopPlay(){
+  const wasPlaying = !!replayTimer;
   if (replayTimer){ clearInterval(replayTimer); replayTimer = null; }
   const pb = document.getElementById('replayPlay');
   if (pb) pb.textContent = '▶ 播放';
+  if (wasPlaying && isManualReplayActive()) ReplayProgress.saveCurrentNow();
 }
 function stepReplay(dir){
   const times = allTimes();
@@ -574,6 +928,7 @@ function jumpReplayToInputValue(v){
 }
 window.jumpReplayToYmd = jumpReplayToInputValue;
 function setupReplay(){
+  setReplaySpeed(ReplayProgress.getSpeed(), { silent: true });
   const btn = document.getElementById('replayBtn');
   btn.addEventListener('click', () => inReplay() ? exitReplay() : enterReplay());
   const jumpToInputDate = () => {
@@ -586,7 +941,77 @@ function setupReplay(){
   document.getElementById('replayNext').addEventListener('click', () => { stopPlay(); stepReplay(1); });
   document.getElementById('replayPlay').addEventListener('click', togglePlay);
   document.getElementById('replaySpeed')?.addEventListener('click', cycleReplaySpeed);
+  document.getElementById('replaySaveQbBtn')?.addEventListener('click', () => openReplayCapture());
+  document.getElementById('replayBpBtn')?.addEventListener('click', () => {
+    stopPlay();
+    renderReplayBpPopover();
+  });
+  const bpPanel = document.getElementById('replayBpPanel');
+  const doSaveBp = () => {
+    const inp = document.getElementById('rbpLabelInp');
+    const res = ReplayProgress.saveCurrentBookmark(inp?.value || '');
+    if (res){
+      window.showToast?.(`📌 ${res.updated ? '已更新' : '已保存'}断点：${res.item.label}`, 'ok', 1800);
+      renderReplayBpPopover();
+    }
+  };
+  bpPanel?.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target?.id === 'rbpLabelInp'){ e.preventDefault(); doSaveBp(); }
+  });
+  bpPanel?.addEventListener('click', e => {
+    const el = e.target.closest('[data-rbp]');
+    if (!el) return;
+    const act = el.dataset.rbp;
+    if (act === 'save'){ doSaveBp(); return; }
+    if (act === 'jump-start'){
+      const times = allTimes();
+      if (!times.length) return;
+      const idx = Math.min(times.length - 1, Math.min(200, Math.floor(times.length * 0.25)));
+      setReplayT(barAvailTs(times[idx]));
+      renderReplayBpPopover();
+      window.closeToolbarPopovers?.();
+      window.showToast?.(`↩ 已跳至 ${_fmtBpDate(times[idx], activeTF)}`, 'info', 1600);
+      return;
+    }
+    if (act === 'jump-80'){
+      const times = allTimes();
+      if (!times.length) return;
+      const idx = Math.floor(times.length * 0.8);
+      setReplayT(barAvailTs(times[idx]));
+      renderReplayBpPopover();
+      window.closeToolbarPopovers?.();
+      return;
+    }
+    if (act === 'clear-cur'){
+      ReplayProgress.clearCursor(currentSym, activeTF);
+      renderReplayBpPopover();
+      updateReplayResumeUI();
+      window.showToast?.(`已清除 ${currentSym} ${activeTF} 的自动续刷进度`, 'info', 1800);
+      return;
+    }
+    if (act === 'go-bp'){
+      const ts = Number(el.dataset.ts);
+      if (Number.isFinite(ts)){ setReplayT(barAvailTs(ts)); window.closeToolbarPopovers?.(); }
+      return;
+    }
+    if (act === 'del-bp'){
+      if (ReplayProgress.removeBookmark(el.dataset.id)) renderReplayBpPopover();
+      return;
+    }
+    if (act === 'go-cur'){
+      const ts = Number(el.dataset.ts);
+      if (el.dataset.sym && Number.isFinite(ts)) jumpToReplayTarget(el.dataset.sym, el.dataset.tf || '1D', ts);
+      return;
+    }
+    if (act === 'del-cur'){
+      if (ReplayProgress.clearCursor(el.dataset.sym, el.dataset.tf)){ renderReplayBpPopover(); updateReplayResumeUI(); }
+    }
+  });
   document.getElementById('replayExit').addEventListener('click', exitReplay);
+  const flush = () => { if (isManualReplayActive()) ReplayProgress.saveCurrentNow(); else ReplayProgress.persist(); };
+  window.addEventListener('pagehide', flush);
+  window.addEventListener('beforeunload', flush);
+  updateReplayResumeUI();
 }
 
 // ---- 一键快照: 仅合成当前可见面板 → 剪贴板 ----

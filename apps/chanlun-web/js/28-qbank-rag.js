@@ -532,7 +532,11 @@
       ${dots}
     </svg>`;
   }
-  const pathBadge = c => { const t = Qc().classifyPath(pathOf(c), { hasBars: hasBars(c) }); return `<span class="qb-pill ${t.tone}" title="${esc(t.problem)}">${t.icon} ${esc(t.label)}</span>`; };
+  const pathBadge = c => {
+    if (c?.replaySpot) return `<span class="qb-pill accent" title="手动复盘点选的典型点位/经验">⭐ 典型点位</span>`;
+    const t = Qc().classifyPath(pathOf(c), { hasBars: hasBars(c) });
+    return `<span class="qb-pill ${t.tone}" title="${esc(t.problem)}">${t.icon} ${esc(t.label)}</span>`;
+  };
   const stageDot = c => ['<span class="qb-stage s0" title="未复盘">○</span>', '<span class="qb-stage s1" title="已定性">◐</span>', '<span class="qb-stage s2" title="已提炼">●</span>'][Math.min(2, stageOf(c))];
 
   // ==================== 样式 ====================
@@ -1485,7 +1489,7 @@
           ${list.map(q => {
             const c = cases.get(q.caseId), kd = Q.DECISION_KINDS[q.kind] || Q.DECISION_KINDS.entry, m = Q.masteryOf(q);
             return `<tr><td>${kd.icon} ${kd.label}</td><td style="white-space:normal;max-width:380px">${esc(q.prompt)}</td>
-              <td><span class="qb-pill ${c.source === 'live' ? 'live' : ''}">${c.source === 'live' ? '实盘' : '练习'}</span> ${esc(c.sym)} ${sideStr(c.dir)}</td>
+              <td><span class="qb-pill ${c.source === 'live' ? 'live' : ''}">${c.source === 'live' ? '实盘' : (c.replayOrigin ? '复盘' : '练习')}</span> ${esc(c.sym)} ${sideStr(c.dir)}</td>
               <td>${pathBadge(c)}</td><td class="qb-dim" style="white-space:normal;max-width:180px">${(q.ruleIds || []).map(r => esc(ruleLabel(r))).join('、') || '—'}</td>
               <td class="num">${m == null ? '<span class="qb-dim">未练</span>' : `<b class="${m >= 0.8 ? 'qb-up' : m < 0.5 ? 'qb-down' : 'qb-warn'}">${pct(m)}</b>`}</td>
               <td class="qb-dim">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
@@ -1605,6 +1609,307 @@
     document.body.appendChild(wrap);
     document.getElementById('qbCloseBtn').onclick = closeModal;
   }
+  function _sanitizeOhlc5(b) {
+    const t = Math.trunc(Number(b[0]));
+    const o = Number(b[1]), c = Number(b[4]);
+    const h = Math.max(Number(b[2]), o, c);
+    const l = Math.min(Number(b[3]), o, c);
+    return [t, o, h, l, c];
+  }
+  async function openReplayCaptureModal(opts = {}) {
+    const H = Hc(), Q = Qc();
+    if (!H || !Q) { root.showToast?.('⚠ 题库核心未加载', 'warn'); return; }
+    await syncStore();
+    const trade = opts.trade && typeof opts.trade === 'object' ? opts.trade : null;
+    const sym = String(opts.sym || trade?.sym || '').trim();
+    const tf = String(opts.tf || trade?.tf || '1D').trim();
+    const rawCandles = Array.isArray(opts.candles) ? opts.candles : [];
+    if (!sym || rawCandles.length < 2) {
+      root.showToast?.(`⚠ 缺少 ${sym || '当前品种'} ${tf} K 线数据，暂无法收入题库`, 'warn', 2600);
+      return;
+    }
+
+    let openIdx = -1, closeIdx = -1;
+    let initDir = 1, avg = NaN, exitPx = NaN, initStop = '';
+    let initTag = trade ? '高价值复盘' : '典型行情';
+    let initNote = '', initEntryTags = [], legs = null, tradePnl = null, tradeRFinal = null, tradeMaxR = null, tradePlan = null;
+    let fwdAvail = 0;
+
+    if (trade) {
+      const eTs = Number(trade.entry_ts), xTs = Number(trade.exit_ts);
+      openIdx = rawCandles.findIndex(b => b[0] === eTs);
+      if (openIdx < 0) openIdx = rawCandles.findLastIndex(b => b[0] <= eTs);
+      closeIdx = rawCandles.findIndex(b => b[0] === xTs);
+      if (closeIdx < 0) closeIdx = rawCandles.findLastIndex(b => b[0] <= xTs);
+      if (openIdx < 0 || closeIdx < openIdx) {
+        root.showToast?.('⚠ 未在当前历史行情中匹配到该笔交易区间', 'warn', 2600);
+        return;
+      }
+      initDir = trade.side === '空' ? -1 : 1;
+      avg = Number(trade.entry_prices?.[0] > 0 ? trade.entry_prices[0] : trade.entry);
+      exitPx = Number(trade.exit_price);
+      if (!(avg > 0)) avg = Number(rawCandles[openIdx][4]);
+      if (!(exitPx > 0)) exitPx = Number(rawCandles[closeIdx][4]);
+      const stp = Number(trade.initial_stop || trade.stop);
+      if (Number.isFinite(stp) && stp > 0) initStop = String(stp);
+      tradePnl = Number.isFinite(Number(trade.pnl_u)) ? Number(trade.pnl_u) : null;
+      tradeRFinal = Number.isFinite(Number(trade.r_final)) ? Number(trade.r_final) : null;
+      tradeMaxR = Number.isFinite(Number(trade.max_r)) ? Number(trade.max_r) : null;
+      tradePlan = (Number(trade.r0) > 0) ? Number(trade.r0) : null;
+      initEntryTags = Array.isArray(trade.tags?.entry) ? trade.tags.entry.filter(Boolean) : [];
+      const exitTags = Array.isArray(trade.tags?.exit) ? trade.tags.exit.filter(Boolean) : [];
+      initNote = [trade.review?.note, initEntryTags.join('、'), exitTags.join('、'), trade.exit_logic].filter(Boolean).join(' · ');
+      const opT = Math.trunc(rawCandles[openIdx][0]), clT = Math.trunc(rawCandles[closeIdx][0]);
+      legs = [];
+      if (Array.isArray(trade.entry_ts_list) && trade.entry_ts_list.length) {
+        trade.entry_ts_list.forEach((lt, k) => {
+          const tVal = Math.max(opT, Math.min(clT, Math.trunc(Number(lt) || opT)));
+          const pVal = Number(trade.entry_prices?.[k] || avg);
+          if (pVal > 0) legs.push({ t: tVal, price: pVal, role: k ? '加' : '开' });
+        });
+      }
+      if (!legs.length) legs.push({ t: opT, price: avg, role: '开' });
+      legs.push({ t: clT, price: exitPx, role: '平' });
+      fwdAvail = rawCandles.length - 1 - openIdx;
+    } else {
+      const bar = opts.bar;
+      if (!bar || !Number.isFinite(Number(bar.time))) {
+        root.showToast?.('⚠ 未获取到当前复盘 K 线', 'warn', 2200);
+        return;
+      }
+      openIdx = rawCandles.findIndex(b => b[0] === bar.time);
+      if (openIdx < 0) openIdx = rawCandles.findLastIndex(b => b[0] <= bar.time);
+      if (openIdx < 0) {
+        root.showToast?.('⚠ 当前 K 线不在行情序列中', 'warn', 2200);
+        return;
+      }
+      closeIdx = openIdx;
+      avg = Number(bar.close > 0 ? bar.close : rawCandles[openIdx][4]);
+      exitPx = avg;
+      if (opts.openPos && ['多', '空'].includes(opts.openPos.side)) {
+        initDir = opts.openPos.side === '空' ? -1 : 1;
+        if (Number(opts.openPos.stop) > 0) initStop = String(opts.openPos.stop);
+      }
+      fwdAvail = rawCandles.length - 1 - openIdx;
+    }
+
+    const sliceLo = Math.max(0, openIdx - 130);
+    const sliceHi = Math.min(rawCandles.length, Math.max(openIdx + 61, closeIdx + 8));
+    const bars = [];
+    for (let k = sliceLo; k < sliceHi; k++) {
+      const nb = _sanitizeOhlc5(rawCandles[k]);
+      if (bars.length && nb[0] <= bars[bars.length - 1][0]) continue;
+      bars.push(nb);
+    }
+    const opened = Math.trunc(rawCandles[openIdx][0]);
+    const closed = Math.trunc(rawCandles[closeIdx][0]);
+    const localOpen = bars.findIndex(b => b[0] === opened);
+    const localClose = bars.findIndex(b => b[0] === closed);
+    if (bars.length < 2 || localOpen < 0 || localClose < 0) {
+      root.showToast?.('⚠ K 线窗口不足或时间序列异常，暂无法收入题库', 'warn', 2600);
+      return;
+    }
+    const preBarsOnly = bars.slice(0, localOpen + 1);
+    const isDay = tf === '1D' || tf === '1W';
+    const idForDir = d => trade
+      ? 'pr-rp-tr-' + String(trade.trade_id || `${sym}-${tf}-${opened}-${closed}-${d}`).replace(/[^A-Za-z0-9_-]/g, '')
+      : `pr-rp-${sym.replace(/[^A-Za-z0-9_-]/g, '_')}-${tf}-${opened}-${d}`;
+
+    const entryTagCatalog = (root.TagStore?.getCatalog?.()?.items || [])
+      .filter(it => it && it.phase === 'entry' && it.label)
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+    let curDir = initDir;
+    const initExisting = cases.get(idForDir(curDir)) || null;
+    const initMeta = initExisting ? noteOf(initExisting) : {};
+    let curTag = initMeta.tag || initTag;
+    const selEntryTags = new Set(initExisting?.entryTags?.length ? initExisting.entryTags : initEntryTags);
+    const selKinds = new Set(trade ? ['entry'] : ['entry']);
+    if (trade) {
+      const tmp = { source: 'practice', sym, tf, opened, closed, avg, exit: exitPx, dir: curDir, stop: Number(initStop) || null, bars };
+      for (const k of Q.suggestedKinds(tmp, Q.pathMetrics(tmp), []).filter(x => x !== 'reentry')) selKinds.add(k);
+    }
+    const existingEntryQ = initExisting ? questions.get(`q-${initExisting.id}-entry`) : null;
+    const defaultPrompt = `${tf} 周期，此刻你会开仓吗？方向、止损放在哪、敢用多少风险？`;
+
+    mountModal(
+      trade ? `⭐ 手动复盘交易入题库 · ${esc(sym)} ${esc(tf)}` : `⭐ 收藏典型经验入题库 · ${esc(sym)} ${esc(tf)}`,
+      `<form id="qbRpCapForm" style="display:grid;gap:10px">
+        <div class="qb-row qb-between" style="font-size:12.5px">
+          <span>${trade
+            ? `<b>${esc(sym)}</b> · ${dt(opened, isDay)} → ${dt(closed, isDay)} · ${px(avg)} → ${px(exitPx)}${tradePnl != null ? ` · <b class="${clr(tradePnl)}">${signed(tradePnl)}U</b>` : ''}`
+            : `<b>${esc(sym)}</b> · 断点 <b>${dt(opened, isDay)}</b> · 收盘参考价 <b>${px(avg)}</b>`}</span>
+          <span class="qb-dim">${trade ? '手动复盘交易' : '典型点位（零剧透采集）'}</span>
+        </div>
+        <div id="qbRpCapNotice"></div>
+        ${fwdAvail < 2 ? `<div class="qb-dim" style="color:#eab308">ℹ 当前距最新 K 线仅剩 ${fwdAvail} 根，保存归档后待行情更新即可转主图盲练。</div>` : ''}
+        <div class="qb-row" style="gap:10px;flex-wrap:wrap">
+          ${trade ? '' : `<div style="display:grid;gap:4px"><small class="qb-dim">方向</small><div class="qb-row" id="qbRpDirRow">
+            <button type="button" class="qb-chip ${curDir === 1 ? 'on' : ''}" data-rdir="1">做多</button>
+            <button type="button" class="qb-chip ${curDir === -1 ? 'on' : ''}" data-rdir="-1">做空</button>
+          </div></div>`}
+          <div style="display:grid;gap:4px;flex:1;min-width:150px"><small class="qb-dim">参考止损价（可选）</small>
+            <input class="qb-input" id="qbRpStop" type="number" step="any" value="${esc(initExisting?.stop > 0 ? String(initExisting.stop) : initStop)}" placeholder="${curDir === 1 ? `低于 ${px(avg)}` : `高于 ${px(avg)}`}">
+          </div>
+          <div style="display:grid;gap:4px"><small class="qb-dim">题库分类</small><div class="qb-row" id="qbRpTagRow">
+            ${Q.DEFAULT_TAGS.map(t => `<button type="button" class="qb-chip ${curTag === t ? 'on' : ''}" data-rtag="${esc(t)}">${esc(t)}</button>`).join('')}
+          </div></div>
+        </div>
+        ${trade ? `<div style="display:grid;gap:4px"><small class="qb-dim">生成哪些决策点题目</small><div class="qb-row" id="qbRpKindRow">
+          ${['entry', 'hold', 'exit'].map(k => `<button type="button" class="qb-chip ${selKinds.has(k) ? 'on' : ''}" data-rkind="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}
+        </div></div>` : ''}
+        ${entryTagCatalog.length ? `<div style="display:grid;gap:4px"><small class="qb-dim">入场信号标签（可选，来自标签管理）</small><div class="qb-row" id="qbRpEntryTags" style="flex-wrap:wrap;max-height:92px;overflow-y:auto">
+          ${entryTagCatalog.map(it => `<button type="button" class="qb-chip ${selEntryTags.has(it.label) ? 'on' : ''}" data-retag="${esc(it.label)}">${esc(it.label)}</button>`).join('')}
+        </div></div>` : ''}
+        <label style="display:grid;gap:4px"><small class="qb-dim">一句话经验 / 复盘要点（练题揭示时作为参考答案）</small>
+          <textarea class="qb-input" id="qbRpNote" rows="2" maxlength="400" placeholder="例：MA20 走平缩量回踩箱体下沿，长下影止跌，紧止损 1% 以内">${esc(initMeta.text ?? initExisting?.note ?? initNote)}</textarea>
+        </label>
+        <label style="display:grid;gap:4px"><small class="qb-dim">题干（可选，留空使用默认提问）</small>
+          <input class="qb-input" id="qbRpPrompt" maxlength="160" value="${esc(existingEntryQ && existingEntryQ.prompt !== defaultPrompt ? existingEntryQ.prompt : '')}" placeholder="${esc(defaultPrompt)}">
+        </label>
+        <div id="qbRpErr" style="color:#f87171;font-size:12px"></div>
+        <div class="qb-row qb-between" style="margin-top:2px;flex-wrap:wrap;gap:8px">
+          <button type="button" class="qb-btn" id="qbRpInbox">仅存收件箱稍后整理</button>
+          <div class="qb-row">
+            <button type="button" class="qb-btn" id="qbRpCancel">取消</button>
+            <button type="submit" class="qb-btn primary" id="qbRpSave">✓ 直接收入题库</button>
+          </div>
+        </div>
+      </form>`
+    );
+    const modal = document.querySelector('#qbankModalBackdrop .qb-modal');
+    if (modal) modal.style.width = 'min(620px, 96vw)';
+
+    const updateNotice = () => {
+      const box = document.getElementById('qbRpCapNotice');
+      if (!box) return;
+      const cid = idForDir(curDir);
+      const ex = cases.get(cid);
+      const parts = [];
+      if (ex) parts.push('<div class="qb-alert" style="font-size:12px">ℹ 该点位/交易已在题库中，本次保存将更新其分类、标签与参考答案。</div>');
+      try {
+        // 严格因果：仅用入场前 preBarsOnly 做相似去重，绝不读取未来 K 线
+        const res = Q.searchSimilar(Q.extractEntryBars({ source: 'practice', bars: preBarsOnly, opened, closed: opened, dir: curDir, avg, exit: avg }),
+          [...cases.values()], { dir: curDir, topK: 1, minScore: 85, progress, excludeId: cid, featureCache: featCache, onlyApproved: true });
+        const top = res.matches[0];
+        if (top) parts.push(`<div class="qb-dim" style="font-size:12px;color:#eab308">⚠ 题库已有高相似题：${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)}（入场前相似 ${top.score}%）</div>`);
+      } catch {}
+      box.innerHTML = parts.join('');
+    };
+    updateNotice();
+
+    document.getElementById('qbRpDirRow')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-rdir]');
+      if (!b) return;
+      curDir = Number(b.dataset.rdir) === -1 ? -1 : 1;
+      document.querySelectorAll('#qbRpDirRow [data-rdir]').forEach(x => x.classList.toggle('on', Number(x.dataset.rdir) === curDir));
+      const si = document.getElementById('qbRpStop');
+      if (si) si.placeholder = curDir === 1 ? `低于 ${px(avg)}` : `高于 ${px(avg)}`;
+      updateNotice();
+    });
+    document.getElementById('qbRpTagRow')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-rtag]');
+      if (!b) return;
+      curTag = b.dataset.rtag;
+      document.querySelectorAll('#qbRpTagRow [data-rtag]').forEach(x => x.classList.toggle('on', x.dataset.rtag === curTag));
+    });
+    document.getElementById('qbRpKindRow')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-rkind]');
+      if (!b) return;
+      const k = b.dataset.rkind;
+      if (selKinds.has(k) && selKinds.size > 1) selKinds.delete(k);
+      else selKinds.add(k);
+      b.classList.toggle('on', selKinds.has(k));
+    });
+    document.getElementById('qbRpEntryTags')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-retag]');
+      if (!b) return;
+      const lbl = b.dataset.retag;
+      if (selEntryTags.has(lbl)) selEntryTags.delete(lbl);
+      else selEntryTags.add(lbl);
+      b.classList.toggle('on', selEntryTags.has(lbl));
+    });
+    document.getElementById('qbRpCancel').onclick = closeModal;
+
+    const commit = async (mode) => {
+      const errEl = document.getElementById('qbRpErr');
+      if (errEl) errEl.textContent = '';
+      const stopRaw = (document.getElementById('qbRpStop')?.value || '').trim();
+      let stopVal = null;
+      if (stopRaw) {
+        stopVal = Number(stopRaw);
+        if (!Number.isFinite(stopVal) || stopVal <= 0 || (curDir === 1 ? stopVal >= avg : stopVal <= avg)) {
+          if (errEl) errEl.textContent = curDir === 1 ? `做多参考止损须低于 ${px(avg)}` : `做空参考止损须高于 ${px(avg)}`;
+          return;
+        }
+      }
+      const noteTxt = (document.getElementById('qbRpNote')?.value || '').trim();
+      const customPrompt = (document.getElementById('qbRpPrompt')?.value || '').trim();
+      const entryTagsArr = [...selEntryTags];
+      const cid = idForDir(curDir);
+      const wasExisting = cases.has(cid);
+      try {
+        const c = H.normalize({
+          source: 'practice',
+          id: cid,
+          sym,
+          tf,
+          opened,
+          closed,
+          avg,
+          exit: exitPx,
+          dir: curDir,
+          stop: stopVal,
+          plan: tradePlan,
+          pnl: tradePnl,
+          rFinal: tradeRFinal,
+          maxR: tradeMaxR,
+          legs: legs || undefined,
+          entryTags: entryTagsArr,
+          tag: curTag,
+          note: noteTxt || (entryTagsArr.length ? entryTagsArr.join('、') : ''),
+          replaySpot: !trade,
+          replayOrigin: trade ? 'manual-trade' : 'manual-spot',
+          _editedAt: Date.now(),
+          bars,
+        });
+        cases.set(c.id, c);
+        featCache.delete(c.id);
+        pathCache.delete(c.id);
+        await dbPut([c]);
+        progress.curation[c.id] = mode === 'approve' ? 'approved' : 'pending';
+        const fallbackNote = !trade ? `${curTag}（${curDir === 1 ? '看多' : '看空'}）` : '';
+        const finalNote = noteTxt || entryTagsArr.join('、') || fallbackNote;
+        setNote(c.id, { tag: curTag, text: finalNote });
+        let addedN = 0;
+        if (mode === 'approve') {
+          const kinds = trade ? [...selKinds] : ['entry'];
+          addedN = addQuestions(c, kinds.length ? kinds : ['entry']);
+          refreshQuestionsFor(c);
+          if (customPrompt) {
+            const q = questions.get(`q-${c.id}-entry`);
+            if (q) { questions.set(q.id, { ...q, prompt: customPrompt }); saveQuestions(); }
+          }
+        }
+        updateGlobalBadges();
+        if (S.open) renderStudio();
+        else if (document.getElementById('qbankSideHost')) renderSideTab();
+        closeModal();
+        const label = mode === 'approve'
+          ? (wasExisting && !addedN ? '已更新题库经验' : `已收入题库（+${addedN} 题）`)
+          : (wasExisting ? '已更新收件箱条目' : '已放入收件箱');
+        root.showToast?.(`✓ ${label} · ${sym} ${tf} ${dt(opened, isDay)}`, 'ok', 2400);
+      } catch (e) {
+        if (errEl) errEl.textContent = e?.message || String(e);
+      }
+    };
+
+    document.getElementById('qbRpInbox').onclick = () => commit('inbox');
+    document.getElementById('qbRpCapForm').onsubmit = e => { e.preventDefault(); commit('approve'); };
+    setTimeout(() => document.getElementById('qbRpNote')?.focus(), 30);
+  }
+
   function openLiveFormModal(editCase = null) {
     const H = Hc(), e = editCase;
     mountModal(e ? `编辑成交 · ${esc(e.sym)}` : '+ 录入实盘交易', `<form id="qblf" style="display:grid;gap:8px">
@@ -1911,7 +2216,7 @@
 
   root.QBankUI = {
     setup: () => { ensureStyles(); return renderSideTab(); },
-    renderSideTab, openStudio, closeStudio, openRag, curateSession,
+    renderSideTab, openStudio, closeStudio, openRag, curateSession, openReplayCaptureModal,
     startBankDrill, startTraining, launchMainPractice, launchMainReplay,
     recordMainTrainerRun, gradeQuestion, hasNextInQueue, nextInQueue, syncStore,
   };

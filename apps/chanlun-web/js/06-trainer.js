@@ -1103,7 +1103,9 @@ function showAnswerBanner(extra){
       <span class="tb-item" style="font-size:12px;max-width:520px">参考答案：${prEscape(qbq.answer || '—')}</span>`
     : '';
   const origHtml = origCase
-    ? `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>` +
+    ? (origCase.replaySpot
+      ? `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">⭐ 典型点位：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 参考价 ${origCase.avg}${origCase.stop > 0 ? ` · 参考损 ${origCase.stop}` : ''}</span>`
+      : `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>`) +
       `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">📝 打开复盘卡</button></span>`
     : '';
   el.innerHTML =

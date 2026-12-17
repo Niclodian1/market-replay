@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261217t6">
+<link rel="stylesheet" href="dist/main.min.css?v=20261217t7">
 </head>
 <body>
 <div id="app">
@@ -200,6 +200,11 @@
         <button class="btn tb-speed-btn" id="replaySpeed" title="切换复盘播放倍速 (0.5x / 1x / 2x / 4x)">1x</button>
         <button class="btn" id="replayNext" title="下一根">▶|</button>
         <button type="button" class="btn btn-drill-entry" id="replayDrillBtn" style="display:none;" title="按 4H / 1H / 15m 下钻寻找窄止损买点（快捷键 D）">🔬 找买点 <kbd>D</kbd></button>
+        <button type="button" class="btn btn-replay-qb" id="replaySaveQbBtn" title="将当前 K 线典型点位/经验收入题库（快捷键 M）">⭐ 入题库 <kbd>M</kbd></button>
+        <div class="tb-pop" id="replayBpPop" data-pop>
+          <button type="button" class="btn tb-pop-btn" id="replayBpBtn" data-pop-toggle aria-haspopup="true" aria-expanded="false" title="保存当前断点、跳转已存断点或跨品种续刷">📌 断点<i class="caret">▾</i></button>
+          <div class="pop-panel replay-bp-pop" id="replayBpPanel" data-pop-panel hidden></div>
+        </div>
         <button class="btn top-pos-act-btn" id="replayPosActBtn" style="display:none;" title="快捷操作当前持仓：推保本 / 减1/3 / 减半 / 全平">⚡ 快捷平仓</button>
         <button class="btn top-be-btn" id="replayBeBtn" style="display:none;" title="一键将浮盈持仓止损推至保本均价 (快捷键 E)">🛡 推保本 <kbd>E</kbd></button>
         <button class="btn btn-outline" id="replayExit">退出复盘</button>
@@ -558,7 +563,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261217t6"></script>
+<script src="dist/core.bundle.js?v=20261217t7"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

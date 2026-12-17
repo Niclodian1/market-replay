@@ -467,6 +467,10 @@
         ${tile('struct-tab', '📐', '结构标注', false)}
       </div>
       ${rpOn ? `<div class="mms-ma-row">
+        <button type="button" class="btn" style="flex:1" data-mms="rp-save-qb">⭐ 典型入题库</button>
+        <button type="button" class="btn" style="flex:1" data-mms="rp-save-bp">📌 保存断点</button>
+      </div>
+      <div class="mms-ma-row">
         <span>复盘跳日</span>
         <input id="mobReplayDateJump" type="date" value="${esc((document.getElementById('replayDate')?.value || '').slice(0, 10))}">
         <button type="button" class="btn" data-mms="rp-date-go">定位</button>
@@ -504,6 +508,17 @@
           realInp.dispatchEvent(new Event('change', { bubbles: true }));
         }
         closeMoreSheet();
+        return;
+      }
+      if (act === 'rp-save-qb') {
+        closeMoreSheet();
+        window.openReplayCapture?.();
+        return;
+      }
+      if (act === 'rp-save-bp') {
+        const res = window.ReplayProgress?.saveCurrentBookmark?.('');
+        closeMoreSheet();
+        if (res) window.showToast?.(`📌 ${res.updated ? '已更新' : '已保存'}断点：${res.item.label}`, 'ok', 1800);
         return;
       }
       if (act === 'rp-date-go') {

@@ -154,13 +154,16 @@ function normalizeSymKey(raw){
 
 // 品种切换: 优先零拷贝 KBIN 二进制 (40~180KB br, ~2ms 解码), 失败时优雅回退旧 data_<sym>.js
 let _switchSymSeq = 0;
-async function switchSymbol(sym, force){
+async function switchSymbol(sym, force, opts = {}){
   sym = normalizeSymKey(sym);
   if (!force && _hasInitialData && currentSym === sym && !DATA?._isCaseDataset){
     const sel0 = document.getElementById('symSelect');
     if (sel0 && sel0.value !== currentSym) sel0.value = currentSym;
+    window.updateReplayResumeUI?.();
     return;
   }
+  const prevManualReplay = typeof window.isManualReplayActive === 'function' && window.isManualReplayActive();
+  if (prevManualReplay) window.ReplayProgress?.saveCurrentNow?.();
   if (typeof window.clearMainChartCaseOverlay === 'function') window.clearMainChartCaseOverlay();
   const reqId = ++_switchSymSeq;
   stopPlay();
@@ -198,6 +201,9 @@ async function switchSymbol(sym, force){
     window.MARKET_DATA = loadedData;
     _hasInitialData = true;
     currentSym = sym;
+    if (opts && opts.replayTf && loadedData.levels?.[opts.replayTf] && typeof activeTF !== 'undefined'){
+      activeTF = opts.replayTf;
+    }
     if (typeof resetChartWindow === 'function') resetChartWindow();
     ChunkStore.win = null;                          // 切品种释放分钟级窗口
     document.body.classList.remove('tf-chunked');
@@ -205,12 +211,29 @@ async function switchSymbol(sym, force){
     window.TRADES_DATA = sym === 'BTC' ? window._BTC_TRADES : null;
     const sel = document.getElementById('symSelect');
     if (sel && sel.value !== sym) sel.value = sym;
-    replayT = null;
-    document.getElementById('replayCtl').style.display = 'none';
-    const rInfo = document.getElementById('replayInfo');
-    if (rInfo) rInfo.textContent = '';
-    document.getElementById('replayBtn').textContent = '进入复盘';
-    document.getElementById('replayBtn').classList.remove('active');
+    const explicitReplayTs = (opts && Number.isFinite(opts.replayTs)) ? opts.replayTs : null;
+    const canResume = !(typeof TR !== 'undefined' && TR.active) && !(opts && opts.exitReplay);
+    const savedCur = (canResume && explicitReplayTs == null && prevManualReplay)
+      ? window.ReplayProgress?.getCursor?.(sym, typeof activeTF !== 'undefined' ? activeTF : '1D') : null;
+    const targetTimes = typeof allTimes === 'function' ? allTimes() : [];
+    let resumeTs = null;
+    if (canResume && targetTimes.length){
+      const cand = explicitReplayTs != null ? explicitReplayTs : savedCur?.ts;
+      if (Number.isFinite(cand) && cand >= targetTimes[0] && cand <= targetTimes[targetTimes.length - 1]){
+        resumeTs = cand;
+      }
+    }
+    if (resumeTs != null && typeof resolveBarTime === 'function' && typeof barAvailTs === 'function'){
+      // 在 refreshAll 渲染前先截断 replayT，切换品种续刷时零未来剧透
+      replayT = resolveBarTime(barAvailTs(resumeTs));
+      window.applyReplayChrome?.(replayT);
+    } else {
+      replayT = null;
+      document.getElementById('replayCtl').style.display = 'none';
+      const rInfo = document.getElementById('replayInfo');
+      if (rInfo) rInfo.textContent = '';
+      document.getElementById('replayBtn').classList.remove('active');
+    }
     if (typeof QO !== 'undefined' && QO.open && typeof qoClose === 'function') qoClose();
     if (typeof updateModeBadge === 'function') updateModeBadge();
     if (typeof selectTrade === 'function') selectTrade(null);
@@ -249,6 +272,14 @@ async function switchSymbol(sym, force){
     renderJournal();   // 切品种重建持仓卡与图表侧持仓线
     window.closeDrillEntry?.({ force: true });
     window.updateReplayDrillUI?.();
+    if (resumeTs != null){
+      window.ReplayProgress?.saveCurrentNow?.();
+      if (!(opts && opts.silent)){
+        const dStr = new Date(resumeTs * 1000).toISOString().slice(0, 10);
+        window.showToast?.(`↩ 已接续 ${sym} 复盘断点：${dStr}`, 'info', 2200);
+      }
+    }
+    window.updateReplayResumeUI?.();
     if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
     if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
     const chartBox = document.querySelector('.chart-box');
@@ -312,10 +343,12 @@ function syncCasePriceLines(){
   clearCasePriceLines();
   const c = window._qbankCaseOverlay;
   if (!c || (typeof trLocked === 'function' && trLocked()) || typeof candleSeries === 'undefined' || !candleSeries) return;
-  const defs = [
-    [c.avg, c.source === 'live' ? '实盘开均' : '原首开', '#88bbff'],
-    [c.exit, c.source === 'live' ? '实盘平' : '原退出', '#efbb6b'],
-  ];
+  const defs = c.replaySpot
+    ? [[c.avg, '参考点', '#eab308']]
+    : [
+        [c.avg, c.source === 'live' ? '实盘开均' : '原首开', '#88bbff'],
+        [c.exit, c.source === 'live' ? '实盘平' : '原退出', '#efbb6b'],
+      ];
   if (c.stop > 0) defs.push([c.stop, '原止损', '#ff8794']);
   for (const [price, title, color] of defs){
     if (!(price > 0)) continue;
@@ -336,8 +369,11 @@ function renderCaseBanner(c){
   const dStr = new Date((c.opened + 8 * 3600) * 1000).toISOString().slice(0, c.tf === '1D' ? 10 : 16).replace('T', ' ');
   const escH = s => String(s ?? '').replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
   el.hidden = false;
+  const titleHtml = c.replaySpot
+    ? `⭐ 典型点位：<b>${escH(c.sym)} ${side}</b> · ${escH(c.tf || '1D')} · ${escH(dStr)}${c.tag ? ` · ${escH(c.tag)}` : ''}`
+    : `📌 真题主图：<b>${escH(c.sym)} ${side}单</b> · ${escH(c.tf || '15m')} · ${escH(dStr)} · <b style="color:${c.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${pnl}</b>`;
   el.innerHTML = `
-    <span class="qb-cb-title">📌 真题主图：<b>${escH(c.sym)} ${side}单</b> · ${escH(c.tf || '15m')} · ${escH(dStr)} · <b style="color:${c.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${pnl}</b></span>
+    <span class="qb-cb-title">${titleHtml}</span>
     <span class="qb-cb-acts">
       <button type="button" class="btn" id="qbCbDrill">🎯 转主图盲练</button>
       <button type="button" class="btn" id="qbCbReplay">▶ 从开仓前回放</button>
@@ -375,7 +411,7 @@ window.loadCaseDatasetOnMainChart = async function loadCaseDatasetOnMainChart(c,
   const sel = document.getElementById('symSelect');
   const inKbin = c.source === 'practice' && ['1D', '1W'].includes(c.tf) && sel && [...sel.options].some(o => o.value === c.sym);
   if (inKbin && !opts.forceSnapshot){
-    await switchSymbol(c.sym, DATA?._isCaseDataset);
+    await switchSymbol(c.sym, DATA?._isCaseDataset, { exitReplay: true });
     if (activeTF !== c.tf && typeof setTF === 'function') await setTF(c.tf);
     window._qbankCaseOverlay = opts.hideOverlay ? null : c;
     syncCasePriceLines();
