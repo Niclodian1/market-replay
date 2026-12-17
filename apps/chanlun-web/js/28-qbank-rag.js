@@ -492,13 +492,13 @@
     const im = path ? bars.findLastIndex(b => b[0] <= path.mfeTs) - off : -1;
     const win = c.pnl >= 0;
     return `<svg viewBox="0 0 ${W} ${h}" class="qbs-thumb" role="img" aria-label="走势缩略图">
-      <rect x="${xa.toFixed(1)}" y="0" width="${Math.max(2, xz - xa).toFixed(1)}" height="${h}" fill="${win ? 'rgba(73,214,173,.10)' : 'rgba(255,135,148,.10)'}"/>
-      <line x1="0" x2="${W}" y1="${Y(c.avg).toFixed(1)}" y2="${Y(c.avg).toFixed(1)}" stroke="#88bbff" stroke-dasharray="4 4" stroke-width="1"/>
-      <line x1="0" x2="${W}" y1="${Y(c.exit).toFixed(1)}" y2="${Y(c.exit).toFixed(1)}" stroke="#efbb6b" stroke-dasharray="4 4" stroke-width="1"/>
-      <polyline points="${line}" fill="none" stroke="#c9d6e6" stroke-width="1.4"/>
-      <circle cx="${xa.toFixed(1)}" cy="${Y(c.avg).toFixed(1)}" r="4.5" fill="#88bbff"/>
-      <circle cx="${xz.toFixed(1)}" cy="${Y(c.exit).toFixed(1)}" r="4.5" fill="#efbb6b"/>
-      ${im >= 0 && path?.mfeR > 0.3 ? `<circle cx="${X(im).toFixed(1)}" cy="${Y(path.mfePx).toFixed(1)}" r="4" fill="none" stroke="#49d6ad" stroke-width="2"/>` : ''}
+      <rect x="${xa.toFixed(1)}" y="0" width="${Math.max(2, xz - xa).toFixed(1)}" height="${h}" fill="${win ? 'var(--qb-svg-win-fill,rgba(73,214,173,.10))' : 'var(--qb-svg-loss-fill,rgba(255,135,148,.10))'}"/>
+      <line x1="0" x2="${W}" y1="${Y(c.avg).toFixed(1)}" y2="${Y(c.avg).toFixed(1)}" stroke="var(--qb-sky,#88bbff)" stroke-dasharray="4 4" stroke-width="1"/>
+      <line x1="0" x2="${W}" y1="${Y(c.exit).toFixed(1)}" y2="${Y(c.exit).toFixed(1)}" stroke="var(--qb-warn,#efbb6b)" stroke-dasharray="4 4" stroke-width="1"/>
+      <polyline points="${line}" fill="none" stroke="var(--qb-svg-line,#c9d6e6)" stroke-width="1.4"/>
+      <circle cx="${xa.toFixed(1)}" cy="${Y(c.avg).toFixed(1)}" r="4.5" fill="var(--qb-sky,#88bbff)"/>
+      <circle cx="${xz.toFixed(1)}" cy="${Y(c.exit).toFixed(1)}" r="4.5" fill="var(--qb-warn,#efbb6b)"/>
+      ${im >= 0 && path?.mfeR > 0.3 ? `<circle cx="${X(im).toFixed(1)}" cy="${Y(path.mfePx).toFixed(1)}" r="4" fill="none" stroke="var(--qb-up,#49d6ad)" stroke-width="2"/>` : ''}
     </svg>`;
   }
   function equitySvg(points, h = 128) {
@@ -517,18 +517,18 @@
     }
     let dots = '';
     if (points.length <= 60) {
-      dots = points.map((p, i) => `<circle cx="${X(i + 1).toFixed(1)}" cy="${Y(p.cum).toFixed(1)}" r="${p.flagged ? 5.5 : 4}" fill="${p.flagged ? '#ff8794' : (p.pnl >= 0 ? '#49d6ad' : '#97a8be')}"><title>${dt(p.t)} ${signed(p.pnl)}U${p.flagged ? ' · 有违规' : ''}</title></circle>`).join('');
+      dots = points.map((p, i) => `<circle cx="${X(i + 1).toFixed(1)}" cy="${Y(p.cum).toFixed(1)}" r="${p.flagged ? 5.5 : 4}" fill="${p.flagged ? 'var(--qb-down,#ff8794)' : (p.pnl >= 0 ? 'var(--qb-up,#49d6ad)' : 'var(--qb-muted,#97a8be)')}"><title>${dt(p.t)} ${signed(p.pnl)}U${p.flagged ? ' · 有违规' : ''}</title></circle>`).join('');
     } else {
       const keyIdx = [...new Set([peakI, troughI, points.length - 1])];
       dots = keyIdx.map(i => {
         const p = points[i];
-        const fill = i === peakI ? '#49d6ad' : i === troughI ? '#ff8794' : '#88bbff';
+        const fill = i === peakI ? 'var(--qb-up,#49d6ad)' : i === troughI ? 'var(--qb-down,#ff8794)' : 'var(--qb-sky,#88bbff)';
         return `<circle cx="${X(i + 1).toFixed(1)}" cy="${Y(p.cum).toFixed(1)}" r="4.5" fill="${fill}"><title>${dt(p.t)} 累计 ${signed(p.cum)}U</title></circle>`;
       }).join('');
     }
     return `<svg viewBox="0 0 ${W} ${h}" class="qbs-equity">
-      <line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#3a4a5e" stroke-dasharray="3 4"/>
-      <polyline points="${linePts.join(' ')}" fill="none" stroke="#88bbff" stroke-width="2.2"/>
+      <line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--qb-svg-zero,#3a4a5e)" stroke-dasharray="3 4"/>
+      <polyline points="${linePts.join(' ')}" fill="none" stroke="var(--qb-sky,#88bbff)" stroke-width="2.2"/>
       ${dots}
     </svg>`;
   }
@@ -541,7 +541,8 @@
     const st = document.createElement('style');
     st.id = 'qbankUnifiedStyle';
     st.textContent = `
-      .qb-up{color:var(--up,#49d6ad)}.qb-down{color:var(--down,#ff8794)}.qb-warn{color:#efbb6b}.qb-accent{color:var(--accent,#88bbff)}.qb-dim{color:var(--muted,#97a8be);font-size:12px}
+      :root{--qb-up:#49d6ad;--qb-down:#ff8794;--qb-warn:#efbb6b;--qb-sky:#88bbff;--qb-muted:#97a8be;--qb-well:#0c121a;--qb-well2:#0e1520;--qb-track:#1a2534;--qb-line:#223042;--qb-line-dash:#263547;--qb-svg-line:#c9d6e6;--qb-svg-zero:#3a4a5e;--qb-svg-win-fill:rgba(73,214,173,.10);--qb-svg-loss-fill:rgba(255,135,148,.10)}
+      .qb-up{color:var(--up,#49d6ad)}.qb-down{color:var(--down,#ff8794)}.qb-warn{color:var(--qb-warn)}.qb-accent{color:var(--qb-sky)}.qb-dim{color:var(--muted,#97a8be);font-size:12px}
       .qb-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.qb-between{justify-content:space-between}
       .qb-pill{font-size:11px;font-weight:500;padding:1px 7px;border-radius:4px;background:rgba(136,187,255,.14);color:#88bbff;white-space:nowrap}
       .qb-pill.live{background:rgba(196,165,255,.16);color:#c4a5ff}.qb-pill.up{background:rgba(73,214,173,.15);color:#49d6ad}
@@ -623,7 +624,84 @@
       .qbs-insight{background:#0e1520;border:1px solid #223042;border-radius:10px;padding:10px 12px;cursor:pointer}
       .qbs-insight:hover{border-color:#4a7ab0}
       .qbs-kbd{font-size:10.5px;padding:0 5px;border:1px solid #3a4a5e;border-radius:4px;color:#97a8be;margin-left:3px}
-      @media(max-width:960px){.qbs-main{grid-template-columns:1fr;overflow:auto}.qbs-aside{border-right:none;border-bottom:1px solid #223042;max-height:300px}.qbs-grid2{grid-template-columns:1fr}.qbs-qrow{grid-template-columns:repeat(2,1fr)}}
+
+      :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#2563eb;--qb-muted:#64748b;--qb-well:#f8fafc;--qb-well2:#f1f5f9;--qb-track:#e2e8f0;--qb-line:#e2e8f0;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
+      :root[data-theme="light"] .qb-pill,:root[data-theme="light"] .qb-pill.accent{background:#dbeafe;color:#1d4ed8}
+      :root[data-theme="light"] .qb-pill.live{background:#ede9fe;color:#6d28d9}
+      :root[data-theme="light"] .qb-pill.up{background:#d1fae5;color:#047857}
+      :root[data-theme="light"] .qb-pill.down{background:#ffe4e6;color:#be123c}
+      :root[data-theme="light"] .qb-pill.warn{background:#fef3c7;color:#b45309}
+      :root[data-theme="light"] .qb-pill.dim{background:#e2e8f0;color:#475569}
+      :root[data-theme="light"] .qb-seg{background:#eef2f7;border-color:#cbd5e1}
+      :root[data-theme="light"] .qb-seg button{color:#475569}
+      :root[data-theme="light"] .qb-seg button.active{background:#ffffff;color:#1d4ed8;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+      :root[data-theme="light"] .qb-btn{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
+      :root[data-theme="light"] .qb-btn:hover{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
+      :root[data-theme="light"] .qb-btn.primary{background:#2563eb;color:#ffffff;border-color:transparent}
+      :root[data-theme="light"] .qb-btn.primary:hover{background:#1d4ed8;color:#ffffff}
+      :root[data-theme="light"] .qb-btn.ok{background:#ecfdf5;border-color:#6ee7b7;color:#047857}
+      :root[data-theme="light"] .qb-btn.ok:hover{background:#d1fae5}
+      :root[data-theme="light"] .qb-input{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
+      :root[data-theme="light"] .qb-alert{background:#fffbeb;border-color:#fde68a;color:#92400e}
+      :root[data-theme="light"] .qb-chip{background:#f8fafc;border-color:#cbd5e1;color:#334155}
+      :root[data-theme="light"] .qb-chip:hover{border-color:#2563eb}
+      :root[data-theme="light"] .qb-chip.on{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+      :root[data-theme="light"] .qb-chip.bad.on{background:#ffe4e6;border-color:#e11d48;color:#9f1239}
+      :root[data-theme="light"] .qb-chip.sug{border-color:#d97706}
+      :root[data-theme="light"] .qb-stage.s0{color:#94a3b8}
+      :root[data-theme="light"] .qb-stage.s1{color:#d97706}
+      :root[data-theme="light"] .qb-stage.s2{color:#089981}
+      :root[data-theme="light"] .qb-stats{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qb-stats small{color:#64748b}
+      :root[data-theme="light"] .qbs-thumb,:root[data-theme="light"] .qbs-equity{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-side-box{background:#ffffff;border-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-tasks button{background:#f8fafc;border-color:#e2e8f0;color:#0f172a}
+      :root[data-theme="light"] .qbs-tasks button:hover{border-color:#2563eb;background:#eff6ff}
+      :root[data-theme="light"] .qbs-tasks small{color:#64748b}
+      :root[data-theme="light"] .qbs-side-item{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qb-backdrop{background:rgba(15,23,42,.38)}
+      :root[data-theme="light"] .qb-modal{background:#ffffff;color:#0f172a;border-color:#cbd5e1;box-shadow:0 24px 64px rgba(15,23,42,.2)}
+      :root[data-theme="light"] .qb-head{background:#f8fafc;border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] .qb-card{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qb-score{color:#2563eb}
+      :root[data-theme="light"] #qbankStudioRoot{background:#f8fafc;color:#0f172a}
+      :root[data-theme="light"] .qbs-top{background:#ffffff;border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-nav{background:#eef2f7;border-color:#cbd5e1}
+      :root[data-theme="light"] .qbs-nav button{color:#475569}
+      :root[data-theme="light"] .qbs-nav button:hover{color:#0f172a;background:#e2e8f0}
+      :root[data-theme="light"] .qbs-nav button.active{background:#ffffff;color:#1d4ed8;border-color:#93c5fd;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+      :root[data-theme="light"] .qbs-badge{background:#dbeafe;color:#1d4ed8}
+      :root[data-theme="light"] .qbs-badge.hot{background:#fef3c7;color:#b45309}
+      :root[data-theme="light"] .qbs-sub{background:#f1f5f9;border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-aside{background:#ffffff;border-right-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-panel{background:#ffffff;border-color:#e2e8f0;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+      :root[data-theme="light"] .qbs-panel.step{border-left-color:#2563eb}
+      :root[data-theme="light"] .qbs-panel.step.done{border-left-color:#089981}
+      :root[data-theme="light"] .qbs-item{color:#0f172a;border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-item:hover{background:#f1f5f9}
+      :root[data-theme="light"] .qbs-item.active{background:#eff6ff;border-color:#93c5fd}
+      :root[data-theme="light"] .qbs-field{color:#475569}
+      :root[data-theme="light"] .qbs-field input,:root[data-theme="light"] .qbs-field select,:root[data-theme="light"] .qbs-field textarea{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
+      :root[data-theme="light"] .qbs-qbtn{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+      :root[data-theme="light"] .qbs-qbtn.active.up{background:#d1fae5;border-color:#089981;color:#065f46}
+      :root[data-theme="light"] .qbs-qbtn.active.accent{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+      :root[data-theme="light"] .qbs-qbtn.active.warn{background:#fef3c7;border-color:#d97706;color:#92400e}
+      :root[data-theme="light"] .qbs-qbtn.active.down{background:#ffe4e6;border-color:#e11d48;color:#9f1239}
+      :root[data-theme="light"] .qbs-flag{background:#fff1f2;border-color:#fecdd3}
+      :root[data-theme="light"] .qbs-flag.info{background:#f1f5f9;border-color:#cbd5e1}
+      :root[data-theme="light"] table.qbs-tbl th,:root[data-theme="light"] table.qbs-tbl td{border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] table.qbs-tbl th{background:#f1f5f9;color:#475569}
+      :root[data-theme="light"] table.qbs-tbl tr.clickable:hover{background:#eff6ff}
+      :root[data-theme="light"] table.qbs-tbl tr.sel{background:#dbeafe}
+      :root[data-theme="light"] .qbs-day{background:#ffffff;border-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-day-head{background:#f8fafc;border-bottom-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-trow:hover{background:#f1f5f9}
+      :root[data-theme="light"] .qbs-link{color:#b45309;border-left-color:#fcd34d}
+      :root[data-theme="light"] .qbs-link.calm{color:#64748b;border-left-color:#cbd5e1}
+      :root[data-theme="light"] .qbs-insight{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-insight:hover{border-color:#2563eb}
+      :root[data-theme="light"] .qbs-kbd{border-color:#cbd5e1;color:#64748b;background:#f8fafc}
+      @media(max-width:960px){.qbs-main{grid-template-columns:1fr;overflow:auto}.qbs-aside{border-right:none;border-bottom:1px solid var(--qb-line);max-height:300px}.qbs-grid2{grid-template-columns:1fr}.qbs-qrow{grid-template-columns:repeat(2,1fr)}}
     `;
     document.head.appendChild(st);
   }
@@ -657,7 +735,7 @@
         <button type="button" class="qb-btn wide" id="qbsSideMatch">⚡ 匹配当前主图 K 线</button>
         ${!rag ? '<div class="qb-dim">停在主图任意 K 线上点击匹配，查看历史相似题的胜率与相关规则。</div>'
           : !rag.matches.length ? `<div class="qb-dim">题库 ${rag.poolSize} 题中暂无相似度 ≥25% 的题目。</div>`
-          : `<div class="qb-row qb-between" style="background:#0c121a;padding:7px 9px;border-radius:7px;border:1px solid #223042">
+          : `<div class="qb-row qb-between" style="background:var(--qb-well);padding:7px 9px;border-radius:7px;border:1px solid var(--qb-line)">
               <span>相似胜率 <b class="${rag.summary.winRate >= 0.5 ? 'qb-up' : 'qb-down'}">${pct(rag.summary.winRate)}</b>（${rag.summary.wins}胜/${rag.summary.losses}负）</span>
               <span>平均 <b class="${clr(rag.summary.avgR)}">${rag.summary.avgR != null ? signed(rag.summary.avgR) + 'R' : '—'}</b></span></div>
             ${rel.length ? `<div class="qb-alert">📏 相关规则：${rel.slice(0, 3).map(r => `<b>${esc(r.label)}</b>（相似题中违反 ${r.n} 次）`).join('；')}</div>` : ''}
@@ -762,6 +840,7 @@
           <button type="button" class="qb-btn primary" id="qbsAdd">+ 录入实盘</button>
           <label class="qb-btn" title="支持多选导入币安合约交易历史/仓位历史 .zip / .csv，或本工具 .json 备份">📥 导入 CSV/ZIP<input type="file" id="qbsFile" accept=".json,.csv,.zip" multiple hidden></label>
           <button type="button" class="qb-btn" id="qbsExport">备份</button>
+          <button type="button" class="qb-btn" id="qbsTheme" title="切换浅色/深色主题" aria-label="切换深浅色主题">${document.documentElement.dataset.theme === 'light' ? '☾ 暗色' : '☀ 亮色'}</button>
         </div>
       </div>
       <div id="qbsBody" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
@@ -769,6 +848,14 @@
     mount.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderStudio(); });
     document.getElementById('qbsAdd').onclick = () => openLiveFormModal(null);
     document.getElementById('qbsExport').onclick = exportBackupJson;
+    document.getElementById('qbsTheme').onclick = () => {
+      const mainBtn = document.getElementById('themeBtn');
+      if (mainBtn) { mainBtn.click(); return; }
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('chanlun.theme.v1', next); } catch {}
+      syncStudioThemeBtn();
+    };
     document.getElementById('qbsFile').addEventListener('change', async e => {
       if (!e.target.files?.length) return;
       try { await handleImportFiles(e.target.files); }
@@ -1616,7 +1703,7 @@
       </div>
       <div id="impProgWrap" hidden style="display:grid;gap:6px">
         <div class="qb-dim" id="impProgTxt">准备导入…</div>
-        <div style="height:6px;background:#1a2534;border-radius:999px;overflow:hidden"><div id="impBar" style="height:100%;width:0;background:#88bbff;transition:width .15s"></div></div>
+        <div style="height:6px;background:var(--qb-track);border-radius:999px;overflow:hidden"><div id="impBar" style="height:100%;width:0;background:var(--qb-sky);transition:width .15s"></div></div>
       </div>
       <div class="qb-row" style="justify-content:flex-end">
         <button type="button" class="qb-btn" id="impCancel">取消</button>
@@ -1705,7 +1792,7 @@
       </label>
       <div id="bhProgWrap" hidden style="display:grid;gap:6px">
         <div class="qb-dim" id="bhProgTxt">准备中…</div>
-        <div style="height:6px;background:#1a2534;border-radius:999px;overflow:hidden"><div id="bhBar" style="height:100%;width:0;background:#49d6ad;transition:width .15s"></div></div>
+        <div style="height:6px;background:var(--qb-track);border-radius:999px;overflow:hidden"><div id="bhBar" style="height:100%;width:0;background:var(--qb-up);transition:width .15s"></div></div>
       </div>
       <div class="qb-row" style="justify-content:flex-end">
         <button type="button" class="qb-btn" id="bhCancel">关闭</button>
@@ -1764,7 +1851,7 @@
           <button type="button" class="qb-btn sm primary" id="rgStudio">实盘档案</button>
         </div>
         ${blind ? '' : reminderHtml()}
-        ${qf ? `<div class="qb-row" style="background:#0e1520;border:1px solid #223042;border-radius:9px;padding:8px 11px"><span class="qb-dim">当前盘面：</span><span class="qb-pill">${esc(qf.envKey)}</span>${qf.structTags.map(t => `<span class="qb-pill dim">${esc(t)}</span>`).join('')}${qf.allLabels.map(t => `<span class="qb-pill up">${esc(t)}</span>`).join('')}</div>` : ''}
+        ${qf ? `<div class="qb-row" style="background:var(--qb-well2);border:1px solid var(--qb-line);border-radius:9px;padding:8px 11px"><span class="qb-dim">当前盘面：</span><span class="qb-pill">${esc(qf.envKey)}</span>${qf.structTags.map(t => `<span class="qb-pill dim">${esc(t)}</span>`).join('')}${qf.allLabels.map(t => `<span class="qb-pill up">${esc(t)}</span>`).join('')}</div>` : ''}
         ${res.matches.length ? `
           <div class="qb-stats">${kpi('匹配 / 题库', `${s.total} / ${res.poolSize}`)}${kpi('相似胜率', pct(s.winRate), s.winRate >= 0.5 ? 'qb-up' : 'qb-down')}${kpi('胜 / 负', `${s.wins} / ${s.losses}`)}${kpi('平均 R', s.avgR != null ? signed(s.avgR) + 'R' : '—', clr(s.avgR))}</div>
           ${rel.length ? `<div class="qb-alert">📏 相关规则：${rel.slice(0, 4).map(r => `<b>${esc(r.label)}</b>（相似题中违反 ${r.n} 次）`).join('；')}</div>` : ''}
@@ -1777,7 +1864,7 @@
               ${lsn ? `<div style="font-size:12.5px">${esc(String(lsn).slice(0, 90))}</div>` : ''}
               <div class="qb-row"><button type="button" class="qb-btn sm primary" data-md="${i}">🎯 主图盲练</button><button type="button" class="qb-btn sm" data-mr="${i}">📊 主图复盘</button></div>
             </div>`;
-          }).join('')}</div>` : `<div class="qb-dim" style="padding:20px;text-align:center;border:1px dashed #263547;border-radius:10px">题库 ${res.poolSize} 题中暂无相似度 ≥25% 的题目。</div>`}`;
+          }).join('')}</div>` : `<div class="qb-dim" style="padding:20px;text-align:center;border:1px dashed var(--qb-line-dash);border-radius:10px">题库 ${res.poolSize} 题中暂无相似度 ≥25% 的题目。</div>`}`;
       b.querySelectorAll('#rgDir button').forEach(x => x.onclick = () => { _ragState.dir = +x.dataset.d; render(); });
       b.querySelectorAll('#rgSrc button').forEach(x => x.onclick = () => { _ragState.source = x.dataset.s; render(); });
       document.getElementById('rgStudio').onclick = () => openStudio({ tab: 'ledger' });
@@ -1812,6 +1899,15 @@
     else if (e.key === 's' || e.key === 'S') { e.preventDefault(); if (statusOf(c) !== 'skipped') inboxSkip(c); }
     else if (e.key === ' ') { e.preventDefault(); launchMainReplay(c); }
   }, true);
+
+  function syncStudioThemeBtn() {
+    const btn = document.getElementById('qbsTheme');
+    if (!btn) return;
+    const light = document.documentElement.dataset.theme === 'light';
+    btn.textContent = light ? '☾ 暗色' : '☀ 亮色';
+    btn.title = light ? '切换深色主题' : '切换浅色主题';
+  }
+  window.addEventListener('chanlun:theme-changed', syncStudioThemeBtn);
 
   root.QBankUI = {
     setup: () => { ensureStyles(); return renderSideTab(); },

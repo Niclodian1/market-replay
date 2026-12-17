@@ -41,7 +41,44 @@ let statsFilter = {source: 'all', dir: 0, tf: ''};
 let drilldown = null;            // 从胜率统计下钻时的附加过滤 {label, fn}
 let simDirMode = 'same';         // 'same' | 'any'
 let simSourceMode = 'all';       // 'all' | 'live' | 'practice'
-let current = null, drill = null, chart = null, resolution = null, db = null;
+let current = null, drill = null, chart = null, chartSeries = null, resolution = null, db = null;
+const THEME_KEY = 'chanlun.theme.v1';
+const isLight = () => document.documentElement.dataset.theme === 'light';
+const holdingChartTheme = () => isLight()
+  ? {bg: '#ffffff', ink: '#475569', grid: '#edf1f7', border: '#cbd5e1', up: '#089981', down: '#e11d48'}
+  : {bg: '#121923', ink: '#92a5be', grid: '#1b2531', border: '#293747', up: '#37cfa0', down: '#f07989'};
+function applyHoldingTheme(theme, persist = false) {
+  const next = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  if (persist) { try { localStorage.setItem(THEME_KEY, next); } catch {} }
+  const btn = $('themeBtn');
+  if (btn) {
+    btn.textContent = next === 'light' ? '☾ 暗色' : '☀ 亮色';
+    btn.title = next === 'light' ? '切换深色主题' : '切换浅色主题';
+  }
+  const tc = $('themeColorMeta');
+  if (tc) tc.setAttribute('content', next === 'light' ? '#f8fafc' : '#0c1016');
+  const ct = holdingChartTheme();
+  if (chart) {
+    chart.applyOptions({
+      layout: {background: {color: ct.bg}, textColor: ct.ink},
+      grid: {vertLines: {color: ct.grid}, horzLines: {color: ct.grid}},
+      timeScale: {borderColor: ct.border},
+      rightPriceScale: {borderColor: ct.border},
+    });
+  }
+  if (chartSeries) {
+    chartSeries.applyOptions({upColor: ct.up, downColor: ct.down, wickUpColor: ct.up, wickDownColor: ct.down});
+  }
+}
+if ($('themeBtn')) $('themeBtn').onclick = () => applyHoldingTheme(isLight() ? 'dark' : 'light', true);
+window.addEventListener('storage', e => {
+  if (e.key === THEME_KEY && (e.newValue === 'light' || e.newValue === 'dark')) applyHoldingTheme(e.newValue, false);
+});
+try {
+  const savedTheme = localStorage.getItem(THEME_KEY);
+  applyHoldingTheme(savedTheme === 'light' ? 'light' : (document.documentElement.dataset.theme || 'dark'), false);
+} catch { applyHoldingTheme('dark', false); }
 
 try {
   const saved = JSON.parse(localStorage.getItem(key));
@@ -315,30 +352,31 @@ function switchTab(nextTab, targetCase = null) {
 function resetChart() {
   if (chart) chart.remove();
   chart = null;
+  chartSeries = null;
   $('quotes').textContent = '';
   $('fingerprint').innerHTML = '';
 }
 
 function plot(bars, c, marks, levels, blind = false, focus = null) {
   resetChart();
-  const L = window.LightweightCharts, daily = c.tf === '1D';
+  const L = window.LightweightCharts, daily = c.tf === '1D', ct = holdingChartTheme();
   const stamp = t => blind ? '第 ' + (t / 86400 - 10000) + ' 根' : dt(t, daily).slice(0, 16);
   const at = i => blind ? (10000 + i - drill.path.past.length + 1) * 86400 : bars[i][0];
   chart = L.createChart($('chart'), {
     autoSize: true,
-    layout: {background: {color: '#121923'}, textColor: '#92a5be', fontSize: 11},
-    grid: {vertLines: {color: '#1b2531'}, horzLines: {color: '#1b2531'}},
+    layout: {background: {color: ct.bg}, textColor: ct.ink, fontSize: 11},
+    grid: {vertLines: {color: ct.grid}, horzLines: {color: ct.grid}},
     timeScale: {
-      timeVisible: !daily, secondsVisible: false, rightOffset: 3, borderColor: '#293747',
+      timeVisible: !daily, secondsVisible: false, rightOffset: 3, borderColor: ct.border,
       tickMarkFormatter: t => blind ? 'T' + (t / 86400 - 10000) : daily ? dt(t, true) : dt(t).slice(5, 16),
     },
     localization: {timeFormatter: stamp},
-    rightPriceScale: {borderColor: '#293747'},
+    rightPriceScale: {borderColor: ct.border},
   });
   const price = bars.at(-1)[4], precision = Math.min(10, Math.max(2, 4 - Math.floor(Math.log10(price))));
-  const series = chart.addSeries(L.CandlestickSeries, {
-    upColor: '#37cfa0', downColor: '#f07989', borderVisible: false,
-    wickUpColor: '#37cfa0', wickDownColor: '#f07989',
+  const series = chartSeries = chart.addSeries(L.CandlestickSeries, {
+    upColor: ct.up, downColor: ct.down, borderVisible: false,
+    wickUpColor: ct.up, wickDownColor: ct.down,
     priceFormat: {type: 'price', precision, minMove: 10 ** (-precision)},
   });
   const data = bars.map((b, i) => ({time: at(i), open: b[1], high: b[2], low: b[3], close: b[4]}));

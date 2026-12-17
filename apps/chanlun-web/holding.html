@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c1016" id="themeColorMeta">
 <title>实盘工作台 & 交易题库 · 行情工坊</title>
-<link rel="stylesheet" href="css/holding.css">
+<script>(function(){try{var t=localStorage.getItem('chanlun.theme.v1');if(t==='light'||t==='dark'){document.documentElement.dataset.theme=t;var m=document.getElementById('themeColorMeta');if(m)m.setAttribute('content',t==='light'?'#f8fafc':'#0c1016');}}catch(e){}})();</script>
+<link rel="stylesheet" href="css/holding.css?v=20261217t2">
 </head>
 <body>
 <header>
@@ -17,6 +19,7 @@
     <button id="history">盲练记录</button>
     <label class="button">导入 JSON<input id="file" type="file" accept=".json" hidden></label>
     <button id="export">备份</button>
+    <button type="button" id="themeBtn" title="切换浅色/深色主题" aria-label="切换深浅色主题">☀ 亮色</button>
     <a class="button link-btn" href="index.html">看盘复盘 ↗</a>
   </div>
 </header>
@@ -104,6 +107,6 @@
 <script src="js/06-quick-core.js"></script>
 <script src="js/holding-core.js"></script>
 <script src="js/qbank-core.js"></script>
-<script src="js/holding.js"></script>
+<script src="js/holding.js?v=20261217t2"></script>
 </body>
 </html>

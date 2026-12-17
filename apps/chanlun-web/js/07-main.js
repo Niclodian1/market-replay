@@ -608,10 +608,19 @@ document.getElementById('themeBtn').addEventListener('click', () => {
     syncThemeButton(next);
     window.uiMotion?.animateIconSwap?.(document.getElementById('themeBtn'));
     applyTheme();
+    try { window.dispatchEvent(new CustomEvent('chanlun:theme-changed', { detail: { theme: next } })); } catch {}
   };
   document.body.classList.add('theme-switching');
   commit();
   setTimeout(() => document.body.classList.remove('theme-switching'), 220);
+});
+window.addEventListener('storage', e => {
+  if (e.key !== THEME_KEY || (e.newValue !== 'dark' && e.newValue !== 'light')) return;
+  if (document.documentElement.dataset.theme === e.newValue) return;
+  document.documentElement.dataset.theme = e.newValue;
+  syncThemeButton(e.newValue);
+  applyTheme();
+  try { window.dispatchEvent(new CustomEvent('chanlun:theme-changed', { detail: { theme: e.newValue } })); } catch {}
 });
 // 右侧面板 5-Tab 分页(逻辑 / 交易 / 战绩 / 题库 / 结构): 方向性丝滑切换 + 滑动胶囊指示器
 const SIDE_TAB_ORDER = ['logic', 'trade', 'practice', 'qbank', 'struct'];
