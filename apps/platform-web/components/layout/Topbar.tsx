@@ -20,6 +20,13 @@ export function Topbar() {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const currentSymbol = useAppStore(s => s.currentSymbol)
+  const theme = useAppStore(s => s.theme)
+  const setTheme = useAppStore(s => s.setTheme)
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
 
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -122,6 +129,34 @@ export function Topbar() {
         <div className="mr-topbar-spacer" />
 
         <button
+          type="button"
+          className="btn ghost"
+          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          title={mounted && theme === 'light' ? '切换暗色模式' : '切换亮色模式'}
+          aria-label={mounted && theme === 'light' ? '切换暗色模式' : '切换亮色模式'}
+          data-testid="topbar-theme-toggle"
+          style={{ gap: 6, fontSize: 11, color: 'var(--fg-1)' }}
+        >
+          {mounted && theme === 'light' ? (
+            <>
+              <svg className="ico-sm" viewBox="0 0 24 24">
+                <path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
+              </svg>
+              <span>暗色</span>
+            </>
+          ) : (
+            <>
+              <svg className="ico-sm" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+              </svg>
+              <span>亮色</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
           className="btn ghost"
           onClick={() => { setOpen(true); setTimeout(() => inputRef.current?.focus(), 50) }}
           style={{ gap: 8, fontSize: 11, color: 'var(--fg-2)' }}

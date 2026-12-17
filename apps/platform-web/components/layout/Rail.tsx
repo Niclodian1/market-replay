@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
@@ -230,21 +231,24 @@ export function Rail() {
 function ThemeToggle() {
   const theme = useAppStore(s => s.theme)
   const setTheme = useAppStore(s => s.setTheme)
+  const [mounted, setMounted] = useState(false)
 
-  const toggle = () => {
-    const next = theme === 'dark' ? 'light' : 'dark'
-    setTheme(next)
-    document.documentElement.setAttribute('data-theme', next)
-    if (next === 'dark') {
-      document.documentElement.classList.add('dark')
-    } else {
-      document.documentElement.classList.remove('dark')
-    }
-  }
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  const isDark = mounted ? theme === 'dark' : true
+  const label = isDark ? '切换亮色模式' : '切换暗色模式'
 
   return (
-    <button className="mr-rail-btn" onClick={toggle} title={theme === 'dark' ? '切换浅色' : '切换深色'}>
-      {theme === 'dark' ? (
+    <button
+      type="button"
+      className="mr-rail-btn"
+      onClick={() => setTheme(isDark ? 'light' : 'dark')}
+      title={label}
+      aria-label={label}
+    >
+      {isDark ? (
         <svg className="ico" viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="4" />
           <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />

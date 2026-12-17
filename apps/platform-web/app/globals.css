@@ -43,6 +43,7 @@
   --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   --shadow-panel: 0 1px 0 rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.25);
+  color-scheme: dark;
 }
 
 [data-theme="light"] {
@@ -76,6 +77,7 @@
   --ma60: #7a4fd6;
 
   --shadow-panel: 0 1px 0 rgba(15,20,30,0.04), 0 4px 12px rgba(15,20,30,0.06);
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -131,16 +133,21 @@ input, select, textarea { font-family: inherit; }
   padding: 10px 0;
   gap: 2px;
   z-index: 20;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
+.mr-rail::-webkit-scrollbar { display: none; }
 
 .mr-rail-logo {
-  width: 32px; height: 32px;
+  width: 32px; height: 32px; flex-shrink: 0;
   display: grid; place-items: center;
   color: var(--accent); margin-bottom: 6px;
 }
 
 .mr-rail-btn {
-  width: 40px; height: 40px;
+  width: 40px; height: 40px; flex-shrink: 0;
   display: grid; place-items: center;
   color: var(--fg-2); background: transparent; border: 0;
   border-radius: var(--radius);
@@ -154,7 +161,7 @@ input, select, textarea { font-family: inherit; }
   position: absolute; left: -10px; top: 8px; bottom: 8px;
   width: 2px; background: var(--accent); border-radius: 0 2px 2px 0;
 }
-.mr-rail-spacer { flex: 1; }
+.mr-rail-spacer { flex: 1 0 8px; }
 
 .mr-topbar {
   grid-area: topbar;
@@ -341,9 +348,14 @@ input, select, textarea { font-family: inherit; }
 .mr-search-result:hover, .mr-search-result.active { background: var(--bg-2); }
 .mr-search-result:last-child { border-bottom: 0; }
 
+[data-theme="light"] .btn.primary { color: #ffffff; }
+[data-theme="light"] .mr-search-overlay { background: rgba(15, 23, 42, 0.36); }
 /* date input */
 input[type='date']::-webkit-calendar-picker-indicator {
   filter: invert(0.6); cursor: pointer; opacity: 0.8;
+}
+[data-theme="light"] input[type='date']::-webkit-calendar-picker-indicator {
+  filter: none; opacity: 0.7;
 }
 input[type='number']::-webkit-inner-spin-button,
 input[type='number']::-webkit-outer-spin-button { opacity: 0.3; }

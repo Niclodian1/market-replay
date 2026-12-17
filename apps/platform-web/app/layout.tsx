@@ -39,9 +39,11 @@ const themeScript = `
 (function(){
   try {
     var s = JSON.parse(localStorage.getItem('market-replay-store') || '{}');
-    var t = (s.state && s.state.theme) || 'dark';
+    var t = (s.state && s.state.theme) === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', t);
-    if (t === 'dark') document.documentElement.classList.add('dark');
+    document.documentElement.classList.toggle('dark', t === 'dark');
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'light' ? '#f7f8fa' : '#0f172a');
   } catch(e) {
     document.documentElement.setAttribute('data-theme', 'dark');
     document.documentElement.classList.add('dark');
@@ -51,7 +53,7 @@ const themeScript = `
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" className={`${inter.variable} ${mono.variable}`}>
+    <html lang="zh-CN" suppressHydrationWarning className={`${inter.variable} ${mono.variable}`}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>

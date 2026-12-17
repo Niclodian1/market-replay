@@ -9,11 +9,10 @@ import { useAppStore } from '@/store/useAppStore'
 function ThemeSync() {
   const theme = useAppStore(s => s.theme)
   useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark')
-    } else {
-      document.documentElement.classList.remove('dark')
-    }
+    document.documentElement.setAttribute('data-theme', theme)
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#f7f8fa' : '#0f172a')
   }, [theme])
   return null
 }
