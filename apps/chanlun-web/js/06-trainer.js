@@ -663,10 +663,16 @@ async function enterTrainer(opts = {}){
     TR.startIdx = 0; TR.startTs = null; TR.endReason = '';
     // 品种指定优先(与市场互斥); 未指定品种时按市场过滤; 都不选且勾「仅核心主池」= S+A 30 个高流动核心池
     const coreOnly = !rep && !!document.getElementById('trCoreOnly')?.checked;
+    const drillOnly = !rep && !!document.getElementById('trDrillOnly')?.checked;
     let pool = symSel ? [symSel]
       : (mktSel ? (MARKET_GROUPS[mktSel] || []).filter(s => syms.includes(s))
         : (coreOnly && window.MarketContext?.CORE_SYMBOLS?.length
           ? syms.filter(s => window.MarketContext.isCore(s)) : syms));
+    if (drillOnly && (!tfSel || tfSel === '1D')){
+      const dSyms = Object.keys(DRILL_INCEPTION);
+      pool = pool.filter(s => dSyms.includes(s));
+      if (!pool.length && !symSel) pool = dSyms.filter(s => syms.includes(s));
+    }
     if (!pool.length){
       notifyErr(symSel
         ? `${symSel} 没有可用的${tfSel ? ' ' + tfSel + ' ' : ' '}练习数据`
@@ -743,7 +749,14 @@ async function enterTrainer(opts = {}){
           startIdx = idx;
         } else {
           const cs = arr.map(c => ({ time:c[0], open:c[1], high:c[2], low:c[3], close:c[4] }));
-          startIdx = pickStartByDrill(cs, TR.LOOKBACK, len - TR.maxStep - 2,
+          let minLo = TR.LOOKBACK;
+          if (drillOnly && activeTF === '1D' && DRILL_INCEPTION[sym]){
+            const needTs = DRILL_INCEPTION[sym] + DRILL_PICK_BG_SEC;
+            const fi = cs.findIndex(c => c.time >= needTs);
+            if (fi < 0 || fi > len - TR.maxStep - 2) continue;
+            minLo = Math.max(minLo, fi);
+          }
+          startIdx = pickStartByDrill(cs, minLo, len - TR.maxStep - 2,
             TR.maxStep, drill, avoid ? trRecentLoad() : null);
         }
         TR.sym = sym; TR.tf = activeTF;
@@ -788,7 +801,7 @@ async function enterTrainer(opts = {}){
 
 function trainerStep(){
   if (!trLocked()) return;
-  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.()) return;
+  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()) return;
   if(prDraft){
     const hint=prPick?prEl('practicePickHint'):prEl('prDecisionError');
     hint.textContent='请先完成选点并保存判断，或关闭判断面板。';
@@ -822,6 +835,7 @@ function trainerStep(){
 
 function revealTrainer(auto, note){
   if (!TR.active || TR.revealed) return;
+  window.closeDrillEntry?.({ force: true });
   hideQbankPrompt();
   prCloseDecision();
   window.PostTradeTagCard?.setDeferred?.(true);
@@ -870,6 +884,7 @@ function revealTrainer(auto, note){
 }
 
 function endTrainer(){
+  window.closeDrillEntry?.({ force: true });
   const wasCaseDataset = !!DATA?._isCaseDataset;
   prCloseDecision();
   PracticeStore.active(null);
@@ -1027,6 +1042,7 @@ function qbFastForwardToCheckpoint(){
 
 function quitTrainer(){
   if (!TR.active) return;
+  window.closeDrillEntry?.({ force: true });
   if (TR.revealed){ endTrainer(); return; }
   if (!confirm('放弃本次练习? 未平仓仓位退还保证金; 本局将标记为「放弃」存档')) return;
   for (const p of positions) acctAdj(posMargin(p));   // 弃局退还未平仓保证金(不计盈亏; 浮盈加仓部分本就不是余额划出)
@@ -1141,6 +1157,13 @@ function updateTrainerUI(){
     progEl.style.setProperty('--prog', String(Math.min(1, TR.step / Math.max(1, TR.maxStep))));
   }
   document.getElementById('trainerNext').disabled = !inRun;
+  const drillBtn = document.getElementById('trainerDrillBtn');
+  if (drillBtn){
+    const ds = getTrainerDrillState();
+    drillBtn.style.display = ds.visible ? '' : 'none';
+    drillBtn.disabled = !ds.enabled;
+    drillBtn.title = ds.title;
+  }
   const ffBtn = document.getElementById('trainerFastCp');
   if (ffBtn){
     const hasCp = inRun && !!(TR.qbCheckpoints || []).some(cp => !cp.shown);
@@ -1410,7 +1433,13 @@ function syncTrainerConfigUI(){
   if (preview){
     const steps = Math.min(500, Math.max(20, +(stepsInp?.value) || 200));
     const tfTxt = tfSel?.value || '1D';
-    const drillTxt = drillSel?.value ? ` · 专项「${drillSel.value}」` : '';
+    const drillChk = document.getElementById('trDrillOnly');
+    const drillWrap = document.getElementById('trDrillOnlyWrap');
+    const drillCan = tfTxt === '1D' && (!sym || !!DRILL_INCEPTION[sym]) && (!mkt || mkt === '加密');
+    if (drillChk){ if (!drillCan) drillChk.checked = false; drillChk.disabled = !drillCan; }
+    if (drillWrap) drillWrap.classList.toggle('is-disabled', !drillCan);
+    const drillOnlyTxt = (drillCan && drillChk?.checked) ? ' · 仅可下钻区间(BTC/ETH/SOL)' : '';
+    const drillTxt = (drillSel?.value ? ` · 专项「${drillSel.value}」` : '') + drillOnlyTxt;
     let scopeTxt = '';
     if (sym){
       const label = symSel.options[symSel.selectedIndex]?.textContent || sym;
@@ -1498,7 +1527,7 @@ function setupTrainer(){
         .map(o => `<option value="${o.value}">${o.textContent}</option>`).join('');
     symSel.addEventListener('change', syncTrainerConfigUI);
   }
-  ['trMktSel', 'trCoreOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
+  ['trMktSel', 'trCoreOnly', 'trDrillOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
     document.getElementById(id)?.addEventListener('change', syncTrainerConfigUI));
   document.getElementById('trStepsInput')?.addEventListener('input', syncTrainerConfigUI);
   syncTrainerConfigUI();
@@ -1665,7 +1694,7 @@ function setupTrainer(){
       return;
     }
     if (!trLocked()||prDraft) return;
-    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.()) return;
+    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }
@@ -1681,3 +1710,87 @@ function setupTrainer(){
   renderTrainerSessions();
   PracticeStore.ready.then(()=>{renderTrainerStats();renderTrainerSessions();window.TagStore?.refreshTagBadges?.();});
 }
+
+// ---- 1D 练习下钻小周期（4H / 1H / 15m）状态与同步提交 ----
+const DRILL_INCEPTION = { BTC: 1502928000, ETH: 1502928000, SOL: 1597104000 };
+const DRILL_MIN_BG_SEC = 2 * 86400;
+const DRILL_PICK_BG_SEC = 25 * 86400;
+
+function getTrainerDrillState(){
+  const visible = !!(trLocked() && activeTF === '1D' && !DATA?._isCaseDataset && !TR.qbQuestion);
+  if (!visible) return { visible: false, enabled: false, reason: 'hidden', title: '' };
+  if (TR.research?.mode === 'research'){
+    return { visible: true, enabled: false, reason: 'research_mode', title: '规则研究模式固定按日线收盘决策，请切至自由交易练习使用下钻' };
+  }
+  const inc = DRILL_INCEPTION[TR.sym || currentSym];
+  if (!inc){
+    return { visible: true, enabled: false, reason: 'unsupported_sym', title: '当前品种暂不支持小周期下钻（目前支持 BTC / ETH / SOL）' };
+  }
+  const remain = Math.max(0, (TR.maxStep || 0) - (TR.step || 0));
+  if (remain < 1){
+    return { visible: true, enabled: false, reason: 'no_future', title: '已达本局步数上限，无剩余日线可下钻' };
+  }
+  const bar = curBar();
+  const d0 = bar ? Math.floor(bar.time / 86400) * 86400 : 0;
+  if (!bar || d0 < inc + DRILL_MIN_BG_SEC){
+    return { visible: true, enabled: false, reason: 'before_inception', title: '当前时段早于公开 15m/4H 历史起点，暂无法下钻' };
+  }
+  return { visible: true, enabled: true, reason: '', title: '从次日 00:00 (UTC) 起按 4H / 1H / 15m 步进寻找窄止损买点（零未来函数，快捷键 D）' };
+}
+function getTrainerDrillContext(){
+  const st = getTrainerDrillState();
+  if (!st.enabled) return null;
+  const bar = curBar();
+  if (!bar) return null;
+  const d0 = Math.floor(bar.time / 86400) * 86400;
+  const remainSteps = Math.max(0, (TR.maxStep || 0) - (TR.step || 0));
+  const times = typeof allTimes === 'function' ? allTimes() : [];
+  const lastDayOpen = times.length ? Math.floor(times[times.length - 1] / 86400) * 86400 : (d0 + remainSteps * 86400);
+  const maxDayEndSec = Math.min(d0 + (remainSteps + 1) * 86400, lastDayOpen + 86400);
+  return {
+    sym: TR.sym || currentSym,
+    dayOpenSec: d0,
+    refDayClose: bar.close,
+    step: TR.step,
+    maxStep: TR.maxStep,
+    remainSteps,
+    maxDayEndSec,
+    archiveId: TR.archiveId ?? null,
+    defaultMargin: +(document.getElementById('jCapital')?.value || 10000) || 10000,
+    defaultLeverage: Math.min(50, Math.max(1, +(document.getElementById('jLeverage')?.value || 5) || 5)),
+  };
+}
+function commitTrainerDrillAdvance(daysAdvanced, targetDayEnd){
+  const n = Math.max(0, Math.floor(Number(daysAdvanced) || 0));
+  if (!trLocked()) return;
+  if (Number.isFinite(targetDayEnd)){
+    for (const pos of positions){
+      if (posLayoutOk(pos)) pos.drillSettledUntil = Math.max(pos.drillSettledUntil ?? 0, targetDayEnd);
+    }
+  }
+  if (n > 0){
+    window._drillAdvancingDaily = true;
+    try {
+      for (let i = 0; i < n; i++){
+        TR.step++;
+        stepReplay(1);
+        recordEquity();
+      }
+    } finally {
+      window._drillAdvancingDaily = false;
+    }
+  } else {
+    recordEquity();
+  }
+  prCheckpoint();
+  qbCheckCheckpoint();
+  renderJournal();
+  refreshAll({ light: true });
+  updateTrainerUI();
+  lockViewport();
+  if (checkAccountBlowup()) return;
+  if (TR.step >= TR.maxStep) revealTrainer(true);
+}
+window.getTrainerDrillState = getTrainerDrillState;
+window.getTrainerDrillContext = getTrainerDrillContext;
+window.commitTrainerDrillAdvance = commitTrainerDrillAdvance;

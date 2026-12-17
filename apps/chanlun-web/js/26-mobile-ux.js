@@ -258,6 +258,8 @@
       const elapsed = document.getElementById('trainerElapsed')?.textContent?.trim() || '00:00';
       const beOn = document.getElementById('trainerBeBtn')?.style.display !== 'none';
       const decOn = document.getElementById('trainerDecision')?.style.display !== 'none';
+      const drillEl = document.getElementById('trainerDrillBtn');
+      const drillOn = !!(drillEl && drillEl.style.display !== 'none' && !drillEl.disabled);
       if (revealed) stopHoldRepeat();
 
       bar.innerHTML = revealed
@@ -280,6 +282,7 @@
               <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
             </span>
             <span class="mtb-spacer"></span>
+            ${drillOn ? '<button type="button" class="mtb-mini" data-mtb="tr-drill" title="下钻 4H/1H/15m 找买点">🔬下钻</button>' : ''}
             ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">判断</button>' : ''}
             <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡K</button>
             <button type="button" class="mtb-mini is-warn" data-mtb="tr-reveal">揭示</button>
@@ -383,6 +386,7 @@
       else if (act === 'zoom-out') window.trainerZoomBy?.(1.38);
       else if (act === 'tr-next') document.getElementById('trainerNext')?.click();
       else if (act === 'tr-be') document.getElementById('trainerBeBtn')?.click();
+      else if (act === 'tr-drill') document.getElementById('trainerDrillBtn')?.click();
       else if (act === 'tr-sig') document.getElementById('trainerSignal')?.click();
       else if (act === 'tr-dec') document.getElementById('trainerDecision')?.click();
       else if (act === 'tr-reveal') document.getElementById('trainerReveal')?.click();
@@ -587,7 +591,7 @@
 
     document.getElementById('mobBackdrop')?.addEventListener('click', closeAllSheets);
     window.addEventListener('keydown', e => {
-      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.()) return;
+      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.()) return;
       if (e.key === 'Escape' && (state.sheetOpen || state.moreOpen)) closeAllSheets();
     });
 

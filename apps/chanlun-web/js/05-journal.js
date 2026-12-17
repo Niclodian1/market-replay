@@ -94,7 +94,7 @@ function rNow(pos, price){
   const r0 = ensureRisk(pos);
   return r0 ? pnlOf(pos, price) / r0 : null;
 }
-const fmtR = r => (r >= 0 ? '+' : '') + r.toFixed(2) + 'R';
+const fmtR = r => (r == null || !Number.isFinite(r) ? '—' : (r >= 0 ? '+' : '') + r.toFixed(2) + 'R');
 // 一键推保本状态判定: 精确加权均价; 浮盈脱离成本即可推; 已达保本/锁利不再重复; ≥+1.5R 且未保本时绿光提醒
 function posBeState(pos, bar){
   if (!pos || !posLayoutOk(pos) || !bar) return { avg: 0, ok: false, protected: false, canBe: false, ready: false, r: null };
@@ -395,7 +395,7 @@ function renderJournal(){
     const lastLev = pos.entries[pos.entries.length-1].leverage;
     const bdInit = addBudget(pos);
     const rv = ok && bar ? rNow(pos, bar.close) : null;
-    if (rv != null) {
+    if (rv != null && !window.isDrillEntryOpen?.() && !window._drillAdvancingDaily) {
       pos.maxR = Math.max(pos.maxR ?? rv, rv);
       pos.minR = Math.min(pos.minR ?? rv, rv);
     }
@@ -429,6 +429,7 @@ function renderJournal(){
         <span class="pos-title">
           <b class="pos-id">#${pos.id}</b>
           <span class="pos-side-tag ${isShort ? 'short' : 'long'}">${pos.side}</span>
+          ${pos.entry_tf ? `<span class="drill-tf-pill" title="小周期下钻入场">${pos.entry_tf}</span>` : ''}
           <button type="button" class="pos-exp-tag ${expCls}" data-act="cycle-expect" data-pid="${pos.id}" title="点击切换预期：短线 / 中线 / 长线">${exp}</button>
           ${pos.entries.length > 1 ? `<span class="pos-legs-cnt tnum">×${pos.entries.length}</span>` : ''}
         </span>
@@ -519,7 +520,8 @@ function renderJournal(){
           ? `开仓：${(t.tags?.entry || []).join('、') || '无'} | 平仓：${(t.tags?.exit || []).join('、') || '无'}${t.review?.note ? ' | ' + t.review.note : ''}`.replace(/"/g, '&quot;')
           : '点击打标 / 补写复盘备注';
         const tagBtn = `<button type="button" class="j-tag-btn${xCnt ? ' has-exit' : ''}" data-jtag-idx="${hi}" title="${tagTitle}">${xCnt ? `🏷${xCnt}` : '＋'}</button>`;
-        return `<tr title="${tip}"><td>${tLbl}</td><td>${t.side}${t.adds > 0 ? '+'+t.adds : ''}${expTag}</td><td class="tnum">${t.entry}→${t.exit_price}</td>
+        const dtf = t.entry_tf ? `<span class="drill-tf-pill is-xs" title="小周期下钻入场">${t.entry_tf}</span>` : '';
+        return `<tr title="${tip}"><td>${tLbl}</td><td>${t.side}${t.adds > 0 ? '+'+t.adds : ''}${expTag}${dtf}</td><td class="tnum">${t.entry}→${t.exit_price}</td>
           <td class="num tnum" style="color:${col}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td><td class="num">${tagBtn}</td></tr>`;
       }).join('') + '</tbody></table>';
   }
@@ -617,7 +619,7 @@ function updateLivePnl(){
     if (levP) levP.textContent = eqNow > 0 ? ' ' + (posValue(pos, bar.close) / eqNow).toFixed(2) + 'x' : '';
     const rEl = document.querySelector(`[data-r="${pos.id}"]`);
     const r = rNow(pos, bar.close);
-    if (r != null) {
+    if (r != null && !window.isDrillEntryOpen?.() && !window._drillAdvancingDaily) {
       pos.maxR = Math.max(pos.maxR ?? r, r);
       pos.minR = Math.min(pos.minR ?? r, r);
     }
@@ -778,10 +780,11 @@ function closePosObj(pos, r, exitLogic, reason = '手动平仓', force = false){
   window.TagStore?.refreshTagBadges?.();
   return true;
 }
-function calcHoldBars(pos, exitTs){
+function calcHoldBars(pos, exitTs, stepOverride = null){
   const eStep = pos?.entries?.[0]?.step;
-  if (TR.active && !TR.revealed && Number.isFinite(Number(eStep)) && Number.isFinite(Number(TR.step))){
-    return Math.max(0, Number(TR.step) - Number(eStep));
+  const curStep = Number.isFinite(Number(stepOverride)) ? Number(stepOverride) : (Number.isFinite(Number(TR.step)) ? Number(TR.step) : null);
+  if (TR.active && !TR.revealed && Number.isFinite(Number(eStep)) && curStep != null){
+    return Math.max(0, curStep - Number(eStep));
   }
   if (typeof idxOfTime === 'function' && pos?.entries?.[0]?.t != null && exitTs != null){
     const i0 = idxOfTime(pos.entries[0].t);
@@ -790,7 +793,7 @@ function calcHoldBars(pos, exitTs){
   }
   return null;
 }
-function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason){
+function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null){
   const capClosed = posCapital(pos) * r;
   // 加仓效果对照: 仅首仓、同一出场价/比例下的盈亏; 与实际之差 = 加仓贡献
   const noAddPnl = pnlOf({ ...pos, entries: [pos.entries[0]] }, exitPrice) * r;
@@ -812,7 +815,11 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason){
     pid: pos.id,
     side: pos.side, expect: pos.expect || '中线', leverage: pos.entries[0].leverage, capital: +capClosed.toFixed(2),
     entry_ts: entryTs0, exit_ts: exitTs,
-    hold_bars: calcHoldBars(pos, exitTs),
+    hold_bars: calcHoldBars(pos, exitTs, extra?.stepOverride),
+    entry_tf: pos.entry_tf || null,
+    exit_tf: extra?.exit_tf || null,
+    exact_entry_t: pos.entries?.[0]?.exact_t ?? null,
+    exact_exit_t: extra?.exact_exit_t ?? null,
     entry_ts_list: pos.entries.map(e => e.t), entry_prices: pos.entries.map(e => e.price),
     entry_time: fmtTimeReal(entryTs0), entry: +posAvgEntry(pos).toFixed(2),
     exit_time: fmtTimeReal(exitTs), exit_price: exitPrice,
@@ -837,6 +844,7 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason){
 }
 // 逐根检查: 单笔止损/单笔爆仓(亏损≥其保证金) → 整笔离场; 仅检查当前布局匹配的持仓
 function checkStopAndLiquidate(){
+  if (window._drillAdvancingDaily || window.isDrillEntryOpen?.()) return;
   const bar = curBar();
   const mine = positions.filter(p => posLayoutOk(p));
   if (!bar || !mine.length) return;
@@ -845,6 +853,8 @@ function checkStopAndLiquidate(){
   for (const pos of mine){
     // 开仓当根及之前的K线不检查(含复盘回退到开仓前): 持仓在那时尚不存在
     if (bar.time <= pos.entries[0].t) continue;
+    // 已在下钻子模式按逐根 15m 结清过的日线不再重复判定（防开仓前影线误止损）
+    if (pos.drillSettledUntil != null && activeTF === '1D' && bar.time < pos.drillSettledUntil) continue;
     const margin = posMargin(pos);
     const long = pos.side === '多';
     const hitStop = pos.stop != null && (long ? bar.low <= pos.stop : bar.high >= pos.stop);
@@ -889,6 +899,7 @@ function checkStopAndLiquidate(){
 }
 // 账户级爆仓: 净值≤0 → 强平全部; 练习直接强制揭示, 复盘提示后重置本金
 function checkAccountBlowup(){
+  if (window._drillAdvancingDaily || window.isDrillEntryOpen?.()) return false;
   if (!inReplay()) return false;
   // 以净值为准(不设持仓数前置条件): 单笔满仓亏光后余额归零同样判定爆仓
   if (acctEquity() > 0) return false;
@@ -1181,7 +1192,7 @@ function openJournalPosition(opts = {}){
   if (!bar) return fail('当前没有可用 K 线');
   const side = opts.side ?? document.getElementById('jSide').value;
   const research = trLocked() && TR.research?.mode === 'research';
-  let margin = +(document.getElementById('jCapital').value || 100000);
+  let margin = opts.margin != null ? +opts.margin : +(document.getElementById('jCapital').value || 100000);
   if (!Number.isFinite(margin) || margin <= 0) return fail('保证金须大于 0');
   if (margin > acctBal()) return fail(`余额不足：当前可用本金 ${acctBal().toFixed(2)}U。可在右侧开仓表单调整保证金。`);
   // 练习中一律按当前收盘成交: 自填更优价格等于事后挂单, 会污染练习结果
@@ -1195,22 +1206,29 @@ function openJournalPosition(opts = {}){
   const capPct = Number(document.getElementById('jRiskCap')?.value || 0);
   if (capPct){
     if (!stop || !positions.every(posLayoutOk)) return fail('风险限额模式需要有效止损和同图权益');
-    const lev = Math.min(125, Math.max(1, +document.getElementById('jLeverage').value || 10));
+    const lev = Math.min(125, Math.max(1, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 10)));
     if (Math.abs(price-stop)*lev >= price) return fail('以当前杠杆，保证金可能先于止损耗尽，请降低杠杆。');
-    margin = QuickCore.capMargin(margin, lev, price, stop, acctEquity(), capPct);
+    const eqRef = window.isDrillEntryOpen?.() ? window.DrillJournalBridge.getEquity(price) : acctEquity();
+    margin = QuickCore.capMargin(margin, lev, price, stop, eqRef, capPct);
     if (!(margin > 0)) return fail('风险预算不足，无法按此止损开仓。');
     if (opts.quick) opts.quick.sizing = {...opts.quick.sizing, margin, capPct};
   }
   acctAdj(-margin);
   const expectRaw = opts.expect || document.getElementById('jExpect')?.value || '中线';
   const expect = POS_EXPECTS.includes(expectRaw) ? expectRaw : '中线';
+  const entryDayT = opts.barTime != null ? opts.barTime : bar.time;
+  const entryLev = Math.min(125, Math.max(1, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 10)));
+  const entryStep = opts.stepOverride != null ? opts.stepOverride : (trLocked() ? TR.step : null);
+  const entryTagList = Array.isArray(opts.entryTags) ? opts.entryTags : ltSelected('entry');
   const np = {
-    id: posSeq++, sym: currentSym, tf: activeTF, side, expect, stop, initialStop:stop, r0:null, maxR:null, minR:null,
+    id: posSeq++, sym: currentSym, tf: activeTF, entry_tf: opts.entryTf || null, side, expect, stop, initialStop:stop, r0:null, maxR:null, minR:null,
+    exactEntryEnd: opts.exactEntryEnd ?? null,
+    drillSettledUntil: opts.drillSettledUntil ?? null,
     logicCardId: opts.logicCardId ?? null,
-    entries:[{t:bar.time,price,capital:margin,leverage:Math.min(125,Math.max(1,+document.getElementById('jLeverage').value||10)),
-      logic,step:trLocked()?TR.step:null}],
+    entries:[{t:entryDayT, exact_t:opts.exactEntryT ?? null, price, capital:margin, leverage:entryLev,
+      logic, step:entryStep}],
     tags: (window.TagCore && window.TagStore)
-      ? window.TagCore.rebuildEntryTagBuckets(ltSelected('entry'), { market: ltSelected('market'), pattern: [], exit: [] }, window.TagStore.getCatalog())
+      ? window.TagCore.rebuildEntryTagBuckets(entryTagList, { market: ltSelected('market'), pattern: [], exit: [] }, window.TagStore.getCatalog())
       : {
         market: ltSelected('market'),
         entry: ltSelected('entry'),
@@ -1228,10 +1246,10 @@ function openJournalPosition(opts = {}){
   positions.push(np);
   clearAuto(); if (typeof updateLtCounts === 'function') updateLtCounts();
   ensureRisk(np);
-  prRecordOrder(np,bar,opts.details ?? (research?{reason:logic,basis:'signal_close_and_extreme',invalid:side==='空'?'价格触及当前 K 线高点':'价格触及当前 K 线低点'}:null),logic);
+  prRecordOrder(np, opts.barTime != null ? { ...bar, time: entryDayT, close: price } : bar, opts.details ?? (research?{reason:logic,basis:'signal_close_and_extreme',invalid:side==='空'?'价格触及当前 K 线高点':'价格触及当前 K 线低点'}:null),logic);
   prCheckpoint();
   renderJournal();
-  refreshAll({ light: true });
+  if (!opts.skipRefresh) refreshAll({ light: true });
   window.MobileUX?.sync?.();
   if (!opts.silentToast){
     const pid = np.id;
@@ -1300,7 +1318,7 @@ function setupJournal(){
     if (document.getElementById('symPalette') && !document.getElementById('symPalette').hidden) return;
     const lsRoot = document.getElementById('logicStudioRoot');
     if (lsRoot && !lsRoot.hidden) return;
-    if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.()) return;
+    if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
     e.preventDefault();
@@ -1865,3 +1883,110 @@ posPopupEl.addEventListener('click', e => {
     case 'close-pop': closePosPopup(); break;
   }
 });
+
+// ---- 小周期下钻子模式桥接 (4H / 1H / 15m -> 复用主站账本/标签/PracticeStore) ----
+window.DrillJournalBridge = {
+  getPositions: () => positions.filter(p => posLayoutOk(p)),
+  getBalance: () => acctBal(),
+  getEquity: (curPrice) => {
+    const used = positions.reduce((a, p) => a + posMargin(p), 0);
+    const mine = positions.filter(p => posLayoutOk(p));
+    const fl = Number.isFinite(curPrice) ? mine.reduce((a, p) => a + pnlOf(p, curPrice), 0) : 0;
+    return acctBal() + used + fl;
+  },
+  pnlOf,
+  posMargin,
+  posAvgEntry,
+  ensureRisk,
+  open(opts) {
+    const before = positions.length;
+    const ok = openJournalPosition({ ...opts, allowNoSignal: true, skipRefresh: true, silentToast: true });
+    if (!ok || positions.length <= before) return null;
+    return positions[positions.length - 1];
+  },
+  close(pos, ratio, execPrice, dayOpenSec, exactExitT, exitTf, reason, stepOverride, exitLogic = "") {
+    if (!pos || !positions.includes(pos)) return null;
+    const r = Math.min(1, Math.max(0.01, Number(ratio) || 1));
+    const wasTrainer = !!(TR.active && !TR.revealed);
+    const pnl = pnlOf(pos, execPrice) * r;
+    const rec = makeRec(pos, r, execPrice, dayOpenSec, pnl, exitLogic, reason || "下钻平仓", {
+      exit_tf: exitTf, exact_exit_t: exactExitT, stepOverride,
+    });
+    const arr = jLoad(); arr.push(rec); jSave(arr);
+    if (r >= 1 && typeof window.onLogicTradeClosed === "function") window.onLogicTradeClosed(rec, pos);
+    if (wasTrainer) {
+      TR.session.push(rec);
+      prEvent("exit", pos, { price: rec.exit_price, fraction: r, pnl: rec.pnl_u, exitType: rec.exit_reason, reason: exitLogic });
+      TR.addPnlRealized = (TR.addPnlRealized || 0) + (rec.add_pnl || 0);
+      if (rec.adds > 0) TR.hadAdds = true;
+    }
+    acctAdj(posMargin(pos) * r + pnl);
+    if (r >= 1) positions = positions.filter(p => p !== pos);
+    else pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
+    prCheckpoint();
+    renderJournal();
+    if (wasTrainer && r >= 1 && typeof window.onTradeClosedForTagging === "function") {
+      window.onTradeClosedForTagging(rec, pos, {
+        source: rec.exit_reason,
+        sessionId: TR.archiveId,
+        sessionTrades: TR.session,
+        isBlind: trLocked(),
+        step: stepOverride ?? TR.step,
+      });
+    }
+    window.TagStore?.refreshTagBadges?.();
+    return { rec, pos };
+  },
+  stopOut(pos, execPrice, pnl, dayOpenSec, exactExitT, exitTf, reason, stepOverride) {
+    if (!pos || !positions.includes(pos)) return null;
+    const margin = posMargin(pos);
+    const safePnl = Math.max(pnl, -margin);
+    const wasTrainer = !!(TR.active && !TR.revealed);
+    const rec = makeRec(pos, 1, execPrice, dayOpenSec, safePnl, "", reason || "触发止损", {
+      exit_tf: exitTf, exact_exit_t: exactExitT, stepOverride,
+    });
+    const arr = jLoad(); arr.push(rec); jSave(arr);
+    if (typeof window.onLogicTradeClosed === "function") window.onLogicTradeClosed(rec, pos);
+    if (wasTrainer) {
+      TR.session.push(rec);
+      prEvent("exit", pos, { price: execPrice, fraction: 1, pnl: rec.pnl_u, exitType: rec.exit_reason });
+      TR.addPnlRealized = (TR.addPnlRealized || 0) + (rec.add_pnl || 0);
+      if (rec.adds > 0) TR.hadAdds = true;
+    }
+    acctAdj(margin + safePnl);
+    positions = positions.filter(p => p !== pos);
+    prCheckpoint();
+    renderJournal();
+    if (wasTrainer && typeof window.onTradeClosedForTagging === "function") {
+      window.onTradeClosedForTagging(rec, pos, {
+        source: rec.exit_reason,
+        sessionId: TR.archiveId,
+        sessionTrades: TR.session,
+        isBlind: trLocked(),
+        step: stepOverride ?? TR.step,
+      });
+    }
+    window.TagStore?.refreshTagBadges?.();
+    return { rec, pos };
+  },
+  updateStop(pos, nextStop, reason = "下钻调损") {
+    if (!pos || !positions.includes(pos)) return false;
+    updatePositionStop(pos, (nextStop != null && nextStop > 0) ? nextStop : null, reason);
+    ensureRisk(pos);
+    prCheckpoint();
+    renderJournal();
+    return true;
+  },
+  pushBreakeven(pos, curPrice) {
+    if (!pos || !positions.includes(pos) || !Number.isFinite(curPrice)) return { ok: false, msg: "持仓无效" };
+    const avg = +posAvgEntry(pos).toPrecision(7);
+    const long = pos.side === "多";
+    if (long ? curPrice <= avg : curPrice >= avg) return { ok: false, msg: "当前未脱离成本，暂无法推保本" };
+    if (pos.stop != null && (long ? pos.stop >= avg : pos.stop <= avg)) return { ok: false, msg: "已在保本/锁利位" };
+    updatePositionStop(pos, avg, "下钻推保本");
+    ensureRisk(pos);
+    prCheckpoint();
+    renderJournal();
+    return { ok: true, avg };
+  },
+};

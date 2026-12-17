@@ -728,6 +728,7 @@
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
+              <div class="km-row"><span>1D 练习下钻 4H/1H/15m 找买点</span><span><kbd>D</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
               <div class="km-row"><span>专注纯图模式（隐藏副图与侧栏）</span><span><kbd>F</kbd></span></div>
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
@@ -866,6 +867,9 @@
         if (tagOpen) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
         }
+        if (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen()) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.requestCloseDrillEntry?.(); return;
+        }
         if (paletteOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeSymPalette(); return; }
         if (kbdOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeKbdModal(); return; }
         if (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen()) {
@@ -897,7 +901,8 @@
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
       const tagModalOpen = (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
-        || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen());
+        || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+        || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen());
       if (e.key === '?') {
         if (tagModalOpen) return;
         e.preventDefault();
@@ -911,6 +916,10 @@
         e.preventDefault();
         if (typeof window.toggleLogicStudio === 'function') window.toggleLogicStudio();
         else window.LazyFeatures?.ensure('logic').then(() => window.toggleLogicStudio?.());
+      } else if (e.key.toLowerCase() === 'd') {
+        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen()) || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
+        const db = document.getElementById('trainerDrillBtn');
+        if (db && db.style.display !== 'none' && !db.disabled) { e.preventDefault(); db.click(); }
       } else if (e.key.toLowerCase() === 't') {
         if (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen()) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;

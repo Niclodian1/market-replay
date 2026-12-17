@@ -74,6 +74,10 @@ const BUNDLES = {
   'feat-tags.bundle.js': [
     'js/28-tag-studio.js',
   ],
+  'feat-drill.bundle.js': [
+    'js/06-drill-core.js',
+    'js/29-drill-entry.js',
+  ],
   'feat-draw.bundle.js': [
     'lightweight-charts-drawing.standalone.production.js',
     'js/08-draw.js',

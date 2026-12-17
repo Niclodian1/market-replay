@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261217t2">
+<link rel="stylesheet" href="dist/main.min.css?v=20261217t3">
 </head>
 <body>
 <div id="app">
@@ -214,6 +214,7 @@
         <button class="btn" id="trainerSignal" title="把当前K线标记为信号K线">⚡ 信号K</button>
         <button class="btn" id="trainerWatch" title="标记为观察">👁 观察</button>
         <button class="btn" id="trainerQuick" title="快速下单: B 做多 / S 做空, Enter 开仓, W 等待, X 放弃">⚡ 下单 <kbd>B</kbd>/<kbd>S</kbd></button>
+        <button type="button" class="btn btn-drill-entry" id="trainerDrillBtn" style="display:none;" title="从次日 00:00 (UTC) 起按 4H / 1H / 15m 步进寻找窄止损买点（快捷键 D）">🔬 找买点 <kbd>D</kbd></button>
         <button class="btn top-be-btn" id="trainerBeBtn" style="display:none;" title="一键将浮盈持仓止损推至保本均价 (快捷键 E)">🛡 推保本 <kbd>E</kbd></button>
         <button class="btn" id="trainerDecision" style="display:none;" title="规则研究模式：记录结构化判断与锚点">记录判断</button>
         <button class="btn" id="trainerReveal">揭示答案</button>
@@ -339,7 +340,7 @@
               <option value="1D" selected>1D（日线）</option>
               <option value="1W">1W（周线）</option>
             </select>
-            <span class="cfg-hint" id="trTfHint">全品种日线 / 周线</span>
+            <label class="cfg-hint chk" id="trDrillOnlyWrap" title="仅抽取 BTC / ETH / SOL 且起点位于公开 15m/4H 历史之后，保证全程可下钻"><input type="checkbox" id="trDrillOnly"> 仅可下钻区间</label>
 
             <span class="cfg-k" title="按本局窗口形态挑起点; 练习中未来仍然隐藏">专项</span>
             <select id="trDrillSel">
@@ -552,10 +553,11 @@
 <div id="qbankStudioRoot" hidden></div>
 <div id="tagStudioRoot" hidden></div>
 <div id="postTradeTagRoot" hidden></div>
+<div id="drillEntryRoot" hidden></div>
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261217t2"></script>
+<script src="dist/core.bundle.js?v=20261217t3"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

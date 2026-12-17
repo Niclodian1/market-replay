@@ -5,10 +5,20 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261217t2';
+  const BUNDLE_V = '20261217t3';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
+    drill: {
+      bundle: `dist/feat-drill.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/06-drill-core.js', 'js/29-drill-entry.js'],
+      onReady() {
+        if (typeof window.setupDrillEntry === 'function' && !window._drillBooted) {
+          window._drillBooted = true;
+          try { window.setupDrillEntry(); } catch (e) { console.warn('[lazy:drill]', e); }
+        }
+      },
+    },
     tags: {
       bundle: `dist/feat-tags.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['js/28-tag-studio.js'],
@@ -178,6 +188,16 @@
     }, true);
 
     // 3b. 标签管理按钮与快捷键 T
+    document.getElementById('trainerDrillBtn')?.addEventListener('pointerenter', () => { ensure('drill').catch(() => {}); }, { once: true, passive: true });
+    document.getElementById('trainerDrillBtn')?.addEventListener('click', async () => {
+      try {
+        await ensure('drill');
+        window.openDrillEntry?.();
+      } catch (e) {
+        console.warn('[lazy:drill]', e);
+        window.showToast?.('⚠ 下钻模块加载失败，请刷新重试', 'warn', 2600);
+      }
+    });
     document.getElementById('tagStudioBtn')?.addEventListener('pointerenter', () => { ensure('tags').catch(() => {}); }, { once: true, passive: true });
     document.getElementById('tagStudioBtn')?.addEventListener('click', async e => {
       e.preventDefault();
