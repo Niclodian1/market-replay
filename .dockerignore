@@ -14,3 +14,8 @@ experiments
 apps/chanlun-web
 docs
 *.parquet
+trading-zzy
+tmp
+practice-research-*.json
+holding-live-*.json
+holding-backup-*.json

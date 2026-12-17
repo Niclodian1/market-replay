@@ -321,6 +321,19 @@ function patchBudgetBar(bdEl, b){
   const frac = b.u > 0 ? Math.max(0, Math.min(1, b.avail / b.u)) : 0;
   fillEl.style.transform = `scaleX(${frac.toFixed(3)})`;
 }
+function showGiveback(bar, eq){
+  const el = document.getElementById('jGiveback');
+  if (!el) return;
+  if (!bar || !positions.length || !inReplay()){ el.textContent = ''; return; }
+  const loss = positions.every(posLayoutOk) ? QuickCore.giveback(positions, bar.close) : null;
+  if (loss == null){
+    el.textContent = '合计风险未知，请核对跨图持仓和保护位。';
+    return;
+  }
+  const peak = trLocked() ? (TR.curve || []).reduce((x,p)=>Math.max(x,p.eq),eq) : null;
+  el.textContent = '现价到各保护位合计约 ' + loss.toFixed(1) + ' U' +
+    (peak == null ? '' : ' · 从本局收盘峰值算共 ' + (peak-eq+loss).toFixed(1) + ' U') + '（未计费用、跳空与强平）';
+}
 function renderJournal(){
   const posBadge = document.getElementById('sideTabPosBadge');
   if (posBadge){
@@ -350,6 +363,7 @@ function renderJournal(){
   const used = positions.reduce((a,p) => a + posMargin(p), 0);
   const eq = acctBal() + used + floatSum;
   const notional = bar ? positions.filter(p => posLayoutOk(p)).reduce((a,p) => a + posValue(p, bar.close), 0) : 0;
+  showGiveback(bar, eq);
   const levTotal = eq > 0 ? notional / eq : 0;
   const eqBase = (TR.active && TR.capital0) ? TR.capital0 : INIT_CAPITAL;
   const eqCol = eq > eqBase ? 'var(--up)' : (eq < eqBase ? 'var(--down)' : 'var(--ink)');
@@ -574,6 +588,7 @@ function updateLivePnl(){
   // 各持仓卡: 浮盈 + R 倍数 + 对净值杠杆 + 加仓预算 + 预计平仓盈亏
   const mineNow = positions.filter(p => posLayoutOk(p));
   const eqNow = acctBal() + positions.reduce((a,p) => a + posMargin(p), 0) + mineNow.reduce((a,p) => a + pnlOf(p, bar.close), 0);
+  showGiveback(bar, eqNow);
   const biasSnap = positions.length ? biasSnapshot() : null;
   for (const pos of positions){
     if (!posLayoutOk(pos)){
@@ -1088,7 +1103,7 @@ function openJournalPosition(opts = {}){
   if (!bar) return fail('当前没有可用 K 线');
   const side = opts.side ?? document.getElementById('jSide').value;
   const research = trLocked() && TR.research?.mode === 'research';
-  const margin = +(document.getElementById('jCapital').value || 100000);
+  let margin = +(document.getElementById('jCapital').value || 100000);
   if (!Number.isFinite(margin) || margin <= 0) return fail('保证金须大于 0');
   if (margin > acctBal()) return fail(`余额不足：当前可用本金 ${acctBal().toFixed(2)}U。可在右侧开仓表单调整保证金。`);
   // 练习中一律按当前收盘成交: 自填更优价格等于事后挂单, 会污染练习结果
@@ -1099,6 +1114,15 @@ function openJournalPosition(opts = {}){
   if (research && stop == null) return fail('此 K 线没有有效的初始止损距离。');
   if (stop != null && (!Number.isFinite(stop)||stop<=0||(side==='多'?stop>=price:stop<=price)))
     return fail('初始止损必须在开仓价的不利方向。');
+  const capPct = Number(document.getElementById('jRiskCap')?.value || 0);
+  if (capPct){
+    if (!stop || !positions.every(posLayoutOk)) return fail('风险限额模式需要有效止损和同图权益');
+    const lev = Math.min(125, Math.max(1, +document.getElementById('jLeverage').value || 10));
+    if (Math.abs(price-stop)*lev >= price) return fail('以当前杠杆，保证金可能先于止损耗尽，请降低杠杆。');
+    margin = QuickCore.capMargin(margin, lev, price, stop, acctEquity(), capPct);
+    if (!(margin > 0)) return fail('风险预算不足，无法按此止损开仓。');
+    if (opts.quick) opts.quick.sizing = {...opts.quick.sizing, margin, capPct};
+  }
   acctAdj(-margin);
   const expectRaw = opts.expect || document.getElementById('jExpect')?.value || '中线';
   const expect = POS_EXPECTS.includes(expectRaw) ? expectRaw : '中线';

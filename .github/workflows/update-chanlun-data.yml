@@ -156,7 +156,7 @@ jobs:
           rm -rf _site
           mkdir -p _site
           touch _site/.nojekyll
-          cp apps/chanlun-web/index.html _site/
+          cp apps/chanlun-web/index.html apps/chanlun-web/holding.html _site/
           cp apps/chanlun-web/sw.js _site/
           cp apps/chanlun-web/manifest.webmanifest _site/
           cp apps/chanlun-web/icon-192.png _site/

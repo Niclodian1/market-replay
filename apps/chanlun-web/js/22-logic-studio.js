@@ -99,6 +99,53 @@
   const persistSBg = () => saveJson(KEY_SBG, LS.sbgMap);
   const persistSBgUi = () => saveJson(KEY_SBG_UI, LS.sbgUi);
 
+  // ==================== 共享规则库（题库「经验库」与逻辑台共用同一份禁忌 / 模式数据） ====================
+  function libRefresh() {
+    if (LS.open && typeof renderStudioBody === 'function') { try { renderStudioBody(); } catch {} }
+  }
+  window.LogicLibrary = {
+    list() {
+      return {
+        taboos: LS.taboos.map(x => ({ ...x, type: 'taboo', title: x.title, rule: x.rule })),
+        patterns: LS.patterns.map(x => ({ ...x, type: 'pattern', title: x.name, rule: x.trigger })),
+      };
+    },
+    addTaboo({ title, rule, source = '实盘档案', evidence = [] } = {}) {
+      const t = String(title || '').trim();
+      if (!t) return null;
+      const item = { id: uid('taboo'), title: t, rule: String(rule || t), source, createdAt: Date.now(), evidence: [...new Set(evidence)] };
+      LS.taboos.unshift(item); persistTaboos(); libRefresh();
+      return item.id;
+    },
+    addPattern({ name, trigger, entryAnchor = '—', invalidLine = '—', exitRule = '—', trap = '', evidence = [] } = {}) {
+      const n = String(name || '').trim();
+      if (!n) return null;
+      const item = { id: uid('pat'), name: n, tier: 'A', logicType: 'resonance', trigger: String(trigger || n), entryAnchor, invalidLine, exitRule, trap, evidence: [...new Set(evidence)], createdAt: Date.now() };
+      LS.patterns.unshift(item); persistPatterns(); libRefresh();
+      return item.id;
+    },
+    update(id, patch = {}) {
+      const t = LS.taboos.find(x => x.id === id), p = LS.patterns.find(x => x.id === id);
+      const target = t || p;
+      if (!target) return false;
+      const clean = { ...patch };
+      if (p && clean.title != null) { clean.name = clean.title; delete clean.title; }
+      if (p && clean.rule != null) { clean.trigger = clean.rule; delete clean.rule; }
+      Object.assign(target, clean);
+      if (t) persistTaboos(); else persistPatterns();
+      libRefresh();
+      return true;
+    },
+    addEvidence(id, tradeId) {
+      const target = LS.taboos.find(x => x.id === id) || LS.patterns.find(x => x.id === id);
+      if (!target || !tradeId) return false;
+      target.evidence = [...new Set([...(target.evidence || []), tradeId])];
+      if (LS.taboos.includes(target)) persistTaboos(); else persistPatterns();
+      libRefresh();
+      return true;
+    },
+  };
+
   // =========================================================================
   // A. 主屏幕「每品种独立 S 级背景红/绿悬浮框」(#sBgFloat)
   // =========================================================================
@@ -1287,12 +1334,14 @@
                 ${LS.patterns.map(pt => `<div class="ls-lib-item">
                   <div class="ls-lib-top"><b>${esc(pt.name)}</b><span><button type="button" class="btn ts-mini" data-pat-use="${esc(pt.id)}">套用</button> <button type="button" class="btn ts-mini btn-danger" data-pat-del="${esc(pt.id)}">×</button></span></div>
                   <div class="ls-lib-body">${esc(pt.trigger)}</div>
+                  ${pt.statsCache ? `<div class="ls-side-hint">📊 证据 ${pt.statsCache.evidence} 笔 · ${esc(pt.statsCache.summary || '')} · ${esc(pt.statsCache.statusLabel || '')}</div>` : ''}
                 </div>`).join('') || '<div class="ls-side-hint">暂无模式卡</div>'}
               </div>
               <div class="ls-lib-list">
                 ${LS.taboos.map(tb => `<div class="ls-lib-item taboo">
                   <div class="ls-lib-top"><b>${esc(tb.title)}</b><button type="button" class="btn ts-mini btn-danger" data-taboo-del="${esc(tb.id)}">×</button></div>
                   <div class="ls-lib-body">${esc(tb.rule)}</div>
+                  ${tb.statsCache ? `<div class="ls-side-hint">📊 证据 ${tb.statsCache.evidence} 笔 · ${esc(tb.statsCache.summary || '')} · ${esc(tb.statsCache.statusLabel || '')}</div>` : ''}
                 </div>`).join('') || '<div class="ls-side-hint">暂无禁忌</div>'}
               </div>
             </div>

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实盘工作台 & 交易题库 · 行情工坊</title>
+<link rel="stylesheet" href="css/holding.css">
+</head>
+<body>
+<header>
+  <div class="row brand-row">
+    <h1><span class="logo">仓</span> 实盘工作台 & 题库</h1>
+    <nav id="navTabs" class="nav-tabs" role="tablist" aria-label="工作台视图"></nav>
+  </div>
+  <div class="row" id="tools">
+    <button id="addLive" class="primary">+ 录入实盘</button>
+    <button id="history">盲练记录</button>
+    <label class="button">导入 JSON<input id="file" type="file" accept=".json" hidden></label>
+    <button id="export">备份</button>
+    <a class="button link-btn" href="index.html">看盘复盘 ↗</a>
+  </div>
+</header>
+<div id="status" role="status">读取本地题库与实盘记录…</div>
+<main id="mainGrid">
+  <aside id="sidebar">
+    <div id="sideSummary"></div>
+    <div id="sources" class="row"></div>
+    <div id="drilldownBar" class="drilldown-bar" hidden></div>
+    <div class="row filter">
+      <input type="search" id="search" placeholder="品种、日期、信号或关键词" aria-label="搜索案例">
+      <select id="filter" aria-label="案例筛选"></select>
+    </div>
+    <div class="row filter-sub" id="filterSub"></div>
+    <button class="primary wide" id="random">随机盲练</button>
+    <div id="list"></div>
+    <details><summary>数据来源与入库规则</summary>
+      <p><b>实盘真题</b>：自动同步本机 <code>trading-zzy/复盘案例.json</code>，也支持上方「+ 录入实盘」或导入 <code>/live</code> 导出 / 成交卡 JSON，默认全部进入题库。</p>
+      <p><b>练习精选</b>：所有已完成的练习交易先进入「待核对队列」，系统自动置顶高价值候选，经人工核对点「收入题库」后才参与 RAG 相似匹配与胜率统计。</p>
+      <p><b>数据与隐私</b>：记录仅保存在本机浏览器 IndexedDB 与 localStorage（以及已加入 <code>.gitignore</code> 的 <code>trading-zzy/</code>）。换端口或清缓存前请先点「备份」。</p>
+    </details>
+  </aside>
+  <section id="workspace">
+    <div id="headline"></div>
+    <div id="curationBar"></div>
+    <div class="panel" id="chartPanel">
+      <div class="row between" id="controls"></div>
+      <div id="quotes"></div>
+      <div id="chart"></div>
+      <div id="fingerprint" class="fp-bar"></div>
+      <div id="caption"></div>
+    </div>
+    <div id="decision"></div>
+    <div id="review"></div>
+    <div id="similarPanel"></div>
+  </section>
+  <section id="statsView" hidden></section>
+</main>
+
+<dialog id="records">
+  <div class="row between"><h2>盲练记录</h2><button id="dismiss">关闭</button></div>
+  <div id="log"></div>
+</dialog>
+
+<dialog id="liveModal">
+  <form id="liveForm" method="dialog">
+    <div class="row between"><h2 id="liveModalTitle">录入实盘交易</h2><button type="button" id="liveCancel">关闭</button></div>
+    <p class="dim">输入交易所成交卡片信息（北京时间）。本地服务会自动拉取并校验币安 USDⓈ-M 1 分钟 K 线，同步进入实盘工作台与题库真题。</p>
+    <input type="hidden" id="lfEditId">
+    <div class="fields gap">
+      <label class="field">合约品种<input id="lfSym" required placeholder="如 SOLUSDT" value="SOLUSDT"></label>
+      <label class="field">方向<select id="lfDir"><option value="1">做多</option><option value="-1">做空</option></select></label>
+      <label class="field">分类标签<select id="lfTag"><option>高价值复盘</option><option>典型行情</option><option>典型错误</option></select></label>
+    </div>
+    <div class="fields">
+      <label class="field">开仓时间（北京时间）<input id="lfOpened" type="datetime-local" step="1" required></label>
+      <label class="field">平仓时间（北京时间）<input id="lfClosed" type="datetime-local" step="1" required></label>
+    </div>
+    <div class="fields">
+      <label class="field">开仓均价<input id="lfAvg" type="number" step="any" required placeholder="例如 60.31"></label>
+      <label class="field">平仓均价<input id="lfExit" type="number" step="any" required placeholder="例如 62.80"></label>
+      <label class="field">最大数量<input id="lfQty" type="number" step="any" required placeholder="例如 100"></label>
+    </div>
+    <div class="fields">
+      <label class="field">已实现盈亏 U<input id="lfPnl" type="number" step="any" placeholder="选填，可负"></label>
+      <label class="field">计划风险 1R (U)<input id="lfPlan" type="number" step="any" placeholder="选填，用于算 R"></label>
+      <label class="field">结构止损价<input id="lfStop" type="number" step="any" placeholder="选填"></label>
+    </div>
+    <label class="field">当时判断 / 开仓逻辑<textarea id="lfNote" rows="2" placeholder="趋势、位置、触发信号、持仓变化…"></textarea></label>
+    <label class="field gap">最核心的复盘问题<input id="lfQuestion" placeholder="例如：第一段兑现后，余仓继续持有的依据是什么？"></label>
+    <div id="lfErr" class="warn gap"></div>
+    <div class="row between gap">
+      <small class="dim">提示：平仓满 24h 后币安日档更完整；也可直接从 /live 导出 JSON 批量导入。</small>
+      <div class="row">
+        <button type="button" id="lfCloseBtn">取消</button>
+        <button type="submit" class="primary" id="lfSubmit">拉取行情并保存</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<!-- private-data -->
+<script src="lightweight-charts-v5.standalone.production.js"></script>
+<script src="js/06-practice-store.js"></script>
+<script src="js/06-quick-core.js"></script>
+<script src="js/holding-core.js"></script>
+<script src="js/qbank-core.js"></script>
+<script src="js/holding.js"></script>
+</body>
+</html>

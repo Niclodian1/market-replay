@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261202p11">
+<link rel="stylesheet" href="dist/main.min.css?v=20261217q7">
 </head>
 <body>
 <div id="app">
@@ -152,6 +152,10 @@
       <div class="tb-spacer"></div>
 
       <div class="tb-group tb-modes">
+        <button type="button" class="btn" id="qbankRagBtn" title="按当前光标 K 线形态与市场结构，从题库匹配历史相似交易与胜率">🔍 相似题</button>
+        <button type="button" class="btn" id="qbankStudioBtn" title="打开实盘档案、收件箱、题库训练与经验库">
+          <span>实盘/题库</span><span class="pop-count" id="qbankStudioBadge"></span>
+        </button>
         <button type="button" class="btn btn-logic-studio" id="logicStudioBtn" title="打开开单与复盘逻辑工坊 (快捷键 G)">
           <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.8 5.2-1.6 4-4 1.6 1.6-4 4-1.6Z" fill="currentColor"/></svg>
           <span>逻辑台</span><span class="pop-count" id="logicStudioBadge"></span>
@@ -202,6 +206,7 @@
         <span class="btn tb-stat" id="trainerElapsed" title="本局答题用时">00:00</span>
         <span id="trCurveLive" style="display:none; align-items:center;" title="本局净值曲线"></span>
         <button class="btn btn-primary" id="trainerNext" title="快捷键 → 或空格">▶ 下一根</button>
+        <button class="btn" id="trainerFastCp" style="display:none;" title="逐根推进到本题的持有/离场决策点并自动暂停（期间正常触发止损）">⏩ 到决策点</button>
         <button class="btn" id="trainerSignal" title="把当前K线标记为信号K线">⚡ 信号K</button>
         <button class="btn" id="trainerWatch" title="标记为观察">👁 观察</button>
         <button class="btn" id="trainerQuick" title="快速下单: B 做多 / S 做空, Enter 开仓, W 等待, X 放弃">⚡ 下单 <kbd>B</kbd>/<kbd>S</kbd></button>
@@ -244,6 +249,8 @@
           <button type="button" class="mob-ctx-toggle" id="mobCtxToggle" aria-expanded="false" hidden>宏观 ▾</button>
         </div>
         <div class="marker-tip" id="markerTip"></div>
+        <div id="qbankCaseBanner" class="qb-case-banner" hidden></div>
+        <div id="qbankPromptBox" class="qb-prompt-box" role="dialog" aria-live="polite" hidden></div>
         <div id="trainerBanner"></div>
         <div id="structPickBanner" class="struct-pick-banner" role="status" hidden>
           <span data-st-banner-msg>正在标注结构…</span>
@@ -286,6 +293,27 @@
             <div class="cfg-title">盲测练习设置</div>
             <button type="button" class="btn cfg-close" id="trCfgClose" aria-label="关闭 (Esc)">✕</button>
           </div>
+          <div class="seg" id="trSourceMode" style="margin-bottom:8px;width:100%">
+            <button type="button" data-tr-mode="random" class="active" style="flex:1">🎲 随机行情盲测</button>
+            <button type="button" data-tr-mode="bank" style="flex:1">🎯 题库真题盲练（含实盘）</button>
+          </div>
+          <div id="trBankBody" hidden>
+            <div class="cfg-scope-pill" id="trBankPoolInfo">正在读取本地题库真题池…</div>
+            <div class="cfg-grid">
+              <span class="cfg-k">题库来源</span>
+              <select id="trBankPool">
+                <option value="live" selected>仅实盘真题（市场真题）</option>
+                <option value="all">全部精选真题（实盘 + 精选练习）</option>
+                <option value="unseen">仅未盲练过的真题</option>
+                <option value="error">典型错误 / 坏交易错题重练</option>
+              </select>
+              <span class="cfg-hint">隐藏品种与日期，重练持仓与退出</span>
+            </div>
+            <div style="margin-top:6px;display:flex;justify-content:flex-end">
+              <button type="button" class="btn" id="trOpenBankManage" style="font-size:12px">管理实盘档案 / 题库训练 →</button>
+            </div>
+          </div>
+          <div id="trRandBody">
           <div class="cfg-scope-pill" id="trScopePreview">将从 30 个 S/A 核心主池中随机抽取 · 日线 200 步</div>
           <div class="cfg-grid">
             <span class="cfg-k" title="不选=随机">品种</span>
@@ -336,6 +364,7 @@
               <label>规则版本<input id="prRule" maxlength="80" value="MA20-v1"></label>
             </div>
           </details>
+          </div>
           <div class="cfg-actions">
             <button type="button" class="btn" id="trCfgCancel">取消</button>
             <button type="button" class="btn btn-primary" id="trCfgStart">▶ 开始练习</button>
@@ -355,6 +384,7 @@
           <button type="button" class="side-tab active" role="tab" aria-selected="true" data-side-tab="logic">逻辑<span class="side-tab-badge" id="sideTabLogicBadge"></span></button>
           <button type="button" class="side-tab" role="tab" aria-selected="false" data-side-tab="trade">交易<span class="side-tab-badge" id="sideTabPosBadge"></span></button>
           <button type="button" class="side-tab" role="tab" aria-selected="false" data-side-tab="practice">战绩<span class="side-tab-badge" id="sideTabPracBadge"></span></button>
+          <button type="button" class="side-tab" role="tab" aria-selected="false" data-side-tab="qbank">题库<span class="side-tab-badge" id="sideTabQbankBadge"></span></button>
           <button type="button" class="side-tab" role="tab" aria-selected="false" data-side-tab="struct">结构<span class="side-tab-badge" id="sideTabStructBadge"></span></button>
         </div>
         <button type="button" class="card-collapse" id="sideHideBtn" title="收起右侧面板，图表占满全宽" aria-label="收起右侧面板">⇥</button>
@@ -369,6 +399,18 @@
       <!-- Tab 2: 交易 (快速下单入口 · 账户净值 · 持仓卡 · 最近平仓) -->
       <section class="card card-journal side-pane-hidden" data-tab-pane="trade">
         <h3>复盘交易 <span class="h3-sub" id="journalMode"></span></h3>
+        <div style="display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:12px;margin:6px 0">
+          <label title="仅限模拟开仓，按当前权益和初始止损距离缩小首仓。加仓不受限，不含费用。">首仓风险
+            <select id="jRiskCap" style="color:inherit;background:var(--card);border:1px solid var(--line);border-radius:4px">
+              <option value="0">手动</option><option value="1">最多 1%</option><option value="2">最多 2%</option>
+            </select>
+          </label>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button type="button" class="btn" id="jRagBtn" style="padding:2px 8px;font-size:12px" title="按当前光标 K 线查历史相似题与胜率">🔍 查相似题</button>
+            <button type="button" class="btn" id="jWorkbenchBtn" style="padding:2px 8px;font-size:12px" title="打开实盘档案与经验库">实盘档案</button>
+          </div>
+        </div>
+        <div class="note" id="jGiveback" aria-live="polite"></div>
         <div class="jquick">
           <button class="btn qo-open long" id="quickOpenLong" title="做多 (B)">做多 <kbd>B</kbd></button>
           <button class="btn qo-open short" id="quickOpenShort" title="做空 (S)">做空 <kbd>S</kbd></button>
@@ -443,6 +485,10 @@
 
       <!-- Tab 3: 战绩 (练习统计 · 历史局明细 · 批次分析) -->
       <section class="card side-pane-hidden" data-tab-pane="practice">
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <button type="button" class="btn" id="prOpenInboxBtn" style="flex:1;justify-content:center">📥 收件箱</button>
+          <button type="button" class="btn" id="prOpenStatsBtn" style="flex:1;justify-content:center">📊 实盘统计</button>
+        </div>
         <h3>练习战绩 <span class="h3-sub" id="trStatMode"></span></h3>
         <div class="trade-stats" id="trStatsGrid"></div>
         <div id="trPerSym" class="tr-per-sym"></div>
@@ -474,7 +520,13 @@
         </div>
       </section>
 
-      <!-- Tab 4: 结构 (全模式结构标注 · 因果特征采集 · 后续走势统计 · AI 研究导出) -->
+      <!-- Tab 4: 题库 (实盘真题 · 形态结构 RAG · 人工核对入库 · 胜率统计) -->
+      <section class="card card-qbank side-pane-hidden" data-tab-pane="qbank">
+        <h3>实盘题库 & 形态 RAG <span class="h3-sub">本机存储 · 零后端直连</span></h3>
+        <div id="qbankSideHost"></div>
+      </section>
+
+      <!-- Tab 5: 结构 (全模式结构标注 · 因果特征采集 · 后续走势统计 · AI 研究导出) -->
       <section class="card card-struct side-pane-hidden" data-tab-pane="struct">
         <h3>图表结构标注 <span class="h3-sub">全模式通用 · 自动统计走势</span></h3>
         <div id="structSideHost"></div>
@@ -492,10 +544,11 @@
 <!-- 宽屏逻辑工坊挂载点 -->
 <div class="toast-host" id="toastHost" aria-live="polite"></div>
 <div id="logicStudioRoot" hidden></div>
+<div id="qbankStudioRoot" hidden></div>
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261202p11"></script>
+<script src="dist/core.bundle.js?v=20261217q7"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

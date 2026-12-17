@@ -4281,7 +4281,8 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   /* 4. 底部主导航 Dock（56px + 底部安全区） */
   .mob-dock {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     align-items: stretch;
     flex: 0 0 auto;
     height: calc(56px + env(safe-area-inset-bottom));
@@ -5294,6 +5295,36 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   .ps-inp { height: 38px; font-size: 13px; }
   .ps-eye { min-width: 40px; }
 }
+
+.qb-case-banner {
+  position: absolute; top: 8px; right: 12px; z-index: 32;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 6px 11px; border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  backdrop-filter: blur(10px);
+  font-size: 12px; color: var(--ink);
+}
+.qb-case-banner[hidden] { display: none; }
+.qb-case-banner .qb-cb-acts { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.qb-case-banner .btn { padding: 3px 8px; font-size: 11.5px; }
+.qb-prompt-box {
+  position: absolute; left: 50%; top: 54px; transform: translateX(-50%); z-index: 34;
+  width: min(560px, calc(100% - 32px));
+  padding: 10px 13px; border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
+  backdrop-filter: blur(10px);
+  color: var(--ink); font-size: 13px;
+}
+.qb-prompt-box[hidden] { display: none; }
+.qb-prompt-box .qbp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.qb-prompt-box .qbp-tag { font-weight: 700; color: var(--accent); }
+.qb-prompt-box .qbp-close { padding: 3px 9px; font-size: 12px; }
+.qb-prompt-box .qbp-text { line-height: 1.55; }
+.qb-prompt-box .qbp-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
 
 /* ---- 尊重系统「减少动态效果」 ---- */
 @media (prefers-reduced-motion: reduce) {

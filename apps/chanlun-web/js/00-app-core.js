@@ -77,8 +77,11 @@ async function _loadLegacySymbolScript(sym){
   return sanitizeMarketData(window['MARKET_DATA']) || window['MARKET_DATA'];
 }
 
-// 周期标签页按品种实际数据动态生成：系统周期为 1D / 1W
+// 周期标签页按品种实际数据动态生成：系统周期为 1D / 1W（真题模式按该题实际周期展示如 15m / 1h / 1m）
 function availableTfsForCurrent() {
+  if (DATA?._isCaseDataset && Array.isArray(DATA.meta?.timeframes) && DATA.meta.timeframes.length) {
+    return [...DATA.meta.timeframes];
+  }
   const raw = (DATA?.meta?.timeframes && DATA.meta.timeframes.length) ? DATA.meta.timeframes : ['1D'];
   const base = raw.filter(tf => SYSTEM_TFS.includes(tf));
   const tfs = base.length ? [...base] : ['1D'];
@@ -153,11 +156,12 @@ function normalizeSymKey(raw){
 let _switchSymSeq = 0;
 async function switchSymbol(sym, force){
   sym = normalizeSymKey(sym);
-  if (!force && _hasInitialData && currentSym === sym){
+  if (!force && _hasInitialData && currentSym === sym && !DATA?._isCaseDataset){
     const sel0 = document.getElementById('symSelect');
     if (sel0 && sel0.value !== currentSym) sel0.value = currentSym;
     return;
   }
+  if (typeof window.clearMainChartCaseOverlay === 'function') window.clearMainChartCaseOverlay();
   const reqId = ++_switchSymSeq;
   stopPlay();
   document.body.classList.add('sym-loading');
@@ -261,4 +265,221 @@ async function switchSymbol(sym, force){
     if (reqId === _switchSymSeq) document.body.classList.remove('sym-loading');
   }
 }
+
+// ==================== 题库真题直接载入主图（复盘与盲测共用同一张主图） ====================
+let _qbankCasePriceLines = [];
+window._qbankCaseOverlay = null;
+window._qbankPrevSym = null;
+
+function _buildCaseLevel(bars){
+  const clean = (bars || []).map(b => [b[0], b[1], Math.max(b[1], b[2], b[3], b[4]), Math.min(b[1], b[2], b[3], b[4]), b[4]]);
+  const closes = clean.map(b => b[4]);
+  const vols = (bars || []).map(b => Number.isFinite(b[5]) ? b[5] : 0);
+  const m = typeof macdLocal === 'function' ? macdLocal(closes) : { diff: closes.map(() => 0), dea: closes.map(() => 0), hist: closes.map(() => 0) };
+  return {
+    candles: clean, volume: vols, mergedCandles: [], mergedVolume: [],
+    macdDiff: m.diff, macdDea: m.dea, macdHist: m.hist,
+    macdMergedDiff: [], macdMergedDea: [], macdMergedHist: [],
+    topMarkers: [], bottomMarkers: [], topMergedMarkers: [], bottomMergedMarkers: [],
+    strokesRaw: [], strokesMerged: [], oldStrokesRaw: [], oldStrokesMerged: [],
+    segmentsRaw: [], segmentsMerged: [], oldSegmentsRaw: [], oldSegmentsMerged: [],
+    pivotsStrokeRaw: [], pivotsStrokeMerged: [], oldPivotsStrokeRaw: [], oldPivotsStrokeMerged: [],
+    pivotsSegmentRaw: [], pivotsSegmentMerged: [], oldPivotsSegmentRaw: [], oldPivotsSegmentMerged: [],
+    buyPointsStrokeRaw: [], buyPointsStrokeMerged: [], oldBuyPointsStrokeRaw: [], oldBuyPointsStrokeMerged: [],
+    buyPointsSegmentRaw: [], buyPointsSegmentMerged: [], oldBuyPointsSegmentRaw: [], oldBuyPointsSegmentMerged: [],
+    sellPointsStrokeRaw: [], sellPointsStrokeMerged: [], oldSellPointsStrokeRaw: [], oldSellPointsStrokeMerged: [],
+    sellPointsSegmentRaw: [], sellPointsSegmentMerged: [], oldSellPointsSegmentRaw: [], oldSellPointsSegmentMerged: [],
+    beichiAlertsRaw: [], beichiAlertsMerged: [], oldBeichiAlertsRaw: [], oldBeichiAlertsMerged: [],
+    beichiPointsRaw: [], beichiPointsMerged: [], oldBeichiPointsRaw: [], oldBeichiPointsMerged: [],
+    beichiPointsSegmentRaw: [], beichiPointsSegmentMerged: [], oldBeichiPointsSegmentRaw: [], oldBeichiPointsSegmentMerged: [],
+    panbeiPointsRaw: [], panbeiPointsMerged: [], oldPanbeiPointsRaw: [], oldPanbeiPointsMerged: [],
+    panbeiPointsSegmentRaw: [], panbeiPointsSegmentMerged: [], oldPanbeiPointsSegmentRaw: [], oldPanbeiPointsSegmentMerged: [],
+    stats: { nRaw: clean.length, nMerged: 0, nStrokes: 0, nSegments: 0, nPivotsStroke: 0, nPivotsSegment: 0 },
+  };
+}
+
+function clearCasePriceLines(){
+  if (typeof candleSeries === 'undefined' || !candleSeries) { _qbankCasePriceLines = []; return; }
+  for (const pl of _qbankCasePriceLines){
+    try { candleSeries.removePriceLine(pl); } catch {}
+  }
+  _qbankCasePriceLines = [];
+}
+
+function syncCasePriceLines(){
+  clearCasePriceLines();
+  const c = window._qbankCaseOverlay;
+  if (!c || (typeof trLocked === 'function' && trLocked()) || typeof candleSeries === 'undefined' || !candleSeries) return;
+  const defs = [
+    [c.avg, c.source === 'live' ? '实盘开均' : '原首开', '#88bbff'],
+    [c.exit, c.source === 'live' ? '实盘平' : '原退出', '#efbb6b'],
+  ];
+  if (c.stop > 0) defs.push([c.stop, '原止损', '#ff8794']);
+  for (const [price, title, color] of defs){
+    if (!(price > 0)) continue;
+    try {
+      _qbankCasePriceLines.push(candleSeries.createPriceLine({ price, title, color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true }));
+    } catch {}
+  }
+}
+
+function renderCaseBanner(c){
+  const el = document.getElementById('qbankCaseBanner');
+  if (!el) return;
+  if (!c || (typeof TR !== 'undefined' && TR.active)){
+    el.hidden = true; el.innerHTML = ''; return;
+  }
+  const side = c.dir === 1 ? '多' : '空';
+  const pnl = Number.isFinite(c.pnl) ? (c.pnl >= 0 ? '+' : '') + c.pnl.toFixed(2) + 'U' : '未知';
+  const dStr = new Date((c.opened + 8 * 3600) * 1000).toISOString().slice(0, c.tf === '1D' ? 10 : 16).replace('T', ' ');
+  const escH = s => String(s ?? '').replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
+  el.hidden = false;
+  el.innerHTML = `
+    <span class="qb-cb-title">📌 真题主图：<b>${escH(c.sym)} ${side}单</b> · ${escH(c.tf || '15m')} · ${escH(dStr)} · <b style="color:${c.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${pnl}</b></span>
+    <span class="qb-cb-acts">
+      <button type="button" class="btn" id="qbCbDrill">🎯 转主图盲练</button>
+      <button type="button" class="btn" id="qbCbReplay">▶ 从开仓前回放</button>
+      <button type="button" class="btn" id="qbCbCard">📝 复盘卡</button>
+      <button type="button" class="btn" id="qbCbExit">✕ 退出真题</button>
+    </span>`;
+  document.getElementById('qbCbDrill').onclick = () => window.enterCaseTrainer?.(c);
+  document.getElementById('qbCbReplay').onclick = () => {
+    const arr = L()?.candles || [];
+    const idx = arr.findLastIndex(b => b[0] <= c.opened);
+    const startIdx = Math.max(Math.min(20, Math.max(0, idx)), idx - 3);
+    if (arr[startIdx] && typeof enterReplay === 'function') enterReplay(arr[startIdx][0]);
+  };
+  document.getElementById('qbCbCard').onclick = () => {
+    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ caseId: c.id }));
+    else window.QBankUI?.openStudio({ caseId: c.id });
+  };
+  document.getElementById('qbCbExit').onclick = () => window.exitCaseDataset();
+}
+
+window.clearMainChartCaseOverlay = function clearMainChartCaseOverlay(){
+  window._qbankCaseOverlay = null;
+  clearCasePriceLines();
+  const el = document.getElementById('qbankCaseBanner');
+  if (el){ el.hidden = true; el.innerHTML = ''; }
+};
+
+window.loadCaseDatasetOnMainChart = async function loadCaseDatasetOnMainChart(c, opts = {}){
+  if (!c) throw Error('案例无效');
+  if (!DATA?._isCaseDataset && typeof currentSym !== 'undefined' && currentSym) window._qbankPrevSym = currentSym;
+  stopPlay();
+  if (typeof _splitOn !== 'undefined' && _splitOn && typeof toggleWeeklySplit === 'function') toggleWeeklySplit(false);
+
+  // 日/周线练习题若属于站内 KBIN 品种，可直接切真实全量 KBIN（除非显式要求只用快照）
+  const sel = document.getElementById('symSelect');
+  const inKbin = c.source === 'practice' && ['1D', '1W'].includes(c.tf) && sel && [...sel.options].some(o => o.value === c.sym);
+  if (inKbin && !opts.forceSnapshot){
+    await switchSymbol(c.sym, DATA?._isCaseDataset);
+    if (activeTF !== c.tf && typeof setTF === 'function') await setTF(c.tf);
+    window._qbankCaseOverlay = opts.hideOverlay ? null : c;
+    syncCasePriceLines();
+    if (!opts.silent) renderCaseBanner(c);
+    refreshAll();
+    return;
+  }
+
+  const H = window.HoldingCore;
+  const levels = {};
+  let timeframes = [];
+  let defaultTf = c.tf || '15m';
+  if (c.source === 'live'){
+    const has1m = Array.isArray(c.minutes) && c.minutes.length > 0;
+    const bars15 = has1m ? H.group15(c.minutes) : (c.bars || []);
+    const bars1h = H.groupBars(has1m ? c.minutes : bars15, 3600);
+    levels['15m'] = _buildCaseLevel(bars15);
+    if (bars1h.length >= 2) levels['1h'] = _buildCaseLevel(bars1h);
+    if (has1m) levels['1m'] = _buildCaseLevel(c.minutes);
+    timeframes = Object.keys(levels);
+    defaultTf = '15m';
+  } else {
+    const tf = c.tf || '1D';
+    levels[tf] = _buildCaseLevel(c.bars || []);
+    timeframes = [tf];
+    defaultTf = tf;
+  }
+
+  DATA = {
+    _isCaseDataset: true,
+    _case: c,
+    meta: { symbol: c.sym, timeframes, multiTF: timeframes.length > 1, source: 'qbank-case' },
+    levels,
+  };
+  window.MARKET_DATA = DATA;
+  _hasInitialData = true;
+  currentSym = c.sym;
+  activeTF = defaultTf;
+  if (typeof resetChartWindow === 'function') resetChartWindow();
+  ChunkStore.win = null;
+  document.body.classList.remove('tf-chunked');
+  replayT = null;
+  document.getElementById('replayCtl').style.display = 'none';
+  document.getElementById('replayBtn').textContent = '进入复盘';
+  document.getElementById('replayBtn').classList.remove('active');
+  document.getElementById('replayDate').type = (typeof isDateTf === 'function' && isDateTf()) ? 'date' : 'datetime-local';
+  if (typeof QO !== 'undefined' && QO.open && typeof qoClose === 'function') qoClose();
+  syncTfTabs();
+  chart.applyOptions(chartOptions());
+  if (typeof volumeChart !== 'undefined' && volumeChart !== chart && !volumeChart._isFacade){
+    volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
+  }
+  if (typeof macdChart !== 'undefined' && macdChart !== chart && !macdChart._isFacade){
+    macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
+  }
+  document.title = `${c.sym} (${defaultTf}) · 真题复盘`;
+  document.getElementById('symbolBadge').textContent = `${c.sym} · ${defaultTf}`;
+  const ls = document.querySelector('.legend-symbol');
+  if (ls) ls.textContent = c.sym;
+  const trig = document.getElementById('symTrigger');
+  if (trig){
+    const code = trig.querySelector('.sym-code'), name = trig.querySelector('.sym-name'), mkt = trig.querySelector('.sym-mkt');
+    if (mkt) mkt.textContent = c.source === 'live' ? '实盘真题' : '题库';
+    if (code) code.textContent = c.sym;
+    if (name) name.textContent = defaultTf;
+  }
+  window._qbankCaseOverlay = opts.hideOverlay ? null : c;
+  refreshAll();
+  syncCasePriceLines();
+  if (!opts.silent) renderCaseBanner(c);
+  if (typeof window.renderLegendBar === 'function') window.renderLegendBar(null);
+  if (typeof alignPanes === 'function') alignPanes();
+  renderJournal();
+};
+
+window.openCaseOnMainChart = async function openCaseOnMainChart(c, opts = {}){
+  if (typeof TR !== 'undefined' && TR.active){
+    window.showToast?.('⚠ 当前正在盲测练习中，请先结束练习再载入真题复盘', 'warn', 2600);
+    return;
+  }
+  await window.loadCaseDatasetOnMainChart(c);
+  const arr = L()?.candles || [];
+  const a = arr.findLastIndex(b => b[0] <= c.opened);
+  const z = arr.findLastIndex(b => b[0] <= c.closed);
+  if (opts.replay && a >= 0 && typeof enterReplay === 'function'){
+    const startIdx = Math.max(Math.min(20, a), a - 3);
+    enterReplay(arr[startIdx][0]);
+  } else if (a >= 0){
+    const from = Math.max(0, a - 36);
+    const to = Math.min(arr.length + 4, Math.max(z + 24, a + 48));
+    chart.timeScale().setVisibleLogicalRange({ from, to });
+  } else {
+    chart.timeScale().fitContent();
+  }
+  window.showToast?.(`📊 已在主图打开真题：${c.sym} ${c.dir === 1 ? '多' : '空'}单`, 'ok', 2200);
+};
+
+window.exitCaseDataset = async function exitCaseDataset(){
+  const wasCase = !!DATA?._isCaseDataset;
+  window.clearMainChartCaseOverlay();
+  if (wasCase){
+    await switchSymbol(window._qbankPrevSym || 'BTC', true);
+  } else {
+    refreshAll();
+  }
+};
+window.syncCasePriceLines = syncCasePriceLines;
+window.renderCaseBanner = renderCaseBanner;
 document.getElementById('symSelect').addEventListener('change', e => switchSymbol(e.target.value));

@@ -613,8 +613,8 @@ document.getElementById('themeBtn').addEventListener('click', () => {
   commit();
   setTimeout(() => document.body.classList.remove('theme-switching'), 220);
 });
-// 右侧面板 4-Tab 分页(逻辑 / 交易 / 战绩 / 结构): 方向性丝滑切换 + 滑动胶囊指示器
-const SIDE_TAB_ORDER = ['logic', 'trade', 'practice', 'struct'];
+// 右侧面板 5-Tab 分页(逻辑 / 交易 / 战绩 / 题库 / 结构): 方向性丝滑切换 + 滑动胶囊指示器
+const SIDE_TAB_ORDER = ['logic', 'trade', 'practice', 'qbank', 'struct'];
 const SIDE_TABS = new Set(SIDE_TAB_ORDER);
 let activeSideTab = 'logic';
 function setSideTab(tab){

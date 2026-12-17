@@ -27,6 +27,10 @@
       svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8v4.5a4 4 0 0 1-8 0V4Z"/><path d="M6 6H4a1.5 1.5 0 0 0 0 3h2M14 6h2a1.5 1.5 0 0 1 0 3h-2M10 12.5V16M7 16h6"/></svg>',
     },
     {
+      id: 'qbank', label: '题库', badgeFrom: 'sideTabQbankBadge',
+      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="13" height="12" rx="2"/><path d="M7 8h6M7 12h4"/></svg>',
+    },
+    {
       id: 'struct', label: '结构', badgeFrom: 'sideTabStructBadge',
       svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="13" height="10" rx="1.6" stroke-dasharray="3 2"/><path d="M4.5 13.5 9.5 8.5 13 11l3-4"/></svg>',
     },
@@ -88,13 +92,14 @@
   function openSideSheet(tab) {
     if (!isMobile()) return;
     if (state.moreOpen) closeMoreSheet();
-    const target = ['logic', 'trade', 'practice', 'struct'].includes(tab) ? tab : 'logic';
+    const target = ['logic', 'trade', 'practice', 'qbank', 'struct'].includes(tab) ? tab : 'logic';
     if (state.sheetOpen && state.activeTab === target) {
       closeSideSheet();
       return;
     }
     if (target === 'struct') window.LazyFeatures?.ensure('struct').catch(() => {});
     if (target === 'logic') window.LazyFeatures?.ensure('logic').catch(() => {});
+    if (target === 'qbank') window.LazyFeatures?.ensure('qbank').then(() => window.QBankUI?.renderSideTab?.()).catch(() => {});
     if (typeof setSideTab === 'function') setSideTab(target);
     state.sheetOpen = true;
     state.activeTab = target;

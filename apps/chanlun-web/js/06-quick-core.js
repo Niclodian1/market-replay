@@ -481,11 +481,29 @@ function riskAt(entry, stopPx, side, margin, leverage){
   return (stopPx - entry) / entry * dir * leverage * margin;
 }
 
+// Only reduce a simulated first entry. Keep price, stop and leverage fixed.
+function capMargin(margin, leverage, entry, stop, equity, pct){
+  if (!pct) return margin;
+  if (!(stop > 0 && entry > 0 && equity > 0 && leverage > 0 && entry !== stop)) return 0;
+  const budget = equity * pct / 100;
+  return Math.min(margin, Math.floor(budget * entry / (Math.abs(entry-stop)*leverage) * 100) / 100);
+}
+function giveback(positions, price){
+  let total = 0;
+  for (const p of positions){
+    if (!(p.stop > 0) || !(price > 0)) return null;
+    const distance = (price - p.stop) * (p.side === '多' ? 1 : -1);
+    if (distance <= 0) return null;
+    for (const leg of p.entries) total += distance * leg.capital * leg.leverage / leg.price;
+  }
+  return total;
+}
+
 const api = {
   VERSION, CFG, MA_PERIODS, MA_SINGLE_LEVELS, MA_MULTI_LEVELS,
   SIGNAL_CATALOG, SIGNAL_META,
   formatSignal, parseSignal, nextMaLevel,
-  market, detectSignals, signals, stop, stops, riskAt, atr14,
+  market, detectSignals, signals, stop, stops, riskAt, atr14, capMargin, giveback,
 };
 root.QuickCore = api;
 if (typeof module !== 'undefined') module.exports = api;

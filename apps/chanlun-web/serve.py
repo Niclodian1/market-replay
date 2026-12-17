@@ -120,6 +120,48 @@ def _compute_chanlun_on_demand(sym: str, tf: str, include_old: bool) -> bytes:
 class FastChanlunHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def _holding_data(self, market=False):
+        # Never use the static site's wildcard CORS helpers for personal records.
+        port = self.server.server_port
+        host = self.headers.get("Host")
+        same_origin = (self.client_address[0] == "127.0.0.1"
+                       and host in (f"127.0.0.1:{port}", f"localhost:{port}")
+                       and self.headers.get("Origin", f"http://{host}") == f"http://{host}"
+                       and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+                       and self.headers.get("X-Holding-Library") == "1")
+        status = 200
+        if not same_origin:
+            self.close_connection = True
+            status, body = 403, b'{}'
+        else:
+            import holding_cases
+            if market:
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not 0 < size <= 512:
+                        self.close_connection = True
+                        raise ValueError("invalid length")
+                    params = json.loads(self.rfile.read(size))
+                    bars = holding_cases.candles(params["sym"], int(params["opened"]), int(params["closed"]))
+                    body = json.dumps(bars, separators=(",", ":")).encode()
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    status, body = 422, b'{}'
+                except Exception:
+                    status, body = 502, b'{}'
+            elif holding_cases.LIBRARY.is_file():
+                body = holding_cases.LIBRARY.read_bytes()
+            else:
+                status, body = 404, b'{}'
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def log_message(self, fmt: str, *args) -> None:
         if os.environ.get("CHANLUN_QUIET") == "1":
             return
@@ -173,6 +215,8 @@ class FastChanlunHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if parsed.path == "/api/holding-market":
+            return self._holding_data(market=True)
         if parsed.path == "/api/rebuild-kbin":
             if not _REBUILD_LOCK.acquire(blocking=False):
                 self._send_json(409, {"ok": False, "error": "rebuild already in progress"})
@@ -200,6 +244,8 @@ class FastChanlunHandler(http.server.BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
 
         # ---- API endpoints ----
+        if path == "/api/holding-library":
+            return self._holding_data()
         if path == "/api/health":
             self._send_json(200, {"ok": True, "server": "chanlun-web/serve.py"})
             return

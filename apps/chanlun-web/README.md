@@ -4,6 +4,8 @@
 - **首屏静态壳**：HTML + CSS + LW v5 + `core.bundle.js` Brotli 压缩约 **176 KB**，默认品种 `btc.kbin.br` **47.8 KB**（合计 ~224 KB，对比旧版 10.9 MB 提速数十倍）。
 - **本地只留轻量前端 / 数据托管 GitHub Pages**：开启仓库 GitHub Pages（Source 选择 `GitHub Actions`）后，每日定时自动构建全部 46 品种无损二进制并部署至 Pages；本地零市场数据也能直接运行。
 
+[持仓复盘库使用说明](../../docs/runbooks/HOLDING_LIBRARY.md) 涵盖导入实盘成交、加载历史练习、离线回放和风险对照。
+
 ## 快速运行（推荐）
 
 ```bash

@@ -375,7 +375,7 @@ function qoRenderMobile(animateEnter, ctx){
   const sigList = [...QO.sel.entry].map(qoFmtEntry);
   const stopPxTxt = QO.stop != null ? qoFmtPx(QO.stop) : '未设';
   const stopPctShort = QO.stop != null && entry > 0 ? `${((QO.stop / entry - 1) * 100).toFixed(1)}%` : '—';
-  const mobRiskTxt = qoFmtMobRisk(risk, eq);
+  const mobRiskTxt = (ctx.sized < margin ? '缩至 '+ctx.sized+'U · ' : '') + qoFmtMobRisk(risk, eq);
   const moreOpen = !!QO.mobMore;
   QO.el.classList.add('qo-mobile');
   QO.el.classList.toggle('qo-mob-more-open', moreOpen);
@@ -446,10 +446,12 @@ function qoRender(animateEnter = false){
   const entry = qoEntry(bar);
   const margin = +document.getElementById('jCapital').value || 0;
   const lev = Math.min(125, Math.max(1, +document.getElementById('jLeverage').value || 1));
-  const risk = QuickCore.riskAt(entry, QO.stop, QO.side, margin, lev);
   const eq = typeof acctEquity === 'function' ? acctEquity() : null;
+  const capPct = Number(document.getElementById('jRiskCap')?.value || 0);
+  const sized = QuickCore.capMargin(margin,lev,entry,QO.stop,eq,capPct);
+  const risk = QuickCore.riskAt(entry, QO.stop, QO.side, sized, lev);
   const riskTxt = risk == null ? '<span class="qo-warn">无止损</span>'
-    : `亏 <b class="qo-neg">${risk.toFixed(0)}U</b>${eq > 0 ? ` (${(Math.abs(risk) / eq * 100).toFixed(1)}%)` : ''}`;
+    : `${sized<margin ? "首仓缩至 "+sized+"U · " : ""}亏 <b class="qo-neg">${risk.toFixed(0)}U</b>${eq > 0 ? ` (${(Math.abs(risk) / eq * 100).toFixed(1)}%)` : ''}`;
   const stopPct = QO.stop != null ? ((QO.stop / entry - 1) * 100).toFixed(2) + '%' : '—';
   const expBtns = `<div class="seg qo-exp">${QO_EXPECTS.map(x => `<button type="button" data-qo-expect="${x}" class="${QO.expect === x ? 'active ' + QO_EXP_CLS[x] : ''}">${x}</button>`).join('')}</div>`;
   QO.el.classList.toggle('qo-is-long', QO.side !== '空');
@@ -460,7 +462,7 @@ function qoRender(animateEnter = false){
   const riskPctAuto = counterSbg ? 0.5 : 1.5;
 
   if (qoIsMobile()){
-    qoRenderMobile(animateEnter, { bar, research, practice, entry, margin, lev, risk, eq, riskTxt, stopPct, expBtns, sbg, counterSbg, riskPctAuto, tpls });
+    qoRenderMobile(animateEnter, { bar, research, practice, entry, margin, sized, lev, risk, eq, riskTxt, stopPct, expBtns, sbg, counterSbg, riskPctAuto, tpls });
     return;
   }
 
@@ -928,6 +930,7 @@ function setupQuickOrder(){
       if (prev !== next) window.PracticeSync?.markPrefsDirty?.('sizing');
     } catch {}
   };
+  document.getElementById('jRiskCap')?.addEventListener('change', () => qoRender(false));
   ['jCapital', 'jLeverage'].forEach(id => document.getElementById(id)?.addEventListener('change', saveSize));
 
   const pane = document.querySelector('.chart-pane') || document.querySelector('.chart-box');
@@ -1076,7 +1079,9 @@ function setupQuickOrder(){
       } catch {}
       const margin = +document.getElementById('jCapital').value || 0;
       const lev = Math.min(125, Math.max(1, +document.getElementById('jLeverage').value || 1));
-      const risk = valid ? QuickCore.riskAt(qoDrag.entry, qoDrag.price, QO.side, margin, lev) : null;
+      const capPct = Number(document.getElementById('jRiskCap')?.value || 0);
+      const sized = capPct ? QuickCore.capMargin(margin,lev,qoDrag.entry,qoDrag.price,acctEquity(),capPct) : margin;
+      const risk = valid ? QuickCore.riskAt(qoDrag.entry, qoDrag.price, QO.side, sized, lev) : null;
       const pct = ((qoDrag.price / qoDrag.entry - 1) * 100);
       const b = ensureDragBadge();
       b.textContent = valid

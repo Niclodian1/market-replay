@@ -85,6 +85,11 @@ const BUNDLES = {
     'js/24-shelf-core.js',
     'js/24-shelf-overlay.js',
   ],
+  'feat-qbank.bundle.js': [
+    'js/holding-core.js',
+    'js/qbank-core.js',
+    'js/28-qbank-rag.js',
+  ],
   'feat-indicators.bundle.js': [
     'js/12-ma-dual.js',
     'js/13-cover67.js',
@@ -160,6 +165,10 @@ if (expIdx >= 0 && process.argv[expIdx + 1]) {
   for (const rel of ['sw.js', 'serve.py', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'lightweight-charts-v5.standalone.production.js']) {
     const src = path.join(HERE, rel);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outDir, rel));
+  }
+  for (const rel of ['holding.html','css/holding.css','js/holding-core.js','js/qbank-core.js','js/holding.js','js/06-quick-core.js','js/06-practice-store.js','js/28-qbank-rag.js','tools/holding_cases.py']) {
+    fs.mkdirSync(path.dirname(path.join(outDir, rel)), { recursive: true });
+    fs.copyFileSync(path.join(HERE, rel), path.join(outDir, rel));
   }
   for (const f of fs.readdirSync(DIST)) {
     fs.copyFileSync(path.join(DIST, f), path.join(outDir, 'dist', f));

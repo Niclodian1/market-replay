@@ -53,6 +53,34 @@ function buildMarkers(v){
   if (typeof ma20AIMarkers === 'function') out.push(...ma20AIMarkers(v));
   if (typeof macd3segMarkers === 'function') out.push(...macd3segMarkers(v));
   if (typeof window.MarketContext?.earningsMarkers === 'function') out.push(...window.MarketContext.earningsMarkers(v));
+  // 真题主图标记（实盘/精选原开平点位：盲测锁定期间严格隐藏，揭示答案或主图复盘时显示）
+  if (window._qbankCaseOverlay && !(typeof trLocked === 'function' && trLocked())){
+    const c = window._qbankCaseOverlay;
+    const cs = candlesFor(v);
+    if (cs && cs.length){
+      const findIdx = ts => cs.findLastIndex(b => b.time <= ts);
+      const legs = c.legs?.length ? c.legs : [{ t: c.opened, role: '原开' }, { t: c.closed, role: '原平' }];
+      const seen = new Set();
+      for (const leg of legs){
+        const idx = findIdx(leg.t);
+        if (idx < 0) continue;
+        const role = String(leg.role);
+        const k = idx + '|' + role;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const isEntry = role === '开' || role === '加' || role === '原开';
+        const buy = isEntry === (c.dir === 1);
+        out.push({
+          time: cs[idx].time,
+          position: buy ? 'belowBar' : 'aboveBar',
+          color: buy ? '#49d6ad' : '#ff8794',
+          shape: buy ? 'arrowUp' : 'arrowDown',
+          text: role,
+          size: 1.2,
+        });
+      }
+    }
+  }
   out.sort((a,b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
   return out;
 }
@@ -277,7 +305,8 @@ function setStd(s){
 }
 
 async function setTF(tf){
-  if (typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tf)
+  const isCaseTf = !!(DATA?._isCaseDataset && DATA.levels?.[tf]);
+  if (!isCaseTf && typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tf)
       && !(typeof CHUNK_TFS !== 'undefined' && CHUNK_TFS.includes(tf))){
     tf = '1D';
   }
@@ -294,8 +323,8 @@ async function setTF(tf){
   // 副图必须保持 autoSize: false，由 alignPanes() 统一管理尺寸，避免开启内部 ResizeObserver 与主图抢占尺寸导致抖动
   volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
   macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  // 分片周期: 复盘日期输入升级到分钟精度; 结构类工具置灰
-  document.getElementById('replayDate').type = chunkedActive() ? 'datetime-local' : 'date';
+  // 分片或真题分钟级: 复盘日期输入升级到分钟精度
+  document.getElementById('replayDate').type = (chunkedActive() || (typeof isDateTf === 'function' && !isDateTf())) ? 'datetime-local' : 'date';
   document.body.classList.toggle('tf-chunked', chunkedActive());
   if (chunkedActive()){
     if (typeof window.ShelfDetector?.setLoading === 'function') window.ShelfDetector.setLoading(true);

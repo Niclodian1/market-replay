@@ -20,6 +20,7 @@ import {
   type LiveSyncResult,
 } from '@/lib/liveApi'
 import { fmtDateTime, fmtSyncHealth, fmtUsdt } from '@/lib/liveFormat'
+import { holdingExport } from '@/lib/holdingExport'
 import { SetupBanner } from '@/components/live/SetupBanner'
 import { KpiCards } from '@/components/live/KpiCards'
 import { CycleRow } from '@/components/live/CycleRow'
@@ -122,6 +123,25 @@ export default function LiveReviewPage() {
 
   const timeZone = configQ.data?.risk_day_timezone || 'Asia/Shanghai'
   const cycles = useMemo(() => cyclesQ.data?.items ?? [], [cyclesQ.data?.items])
+
+  function downloadHoldingCases() {
+    const data = holdingExport(cycles)
+    const n = data.cases.length
+    if (!n) {
+      setBanner({ tone: 'accent', title: '筛选范围内没有资料完整的 USDT 已平仓交易' })
+      return
+    }
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'holding-live-' + Date.now() + '.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setBanner({
+      tone: 'up', title: `已导出 ${n} 个已平仓案例，跳过 ${cycles.length - n} 个未平仓或资料不全的周期`,
+      detail: '到本地练习站的「战绩 → 持仓复盘库」导入 JSON。文件含成交与备注，请私密保存。',
+    })
+  }
 
   // Mutations
   const syncMutation = useMutation({
@@ -457,6 +477,10 @@ export default function LiveReviewPage() {
               </button>
             </div>
 
+            <button type="button" className="btn" disabled={cyclesQ.isFetching || !cycles.length}
+              onClick={downloadHoldingCases} title="仅导出当前筛选下的已平仓 USDT 合约，包含成交和复盘备注">
+              导出持仓案例
+            </button>
             <button
               type="button"
               className="btn"

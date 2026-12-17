@@ -17,6 +17,7 @@
 
 | 文档 | 内容 | 最后校对 |
 | --- | --- | --- |
+| [持仓复盘库](runbooks/HOLDING_LIBRARY.md) | 交易导入、离线案例、持仓盲练与仓位审计 | 2026-12-14 |
 | [runbooks/DATABASE_MIGRATIONS.md](runbooks/DATABASE_MIGRATIONS.md) | Alembic 迁移 / `DB_AUTO_DDL` 取舍 | 2026-10-22 |
 | [runbooks/ALERT_V1_BACKUP_RESTORE.md](runbooks/ALERT_V1_BACKUP_RESTORE.md) | 告警库备份与恢复 | 2026-08-16 |
 | [runbooks/DAILY_EMAIL_REPORT.md](runbooks/DAILY_EMAIL_REPORT.md) | 每日邮件报告 | 2026-08-16 |

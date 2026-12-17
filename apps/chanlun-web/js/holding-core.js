@@ -1,0 +1,187 @@
+// Pure replay functions. Timestamps are epoch seconds, OHLC timestamps are bar opens.
+(function(root){
+'use strict';
+const validPrice = x => Number.isFinite(x) && x > 0;
+function validBars(bars, interval = null){
+  return Array.isArray(bars) && bars.length > 1 && bars.every((b,i) =>
+    Array.isArray(b) && Number.isSafeInteger(b[0]) && b.length >= 5 &&
+    b.slice(1,5).every(validPrice) && b[3] <= Math.min(b[1],b[4]) && Math.max(b[1],b[4]) <= b[2] &&
+    (!i || (interval ? b[0]-bars[i-1][0] === interval : b[0] > bars[i-1][0])));
+}
+function groupBars(minutes, intervalSec){
+  const bars = [];
+  for(const [t,o,h,l,c] of minutes){
+    const bucket = Math.floor(t/intervalSec)*intervalSec, b = bars.at(-1);
+    if(!b || b[0] !== bucket) bars.push([bucket,o,h,l,c]);
+    else { b[2] = Math.max(b[2],h); b[3] = Math.min(b[3],l); b[4] = c; }
+  }
+  return bars;
+}
+function group15(minutes){
+  return groupBars(minutes, 900);
+}
+function normalize(c, opts = {}){
+  if(!c || ![-1,1].includes(c.dir) || typeof c.sym !== 'string' || !c.sym ||
+     !Number.isSafeInteger(c.opened) || !Number.isSafeInteger(c.closed) || c.closed<c.opened ||
+     !validPrice(c.avg) || !validPrice(c.exit) || (c.pnl!=null && !Number.isFinite(c.pnl)))
+    throw Error('案例缺少方向、时间或价格');
+  if(![c.opened,c.closed].every(t=>Math.abs(t)<8e12) || (c.legs!=null &&
+      (!Array.isArray(c.legs) || !c.legs.every(l=>l && Number.isSafeInteger(l.t) &&
+        l.t>=c.opened && l.t<=c.closed && validPrice(l.price))))) throw Error('成交明细时间或价格无效');
+  if(c.source === 'live'){
+    if(!/^[A-Z0-9]{2,24}(USDT|BUSD|USDC)$/.test(c.sym)) throw Error('只接受 USDT/BUSD/USDC 合约');
+    if(!validPrice(c.qty)) throw Error(c.sym+' 数量缺失');
+    const hasMin = validBars(c.minutes,60) && c.minutes[0][0] <= c.opened-900 && c.minutes.at(-1)[0]+60 > c.closed;
+    const hasBars15 = validBars(c.bars) && c.bars[0][0] <= Math.floor(c.opened/900)*900 && c.bars.at(-1)[0]+900 > c.closed;
+    const allowNoBars = !!opts.allowNoBars || c.barsStatus === 'none';
+    if(!hasMin && !hasBars15){
+      if(!allowNoBars) throw Error(c.sym+' 行情不连续或未覆盖交易区间');
+      return {...c,tf:'15m',barsStatus:'none',id:'live-'+c.sym+'-'+c.opened+'-'+c.dir};
+    }
+    const out = {...c,tf:'15m',barsStatus:'ready',id:'live-'+c.sym+'-'+c.opened+'-'+c.dir};
+    delete out.barsError;
+    return out;
+  }
+  if(c.source !== 'practice' || !validBars(c.bars) || !c.bars.some(b=>b[0]===c.opened) ||
+     !c.bars.some(b=>b[0]===c.closed) || typeof c.id !== 'string' || !c.id.startsWith('pr-'))
+    throw Error('练习行情不完整');
+  return c;
+}
+function fromSessions(sessions){
+  const result = [];
+  for(const s of sessions){
+    if(!['完成','爆仓'].includes(s.cond) || !validBars(s.research?.bars)) continue;
+    const groups = new Map();
+    for(const t of s.trades || []){
+      if(t.pid == null) continue;
+      const key = [t.pid,t.entry_ts,t.side].join('-');
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(t);
+    }
+    for(const [key,rows] of groups){
+      const t = rows[0], end = rows.at(-1);
+      if(end.partial || !['多','空'].includes(t.side)) continue;
+      const i = s.research.bars.findIndex(b=>b[0]===t.entry_ts);
+      const j = s.research.bars.findIndex(b=>b[0]===end.exit_ts);
+      if(i<0 || j<i || !validPrice(t.entry_prices?.[0]) || !validPrice(end.exit_price)) continue;
+      const legs = (end.entry_ts_list||[]).map((time,k)=>({t:time,price:end.entry_prices[k],role:k?'加':'开'}));
+      for(const r of rows) legs.push({t:r.exit_ts,price:r.exit_price,role:r.partial?'减':'平'});
+      const pnl = rows.reduce((a,r)=>a+r.pnl_u,0);
+      const plan = t.initial_stop ? t.r0 : null;
+      const rVals = rows.map(r=>r.max_r).filter(Number.isFinite);
+      const maxR = rVals.length ? Math.max(...rVals) : null;
+      const rFinal = Number.isFinite(end.r_final) ? end.r_final : (plan > 0 ? pnl / plan : null);
+      const entryTags = Array.isArray(t.tags?.entry) ? t.tags.entry.filter(Boolean) : [];
+      const marketTags = Array.isArray(t.tags?.market) ? t.tags.market.filter(Boolean) : [];
+      result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym:s.sym,tf:s.tf,
+        opened:t.entry_ts,closed:end.exit_ts,avg:t.entry_prices[0],exit:end.exit_price,
+        dir:t.side==='多'?1:-1,stop:t.initial_stop,plan,pnl,rFinal,maxR,
+        flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
+        exitReason:end.exit_reason||'',sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
+        legs,tag:'历史练习',
+        note:[entryTags.join('、'),end.exit_reason,end.exit_logic].filter(Boolean).join(' · '),
+        bars:s.research.bars.slice(Math.max(0,i-130),Math.max(i+61,j+8)).map(b=>b.slice(0,5))}));
+    }
+  }
+  return result;
+}
+// Never use a retrospective fill average. Remove the incomplete entry minute and
+// start at the next minute open. The first post-entry 15m bar may be shorter.
+function exercise(c){
+  if(c.source==='live'){
+    if(Array.isArray(c.minutes) && c.minutes.length){
+      const start = Math.floor(c.opened/60)*60+60;
+      const partial = Math.floor(start/900)*900;
+      const past = group15(c.minutes.filter(b=>b[0]<partial));
+      const future = group15(c.minutes.filter(b=>b[0]>=start)).slice(0,96);
+      if(future.length<96 || past.length<2) throw Error('练习需要入场后 96 根行情');
+      return {past,future,entry:future[0][1],start,dir:c.dir};
+    }
+    const entryBucket = Math.floor(c.opened/900)*900;
+    const past = (c.bars||[]).filter(b=>b[0]<entryBucket);
+    const future = (c.bars||[]).filter(b=>b[0]>=entryBucket+900).slice(0,96);
+    if(future.length<1 || past.length<2) throw Error('练习需要入场前后有效 15 分钟行情');
+    return {past,future,entry:future[0][1],start:entryBucket+900,dir:c.dir};
+  }
+  const i = c.bars.findIndex(b=>b[0]===c.opened);
+  const future = c.bars.slice(i+1,i+61);
+  if(i<1 || future.length<1) throw Error('缺少可供重练的后续 K 线');
+  return {past:c.bars.slice(0,i+1),future,entry:c.bars[i][4],start:c.opened,dir:c.dir};
+}
+function plan(path,{equity,pct,stop,fee,limit,key=null}){
+  const {entry,dir} = path;
+  if(![entry,equity,stop,pct,limit].every(validPrice) || pct>100 || !(dir*(entry-stop)>0))
+    throw Error('请填写有效的资金、风险比例和回吐上限。多单止损须低于入场价，空单相反。');
+  if(!Number.isFinite(fee) || fee<0 || fee>=100) throw Error('请检查双边成本百分比');
+  if(key!==null && (!validPrice(key) || dir*(key-entry)<=0)) throw Error('关键位应在盈利方向');
+  const risk=equity*pct/100, cost=entry*fee/100, qty=risk/(Math.abs(entry-stop)+cost);
+  if(![risk,qty,qty*entry].every(validPrice)) throw Error('请检查数值范围');
+  return {entry,dir,equity,stop,pct,risk,fee,cost,qty,limit,key};
+}
+function begin(p){
+  return {p,i:0,stop:p.stop,left:1,realized:0,peak:0,price:p.entry,events:[],breaches:0};
+}
+function metrics(s){
+  const {p,left,price,stop,realized}=s;
+  const pnl = realized + left*p.qty*(price-p.entry)*p.dir - p.qty*p.cost;
+  const toStop = Math.max(0,(price-stop)*p.dir)*p.qty*left;
+  const back = Math.max(0,s.peak-pnl);
+  return {pnl,toStop,back,projected:back+toStop,over:back+toStop>p.limit*p.risk+1e-8};
+}
+function tighten(s,price){
+  if(!s.left || !validPrice(price) || (price-s.stop)*s.p.dir <= 0 || (s.price-price)*s.p.dir<=0)
+    throw Error('保护位只能收紧，且不能越过当前价');
+  s.stop=price;
+  s.events.push({i:s.i,action:'收紧保护',price});
+}
+function close(s,fraction,price,action){
+  const size=s.left*fraction;
+  s.realized+=size*s.p.qty*(price-s.p.entry)*s.p.dir;
+  s.left-=size;
+  s.price=price;
+  s.events.push({i:s.i,action,price,size});
+}
+// Decisions are made on a closed bar. Both arms execute at the next open.
+// A gap beyond a standing stop takes priority, then intrabar protective orders.
+function step(s,path,action='hold'){
+  if(!s.left || s.i>=path.future.length) return;
+  const {dir,entry}=s.p;
+  const [,open,high,low,last]=path.future[s.i++];
+  if((open-s.stop)*dir<=0) close(s,1,open,'跳空越过保护');
+  else if(action==='exit') close(s,1,open,'次开退出');
+  else if(action==='half' || action==='ruleHalf'){
+    close(s,.5,open,'次开减半');
+    if(action==='ruleHalf'){
+      s.stop=entry;
+      if((open-entry)*dir<=0) close(s,1,open,'开盘已越过成本');
+    }
+  }
+  if(s.left){
+    if(dir===1 ? low<=s.stop : high>=s.stop) close(s,1,s.stop,'保护触发');
+    else if(s.i===path.future.length) close(s,1,last,'到期收盘结算');
+    else s.price=last;
+  }
+  s.peak=Math.max(s.peak,metrics(s).pnl);
+  if(s.left && metrics(s).over) s.breaches++;
+}
+function benchmark(p,path){
+  const s=begin(p);
+  let next='hold';
+  while(s.left && s.i<path.future.length){
+    step(s,path,next);
+    next='hold';
+    if(!s.left) break;
+    if(s.left===1){
+      if(metrics(s).pnl>=1.5*p.risk || (p.key!==null && (s.price-p.key)*p.dir>=0)) next='ruleHalf';
+    }else{
+      const firstFull=path.start>path.future[0][0]?1:0;
+      const prev=path.future.slice(Math.max(firstFull,s.i-3),s.i-1);
+      if(prev.length===2 && prev.every(b=>p.dir===1?s.price<b[3]:s.price>b[2])) next='exit';
+    }
+  }
+  return s;
+}
+const api={validBars,groupBars,group15,normalize,fromSessions,exercise,plan,begin,metrics,tighten,step,benchmark};
+root.HoldingCore=api;
+if(typeof module!=='undefined') module.exports=api;
+})(typeof window!=='undefined'?window:globalThis);

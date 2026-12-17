@@ -13,16 +13,15 @@ const TR_EMPTY = () => ({ sessions:0, orders:0, wins:0, grossWin:0, grossLoss:0,
 const randInt = n => Math.floor(Math.random() * n);
 
 // ================= 净值曲线 / 加仓对照 / 专项选题 =================
-// 不加仓对照净值 = 实际净值 − 已实现加仓贡献 − 未平仓加仓的保证金与浮盈。
+// 不加仓对照净值 = 实际净值 − 已实现加仓贡献 − 未平仓加仓的浮盈（加仓保证金未计入净值）。
 // 口径: 每笔只保留首仓, 出场时点/比例与实操完全一致(即"不加仓、保持原退出时点")。
 function cfEquity(){
   let eq = acctEquity() - (TR.addPnlRealized || 0);
   const bar = curBar();
   for (const p of positions){
     if (!posLayoutOk(p) || p.entries.length < 2) continue;
-    const addMargin = p.entries.slice(1).reduce((a,e) => a + e.capital, 0);
     const firstOnly = { ...p, entries: [p.entries[0]] };
-    eq -= addMargin + (bar ? pnlOf(p, bar.close) - pnlOf(firstOnly, bar.close) : 0);
+    eq -= (bar ? pnlOf(p, bar.close) - pnlOf(firstOnly, bar.close) : 0);
   }
   return eq;
 }
@@ -795,12 +794,14 @@ function trainerStep(){
     return;
   }
   closePosPopup();
+  hideQbankPrompt();
   stopPlay();
   TR.step++;
   stepReplay(1);
   if(!trLocked())return;
   recordEquity();
   prCheckpoint();
+  qbCheckCheckpoint();
   if (TR.step >= TR.maxStep){ revealTrainer(true); return; }
   // 分钟级: 距窗口右缘不足60根时静默续载下一分片
   if (chunkedActive() && ChunkStore.win && !ChunkStore._extending){
@@ -820,6 +821,7 @@ function trainerStep(){
 
 function revealTrainer(auto, note){
   if (!TR.active || TR.revealed) return;
+  hideQbankPrompt();
   prCloseDecision();
   while (positions.length) closePosObj(positions[0], 1, auto ? '步数走满，按收盘结算' : '主动揭示，按收盘结算', '练习结束结算', true);
   prFinish();
@@ -845,9 +847,18 @@ function revealTrainer(auto, note){
   applyBlind(false);
   TR.endCapital = endCapital;
   archiveSession(TR.endReason === '账户爆仓' ? '爆仓' : '完成');
+  if (TR.caseRef && typeof window.QBankUI?.recordMainTrainerRun === 'function'){
+    window.QBankUI.recordMainTrainerRun(TR.caseRef.id, {
+      pnl: endCapital - (TR.capital0 || INIT_CAPITAL),
+      pct: (endCapital - (TR.capital0 || INIT_CAPITAL)) / (TR.capital0 || INIT_CAPITAL),
+      steps: TR.step,
+      seconds: TR.durSec,
+    });
+  }
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();
   refreshAll();
+  if (typeof window.syncCasePriceLines === 'function') window.syncCasePriceLines();
   if (typeof window.StructureAnnotator?.onTrainerReveal === 'function') window.StructureAnnotator.onTrainerReveal(TR.archiveId);
   chart.timeScale().fitContent();
   showAnswerBanner();
@@ -856,17 +867,159 @@ function revealTrainer(auto, note){
 }
 
 function endTrainer(){
+  const wasCaseDataset = !!DATA?._isCaseDataset;
   prCloseDecision();
   PracticeStore.active(null);
-  TR.active = false; TR.revealed = false; TR.session = []; TR.startTs = null;
+  TR.active = false; TR.revealed = false; TR.session = []; TR.startTs = null; TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
+  hideQbankPrompt();
   stopTrainerTimer();
   TR.marks = [];   // 清掉信号K/观察标记, 避免结束后残留到复盘图表
   trainerChartLock(false);
   applyBlind(false);
   if (inReplay()) exitReplay();
   document.getElementById('trainerBanner').style.display = 'none';
-  refreshAll();
+  if (wasCaseDataset && typeof window.exitCaseDataset === 'function'){
+    window.exitCaseDataset();
+  } else {
+    if (typeof window.clearMainChartCaseOverlay === 'function') window.clearMainChartCaseOverlay();
+    refreshAll();
+  }
   updateTrainerUI();
+}
+
+// ==================== 题库真题直接进入主图真实盲测练习模式 ====================
+async function enterCaseTrainer(c, opts = {}){
+  if (!c) return;
+  if (TR.active){
+    if (TR.revealed) endTrainer();
+    else { window.showToast?.('⚠ 当前有进行中的练习，请先结束或放弃后再练新题', 'warn', 2600); return; }
+  }
+  if (positions.length){
+    window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn', 2600);
+    return;
+  }
+  try {
+    await window.loadCaseDatasetOnMainChart(c, { silent: true, hideOverlay: true });
+    const arr = L()?.candles || [];
+    if (arr.length < 12) throw Error('该真题 K 线数量不足，无法进入主图练习');
+    // 严格定位到入场前的最后一根已完成 K 线（零未来函数），让用户亲手在原开仓决策点附近操作
+    let startIdx;
+    if (c.source === 'live'){
+      const openBucket = Math.floor(c.opened / 900) * 900;
+      startIdx = arr.findLastIndex(b => b[0] < openBucket);
+      if (startIdx < 5) startIdx = arr.findLastIndex(b => b[0] <= c.opened);
+    } else {
+      startIdx = arr.findLastIndex(b => b[0] <= c.opened);
+    }
+    if (startIdx < 5) startIdx = Math.min(20, Math.floor(arr.length / 3));
+    const fwdAvail = arr.length - 1 - startIdx;
+    if (fwdAvail < 2) throw Error('该真题入场后缺少可供练习的后续 K 线');
+
+    const cap0 = Math.max(1000, +(document.getElementById('trCapitalInput')?.value) || INIT_CAPITAL);
+    const q = opts.question || null;
+    let maxStep = Math.min(fwdAvail, c.source === 'live' ? 96 : 60);
+    const checkpoints = [];
+    if (q && (q.kind === 'hold' || q.kind === 'exit') && Number.isFinite(q.ts)){
+      const cpIdx = arr.findLastIndex(b => b[0] <= q.ts);
+      if (cpIdx > startIdx){
+        checkpoints.push({ ts: arr[cpIdx][0], kind: q.kind, prompt: q.prompt });
+        maxStep = Math.min(fwdAvail, Math.max(maxStep, cpIdx - startIdx + 16));
+      }
+    }
+    TR.LOOKBACK = Math.min(200, Math.max(20, startIdx));
+    TR.maxStep = maxStep;
+    TR.step = 0; TR.session = []; TR.revealed = false; TR.active = true;
+    TR.research = null; TR.archiveId = null; prCloseDecision();
+    TR.startWallTs = Date.now();
+    TR.endCapital = cap0;
+    TR.drill = c.source === 'live' ? '实盘真题' : '精选题库';
+    TR.capital0 = cap0;
+    TR.marks = []; TR.desc = ''; TR.transition = ''; TR.durSec = 0;
+    TR.curve = []; TR.addPnlRealized = 0; TR.hadAdds = false;
+    TR.caseRef = c;
+    TR.casePool = opts.pool || null;
+    TR.qbQuestion = q;
+    TR.qbCheckpoints = checkpoints;
+    TR.qbGraded = false;
+    TR.sym = c.sym;
+    TR.tf = activeTF;
+    TR.startIdx = startIdx;
+    TR.startTs = arr[startIdx][0];
+
+    acctResetTo(cap0);
+    window._qbankCaseOverlay = c;
+    if (typeof window.syncCasePriceLines === 'function') window.syncCasePriceLines();
+    if (typeof window.renderCaseBanner === 'function') window.renderCaseBanner(null);
+
+    enterReplay(TR.startTs);
+    applyBlind(true);
+    trainerChartLock(true);
+    document.getElementById('trainerBanner').style.display = 'none';
+    recordEquity();
+    prBegin(null, TR.drill, false);
+    if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
+    startTrainerTimer();
+    updateTrainerUI();
+    lockViewport(true);
+    if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+    if (typeof setSideTab === 'function') setSideTab('trade');
+    if (q){
+      const kindLabel = { entry: '开仓', reentry: '再入场', hold: '持有/兑现', exit: '离场' }[q.kind] || '开仓';
+      const cpBars = checkpoints.length ? arr.findLastIndex(b => b[0] <= checkpoints[0].ts) - startIdx : 0;
+      if (q.kind === 'entry' || q.kind === 'reentry') showQbankPrompt(kindLabel, q.prompt, '自己决定是否下单（B / S），按 → 步进');
+      else showQbankPrompt(kindLabel, `本题考察「${kindLabel}」${cpBars > 0 ? `（距决策点约 ${cpBars} 根）` : ''}。先按你自己的判断决定是否入场；走到决策点会自动暂停出题。`, '自己下单（B / S），按 → 步进，或点顶栏「⏩ 到决策点」逐根快进（正常触发止损）', { canFastFwd: cpBars > 0 });
+    } else {
+      window.showToast?.('🎯 已载入题库真题至主图盲测 · 品种/日期/原成交已隐藏 · → 步进，B/S 下单', 'ok', 3400);
+    }
+  } catch (e) {
+    window.showToast?.('✗ ' + (e?.message || e), 'err', 3400);
+  }
+}
+window.enterCaseTrainer = enterCaseTrainer;
+
+// ==================== 题库决策点提示与自评 ====================
+function showQbankPrompt(kindLabel, text, hint, opts = {}){
+  const el = document.getElementById('qbankPromptBox');
+  if (!el) return;
+  el.hidden = false;
+  el.innerHTML = `<div class="qbp-head"><span class="qbp-tag">🧩 题目 · ${prEscape(kindLabel)}</span><span style="display:flex;gap:6px">${opts.canFastFwd ? '<button type="button" class="btn btn-primary qbp-close" id="qbpFastFwd">⏩ 到决策点</button>' : ''}<button type="button" class="btn qbp-close" id="qbpClose">知道了，继续</button></span></div>
+    <div class="qbp-text">${prEscape(text)}</div>${hint ? `<div class="qbp-hint">${prEscape(hint)}</div>` : ''}`;
+  document.getElementById('qbpClose').onclick = hideQbankPrompt;
+  document.getElementById('qbpFastFwd')?.addEventListener('click', qbFastForwardToCheckpoint);
+}
+function hideQbankPrompt(){
+  const el = document.getElementById('qbankPromptBox');
+  if (el){ el.hidden = true; el.innerHTML = ''; }
+}
+function qbCheckCheckpoint(){
+  if (!TR.qbCheckpoints?.length || replayT == null) return false;
+  const due = TR.qbCheckpoints.filter(cp => !cp.shown && replayT >= cp.ts);
+  if (!due.length) return false;
+  for (const cp of due) cp.shown = true;
+  stopPlay();
+  const cp = due[due.length - 1];
+  const kindLabel = cp.kind === 'hold' ? '持有/兑现' : '离场';
+  showQbankPrompt(kindLabel, cp.prompt, positions.length ? '按你的规则处理当前持仓后再继续步进' : '你当前空仓：如果此刻持有同方向仓位，你会怎么做？想好后继续');
+  return true;
+}
+function qbFastForwardToCheckpoint(){
+  if (!trLocked() || !TR.qbCheckpoints?.length) return;
+  const nextCp = TR.qbCheckpoints.find(cp => !cp.shown);
+  if (!nextCp) return;
+  hideQbankPrompt();
+  closePosPopup();
+  stopPlay();
+  let guard = 0;
+  while (trLocked() && replayT != null && replayT < nextCp.ts && TR.step < TR.maxStep && guard++ < 600){
+    TR.step++;
+    stepReplay(1);
+    if (!trLocked()) return;
+    recordEquity();
+  }
+  qbCheckCheckpoint();
+  if (TR.step >= TR.maxStep){ revealTrainer(true); return; }
+  updateTrainerUI();
+  lockViewport();
 }
 
 function quitTrainer(){
@@ -893,6 +1046,23 @@ function showAnswerBanner(extra){
   const pct = tot / (TR.capital0 || INIT_CAPITAL) * 100;
   const sigN = (TR.marks || []).filter(m => m.kind === 'signal').length;
   const watN = (TR.marks || []).filter(m => m.kind === 'watch').length;
+  const origCase = TR.caseRef || null;
+  const qbq = TR.qbQuestion || null;
+  const gradeHtml = qbq
+    ? `<span class="tb-item qb-grade-box" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid var(--accent);padding:3px 8px;border-radius:7px">
+        <b>自评：</b>
+        <button class="btn btn-outline" data-qb-grade="right">✅ 答对</button>
+        <button class="btn btn-outline" data-qb-grade="partial">🟡 部分对</button>
+        <button class="btn btn-outline" data-qb-grade="wrong">❌ 答错</button>
+        <label style="font-size:12px"><input type="checkbox" id="qbGradeViolated"> 本次违反了关联规则</label>
+        <span id="qbGradeMsg" style="font-size:12px"></span>
+      </span>
+      <span class="tb-item" style="font-size:12px;max-width:520px">参考答案：${prEscape(qbq.answer || '—')}</span>`
+    : '';
+  const origHtml = origCase
+    ? `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>` +
+      `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">📝 打开复盘卡</button></span>`
+    : '';
   el.innerHTML =
     `<b class="tb-title">本局答案：${DATA.meta.symbol} · ${TR.tf}</b>` +
     `<span class="tb-item">起点 <b>${fmtTimeReal(TR.startTs)}</b> · 走了 ${TR.step} 根</span>` +
@@ -900,11 +1070,14 @@ function showAnswerBanner(extra){
     (TR.desc ? `<span class="tb-item">题目: <b>${TR.desc}</b>${TR.transition ? ` · 趋势转换: <b>${TR.transition}</b>` : ' · 无趋势转换'}</span>` : '') +
     `<span class="tb-item">用时 <b>${fmtDur(TR.durSec)}</b></span>` +
     `<span class="tb-item">完整持仓 <b>${n}</b> · 净 <b class="tnum" style="color:${tot >= 0 ? 'var(--up)' : 'var(--down)'}">${tot >= 0 ? '+' : ''}${tot.toFixed(1)}U (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</b></span>` +
+    origHtml +
+    gradeHtml +
     (TR.drill ? `<span class="ts-badge" title="本局专项">专项: ${TR.drill}</span>` : '') +
     ((sigN || watN) ? `<span class="tb-item">信号K <b>${sigN}</b> · 观察 <b>${watN}</b></span>` : '') +
     `<span class="tb-item" title="本局净值曲线(实线)">净值 ${equitySparkSvg(TR.curve, 168, 34, TR.capital0)}</span>` +
     (TR.hadAdds ? `<span class="tb-item" title="对照口径: 仅首仓、出场时点/比例与实际一致">加仓效果: 贡献 <b class="tnum" style="color:${(TR.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(TR.addGain || 0) >= 0 ? '+' : ''}${(TR.addGain || 0).toFixed(1)}U</b> · 回撤 实际 ${(TR.ddActual || 0).toFixed(1)}% vs 不加仓 ${(TR.ddCf || 0).toFixed(1)}%</span>` : '') +
     (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">本局复盘</button></span>` : '') +
+    (n > 0 && TR.archiveId ? `<span><button class="btn btn-outline" id="trCurateBtn" title="人工核对本局有价值的交易收入题库">📥 核对入题库</button></span>` : '') +
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>`;
@@ -920,6 +1093,27 @@ function showAnswerBanner(extra){
     const detail = item?.querySelector('.ts-detail');
     if (detail){detail.style.display='block';item.classList.add('is-expanded');detail.querySelector('.pr-review')?.setAttribute('open','');item.scrollIntoView({block:'nearest'});}
   };
+  const curate = document.getElementById('trCurateBtn');
+  if (curate) curate.onclick = () => {
+    const sid = TR.archiveId;
+    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(sid));
+    else window.QBankUI?.curateSession(sid);
+  };
+  const openCardBtn = document.getElementById('trOpenCaseCardBtn');
+  if (openCardBtn && origCase) openCardBtn.onclick = () => {
+    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ caseId: origCase.id }));
+    else window.QBankUI?.openStudio({ caseId: origCase.id });
+  };
+  if (qbq) el.querySelectorAll('[data-qb-grade]').forEach(b => b.onclick = () => {
+    if (TR.qbGraded) return;
+    TR.qbGraded = true;
+    const violated = !!document.getElementById('qbGradeViolated')?.checked;
+    const res = window.QBankUI?.gradeQuestion?.(qbq.id, b.dataset.qbGrade, { violated, myPnl: tot });
+    el.querySelectorAll('[data-qb-grade]').forEach(x => { x.disabled = true; x.classList.toggle('btn-primary', x === b); });
+    const msg = document.getElementById('qbGradeMsg');
+    if (msg) msg.innerHTML = res?.nextLabel ? `已记录 · 下次复习 ${prEscape(res.nextLabel)}${res.hasNext ? ' · <button class="btn btn-primary" id="qbNextQ">下一题 ▶</button>' : ''}` : '已记录';
+    document.getElementById('qbNextQ')?.addEventListener('click', () => { endTrainer(); window.QBankUI?.nextInQueue?.(); });
+  });
   const jb = document.getElementById('trJumpBtn');
   if (jb) jb.onclick = () => {
     if (currentSym !== TR.sym || activeTF !== TR.tf){
@@ -944,6 +1138,12 @@ function updateTrainerUI(){
     progEl.style.setProperty('--prog', String(Math.min(1, TR.step / Math.max(1, TR.maxStep))));
   }
   document.getElementById('trainerNext').disabled = !inRun;
+  const ffBtn = document.getElementById('trainerFastCp');
+  if (ffBtn){
+    const hasCp = inRun && !!(TR.qbCheckpoints || []).some(cp => !cp.shown);
+    ffBtn.style.display = hasCp ? '' : 'none';
+    ffBtn.disabled = !hasCp;
+  }
   if (prEl('trainerDecision')) {
     const showDec = inRun && TR.research?.mode === 'research';
     prEl('trainerDecision').style.display = showDec ? '' : 'none';
@@ -1105,6 +1305,7 @@ function renderTrainerSessions(){
         <div class="ts-actions">
           <button class="btn ts-mini" data-act="retry" title="用同一品种/级别/起点再盲练一局">🔄 同区间重练</button>
           <button class="btn ts-mini" data-act="flag">${s.flag ? '☆ 取消错题' : '⭐ 标记错题'}</button>
+          ${nPos > 0 ? `<button class="btn ts-mini" data-act="curate" title="挑选本局有价值的交易，经人工核对收入题库">📥 核对入题库</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -1202,6 +1403,7 @@ function openTrainerConfig(){
   if (_trCfgRaf){ cancelAnimationFrame(_trCfgRaf); _trCfgRaf = 0; }
   _trCfgOpen = true;
   syncTrainerConfigUI();
+  if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.syncStore?.()).catch(() => {});
   if (bd) window.uiMotion ? window.uiMotion.openOverlay(bd) : (bd.hidden = false);
   cfg.style.display = 'flex';
   cfg.classList.remove('is-closing');
@@ -1279,6 +1481,9 @@ function setupTrainer(){
       if (!s) return;
       if (act.dataset.act === 'flag'){
         PracticeStore.put({...s,flag:!s.flag}); renderTrainerSessions();
+      } else if (act.dataset.act === 'curate'){
+        if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(s.id));
+        else window.QBankUI?.curateSession(s.id);
       } else if (act.dataset.act === 'retry'){
         if (TR.active){ window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
         if (positions.length){ window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
@@ -1299,7 +1504,38 @@ function setupTrainer(){
     }
   });
   document.getElementById('trOnlyFlagged')?.addEventListener('change', renderTrainerSessions);
+  // 练习模式切换：随机行情盲测 vs 题库真题盲练（含实盘真题）
+  let trSrcMode = 'random';
+  const syncTrSourceMode = mode => {
+    trSrcMode = mode === 'bank' ? 'bank' : 'random';
+    document.querySelectorAll('#trSourceMode [data-tr-mode]').forEach(b => b.classList.toggle('active', b.dataset.trMode === trSrcMode));
+    const bankBody = document.getElementById('trBankBody');
+    const randBody = document.getElementById('trRandBody');
+    const startBtn = document.getElementById('trCfgStart');
+    if (bankBody) bankBody.hidden = trSrcMode !== 'bank';
+    if (randBody) randBody.hidden = trSrcMode === 'bank';
+    if (startBtn) startBtn.textContent = trSrcMode === 'bank' ? '🎯 开始真题盲练' : '▶ 开始练习';
+    if (trSrcMode === 'bank' && typeof LazyFeatures !== 'undefined') {
+      LazyFeatures.ensure('qbank').then(() => window.QBankUI?.syncStore?.()).catch(() => {});
+    }
+  };
+  document.getElementById('trSourceMode')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-tr-mode]');
+    if (b) syncTrSourceMode(b.dataset.trMode);
+  });
+  document.getElementById('trOpenBankManage')?.addEventListener('click', () => {
+    closeTrainerConfig(true);
+    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ tab: 'workbench' }));
+    else window.QBankUI?.openStudio({ tab: 'workbench' });
+  });
   document.getElementById('trCfgStart').addEventListener('click', () => {
+    if (trSrcMode === 'bank') {
+      const pool = document.getElementById('trBankPool')?.value || 'live';
+      closeTrainerConfig(true);
+      if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.startBankDrill(pool));
+      else window.QBankUI?.startBankDrill(pool);
+      return;
+    }
     const steps = Math.min(500, Math.max(20, +document.getElementById('trStepsInput').value || 200));
     TR.maxStep = steps;
     closeTrainerConfig(true);
@@ -1309,6 +1545,7 @@ function setupTrainer(){
     closeTrainerConfig();
   });
   document.getElementById('trainerNext').addEventListener('click', trainerStep);
+  document.getElementById('trainerFastCp')?.addEventListener('click', qbFastForwardToCheckpoint);
   document.getElementById('trainerSignal').addEventListener('click', () => toggleTrainerMark('signal'));
   document.getElementById('trainerWatch').addEventListener('click', () => toggleTrainerMark('watch'));
   document.getElementById('trainerReveal').addEventListener('click', () => revealTrainer(false));
@@ -1319,6 +1556,19 @@ function setupTrainer(){
   });
   document.getElementById('trainerAgain').addEventListener('click', () => {
     document.getElementById('trainerBanner').style.display = 'none';
+    if (TR.caseRef){
+      if (TR.qbQuestion && window.QBankUI?.hasNextInQueue?.()){
+        endTrainer();
+        window.QBankUI.nextInQueue();
+        return;
+      }
+      const pool = TR.casePool || (TR.caseRef.source === 'live' ? 'live' : 'all');
+      const prevId = TR.caseRef.id;
+      endTrainer();
+      if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.startBankDrill(pool, { excludeId: prevId }));
+      else window.QBankUI?.startBankDrill(pool, { excludeId: prevId });
+      return;
+    }
     enterTrainer();
   });
   {
@@ -1367,8 +1617,13 @@ function setupTrainer(){
       });
     });
   }
-  // 步进快捷键: → 或空格(输入框聚焦时不触发, 避免打断填写开单逻辑)
+  // 步进快捷键: → 或空格(输入框聚焦或工作台打开时不触发, 避免打断填写/收件箱快捷键)
   window.addEventListener('keydown', e => {
+    if (!document.getElementById('qbankStudioRoot')?.hidden) return;
+    if (e.key === 'Escape' && !document.getElementById('qbankPromptBox')?.hidden){
+      hideQbankPrompt();
+      return;
+    }
     if (!trLocked()||prDraft) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

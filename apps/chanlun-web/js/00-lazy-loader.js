@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261202p11';
+  const BUNDLE_V = '20261217q7';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -46,6 +46,16 @@
         if (typeof window.ShelfDetector?.setup === 'function' && !window._shelfBooted) {
           window._shelfBooted = true;
           try { window.ShelfDetector.setup(); } catch (e) { console.warn('[lazy:shelf]', e); }
+        }
+      },
+    },
+    qbank: {
+      bundle: `dist/feat-qbank.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/holding-core.js', 'js/qbank-core.js', 'js/28-qbank-rag.js'],
+      onReady() {
+        if (typeof window.QBankUI?.setup === 'function' && !window._qbankBooted) {
+          window._qbankBooted = true;
+          try { window.QBankUI.setup(); } catch (e) { console.warn('[lazy:qbank]', e); }
         }
       },
     },
@@ -174,6 +184,31 @@
       await ensure('shelf');
       btn.click();
     }, true);
+
+    // 5b. 题库侧栏 Tab、实盘/题库工作台与光标 RAG 按钮
+    document.querySelector('[data-side-tab="qbank"]')?.addEventListener('click', () => {
+      ensure('qbank').then(() => window.QBankUI?.renderSideTab?.()).catch(() => {});
+    });
+    ['qbankRagBtn', 'jRagBtn'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', async () => {
+        await ensure('qbank');
+        window.QBankUI?.openRag();
+      });
+    });
+    ['qbankStudioBtn', 'jWorkbenchBtn'].forEach(id => {
+      document.getElementById(id)?.addEventListener('click', async () => {
+        await ensure('qbank');
+        window.QBankUI?.openStudio({ tab: 'ledger' });
+      });
+    });
+    document.getElementById('prOpenInboxBtn')?.addEventListener('click', async () => {
+      await ensure('qbank');
+      window.QBankUI?.openStudio({ tab: 'inbox' });
+    });
+    document.getElementById('prOpenStatsBtn')?.addEventListener('click', async () => {
+      await ensure('qbank');
+      window.QBankUI?.openStudio({ tab: 'stats' });
+    });
 
     // 6. 首屏出图后的空闲预热: 仅加载用户已激活或默认可见的侧栏模块, 绝不阻塞 FCP
     const idle = root.requestIdleCallback || (fn => setTimeout(fn, 180));

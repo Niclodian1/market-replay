@@ -92,3 +92,8 @@ apps/chanlun-web/js/13-ma20-reference.js
 /practice-research-*.json
 data/context/
 data/live_day0/
+
+# 本机个人交易复盘资料、持仓复盘库和成交审计结果，包含个人账户数据，绝不入库
+/trading-zzy/
+/holding-live-*.json
+/holding-backup-*.json
