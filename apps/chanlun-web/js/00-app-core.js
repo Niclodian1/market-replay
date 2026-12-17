@@ -247,6 +247,8 @@ async function switchSymbol(sym, force){
     if (typeof window.onDrawSymbolChange === 'function') window.onDrawSymbolChange(prevSym, sym);
     if (typeof window.syncWeeklySplitChart === 'function') window.syncWeeklySplitChart();
     renderJournal();   // 切品种重建持仓卡与图表侧持仓线
+    window.closeDrillEntry?.({ force: true });
+    window.updateReplayDrillUI?.();
     if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
     if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
     const chartBox = document.querySelector('.chart-box');

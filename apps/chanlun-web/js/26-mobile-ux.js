@@ -307,6 +307,8 @@
       const isPlaying = (document.getElementById('replayPlay')?.textContent || '').includes('暂停');
       const spd = typeof window.getReplaySpeed === 'function' ? window.getReplaySpeed() : 1;
       const beOn = document.getElementById('replayBeBtn')?.style.display !== 'none';
+      const rpDrillEl = document.getElementById('replayDrillBtn');
+      const rpDrillOn = !!(rpDrillEl && rpDrillEl.style.display !== 'none' && !rpDrillEl.disabled);
       bar.innerHTML = `<div class="mtb-status">
           <label class="mtb-pill is-btn mtb-date-pill" title="点击跳转到任意历史日期">
             <span>📅 ${esc(dateShort)}</span>
@@ -318,6 +320,7 @@
             <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
           </span>
           <span class="mtb-spacer"></span>
+          ${rpDrillOn ? '<button type="button" class="mtb-mini" data-mtb="rp-drill" title="下钻 4H/1H/15m 找买点">🔬下钻</button>' : ''}
           <button type="button" class="mtb-mini" data-mtb="rp-play" title="${isPlaying ? '暂停播放' : '自动播放'}">${isPlaying ? '⏸' : '▶'}</button>
           <button type="button" class="mtb-mini mtb-spd" data-mtb="rp-speed" title="切换播放倍速">${spd}x</button>
           ${pnlInfo ? '' : '<button type="button" class="mtb-mini" data-mtb="trade">账本</button>'}
@@ -398,6 +401,7 @@
       else if (act === 'rp-play') document.getElementById('replayPlay')?.click();
       else if (act === 'rp-speed') window.cycleReplaySpeed?.();
       else if (act === 'rp-be') document.getElementById('replayBeBtn')?.click();
+      else if (act === 'rp-drill') document.getElementById('replayDrillBtn')?.click();
       else if (act === 'rp-exit') document.getElementById('replayExit')?.click();
       else if (act === 'trade' || act === 'practice') openSideSheet(act);
     });

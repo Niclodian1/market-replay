@@ -122,6 +122,7 @@
       .de-hl,.de-hr{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
       .de-title{font-weight:700;font-size:14px;display:inline-flex;align-items:center;gap:6px}
       .de-tag{font-size:11px;padding:2px 7px;border-radius:999px;background:var(--mode-trainer-soft,rgba(245,158,11,.14));color:var(--mode-trainer,#f59e0b);border:1px solid var(--mode-trainer-border,rgba(245,158,11,.4));font-weight:600}
+      .de-tag.is-replay{background:var(--accent-soft,rgba(59,130,246,.14));color:var(--accent,#3b82f6);border-color:var(--accent-border,rgba(59,130,246,.4))}
       .de-seg{display:inline-flex;background:var(--plane,#090c10);border:1px solid var(--border-strong,#2d384d);border-radius:8px;padding:2px;gap:2px}
       .de-seg button{background:transparent;border:none;color:var(--muted,#6d788c);padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:4px}
       .de-seg button:hover{color:var(--ink,#edf2f9);background:var(--hover,rgba(148,163,184,.1))}
@@ -244,19 +245,40 @@
     const b = current15mBar();
     return b ? b.close : (ST.ctx?.refDayClose || 0);
   }
+  const isBlind = () => ST.ctx?.blind !== false;
+  function currentPlan() {
+    if (!ST.data) return { daysAdvanced: 0, targetDayEnd: 0, needFinishPartialDay: false, remainM15: 0 };
+    return C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec, ST.data.sessions);
+  }
+  function sessionForBar(barTimeSec) {
+    return C().sessionForBarTime(barTimeSec, ST.data?.sessions, ST.data?.baseDayOpen, ST.data?.baseDayEnd);
+  }
+  function fmtAxisLabel(tsSec, compact = false) {
+    if (!ST.data) return '';
+    return isBlind()
+      ? C().formatBlindLabel(tsSec, ST.data.baseDayOpen, compact)
+      : C().formatRealLabel(tsSec, ST.data.session || 'utc24', compact);
+  }
+  function fmtStatus(tsSec) {
+    if (!ST.data) return '';
+    return C().formatCursorStatus(tsSec ?? ST.data.cursorEndSec, ST.data.baseDayOpen, ST.data.baseDayEnd, {
+      blind: isBlind(), session: ST.data.session || 'utc24', sessions: ST.data.sessions || null,
+    });
+  }
   function currentDailyStep() {
     if (!ST.ctx || !ST.data) return 0;
-    const plan = C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec);
-    return ST.ctx.step + plan.daysAdvanced;
+    const bar = current15mBar();
+    const s = bar ? sessionForBar(bar.time) : { step: currentPlan().daysAdvanced };
+    return ST.ctx.step + s.step;
   }
   function currentDayOpenSec() {
     if (!ST.data) return 0;
-    const plan = C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec);
-    return plan.targetDayEnd - C().DAY_SEC;
+    const bar = current15mBar();
+    return bar ? sessionForBar(bar.time).dayOpenSec : ST.data.baseDayOpen;
   }
 
   function logEvent(kind, text, tsSec) {
-    const tStr = ST.data ? C().formatCursorStatus(tsSec ?? ST.data.cursorEndSec, ST.data.baseDayOpen, ST.data.baseDayEnd) : '';
+    const tStr = ST.data ? fmtStatus(tsSec ?? ST.data.cursorEndSec) : '';
     ST.events.unshift({ kind, tStr, text });
     if (ST.events.length > 30) ST.events.length = 30;
   }
@@ -616,10 +638,10 @@
         rightOffset: 10,
         timeVisible: true,
         secondsVisible: false,
-        tickMarkFormatter: ts => C().formatBlindLabel(Number(ts), ST.data.baseDayOpen, true),
+        tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
       },
       localization: {
-        timeFormatter: ts => C().formatBlindLabel(Number(ts), ST.data.baseDayOpen, false),
+        timeFormatter: ts => fmtAxisLabel(Number(ts), false),
       },
     });
     ST.candleSeries = ST.chart.addSeries(L.CandlestickSeries, {
@@ -849,7 +871,7 @@
     ).join('');
     el.innerHTML = `
       <div class="de-hud-box">
-        <b>${esc(C().formatBlindLabel(b.time, ST.data.baseDayOpen, false))}</b>
+        <b>${esc(fmtAxisLabel(b.time, false))}</b>
         ${b.forming ? '<span class="de-forming">未收盘</span>' : ''}
         <span>开 <b>${fmtPx(b.open, ST.precision)}</b></span>
         <span>高 <b>${fmtPx(b.high, ST.precision)}</b></span>
@@ -874,26 +896,36 @@
     const el = document.getElementById('drillHead');
     if (!el) return;
     const d = ST.data;
-    const plan = d ? C().computeReturnPlan(d.baseDayEnd, d.cursorEndSec) : { daysAdvanced: 0, needFinishPartialDay: false, remainM15: 0 };
-    const statusTxt = d ? C().formatCursorStatus(d.cursorEndSec, d.baseDayOpen, d.baseDayEnd) : '加载中…';
+    const blind = isBlind();
+    const plan = currentPlan();
+    const statusTxt = d ? fmtStatus(d.cursorEndSec) : '加载中…';
     const atEnd = !d || d.cursorEndSec >= d.maxEndSec || ST.loading || ST.returning;
     const nextLbl = ST.extending ? '续载中…' : `▶ 下一根 ${ST.tf}`;
+    const unit = (!blind && d && d.kind !== 'crypto') ? '日' : '天';
     const retLbl = ST.returning ? '结算中…'
       : (plan.daysAdvanced === 0 ? '返回日线'
         : (plan.needFinishPartialDay
-          ? `结清当天并返回 (+${plan.daysAdvanced}天)`
-          : `返回日线 (+${plan.daysAdvanced}天)`));
+          ? `结清当天并返回 (+${plan.daysAdvanced}${unit})`
+          : `返回日线 (+${plan.daysAdvanced}${unit})`));
+    const zoneTag = d?.session === 'us_et' ? '16:00 ET' : 'UTC';
+    const kindTag = d && d.kind !== 'crypto' ? ' · 永续 24/7' : '';
+    const titleHtml = blind
+      ? `🔬 <span class="de-title-txt">精细入场下钻</span><span class="de-tag">盲测 · 仅向未来</span>`
+      : `🔬 <span class="de-title-txt">${esc(ST.ctx?.sym || '')} 下钻</span><span class="de-tag is-replay">复盘 · ${zoneTag}${kindTag}</span>`;
+    const clockTip = plan.needFinishPartialDay
+      ? `当前交易日尚未收盘，剩余 ${plan.remainM15} 根 15m`
+      : (blind ? '当前已揭示游标 (相对时间)' : `当前已揭示游标 (${zoneTag})`);
     el.innerHTML = `
       <div class="de-hl">
-        <span class="de-title">🔬 <span class="de-title-txt">精细入场下钻</span><span class="de-tag">盲测 · 仅向未来</span></span>
+        <span class="de-title">${titleHtml}</span>
         <div class="de-seg" role="tablist" aria-label="下钻周期">
           ${C().TIMEFRAMES.map((tf, i) => `<button type="button" data-de="tf" data-tf="${tf}" class="${ST.tf === tf ? 'active' : ''}"${ST.loading ? ' disabled' : ''}>${tf}<kbd>${i + 1}</kbd></button>`).join('')}
         </div>
-        <span class="de-clock${plan.daysAdvanced > 0 ? ' is-fwd' : ''}" title="${plan.needFinishPartialDay ? `当前日线尚未收盘，剩余 ${plan.remainM15} 根 15m` : '当前已揭示游标 (UTC 相对时间)'}">${esc(statusTxt)}${plan.needFinishPartialDay ? ` · 余 ${plan.remainM15} 根` : ''}</span>
+        <span class="de-clock${plan.daysAdvanced > 0 ? ' is-fwd' : ''}" title="${esc(clockTip)}">${esc(statusTxt)}${plan.needFinishPartialDay ? ` · 余 ${plan.remainM15} 根` : ''}</span>
       </div>
       <div class="de-hr">
         <button type="button" class="btn btn-primary" data-de="step"${atEnd || ST.extending ? ' disabled' : ''} title="快捷键 → 或空格（按当前周期推进 1 根，并逐根 15m 校验止损）">${nextLbl}</button>
-        <button type="button" class="btn" data-de="finish-day"${atEnd || ST.extending ? ' disabled' : ''} title="逐根 15m 推进至当前/下一 UTC 日线收盘">${plan.needFinishPartialDay ? '⏩ 收完当天' : '⏩ 推完1天'}</button>
+        <button type="button" class="btn" data-de="finish-day"${atEnd || ST.extending ? ' disabled' : ''} title="逐根 15m 推进至当前/下一交易日收盘">${plan.needFinishPartialDay ? '⏩ 收完本日' : '⏩ 推完1日'}</button>
         <button type="button" class="btn${plan.daysAdvanced > 0 ? ' btn-outline' : ''}" data-de="return"${ST.returning ? ' disabled' : ''} title="快捷键 Esc">${retLbl}</button>
       </div>`;
   }
@@ -902,10 +934,12 @@
     const el = document.getElementById('drillBanners');
     if (!el) return;
     const parts = [];
+    const blind = isBlind();
     if (ST.confirmReturn && ST.data) {
-      const plan = C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec);
+      const plan = currentPlan();
+      const wkNote = (!blind && plan.remainM15 > 96) ? '（含周末/休市 24/7 永续时段）' : '';
       parts.push(`<div class="de-banner">
-        <span>⚠ 当前停在 <b>${esc(C().formatCursorStatus(ST.data.cursorEndSec, ST.data.baseDayOpen, ST.data.baseDayEnd))}</b>，返回日线将自动用剩余 <b>${plan.remainM15}</b> 根 15m 走完当天并校验止损/爆仓（日线进度 +${plan.daysAdvanced} 天）。</span>
+        <span>⚠ 当前停在 <b>${esc(fmtStatus(ST.data.cursorEndSec))}</b>，返回日线将自动用剩余 <b>${plan.remainM15}</b> 根 15m 走完本交易日${wkNote}并校验止损/爆仓（日线进度 +${plan.daysAdvanced} ${(!blind && ST.data.kind !== 'crypto') ? '日' : '天'}）。</span>
         <div class="de-banner-acts">
           <button type="button" class="btn" data-de="cancel-ret">继续留在此处</button>
           <button type="button" class="btn btn-primary" data-de="confirm-ret">确认结清并返回</button>
@@ -914,8 +948,11 @@
     }
     if (ST.data && Math.abs(ST.data.basisPct || 0) > 0.5) {
       const s = ST.data.basisPct > 0 ? '+' : '';
+      const reason = (!blind && ST.data.kind === 'us_stock')
+        ? '属永续/前复权分红或盘后差异'
+        : ((!blind && ST.data.kind === 'metal') ? '属现货与永续基差' : '属数据源基差');
       parts.push(`<div class="de-banner is-info">
-        <span>ℹ 公开 ${esc(ST.data.source)} 与主图日线 D0 收盘价存在 <b>${s}${ST.data.basisPct.toFixed(2)}%</b> 基差（属现货/数据源差异），止损与成交均以小周期实价结算。</span>
+        <span>ℹ 公开 ${esc(ST.data.source)} 与主图日线收盘基准存在 <b>${s}${ST.data.basisPct.toFixed(2)}%</b> 基差（${reason}），止损与成交均以小周期实价结算。</span>
       </div>`);
     }
     el.innerHTML = parts.join('');
@@ -958,7 +995,7 @@
     const px = currentPrice();
     const bal = bridge ? bridge.getBalance() : 0;
     const eq = bridge ? bridge.getEquity(px) : 0;
-    const plan = ST.data ? C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec) : { daysAdvanced: 0 };
+    const plan = currentPlan();
     const remDays = Math.max(0, (ST.ctx?.remainSteps || 0) - plan.daysAdvanced);
     const isShort = ST.side === '空';
     const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
@@ -1082,7 +1119,7 @@
           <button type="button" class="de-chip${ST.tagsExpanded ? ' on' : ''}" data-de="toggle-tags">🏷 开仓标签${ST.selectedTags.size ? ` (${ST.selectedTags.size})` : ''}</button>
           ${renderTagPickerHtml()}
         </div>
-        ${atBase ? '<div class="de-note">提示：当前停在 D0 收盘基准（与主图一致），点「下一根」可推进到未发生的 D+1。</div>' : ''}
+        ${atBase ? `<div class="de-note">提示：当前停在${isBlind() ? ' D0 ' : ''}收盘基准（与主图一致），点「下一根」可推进到后续行情。</div>` : ''}
         <button type="button" class="de-submit ${isShort ? 'short' : 'long'}" data-de="open"${ST.loading || !ST.data || !(px > 0) ? ' disabled' : ''}>
           确认${ST.side === '空' ? '做空' : '做多'} · ${esc(ST.tf)}
         </button>
@@ -1146,9 +1183,9 @@
         if (res.maxR != null) pos.maxR = res.maxR;
         if (res.minR != null) pos.minR = res.minR;
         if (res.triggered) {
-          const dayOpen = C().dayOpenOf(b.time);
-          const dayAdv = Math.max(0, Math.round((dayOpen + C().DAY_SEC - ST.data.baseDayEnd) / C().DAY_SEC));
-          const stepAt = (ST.ctx?.step || 0) + dayAdv;
+          const sess = sessionForBar(b.time);
+          const dayOpen = sess.dayOpenSec;
+          const stepAt = (ST.ctx?.step || 0) + sess.step;
           const out = bridge.stopOut(pos, res.execPx, res.pnl, dayOpen, b.time, '15m', res.reason, stepAt);
           if (out) {
             ST.stoppedCount++;
@@ -1224,7 +1261,7 @@
   async function finishCurrentDay() {
     if (!ST.data || ST.loading || ST.returning || ST.extending) return;
     if (ST.data.cursorEndSec >= ST.data.maxEndSec) return;
-    const next = C().nextDayEnd(ST.data.cursorEndSec, ST.data.maxEndSec);
+    const next = C().nextDayEnd(ST.data.cursorEndSec, ST.data.maxEndSec, ST.data.sessions);
     await advanceTo(next);
   }
 
@@ -1245,7 +1282,7 @@
     }
     const bar = current15mBar();
     const exactT = bar ? bar.time : (ST.data.cursorEndSec - C().M15_SEC);
-    const dayOpen = C().dayOpenOf(exactT);
+    const dayOpen = sessionForBar(exactT).dayOpenSec;
     const stepAt = currentDailyStep();
     const tags = [...ST.selectedTags];
     const logic = `下钻 ${ST.tf} 入场` + (tags.length ? ` · ${tags.join(' / ')}` : '');
@@ -1297,7 +1334,7 @@
     if (!pos) return;
     const bar = current15mBar();
     const exactT = bar ? bar.time : (ST.data.cursorEndSec - C().M15_SEC);
-    const dayOpen = C().dayOpenOf(exactT);
+    const dayOpen = sessionForBar(exactT).dayOpenSec;
     const stepAt = currentDailyStep();
     const out = bridge.close(pos, ratio, px, dayOpen, exactT, ST.tf, ratio >= 1 ? `下钻 ${ST.tf} 平仓` : `下钻 ${ST.tf} 减仓`, stepAt);
     if (!out) return;
@@ -1321,11 +1358,12 @@
       closeImmediate();
       return;
     }
-    const plan = C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec);
+    const plan = currentPlan();
     if (plan.daysAdvanced === 0) {
       const opened = ST.openedCount;
+      const baseEnd = ST.data?.baseDayEnd;
       closeImmediate();
-      root.commitTrainerDrillAdvance?.(0, ST.data?.baseDayEnd);
+      root.commitDrillAdvance?.(0, baseEnd);
       if (opened > 0) root.showToast?.(`✓ 已返回日线 · 新增 ${opened} 笔下钻仓位`, 'ok', 1800);
       return;
     }
@@ -1352,15 +1390,16 @@
       const daysAdv = plan.daysAdvanced;
       const opened = ST.openedCount;
       const stopped = ST.stoppedCount;
+      const unit = (!isBlind() && ST.data?.kind !== 'crypto') ? '日' : '天';
       closeImmediate();
-      root.commitTrainerDrillAdvance?.(daysAdv, targetDayEnd);
+      root.commitDrillAdvance?.(daysAdv, targetDayEnd);
       if (settleHits.length) {
-        root.showToast?.(`⚠ 返回日线 (+${daysAdv} 天) · 结清当天剩余时段触发 ${settleHits.length} 笔止损/强平`, 'warn', 3200);
+        root.showToast?.(`⚠ 返回日线 (+${daysAdv} ${unit}) · 结清当天剩余时段触发 ${settleHits.length} 笔止损/强平`, 'warn', 3200);
       } else {
         const extra = [];
         if (opened) extra.push(`开仓 ${opened} 笔`);
         if (stopped) extra.push(`止损 ${stopped} 笔`);
-        root.showToast?.(`✓ 已返回日线 (+${daysAdv} 天)${extra.length ? ' · ' + extra.join(' / ') : ''}`, 'ok', 2200);
+        root.showToast?.(`✓ 已返回日线 (+${daysAdv} ${unit})${extra.length ? ' · ' + extra.join(' / ') : ''}`, 'ok', 2200);
       }
     } finally {
       ST.returning = false;
@@ -1377,7 +1416,7 @@
       return;
     }
     if (ST.data && !ST.error) {
-      const plan = C().computeReturnPlan(ST.data.baseDayEnd, ST.data.cursorEndSec);
+      const plan = currentPlan();
       if (plan.needFinishPartialDay && !ST.confirmReturn) {
         ST.confirmReturn = true;
         renderBanners();
@@ -1416,6 +1455,7 @@
     try {
       ST.data = await C().loadInitialWindow(ST.ctx.sym, ST.ctx.dayOpenSec, {
         refDayClose: ST.ctx.refDayClose,
+        futureDayOpens: ST.ctx.futureDayOpens,
         maxDayEndSec: ST.ctx.maxDayEndSec,
         signal: ST.abortCtrl.signal,
       });
@@ -1437,11 +1477,12 @@
     }
   }
 
-  async function openDrillEntry() {
-    const ctx = root.getTrainerDrillContext?.();
+  async function openDrillEntry(targetMode = null) {
+    const modeArg = (targetMode === 'replay' || targetMode === 'trainer') ? targetMode : null;
+    const ctx = root.getDrillContext?.(modeArg) || root.getTrainerDrillContext?.();
     if (!ctx) {
-      const st = root.getTrainerDrillState?.();
-      root.showToast?.('⚠ ' + (st?.title || '当前状态暂不支持小周期下钻'), 'warn', 2400);
+      const st = root.getDrillState?.(modeArg) || root.getTrainerDrillState?.();
+      root.showToast?.('⚠ ' + (st?.title || '当前状态暂不支持小周期下钻'), 'warn', 2600);
       return;
     }
     if (typeof stopPlay === 'function') stopPlay();

@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261217t4';
+  const BUNDLE_V = '20261217t5';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -188,15 +188,19 @@
     }, true);
 
     // 3b. 标签管理按钮与快捷键 T
-    document.getElementById('trainerDrillBtn')?.addEventListener('pointerenter', () => { ensure('drill').catch(() => {}); }, { once: true, passive: true });
-    document.getElementById('trainerDrillBtn')?.addEventListener('click', async () => {
-      try {
-        await ensure('drill');
-        window.openDrillEntry?.();
-      } catch (e) {
-        console.warn('[lazy:drill]', e);
-        window.showToast?.('⚠ 下钻模块加载失败，请刷新重试', 'warn', 2600);
-      }
+    ['trainerDrillBtn', 'replayDrillBtn'].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('pointerenter', () => { ensure('drill').catch(() => {}); }, { once: true, passive: true });
+      el.addEventListener('click', async () => {
+        try {
+          await ensure('drill');
+          window.openDrillEntry?.(id === 'replayDrillBtn' ? 'replay' : 'trainer');
+        } catch (e) {
+          console.warn('[lazy:drill]', e);
+          window.showToast?.('⚠ 下钻模块加载失败，请刷新重试', 'warn', 2600);
+        }
+      });
     });
     document.getElementById('tagStudioBtn')?.addEventListener('pointerenter', () => { ensure('tags').catch(() => {}); }, { once: true, passive: true });
     document.getElementById('tagStudioBtn')?.addEventListener('click', async e => {

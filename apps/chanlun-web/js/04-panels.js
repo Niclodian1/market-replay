@@ -314,8 +314,10 @@ async function setTF(tf){
   const needChunkLoad = CHUNK_TFS.includes(tf) && !(ChunkStore.win && ChunkStore.win.key === `${currentSym}/${TF_DIR[tf]}`);
   if (!switching && !needChunkLoad) return;
   stopPlay();
+  if (tf !== '1D') window.closeDrillEntry?.({ force: true });
   _activeSubPane = null;
   activeTF = tf;
+  window.updateReplayDrillUI?.();
   if (typeof renderTfTabs === 'function') renderTfTabs();
   document.querySelectorAll('#tfToggle button').forEach(b => b.classList.toggle('active', b.dataset.tf === tf));
   document.getElementById('symbolBadge').textContent = `${DATA.meta.symbol} · ${tf}`;
@@ -443,6 +445,7 @@ function setReplayT(ts){
   checkAccountBlowup();      // 账户级爆仓: 净值≤0 强平并结束本局
   if (typeof window.dismissOpenUndoToasts === 'function') window.dismissOpenUndoToasts();
   refreshAll({ light: true, step: true });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
+  window.updateReplayDrillUI?.();
 }
 // 模式徽标与重点色: 复盘=蓝 / 练习=橙; body class 统一由这里维护
 function updateModeBadge(){
@@ -460,6 +463,7 @@ function updateModeBadge(){
   }
   el.textContent = txt;
   el.className = 'mode-badge' + (cls ? ' ' + cls : '');
+  window.updateReplayDrillUI?.();
 }
 function resolveBarTime(ts){
   const times = allTimes();
@@ -504,10 +508,12 @@ function enterReplay(ts){
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();   // 刷新复盘模式显示与按钮可用态
   refreshAll();
+  window.updateReplayDrillUI?.();
   if (typeof setSideTab === 'function') setSideTab('trade');
 }
 function exitReplay(){
   stopPlay();
+  window.closeDrillEntry?.({ force: true });
   replayT = null;
   document.getElementById('replayCtl').style.display = 'none';
   document.getElementById('replayBtn').textContent = '进入复盘';
@@ -517,6 +523,7 @@ function exitReplay(){
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
   renderJournal();   // 退出复盘: 刷新模式显示与按钮可用态
   refreshAll();
+  window.updateReplayDrillUI?.();
   if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
   chart.timeScale().fitContent();
 }

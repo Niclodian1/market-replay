@@ -22,20 +22,29 @@ function makeBars15(startSec, count, basePx = 100) {
   return out;
 }
 
-test('canDrill: 仅允许 BTC/ETH/SOL 在 1D 且有历史起点与剩余步数时下钻', () => {
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+
+test('canDrill: 仅允许 26 个支持品种（3 加密 + 2 贵金属 + 21 美股，不含 PEPE/HYPE/FCX/指数）', () => {
+  assert.equal(DrillCore.SUPPORTED_LIST.length, 26);
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 10 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'ETHUSDT', tf: '1D', dayOpenSec: D0, remainSteps: 1 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'SOL', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).ok, true);
+  assert.equal(DrillCore.canDrill({ sym: 'XAU', tf: '1D', dayOpenSec: Date.UTC(2025, 4, 1) / 1000, remainSteps: 5 }).ok, true);
+  assert.equal(DrillCore.canDrill({ sym: 'BRK.B', tf: '1D', dayOpenSec: Date.UTC(2026, 6, 1) / 1000, remainSteps: 5 }).ok, true);
+  assert.equal(DrillCore.canDrill({ sym: 'AAPL', tf: '1D', dayOpenSec: Date.UTC(2026, 6, 1) / 1000, remainSteps: 5 }).ok, true);
 
-  assert.equal(DrillCore.canDrill({ sym: 'PEPE', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_sym');
-  assert.equal(DrillCore.canDrill({ sym: 'HYPE', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_sym');
-  assert.equal(DrillCore.canDrill({ sym: 'AAPL', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_sym');
+  for (const bad of ['PEPE', '1000PEPEUSDT', 'HYPE', 'FCX', 'SPX', 'SPXUSDT', 'NDX', '0700_HK', '9988_HK', '600519_SS', 'TLT', 'USDJPY']) {
+    assert.equal(DrillCore.canDrill({ sym: bad, tf: '1D', dayOpenSec: Date.UTC(2026, 10, 1) / 1000, remainSteps: 5 }).reason, 'unsupported_sym', `${bad} 应被拒绝`);
+  }
+  assert.equal(DrillCore.canDrill({ sym: 'AAPL', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).reason, 'before_inception');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1W', dayOpenSec: D0, remainSteps: 5 }).reason, 'unsupported_tf');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 0 }).reason, 'no_future');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 5, researchMode: true }).reason, 'research_mode');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 5, isCaseDataset: true }).reason, 'case_dataset');
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: Date.UTC(2016, 0, 1) / 1000, remainSteps: 5 }).reason, 'before_inception');
   assert.equal(DrillCore.canDrill({ sym: 'SOL', tf: '1D', dayOpenSec: Date.UTC(2019, 5, 1) / 1000, remainSteps: 5 }).reason, 'before_inception');
+  assert.equal(DrillCore.canDrill({ sym: 'XAUUSD', tf: '1D', dayOpenSec: Date.UTC(2025, 3, 1) / 1000, remainSteps: 5 }).reason, 'before_inception');
 });
 
 test('buildVisibleSeries: 严格前缀因果（篡改未来 15m 柱对 15m/1H/4H 零影响）', () => {
@@ -201,4 +210,130 @@ test('loadInitialWindow: 币安主源命中缓存，失败自动回退 OKX', asy
   });
   assert.equal(st3.source, 'okx-15m');
   assert.ok(st3.bars15m.some(b => b.time >= D1));
+});
+
+function buildSingleFileZip(filename, text, compress = true) {
+  const nameBuf = Buffer.from(filename, 'utf8');
+  const rawBuf = Buffer.from(text, 'utf8');
+  const dataBuf = compress ? zlib.deflateRawSync(rawBuf) : rawBuf;
+  const method = compress ? 8 : 0;
+  const lfh = Buffer.alloc(30);
+  lfh.writeUInt32LE(0x04034b50, 0);
+  lfh.writeUInt16LE(20, 4);
+  lfh.writeUInt16LE(method, 8);
+  lfh.writeUInt32LE(dataBuf.length, 18);
+  lfh.writeUInt32LE(rawBuf.length, 22);
+  lfh.writeUInt16LE(nameBuf.length, 26);
+  const cdOff = lfh.length + nameBuf.length + dataBuf.length;
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(20, 4);
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(method, 10);
+  cd.writeUInt32LE(dataBuf.length, 20);
+  cd.writeUInt32LE(rawBuf.length, 24);
+  cd.writeUInt16LE(nameBuf.length, 28);
+  cd.writeUInt32LE(0, 42);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + nameBuf.length, 12);
+  eocd.writeUInt32LE(cdOff, 16);
+  return Buffer.concat([lfh, nameBuf, dataBuf, cd, nameBuf, eocd]);
+}
+
+test('美股 ET 夏/冬令时收盘与跨周末交易日会话映射', () => {
+  const summer = Date.UTC(2026, 6, 1) / 1000; // EDT -> 20:00 UTC
+  const winter = Date.UTC(2026, 11, 1) / 1000; // EST -> 21:00 UTC
+  assert.equal(DrillCore.isUsEdt(summer), true);
+  assert.equal(DrillCore.isUsEdt(winter), false);
+  assert.equal(DrillCore.sessionCloseOf(summer, 'us_et'), summer + 20 * H1_SEC);
+  assert.equal(DrillCore.sessionCloseOf(winter, 'us_et'), winter + 21 * H1_SEC);
+
+  const fri = Date.UTC(2026, 11, 4) / 1000;
+  const mon = Date.UTC(2026, 11, 7) / 1000;
+  const tue = Date.UTC(2026, 11, 8) / 1000;
+  const sessions = DrillCore.buildSessions(fri, [mon, tue], 'us_et', Date.UTC(2026, 11, 20) / 1000);
+  assert.equal(sessions.length, 3);
+  assert.equal(sessions[0].closeSec, fri + 21 * H1_SEC);
+  assert.equal(sessions[1].closeSec, mon + 21 * H1_SEC);
+
+  // 周六 12:00 UTC 归属周一交易日（仅推进 1 根日线）
+  const satNoon = Date.UTC(2026, 11, 5, 12, 0) / 1000;
+  const plan = DrillCore.computeReturnPlan(sessions[0].closeSec, satNoon, sessions);
+  assert.equal(plan.daysAdvanced, 1);
+  assert.equal(plan.targetDayEnd, mon + 21 * H1_SEC);
+  assert.equal(plan.needFinishPartialDay, true);
+  assert.equal(plan.remainM15, (mon + 21 * H1_SEC - satNoon) / M15_SEC);
+
+  const mapped = DrillCore.sessionForBarTime(satNoon, sessions, fri, sessions[0].closeSec);
+  assert.equal(mapped.step, 1);
+  assert.equal(mapped.dayOpenSec, mon);
+
+  assert.equal(DrillCore.nextDayEnd(sessions[0].closeSec, sessions[2].closeSec, sessions), mon + 21 * H1_SEC);
+
+  // 复盘真实标签 vs 盲测中性标签
+  const realSt = DrillCore.formatCursorStatus(sessions[0].closeSec, fri, sessions[0].closeSec, { blind: false, session: 'us_et', sessions });
+  assert.ok(realSt.includes('2026-12-04') && realSt.includes('16:00 ET'));
+  const blindClosed = DrillCore.formatCursorStatus(sessions[1].closeSec, fri, sessions[0].closeSec, { blind: true, session: 'us_et', sessions });
+  assert.equal(blindClosed, 'D+1 收盘');
+});
+
+test('TradFi 拉取链：ZIP 归档解压、OKX 覆盖早期/近期、06-trainer.js DRILL_INCEPTION 严格一致', async () => {
+  DrillCore.clearCache();
+  const d0 = Date.UTC(2026, 11, 1) / 1000;
+  const csvLines = ['open_time,open,high,low,close,volume'];
+  for (let i = 0; i < 96; i++) {
+    csvLines.push(`${(d0 + i * M15_SEC) * 1000},420,425,418,422,100`);
+  }
+  const zipBuf = buildSingleFileZip('TSLAUSDT-15m-2026-12-01.zip', csvLines.join('\n'), true);
+  const txt = await DrillCore.unzipFirstText(zipBuf);
+  assert.equal(DrillCore.parseCsvKlines(txt, M15_SEC).length, 96);
+
+  const seenHosts = [];
+  const mockZipFetch = async url => {
+    const u = new URL(url);
+    seenHosts.push(u.hostname + u.pathname);
+    if (u.hostname === 'data.binance.vision') {
+      return { ok: true, arrayBuffer: async () => zipBuf };
+    }
+    return { ok: false, status: 404 };
+  };
+  const r1 = await DrillCore.fetchKlinesRange('TSLA', '15m', d0, d0 + DAY_SEC, {
+    nowSec: Date.UTC(2026, 11, 17) / 1000,
+    fetchFn: mockZipFetch,
+  });
+  assert.equal(r1.source, 'binance-um-15m');
+  assert.equal(r1.bars.length, 96);
+  assert.ok(seenHosts.every(h => h.startsWith('data.binance.vision')));
+
+  // XAUUSD 在 2025-05 早于币安上线，直接走 OKX
+  DrillCore.clearCache();
+  const may1 = Date.UTC(2025, 4, 1) / 1000;
+  const okxOnlyFetch = async url => {
+    const u = new URL(url);
+    assert.equal(u.hostname, 'www.okx.com');
+    const after = Math.floor(Number(u.searchParams.get('after')) / 1000);
+    const rows = [];
+    for (let i = 1; i <= 100; i++) rows.push([String((after - i * M15_SEC) * 1000), '3200', '3210', '3190', '3205', '5']);
+    return { ok: true, json: async () => ({ code: '0', data: rows }) };
+  };
+  const r2 = await DrillCore.fetchKlinesRange('XAUUSD', '15m', may1, may1 + DAY_SEC, {
+    nowSec: Date.UTC(2026, 11, 17) / 1000,
+    fetchFn: okxOnlyFetch,
+  });
+  assert.equal(r2.source, 'okx-15m');
+  assert.equal(r2.bars.length, 96);
+
+  // 校验 06-trainer.js 中 DRILL_INCEPTION 与 DrillCore.SUPPORTED_SYMBOLS 完全同步
+  const trSrc = fs.readFileSync(new URL('../js/06-trainer.js', import.meta.url), 'utf8');
+  const m = trSrc.match(/const DRILL_INCEPTION = \{([\s\S]*?)\};/);
+  assert.ok(m, '未找到 DRILL_INCEPTION');
+  const _dUtc = (y, mo, d) => Date.UTC(y, mo - 1, d) / 1000;
+  const map = Function('_dUtc', `return {${m[1]}};`)(_dUtc);
+  assert.deepEqual(Object.keys(map).sort(), [...DrillCore.SUPPORTED_LIST].sort());
+  for (const sym of DrillCore.SUPPORTED_LIST) {
+    assert.equal(map[sym], DrillCore.SUPPORTED_SYMBOLS[sym].inceptionSec, `${sym} inceptionSec 不一致`);
+  }
 });
