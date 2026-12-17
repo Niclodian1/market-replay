@@ -50,6 +50,14 @@
     return s + v.toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'U';
   }
 
+  const STOP_SPEC = {
+    bar:   { key: 'L', label: '本根极值', short: '本根', color: '#f59e0b' },
+    swing: { key: 'P', label: '前波段',   short: '波段', color: '#0ea5e9' },
+    atr:   { key: 'A', label: '1.5×ATR',  short: 'ATR',  color: '#a855f7' },
+  };
+  const STOP_ORDER = ['bar', 'swing', 'atr'];
+  const CUSTOM_STOP_COLOR = '#f23645';
+
   const ST = {
     open: false,
     loading: false,
@@ -64,6 +72,14 @@
     maOn: { 20: true, 60: true, 120: true },
     side: '多',
     stopStr: '',
+    stopMethod: null,   // null | 'bar' | 'swing' | 'atr' | 'pct' | 'chart' | 'manual'
+    showStopTiers: true,
+    stops: { bar: null, swing: null, atr: null },
+    stopLines: [],      // [{ key, price, color, line }]
+    stopFocus: null,    // { min, max } | null
+    dragStop: null,
+    dragSuppressUntil: 0,
+    hostCleanup: null,
     marginStr: '10000',
     levStr: '5',
     selectedTags: new Set(),
@@ -85,7 +101,13 @@
     markersApi: null,
     priceLines: [],
     lastVisibleBars: [],
+    barIdxMap: new Map(),
     hoverBar: null,
+    distNodes: null,
+    chartGeom: { hostW: 600, hostH: 400, rightW: 68 },
+    geomRo: null,
+    crossRaf: 0,
+    pendingCross: null,
   };
 
   function ensureStyles() {
@@ -121,8 +143,10 @@
       .de-ma-btn.on{opacity:1}
       .de-pick-tip{position:absolute;bottom:34px;left:50%;transform:translateX(-50%);z-index:5;padding:5px 12px;border-radius:999px;background:var(--mode-trainer,#f59e0b);color:#0b0e14;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.35);display:inline-flex;align-items:center;gap:8px}
       .de-pick-tip button{background:rgba(0,0,0,.18);border:none;color:#0b0e14;font-weight:700;padding:1px 7px;border-radius:999px;cursor:pointer;font-size:11px}
-      .de-state-mask{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:color-mix(in srgb,var(--plane,#090c10) 90%,transparent);color:var(--ink,#edf2f9);padding:20px;text-align:center}
+      .de-state-mask{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:color-mix(in srgb,var(--plane,#090c10) 90%,transparent);color:var(--ink,#edf2f9);padding:20px;text-align:center}
       .de-pick-tip[hidden],.de-state-mask[hidden]{display:none}
+      #drillDistTag{z-index:5}
+      #drillChartHost.de-line-hover,#drillChartHost.de-line-hover canvas,#drillChartHost.de-stop-dragging,#drillChartHost.de-stop-dragging canvas{cursor:ns-resize!important}
       .de-state-mask p{margin:0;max-width:420px;font-size:13px;color:var(--ink-2,#aeb9cc)}
       .de-side{border-left:1px solid var(--border,#1e2635);background:var(--surface,#0f141d);overflow:auto;padding:10px 12px 16px;display:flex;flex-direction:column;gap:10px;min-height:0}
       .de-acct{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:var(--surface-2,#151b26);border:1px solid var(--border,#1e2635);border-radius:9px;padding:7px 9px}
@@ -146,6 +170,15 @@
       .de-chip{background:var(--panel,#1b2230);border:1px solid var(--border,#1e2635);color:var(--ink-2,#aeb9cc);border-radius:6px;padding:2px 7px;font-size:11px;cursor:pointer}
       .de-chip:hover{border-color:var(--accent-border,rgba(59,130,246,.42));color:var(--ink,#edf2f9)}
       .de-chip.on{background:var(--accent-soft,rgba(59,130,246,.16));border-color:var(--accent,#3b82f6);color:var(--accent,#3b82f6);font-weight:600}
+      .de-stop-tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+      .de-stop-tiers button{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:0;height:27px;padding:0 4px;border-radius:6px;border:1px solid var(--border,#1e2635);background:var(--panel,#1b2230);color:var(--ink-2,#aeb9cc);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}
+      .de-stop-tiers button:hover:not(:disabled){border-color:var(--stop-col);color:var(--ink,#edf2f9)}
+      .de-stop-tiers button .de-sdot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;border:1.5px dashed var(--stop-col);opacity:.9}
+      .de-stop-tiers button .de-spct{font-style:normal;font-size:10px;opacity:.78;font-family:var(--font-mono,monospace)}
+      .de-stop-tiers button kbd{font-size:9.5px;opacity:.62;font-family:var(--font-mono,monospace)}
+      .de-stop-tiers button.active{color:var(--stop-col);background:color-mix(in srgb,var(--stop-col) 15%,transparent);border-color:color-mix(in srgb,var(--stop-col) 72%,transparent)}
+      .de-stop-tiers button.active .de-sdot{border-style:solid;background:var(--stop-col);opacity:1;box-shadow:0 0 5px color-mix(in srgb,var(--stop-col) 60%,transparent)}
+      .de-stop-tiers button:disabled{opacity:.35;cursor:not-allowed}
       .de-risk{background:var(--plane,#090c10);border:1px solid var(--border,#1e2635);border-radius:8px;padding:7px 9px;font-size:11.5px;display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}
       .de-risk span{color:var(--muted,#6d788c)}
       .de-risk b{text-align:right}
@@ -177,7 +210,7 @@
         .de-body{grid-template-columns:1fr;grid-template-rows:minmax(260px,46vh) minmax(0,1fr)}
         .de-side{border-left:none;border-top:1px solid var(--border,#1e2635)}
         .de-head{padding:7px 10px;gap:6px}
-        .de-title span.de-title-txt,.de-seg button kbd{display:none}
+        .de-title span.de-title-txt,.de-seg button kbd,.de-stop-tiers button kbd{display:none}
       }
     `;
     document.head.appendChild(st);
@@ -228,8 +261,332 @@
     if (ST.events.length > 30) ST.events.length = 30;
   }
 
+  function hideDistTag() {
+    const el = document.getElementById('drillDistTag');
+    if (el && el.style.display !== 'none') el.style.display = 'none';
+  }
+
+  function ensureDistNodes(dist) {
+    if (ST.distNodes && ST.distNodes.host === dist) return ST.distNodes;
+    dist.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
+    ST.distNodes = {
+      host: dist,
+      pp: dist.querySelector('[data-pp]'),
+      dp: dist.querySelector('[data-dp]'),
+      nb: dist.querySelector('[data-nb]'),
+    };
+    return ST.distNodes;
+  }
+
+  function refreshChartGeom() {
+    const host = document.getElementById('drillChartHost');
+    if (!host) return;
+    const rc = host.getBoundingClientRect();
+    ST.chartGeom.hostW = rc.width || 600;
+    ST.chartGeom.hostH = rc.height || 400;
+    try {
+      const rw = ST.chart?.priceScale?.('right')?.width?.();
+      if (rw && Number.isFinite(rw)) ST.chartGeom.rightW = Math.max(54, rw);
+    } catch {}
+  }
+
+  function flushCrosshair() {
+    ST.crossRaf = 0;
+    const param = ST.pendingCross;
+    ST.pendingCross = null;
+    const host = document.getElementById('drillChartHost');
+    if (!param || !ST.candleSeries || !ST.lastVisibleBars.length) {
+      if (ST.hoverBar !== null) { ST.hoverBar = null; renderHud(); }
+      hideDistTag();
+      host?.classList.remove('de-line-hover');
+      return;
+    }
+    const prevHover = ST.hoverBar;
+    if (!param.time || !param.seriesData) {
+      ST.hoverBar = null;
+    } else {
+      const d = param.seriesData.get(ST.candleSeries);
+      const idx = d ? ST.barIdxMap.get(d.time) : undefined;
+      ST.hoverBar = idx != null ? ST.lastVisibleBars[idx] : null;
+    }
+    if (ST.hoverBar !== prevHover) renderHud();
+
+    const pt = param.point;
+    const refPx = currentPrice();
+    const inPane = !!(pt && pt.x >= 0 && pt.y >= 0 && pt.y <= ST.chartGeom.hostH);
+    if (host) {
+      const hoverHit = !ST.pickingStop && !ST.dragStop && inPane && hitStopLine(pt.y, 9) != null;
+      host.classList.toggle('de-line-hover', hoverHit);
+    }
+    const dist = document.getElementById('drillDistTag');
+    if (!dist || !inPane || !(refPx > 0) || ST.dragStop || ST.loading) {
+      hideDistTag();
+      return;
+    }
+    const px = ST.candleSeries.coordinateToPrice(pt.y);
+    if (!Number.isFinite(px)) { hideDistTag(); return; }
+    const dp = px - refPx;
+    const pp = (dp / refPx) * 100;
+    const idx = param.time != null ? ST.barIdxMap.get(param.time) : undefined;
+    const nb = idx != null ? Math.max(0, ST.lastVisibleBars.length - 1 - idx) : 0;
+    const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
+    const dn = ensureDistNodes(dist);
+    dn.pp.textContent = (pp >= 0 ? '+' : '') + pp.toFixed(2) + '%';
+    dn.pp.style.color = col;
+    dn.dp.textContent = (dp >= 0 ? '+' : '') + dp.toFixed(ST.precision);
+    dn.dp.style.color = col;
+    dn.nb.textContent = nb > 0 ? `${nb}根` : '';
+    dn.nb.style.display = nb > 0 ? '' : 'none';
+    const wStr = Math.max(52, Math.round(ST.chartGeom.rightW) - 2) + 'px';
+    if (dist.style.width !== wStr) dist.style.width = wStr;
+    const tagH = nb > 0 ? 44 : 32;
+    const top = (pt.y > ST.chartGeom.hostH - tagH - 18)
+      ? Math.max(4, pt.y - tagH - 13)
+      : (pt.y + 13);
+    dist.style.top = Math.round(top) + 'px';
+    if (dist.style.display !== 'block') dist.style.display = 'block';
+  }
+
+  function snapStopPx(raw, isShort, entryPx) {
+    if (!Number.isFinite(raw) || raw <= 0 || !(entryPx > 0)) return null;
+    if (isShort ? raw <= entryPx : raw >= entryPx) return null;
+    const step = Math.pow(10, -ST.precision);
+    const snapped = isShort ? Math.ceil(raw / step) * step : Math.floor(raw / step) * step;
+    const v = +snapped.toFixed(ST.precision);
+    if (v <= 0 || (isShort ? v <= entryPx : v >= entryPx)) return +raw.toPrecision(8);
+    return v;
+  }
+
+  function recomputeStops({ sideFlipped = false } = {}) {
+    const px = currentPrice();
+    const isShort = ST.side === '空';
+    const out = { bar: null, swing: null, atr: null };
+    if (root.QuickCore?.stops && ST.lastVisibleBars.length && px > 0) {
+      const tuples = ST.lastVisibleBars.map(b => [b.time, b.open, b.high, b.low, b.close, b.volume || 0]);
+      const raw = root.QuickCore.stops(tuples, ST.side, px);
+      for (const m of STOP_ORDER) out[m] = snapStopPx(raw[m], isShort, px);
+    }
+    ST.stops = out;
+    if (ST.stopMethod && STOP_SPEC[ST.stopMethod]) {
+      const next = out[ST.stopMethod];
+      if (next != null) {
+        ST.stopStr = String(next);
+      } else {
+        ST.stopStr = '';
+        ST.stopMethod = null;
+      }
+    } else if (sideFlipped && ST.stopStr.trim()) {
+      const cur = parseFloat(ST.stopStr);
+      if (Number.isFinite(cur) && px > 0 && (isShort ? cur <= px : cur >= px)) {
+        ST.stopStr = '';
+        ST.stopMethod = null;
+      }
+    }
+  }
+
+  function selectStopTier(method, notify = false) {
+    const spec = STOP_SPEC[method];
+    if (!spec) return false;
+    const px = ST.stops[method];
+    if (px == null) {
+      if (notify) root.showToast?.(`⚠ ${spec.label}止损在当前 K 线不可用`, 'warn', 1800);
+      return false;
+    }
+    ST.stopMethod = method;
+    ST.stopStr = String(px);
+    ST.pickingStop = null;
+    renderPickBanner();
+    renderPriceLines({ updateFocus: true });
+    renderSide();
+    if (notify) root.showToast?.(`✓ 已选${spec.label}止损 ${fmtPx(px, ST.precision)}`, 'info', 1400);
+    return true;
+  }
+
+  function hitStopLine(localY, tol = 9) {
+    if (!ST.candleSeries || !Number.isFinite(localY)) return null;
+    let best = null;
+    let bestD = tol + 0.0001;
+    const draft = parseFloat(ST.stopStr);
+    if (Number.isFinite(draft) && draft > 0) {
+      const py = ST.candleSeries.priceToCoordinate(draft);
+      if (py != null) {
+        const d = Math.abs(py - localY);
+        if (d <= tol && d < bestD) { bestD = d; best = ST.stopMethod || 'manual'; }
+      }
+    }
+    if (ST.showStopTiers) {
+      for (const m of STOP_ORDER) {
+        const px = ST.stops[m];
+        if (px == null) continue;
+        const py = ST.candleSeries.priceToCoordinate(px);
+        if (py == null) continue;
+        const d = Math.abs(py - localY);
+        if (d <= tol && d < bestD) { bestD = d; best = m; }
+      }
+    }
+    return best;
+  }
+
+  function computeDrillStopFocus(entry, selectedStop) {
+    if (!(entry > 0)) return null;
+    const pts = [entry];
+    if (Number.isFinite(selectedStop) && selectedStop > 0 && Math.abs(selectedStop - entry) / entry <= 0.25) {
+      pts.push(selectedStop);
+    }
+    if (ST.showStopTiers) {
+      for (const m of STOP_ORDER) {
+        const s = ST.stops[m];
+        if (Number.isFinite(s) && s > 0 && Math.abs(s - entry) / entry <= 0.12) pts.push(s);
+      }
+    }
+    if (pts.length < 2) return null;
+    const mn = Math.min(...pts);
+    const mx = Math.max(...pts);
+    const pad = Math.max((mx - mn) * 0.12, entry * 0.0012);
+    return { min: Math.max(1e-12, mn - pad), max: mx + pad };
+  }
+
+  function applyStopFocus(entry, selectedStop, autoScaleNow = false) {
+    if (!ST.candleSeries) return;
+    ST.stopFocus = computeDrillStopFocus(entry, selectedStop);
+    try {
+      ST.candleSeries.applyOptions({
+        autoscaleInfoProvider: ST.stopFocus
+          ? (baseImpl) => {
+              const base = typeof baseImpl === 'function' ? baseImpl() : null;
+              if (!ST.stopFocus) return base;
+              if (!base || !base.priceRange) return { priceRange: { minValue: ST.stopFocus.min, maxValue: ST.stopFocus.max } };
+              return {
+                ...base,
+                priceRange: {
+                  minValue: Math.min(base.priceRange.minValue, ST.stopFocus.min),
+                  maxValue: Math.max(base.priceRange.maxValue, ST.stopFocus.max),
+                },
+              };
+            }
+          : undefined,
+      });
+      if (autoScaleNow && ST.stopFocus) {
+        ST.candleSeries.priceScale().applyOptions({ autoScale: true });
+      }
+    } catch {}
+  }
+
+  function bindHostDrag(host) {
+    if (!host) return null;
+    const onDown = e => {
+      if (!ST.open || !ST.data || ST.loading || ST.returning || ST.pickingStop || !ST.candleSeries) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const rc = host.getBoundingClientRect();
+      const localY = e.clientY - rc.top;
+      const tol = e.pointerType === 'touch' ? 16 : 10;
+      const hit = hitStopLine(localY, tol);
+      if (!hit) return;
+      const entry = currentPrice();
+      if (!(entry > 0)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const liveEntry = ST.stopLines.find(l => l.key === hit);
+      const initPx = STOP_SPEC[hit] ? (ST.stops[hit] ?? entry) : (parseFloat(ST.stopStr) || entry);
+      ST.dragStop = { id: e.pointerId, hit, entry, startY: e.clientY, moved: false, price: initPx, liveLine: liveEntry?.line || null };
+      hideDistTag();
+      host.classList.add('de-stop-dragging');
+      try { ST.chart?.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
+      try { host.setPointerCapture(e.pointerId); } catch {}
+    };
+    const onMove = e => {
+      const d = ST.dragStop;
+      if (!d || e.pointerId !== d.id || !ST.candleSeries) return;
+      const rc = host.getBoundingClientRect();
+      const localY = Math.max(8, Math.min(rc.height - 8, e.clientY - rc.top));
+      if (Math.abs(e.clientY - d.startY) >= 4) d.moved = true;
+      if (!d.moved) return;
+      const rawPx = ST.candleSeries.coordinateToPrice(localY);
+      if (!Number.isFinite(rawPx) || rawPx <= 0) return;
+      const snapped = +rawPx.toFixed(ST.precision);
+      d.price = snapped;
+      const isShort = ST.side === '空';
+      const valid = isShort ? snapped > d.entry : snapped < d.entry;
+      try {
+        if (d.liveLine) {
+          d.liveLine.applyOptions({
+            price: snapped,
+            color: valid ? CUSTOM_STOP_COLOR : '#94a3b8',
+            lineWidth: 2,
+            lineStyle: 0,
+            title: '↕ 止损·拖拽',
+          });
+        }
+      } catch {}
+      const badge = document.getElementById('drillDragBadge');
+      if (badge) {
+        const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
+        const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+        const pct = ((snapped / d.entry) - 1) * 100;
+        const risk = valid && margin > 0 ? margin * lev * Math.abs(d.entry - snapped) / d.entry : null;
+        badge.textContent = valid
+          ? `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${risk.toFixed(0)}U` : ''})`
+          : `⚠ 止损须在${isShort ? '上方' : '下方'}`;
+        badge.style.right = (Math.max(54, Math.round(ST.chartGeom.rightW)) + 8) + 'px';
+        badge.style.top = Math.round(Math.max(8, Math.min(rc.height - 32, localY - 14))) + 'px';
+        badge.hidden = false;
+      }
+    };
+    const onEnd = e => {
+      const d = ST.dragStop;
+      if (!d || (e.pointerId != null && e.pointerId !== d.id)) return;
+      ST.dragStop = null;
+      host.classList.remove('de-stop-dragging');
+      try { ST.chart?.applyOptions({ handleScroll: true, handleScale: true }); } catch {}
+      const badge = document.getElementById('drillDragBadge');
+      if (badge) badge.hidden = true;
+      ST.dragSuppressUntil = Date.now() + 260;
+      if (!d.moved) {
+        if (STOP_SPEC[d.hit]) selectStopTier(d.hit, false);
+        return;
+      }
+      const isShort = ST.side === '空';
+      const valid = isShort ? d.price > d.entry : d.price < d.entry;
+      if (!valid) {
+        root.showToast?.(`⚠ ${ST.side}单止损须位于现价 ${fmtPx(d.entry, ST.precision)} 的${isShort ? '上方' : '下方'}`, 'warn', 2000);
+        renderPriceLines();
+        return;
+      }
+      ST.stopStr = String(d.price);
+      ST.stopMethod = 'chart';
+      renderPriceLines({ updateFocus: true });
+      renderSide();
+    };
+    const onLeave = () => {
+      if (!ST.dragStop) {
+        hideDistTag();
+        host.classList.remove('de-line-hover');
+      }
+    };
+    host.addEventListener('pointerdown', onDown, true);
+    host.addEventListener('pointermove', onMove);
+    host.addEventListener('pointerup', onEnd);
+    host.addEventListener('pointercancel', onEnd);
+    host.addEventListener('mouseleave', onLeave);
+    return () => {
+      host.removeEventListener('pointerdown', onDown, true);
+      host.removeEventListener('pointermove', onMove);
+      host.removeEventListener('pointerup', onEnd);
+      host.removeEventListener('pointercancel', onEnd);
+      host.removeEventListener('mouseleave', onLeave);
+    };
+  }
+
   function destroyChart() {
+    if (ST.crossRaf) { cancelAnimationFrame(ST.crossRaf); ST.crossRaf = 0; }
+    ST.pendingCross = null;
+    if (ST.geomRo) { try { ST.geomRo.disconnect(); } catch {} ST.geomRo = null; }
+    if (ST.hostCleanup) { try { ST.hostCleanup(); } catch {} ST.hostCleanup = null; }
+    ST.dragStop = null;
+    ST.distNodes = null;
     ST.priceLines = [];
+    ST.stopLines = [];
+    ST.stopFocus = null;
     ST.markersApi = null;
     ST.maSeries = {};
     ST.candleSeries = null;
@@ -292,24 +649,36 @@
     if (typeof L.createSeriesMarkers === 'function') {
       ST.markersApi = L.createSeriesMarkers(ST.candleSeries, []);
     }
+    refreshChartGeom();
+    if (typeof ResizeObserver !== 'undefined') {
+      ST.geomRo = new ResizeObserver(refreshChartGeom);
+      ST.geomRo.observe(host);
+    }
+    ST.hostCleanup = bindHostDrag(host);
     ST.chart.subscribeCrosshairMove(param => {
-      if (!param || !param.time || !param.seriesData) {
-        ST.hoverBar = null;
-      } else {
-        const d = param.seriesData.get(ST.candleSeries);
-        ST.hoverBar = d ? ST.lastVisibleBars.find(b => b.time === d.time) || null : null;
-      }
-      renderHud();
+      ST.pendingCross = param;
+      if (!ST.crossRaf) ST.crossRaf = requestAnimationFrame(flushCrosshair);
     });
     ST.chart.subscribeClick(param => {
-      if (!ST.pickingStop || !param?.point || !ST.candleSeries) return;
+      if (Date.now() < ST.dragSuppressUntil) return;
+      if (!param?.point || !ST.candleSeries) return;
+      if (!ST.pickingStop) {
+        const hit = hitStopLine(param.point.y, 9);
+        if (hit && STOP_SPEC[hit]) selectStopTier(hit, false);
+        return;
+      }
+      if (ST.pickingStop === 'draft') {
+        const hit = hitStopLine(param.point.y, 9);
+        if (hit && STOP_SPEC[hit]) { selectStopTier(hit, true); return; }
+      }
       const rawPx = ST.candleSeries.coordinateToPrice(param.point.y);
       if (!Number.isFinite(rawPx) || rawPx <= 0) return;
       const snapped = +rawPx.toFixed(ST.precision);
       if (ST.pickingStop === 'draft') {
         ST.stopStr = String(snapped);
+        ST.stopMethod = 'chart';
         ST.pickingStop = null;
-        renderPriceLines();
+        renderPriceLines({ updateFocus: true });
         renderSide();
         renderPickBanner();
         root.showToast?.(`✓ 已点选止损价 ${fmtPx(snapped, ST.precision)}`, 'info', 1400);
@@ -348,18 +717,21 @@
     renderPriceLines();
   }
 
-  function renderPriceLines() {
+  function renderPriceLines({ updateFocus = false, autoScaleNow = false } = {}) {
     if (!ST.candleSeries) return;
     for (const pl of ST.priceLines) {
       try { ST.candleSeries.removePriceLine(pl); } catch {}
     }
     ST.priceLines = [];
+    ST.stopLines = [];
     const pal = chartPalette();
     const addLine = (price, title, color, lineStyle = 2, lineWidth = 1) => {
-      if (!Number.isFinite(price) || price <= 0) return;
-      ST.priceLines.push(ST.candleSeries.createPriceLine({
+      if (!Number.isFinite(price) || price <= 0) return null;
+      const pl = ST.candleSeries.createPriceLine({
         price, title, color, lineStyle, lineWidth, axisLabelVisible: true,
-      }));
+      });
+      ST.priceLines.push(pl);
+      return pl;
     };
     if (ST.ctx?.refDayClose > 0) {
       addLine(ST.ctx.refDayClose, 'D0收', pal.ref, 3, 1);
@@ -371,10 +743,33 @@
       addLine(avg, `#${pos.id}${pos.side}${pos.entry_tf ? '·' + pos.entry_tf : ''}`, pal.entry, 2, 1);
       if (pos.stop > 0) addLine(pos.stop, `#${pos.id}损`, pal.stop, 2, 1);
     }
+    const px = currentPrice();
+    const isShort = ST.side === '空';
     const draftStop = parseFloat(ST.stopStr);
-    if (Number.isFinite(draftStop) && draftStop > 0) {
-      addLine(draftStop, '拟损', pal.draftStop, 1, 2);
+    const draftValid = Number.isFinite(draftStop) && draftStop > 0 && (!(px > 0) || (isShort ? draftStop > px : draftStop < px));
+    if (ST.showStopTiers) {
+      for (const m of STOP_ORDER) {
+        const sp = ST.stops[m];
+        if (sp == null) continue;
+        if (draftValid && ST.stopMethod === m) continue;
+        const spec = STOP_SPEC[m];
+        const pl = addLine(sp, `${spec.short}(${spec.key})`, spec.color, 2, 1);
+        if (pl) ST.stopLines.push({ key: m, price: sp, color: spec.color, line: pl });
+      }
     }
+    if (draftValid) {
+      if (ST.stopMethod && STOP_SPEC[ST.stopMethod]) {
+        const spec = STOP_SPEC[ST.stopMethod];
+        const pl = addLine(draftStop, `↕ 止损·${spec.short}`, spec.color, 0, 2);
+        if (pl) ST.stopLines.push({ key: ST.stopMethod, price: draftStop, color: spec.color, line: pl });
+      } else {
+        const lbl = ST.stopMethod === 'chart' ? '↕ 止损·拖拽/点选' : '↕ 止损·拟损';
+        const pl = addLine(draftStop, lbl, CUSTOM_STOP_COLOR, 0, 2);
+        if (pl) ST.stopLines.push({ key: ST.stopMethod || 'manual', price: draftStop, color: CUSTOM_STOP_COLOR, line: pl });
+      }
+    }
+    if (updateFocus) applyStopFocus(px, draftValid ? draftStop : null, autoScaleNow);
+    requestAnimationFrame(refreshChartGeom);
   }
 
   function renderMarkers() {
@@ -410,6 +805,10 @@
       tf: ST.tf,
     });
     ST.lastVisibleBars = bars;
+    ST.barIdxMap = new Map();
+    for (let i = 0; i < bars.length; i++) ST.barIdxMap.set(bars[i].time, i);
+    recomputeStops();
+    hideDistTag();
     const pal = chartPalette();
     ST.candleSeries.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
     ST.volSeries.setData(bars.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol })));
@@ -419,7 +818,7 @@
         ST.maSeries[p].setData(C().computeSma(bars, p));
       }
     }
-    renderPriceLines();
+    renderPriceLines({ updateFocus: true, autoScaleNow: fitRange });
     renderMarkers();
     if (fitRange && bars.length) {
       const span = ST.tf === '4H' ? 72 : (ST.tf === '1H' ? 84 : 96);
@@ -630,14 +1029,28 @@
         <div class="de-field">
           <div class="de-field-row">
             <span>初始止损价</span>
-            <button type="button" class="de-chip${ST.pickingStop === 'draft' ? ' on' : ''}" data-de="pick-draft-stop">🎯 点图设止损</button>
+            <span style="display:inline-flex;gap:4px">
+              <button type="button" class="de-chip${ST.showStopTiers ? ' on' : ''}" data-de="toggle-tiers" title="在图表上显示/隐藏本根、前波段、1.5×ATR 三档止损虚线（可直接点击或拖动）">三档线</button>
+              <button type="button" class="de-chip${ST.pickingStop === 'draft' ? ' on' : ''}" data-de="pick-draft-stop">🎯 点图设止损</button>
+            </span>
           </div>
-          <input type="number" step="any" class="de-inp" id="drillStopInp" value="${esc(ST.stopStr)}" placeholder="${isShort ? '高于现价，如 +1%' : '低于现价，如 -1%'}">
+          <div class="de-stop-tiers" role="group" aria-label="三档候选止损">
+            ${STOP_ORDER.map(m => {
+              const spec = STOP_SPEC[m];
+              const sp = ST.stops[m];
+              const avail = sp != null;
+              const on = avail && ST.stopMethod === m;
+              const pct = (avail && px > 0) ? ((sp / px - 1) * 100) : null;
+              const pctTxt = pct != null ? `<em class="de-spct">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</em>` : '';
+              const tip = avail ? `${spec.label} ${fmtPx(sp, ST.precision)} · 快捷键 ${spec.key} · 可在图上直接点击或拖动` : `${spec.label}在当前 K 线不可用`;
+              return `<button type="button" data-de="stop-tier" data-m="${m}" style="--stop-col:${spec.color}" class="${on ? 'active' : ''}"${avail ? '' : ' disabled'} title="${esc(tip)}"><i class="de-sdot"></i>${spec.short}${pctTxt}<kbd>${spec.key}</kbd></button>`;
+            }).join('')}
+          </div>
+          <input type="number" step="any" class="de-inp" id="drillStopInp" value="${esc(ST.stopStr)}" placeholder="${isShort ? '高于现价，如 +1%（或拖动图上线）' : '低于现价，如 -1%（或拖动图上线）'}">
           <div class="de-chips">
             <button type="button" class="de-chip" data-de="stop-pct" data-pct="0.5">${isShort ? '+0.5%' : '-0.5%'}</button>
             <button type="button" class="de-chip" data-de="stop-pct" data-pct="1">${isShort ? '+1%' : '-1%'}</button>
             <button type="button" class="de-chip" data-de="stop-pct" data-pct="2">${isShort ? '+2%' : '-2%'}</button>
-            <button type="button" class="de-chip" data-de="stop-bar">本根极值</button>
           </div>
         </div>
         <div class="de-grid2">
@@ -696,6 +1109,8 @@
           <div class="de-chart-wrap" id="drillChartWrap">
             <div class="de-hud" id="drillHud"></div>
             <div class="de-chart-host" id="drillChartHost"></div>
+            <div class="dist-tag" id="drillDistTag" aria-hidden="true"></div>
+            <div class="stop-drag-badge tnum is-dn" id="drillDragBadge" hidden></div>
             <div class="de-pick-tip" id="drillPickTip" hidden></div>
             <div class="de-state-mask" id="drillStateMask" hidden></div>
           </div>
@@ -848,7 +1263,7 @@
       exactEntryEnd: ST.data.cursorEndSec,
       entryTags: tags,
       logic,
-      quick: { version: 'drill-entry/1', via: 'drill', entryTf: ST.tf },
+      quick: { version: 'drill-entry/1', via: 'drill', entryTf: ST.tf, stopMethod: ST.stopMethod || (stop != null ? 'manual' : null) },
       onError: m => { errMsg = String(m); },
     });
     if (!pos) {
@@ -865,8 +1280,9 @@
     });
     logEvent('open', `#${pos.id} ${ST.side} ${ST.tf} @ ${fmtPx(px, ST.precision)} · 损 ${stop != null ? fmtPx(stop, ST.precision) : '未设'} · ${fmtU(margin)}×${lev}x`);
     ST.stopStr = '';
+    ST.stopMethod = null;
     ST.pickingStop = null;
-    renderPriceLines();
+    renderPriceLines({ updateFocus: true });
     renderMarkers();
     renderPickBanner();
     renderSide();
@@ -1040,6 +1456,12 @@
     ST.editStopPid = null;
     ST.side = '多';
     ST.stopStr = '';
+    ST.stopMethod = null;
+    ST.stops = { bar: null, swing: null, atr: null };
+    ST.stopFocus = null;
+    ST.dragStop = null;
+    ST.barIdxMap = new Map();
+    ST.distNodes = null;
     const bal = B()?.getBalance?.() || ctx.defaultMargin;
     ST.marginStr = String(Math.max(100, Math.min(Math.round(bal), Math.round(ctx.defaultMargin || 10000))));
     ST.levStr = String(Math.min(50, Math.max(1, Math.round(ctx.defaultLeverage || 5))));
@@ -1088,7 +1510,15 @@
       renderHud();
     } else if (act === 'side') {
       ST.side = btn.dataset.side === '空' ? '空' : '多';
+      recomputeStops({ sideFlipped: true });
+      renderPriceLines({ updateFocus: true, autoScaleNow: true });
       renderSide();
+    } else if (act === 'toggle-tiers') {
+      ST.showStopTiers = !ST.showStopTiers;
+      renderPriceLines({ updateFocus: true, autoScaleNow: ST.showStopTiers });
+      renderSide();
+    } else if (act === 'stop-tier') {
+      selectStopTier(btn.dataset.m, false);
     } else if (act === 'pick-draft-stop') {
       ST.pickingStop = ST.pickingStop === 'draft' ? null : 'draft';
       renderPickBanner();
@@ -1103,20 +1533,12 @@
       if (px > 0) {
         const sp = ST.side === '空' ? px * (1 + pct / 100) : px * (1 - pct / 100);
         ST.stopStr = sp.toFixed(ST.precision);
-        renderPriceLines();
+        ST.stopMethod = 'pct';
+        renderPriceLines({ updateFocus: true, autoScaleNow: true });
         renderSide();
       }
     } else if (act === 'stop-bar') {
-      const b = ST.lastVisibleBars[ST.lastVisibleBars.length - 1];
-      if (b) {
-        const sp = ST.side === '空' ? b.high : b.low;
-        const pad = Math.pow(10, -ST.precision);
-        const px = currentPrice();
-        const adj = ST.side === '空' ? (sp <= px ? px + pad : sp) : (sp >= px ? Math.max(pad, px - pad) : sp);
-        ST.stopStr = adj.toFixed(ST.precision);
-        renderPriceLines();
-        renderSide();
-      }
+      selectStopTier('bar', true);
     } else if (act === 'lev') {
       ST.levStr = String(btn.dataset.val || 5);
       renderSide();
@@ -1196,7 +1618,9 @@
     const t = e.target;
     if (t.id === 'drillStopInp') {
       ST.stopStr = t.value;
-      renderPriceLines();
+      ST.stopMethod = t.value.trim() ? 'manual' : null;
+      document.querySelectorAll('#drillSide .de-stop-tiers button.active').forEach(b => b.classList.remove('active'));
+      renderPriceLines({ updateFocus: true });
       updateRiskSummaryOnly();
     } else if (t.id === 'drillMarginInp') {
       ST.marginStr = t.value;
@@ -1267,12 +1691,30 @@
       }
     } else if (e.key.toLowerCase() === 'b') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       ST.side = '多';
+      recomputeStops({ sideFlipped: true });
+      renderPriceLines({ updateFocus: true, autoScaleNow: true });
       renderSide();
     } else if (e.key.toLowerCase() === 's') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       ST.side = '空';
+      recomputeStops({ sideFlipped: true });
+      renderPriceLines({ updateFocus: true, autoScaleNow: true });
       renderSide();
+    } else if (e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      selectStopTier('bar', true);
+    } else if (e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      selectStopTier('swing', true);
+    } else if (e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      selectStopTier('atr', true);
     }
   }, true);
 
