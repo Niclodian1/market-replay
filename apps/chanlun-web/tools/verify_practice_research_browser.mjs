@@ -161,9 +161,58 @@ try{
   await call('DOM.setFileInputFiles',{nodeId,files:[legacyFile]});
   await until('prEl("practiceStorageStatus").textContent.includes("已导入 0 局")');
   assert.equal(await ev('tsLoad().filter(s=>!s.research).length'),imported);
+
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:3,mobile:true});
+  await ev(`
+    prEl('trainerBtn').click();
+    prEl('trSymSel').value='BTC';prEl('trTfSel').value='1D';prEl('trStepsInput').value=20;
+    prEl('trDrillSel').value='';prEl('prMode').value='classic';
+    prEl('trCfgStart').click();
+  `);
+  await until(`!prEl('mobThumbBar').hidden && !!document.querySelector('[data-mtb="tr-next"]')`);
+  const {x,y}=await ev(`(() => {
+    stopTrainerTimer();
+    window.nextBeforeTick = document.querySelector('[data-mtb="tr-next"]');
+    const rect = window.nextBeforeTick.getBoundingClientRect();
+    return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+  })()`);
+  const cursor=await ev('replayT');
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});
+  await ev(`
+    TR.startWallTs -= 2000;
+    renderElapsed();
+    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  `);
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1});
+  assert.equal(await ev('TR.step'),1,'按下与松开之间刷新计时也应步进一根');
+  assert.ok(await ev('replayT')>cursor,'盲测回放游标应前进');
+  assert.ok(await ev('window.nextBeforeTick.isConnected'),'状态刷新应保留步进按钮');
+
+  await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  const touchStart=()=>call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+  const touchEnd=()=>call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await touchStart();
+  await touchEnd();
+  await until('TR.step === 2');
+
+  await touchStart();
+  await sleep(415);
+  await touchEnd();
+  await sleep(150);
+  assert.equal(await ev('TR.step'),3,'超过长按阈值后应立即步进，松手不额外步进');
+
+  await ev(`prEl('mobThumbBar').addEventListener('pointerup', () => {
+    window.stepOnRelease = TR.step;
+  }, {capture:true,once:true});`);
+  await touchStart();
+  await until('TR.step >= 5');
+  await touchEnd();
+  await sleep(220);
+  assert.equal(await ev('TR.step'),await ev('window.stepOnRelease'),'持续长按应在松手时停止');
   assert.deepEqual(errors,[]);
   await ev('PracticeStore.clear()');
   console.log('PASS practice: chart anchors, wait→entry, initial stop, partial closes, 5/20/60 paths, export, reload, legacy import and dedup');
+  console.log('PASS mobile trainer: tap across timer update, short tap, hold threshold and release');
 }finally{
   ws.close();
   await fetch(endpoint+'/json/close/'+tab.id).catch(()=>{});

@@ -4447,6 +4447,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     gap: 7px;
     height: 48px;
   }
+  .mtb-position-action { display: contents; }
   .mtb-btn {
     flex: 1 1 0;
     display: inline-flex;

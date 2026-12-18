@@ -227,6 +227,25 @@
     } catch { return null; }
   }
 
+  const thumbMarkup = new WeakMap();
+  function syncThumbMarkup(el, html) {
+    if (thumbMarkup.get(el) === html) return;
+    el.innerHTML = html;
+    thumbMarkup.set(el, html);
+  }
+
+  function syncThumbContents(bar, mode, statusHtml, actionsHtml, positionHtml = '') {
+    // 状态刷新时保留步进按钮，避免按下与松开命中不同节点。
+    if (bar.dataset.mode !== mode) {
+      stopHoldRepeat();
+      bar.dataset.mode = mode;
+      bar.innerHTML = `<div class="mtb-status"></div><div class="mtb-actions">${actionsHtml}</div>`;
+    }
+    syncThumbMarkup(bar.firstElementChild, statusHtml);
+    const slot = bar.querySelector('.mtb-position-action');
+    if (slot) syncThumbMarkup(slot, positionHtml);
+  }
+
   function syncThumbBar() {
     const bar = document.getElementById('mobThumbBar');
     if (!bar) return;
@@ -250,33 +269,33 @@
     const pnlHtml = pnlInfo
       ? `<button type="button" class="mtb-pill ${pnlInfo.pnl >= 0 ? 'is-up' : 'is-dn'}" data-mtb="pos-pop" title="点击快捷减仓 / 保本 / 全平">${esc(pnlInfo.text.replace(' · ', ' '))}</button>`
       : '';
+    const beOn = document.getElementById(trOn ? 'trainerBeBtn' : 'replayBeBtn')?.style.display !== 'none';
+    const positionHtml = cancelPos
+      ? '<button type="button" class="mtb-btn is-undo" data-mtb="cancel-open" title="当前仍在开仓同根 K 线，可无痕取消开仓">↩ 取消开仓</button>'
+      : (beOn
+        ? `<button type="button" class="mtb-btn is-be" data-mtb="${trOn ? 'tr-be' : 'rp-be'}">🛡 保本</button>`
+        : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="pos-pop">减/平(${pnlInfo.count})</button>` : ''));
+    const tradeButtons = `
+      <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
+      <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
+      <span class="mtb-position-action"></span>`;
 
     if (trOn) {
       const revealed = document.getElementById('trainerAgain')?.style.display !== 'none';
       const progRaw = document.getElementById('trainerProgress')?.textContent?.trim() || '0/200';
       const progShort = progRaw.split('·')[0].trim();
       const elapsed = document.getElementById('trainerElapsed')?.textContent?.trim() || '00:00';
-      const beOn = document.getElementById('trainerBeBtn')?.style.display !== 'none';
       const decOn = document.getElementById('trainerDecision')?.style.display !== 'none';
       const drillEl = document.getElementById('trainerDrillBtn');
       const drillOn = !!(drillEl && drillEl.style.display !== 'none' && !drillEl.disabled);
-      if (revealed) stopHoldRepeat();
-
-      bar.innerHTML = revealed
-        ? `<div class="mtb-status">
-            <span class="mtb-pill">已揭示 · ${esc(progShort)}</span>
-            <span class="mtb-pill">${esc(elapsed)}</span>
+      const statusHtml = revealed
+        ? `<span class="mtb-pill">已揭示 · ${esc(progShort)}</span>
+            <span class="mtb-pill" data-mtb-elapsed></span>
             <span class="mtb-spacer"></span>
             <button type="button" class="mtb-mini" data-mtb="practice">战绩</button>
-            <button type="button" class="mtb-mini" data-mtb="trade">复盘明细</button>
-          </div>
-          <div class="mtb-actions">
-            <button type="button" class="mtb-btn" data-mtb="tr-end">✕ 结束练习</button>
-            <button type="button" class="mtb-btn is-next" data-mtb="tr-again">🔄 再来一局</button>
-          </div>`
-        : `<div class="mtb-status">
-            <span class="mtb-pill">${esc(progShort)}</span>
-            ${pnlHtml || `<span class="mtb-pill">${esc(elapsed)}</span>`}
+            <button type="button" class="mtb-mini" data-mtb="trade">复盘明细</button>`
+        : `<span class="mtb-pill">${esc(progShort)}</span>
+            ${pnlHtml || '<span class="mtb-pill" data-mtb-elapsed></span>'}
             <span class="mtb-zoom-grp" aria-label="缩放K线">
               <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
               <button type="button" class="mtb-zbtn" data-mtb="zoom-in" title="放大K线">＋</button>
@@ -286,18 +305,15 @@
             ${decOn ? '<button type="button" class="mtb-mini" data-mtb="tr-dec">判断</button>' : ''}
             <button type="button" class="mtb-mini" data-mtb="tr-sig">⚡K</button>
             <button type="button" class="mtb-mini is-warn" data-mtb="tr-reveal">揭示</button>
-            <button type="button" class="mtb-mini" data-mtb="tr-quit">弃</button>
-          </div>
-          <div class="mtb-actions">
-            <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
-            <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
-            ${cancelPos
-              ? '<button type="button" class="mtb-btn is-undo" data-mtb="cancel-open" title="当前仍在开仓同根 K 线，可无痕取消开仓">↩ 取消开仓</button>'
-              : (beOn
-                ? '<button type="button" class="mtb-btn is-be" data-mtb="tr-be">🛡 保本</button>'
-                : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="pos-pop">减/平(${pnlInfo.count})</button>` : ''))}
-            <button type="button" class="mtb-btn is-next" data-mtb="tr-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
-          </div>`;
+            <button type="button" class="mtb-mini" data-mtb="tr-quit">弃</button>`;
+      const actionsHtml = revealed
+        ? `<button type="button" class="mtb-btn" data-mtb="tr-end">✕ 结束练习</button>
+           <button type="button" class="mtb-btn is-next" data-mtb="tr-again">🔄 再来一局</button>`
+        : `${tradeButtons}
+           <button type="button" class="mtb-btn is-next" data-mtb="tr-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>`;
+      syncThumbContents(bar, revealed ? 'revealed' : 'trainer', statusHtml, actionsHtml, positionHtml);
+      const elapsedEl = bar.querySelector('[data-mtb-elapsed]');
+      if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
     } else {
       const dateVal = document.getElementById('replayDate')?.value || '';
       const infoRaw = document.getElementById('replayInfo')?.textContent?.trim() || '复盘中';
@@ -306,11 +322,9 @@
         : infoRaw.split('·')[0].trim().slice(2, 10) || '选日期';
       const isPlaying = (document.getElementById('replayPlay')?.textContent || '').includes('暂停');
       const spd = typeof window.getReplaySpeed === 'function' ? window.getReplaySpeed() : 1;
-      const beOn = document.getElementById('replayBeBtn')?.style.display !== 'none';
       const rpDrillEl = document.getElementById('replayDrillBtn');
       const rpDrillOn = !!(rpDrillEl && rpDrillEl.style.display !== 'none' && !rpDrillEl.disabled);
-      bar.innerHTML = `<div class="mtb-status">
-          <label class="mtb-pill is-btn mtb-date-pill" title="点击跳转到任意历史日期">
+      const statusHtml = `<label class="mtb-pill is-btn mtb-date-pill" title="点击跳转到任意历史日期">
             <span>📅 ${esc(dateShort)}</span>
             <input type="date" class="mtb-date-inp" data-mtb-date value="${esc(dateVal.slice(0, 10))}" aria-label="选择复盘日期">
           </label>
@@ -324,19 +338,10 @@
           <button type="button" class="mtb-mini" data-mtb="rp-play" title="${isPlaying ? '暂停播放' : '自动播放'}">${isPlaying ? '⏸' : '▶'}</button>
           <button type="button" class="mtb-mini mtb-spd" data-mtb="rp-speed" title="切换播放倍速">${spd}x</button>
           ${pnlInfo ? '' : '<button type="button" class="mtb-mini" data-mtb="trade">账本</button>'}
-          <button type="button" class="mtb-mini is-warn" data-mtb="rp-exit">退出</button>
-        </div>
-        <div class="mtb-actions">
-          <button type="button" class="mtb-btn is-long" data-mtb="long">做多</button>
-          <button type="button" class="mtb-btn is-short" data-mtb="short">做空</button>
-          ${cancelPos
-            ? '<button type="button" class="mtb-btn is-undo" data-mtb="cancel-open" title="当前仍在开仓同根 K 线，可无痕取消开仓">↩ 取消开仓</button>'
-            : (beOn
-              ? '<button type="button" class="mtb-btn is-be" data-mtb="rp-be">🛡 保本</button>'
-              : (pnlInfo ? `<button type="button" class="mtb-btn is-pos" data-mtb="pos-pop">减/平(${pnlInfo.count})</button>` : ''))}
-          <button type="button" class="mtb-btn is-step" data-mtb="rp-prev" aria-label="上一根">◀</button>
-          <button type="button" class="mtb-btn is-next" data-mtb="rp-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>
-        </div>`;
+          <button type="button" class="mtb-mini is-warn" data-mtb="rp-exit">退出</button>`;
+      syncThumbContents(bar, 'replay', statusHtml, `${tradeButtons}
+        <button type="button" class="mtb-btn is-step" data-mtb="rp-prev" aria-label="上一根">◀</button>
+        <button type="button" class="mtb-btn is-next" data-mtb="rp-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>`, positionHtml);
     }
   }
 
@@ -346,21 +351,25 @@
 
     // 长按「▶ 下一根」连续顺滑推进（360ms 起步，每 140ms 前进 1 根）
     bar.addEventListener('pointerdown', e => {
-      const nextBtn = e.target.closest('[data-mtb="tr-next"], [data-mtb="rp-next"]');
-      if (!nextBtn) return;
+      if (!e.isPrimary || e.button !== 0) return;
       stopHoldRepeat();
       state.holdDidRepeat = false;
+      const nextBtn = e.target.closest('[data-mtb="tr-next"], [data-mtb="rp-next"]');
+      if (!nextBtn) return;
       const targetId = nextBtn.dataset.mtb === 'tr-next' ? 'trainerNext' : 'replayNext';
-      state.holdTimer = setTimeout(() => {
+      const repeat = () => {
+        const real = document.getElementById(targetId);
+        if (!real || real.disabled || (targetId === 'trainerNext' && !isTrainerActiveMode())) {
+          stopHoldRepeat();
+          return false;
+        }
         state.holdDidRepeat = true;
-        state.holdInterval = setInterval(() => {
-          const real = document.getElementById(targetId);
-          if (!real || real.disabled || (targetId === 'trainerNext' && !isTrainerActiveMode())) {
-            stopHoldRepeat();
-            return;
-          }
-          real.click();
-        }, 140);
+        real.click();
+        return true;
+      };
+      state.holdTimer = setTimeout(() => {
+        state.holdTimer = null;
+        if (repeat()) state.holdInterval = setInterval(repeat, 140);
       }, 360);
     });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
@@ -377,7 +386,7 @@
       const btn = e.target.closest('[data-mtb]');
       if (!btn) return;
       const act = btn.dataset.mtb;
-      if ((act === 'tr-next' || act === 'rp-next') && state.holdDidRepeat) {
+      if (e.detail > 0 && state.holdDidRepeat) {
         state.holdDidRepeat = false;
         return;
       }
