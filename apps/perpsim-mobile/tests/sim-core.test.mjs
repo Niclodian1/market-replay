@@ -469,4 +469,73 @@ test('Structural sharing on live ticks + exact O(1) MACD & O(log N) bias cache p
   assert.deepEqual(biasFast, biasFull);
 });
 
+test('3-tier stop-loss (bar / swing fractal & fallback / 1.5xATR) matches chanlun-web QuickCore', () => {
+  // 1) Insufficient bars (<15): atr14 returns null, bar & swing fallback still work
+  const shortBars = [
+    { time: 1, open: 100, high: 102, low: 98, close: 101 },
+    { time: 2, open: 101, high: 103, low: 99, close: 102 },
+  ];
+  assert.equal(C.atr14(shortBars), null);
+  const shortLong = C.calcStopTiers(shortBars, '多', 102);
+  assert.equal(shortLong.bar, 99);
+  assert.equal(shortLong.swing, 98);
+  assert.equal(shortLong.atr, null);
+
+  // 2) Confirmed 5-bar fractal swing low (long) & high (short) + exact 1.5xATR14
+  const bars = [];
+  for (let i = 0; i < 30; i++) {
+    const base = 1000 + i * 2;
+    bars.push({
+      time: 1_700_000_000 + i * 3600,
+      open: base,
+      high: base + 10,
+      low: base - 10,
+      close: base + 4,
+    });
+  }
+  // Place a crisp confirmed 5-bar fractal low at index 24 (neighbors 22,23,25,26 all higher low)
+  bars[22].low = 1038;
+  bars[23].low = 1035;
+  bars[24].low = 1012;
+  bars[25].low = 1036;
+  bars[26].low = 1040;
+  // Place a crisp confirmed 5-bar fractal high at index 23 (neighbors 21,22,24,25 all lower high)
+  bars[21].high = 1068;
+  bars[22].high = 1072;
+  bars[23].high = 1096;
+  bars[24].high = 1071;
+  bars[25].high = 1069;
+  // Last bar (index 29)
+  bars[29] = { time: 1_700_000_000 + 29 * 3600, open: 1055, high: 1082, low: 1044, close: 1060 };
+
+  const longTiers = C.calcStopTiers(bars, '多', 1060);
+  const shortTiers = C.calcStopTiers(bars, '空', 1060);
+  const a14 = C.atr14(bars);
+  assert.ok(a14 > 0);
+  assert.equal(longTiers.bar, 1044, 'long bar tier must be current bar low');
+  assert.equal(longTiers.swing, 1012, 'long swing tier must find confirmed 5-bar fractal low');
+  assert.equal(longTiers.atr, C.roundSig(1060 - 1.5 * a14, 7), 'long ATR tier must be entry - 1.5*ATR14');
+
+  assert.equal(shortTiers.bar, 1082, 'short bar tier must be current bar high');
+  assert.equal(shortTiers.swing, 1096, 'short swing tier must find confirmed 5-bar fractal high');
+  assert.equal(shortTiers.atr, C.roundSig(1060 + 1.5 * a14, 7), 'short ATR tier must be entry + 1.5*ATR14');
+
+  // 3) Invalid unfavorable-side guard: if entry <= bar.low on long, bar tier must be null
+  const invalidBarLong = C.calcStopTiers(bars, '多', 1044);
+  assert.equal(invalidBarLong.bar, null, 'stop === entry must return null');
+  assert.equal(invalidBarLong.swing, 1012);
+
+  // 4) Exact parity with chanlun-web 06-quick-core.js on tuple bars
+  const QuickCore = require('../../chanlun-web/js/06-quick-core.js');
+  const tuples = bars.map(b => [b.time, b.open, b.high, b.low, b.close, 100]);
+  for (const side of ['多', '空']) {
+    const qc = QuickCore.stops(tuples, side, 1060);
+    const sc = C.calcStopTiers(bars, side, 1060);
+    for (const k of ['bar', 'swing', 'atr']) {
+      const expected = qc[k] != null ? C.roundSig(qc[k], 7) : null;
+      assert.equal(sc[k], expected, `SimCore.${k} must match QuickCore.${k} for side=${side}`);
+    }
+  }
+});
+
 console.log(`All ${passed} sim-core tests passed.`);

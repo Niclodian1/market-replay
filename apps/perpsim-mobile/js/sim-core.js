@@ -65,6 +65,13 @@
     lookback: { '1W': 52, '1D': 365, '4H': 360, '1H': 360, '15m': 360, '5m': 360, '1m': 360 },
   };
 
+  // 三线止损参数（与练习模式 QuickCore 严格一致：本根极值 / 前波段分型 / 1.5×ATR14）
+  const STOP_CFG = {
+    swingLookback: 20,
+    atrPeriod: 14,
+    atrStopMult: 1.5,
+  };
+
   const SUB_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
 
   function clamp(v, lo, hi) {
@@ -1604,6 +1611,89 @@
     return { ma120dir, pricepos };
   }
 
+  // ---- 三线止损（与练习模式 QuickCore 严格一致：本根极值 / 前波段分型 / 1.5×ATR14） ----
+  function barHigh(c) { return Array.isArray(c) ? Number(c[2]) : Number(c?.high); }
+  function barLow(c) { return Array.isArray(c) ? Number(c[3]) : Number(c?.low); }
+  function barClose(c) { return Array.isArray(c) ? Number(c[4]) : Number(c?.close); }
+
+  function atr14(candles) {
+    const p = STOP_CFG.atrPeriod;
+    if (!Array.isArray(candles) || candles.length < p + 1) return null;
+    let sum = 0;
+    for (let k = candles.length - p; k < candles.length; k++) {
+      const h = barHigh(candles[k]);
+      const l = barLow(candles[k]);
+      const pc = barClose(candles[k - 1]);
+      if (!Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(pc)) return null;
+      sum += Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+    }
+    const val = sum / p;
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+
+  function calcStopTier(candles, side = '多', method = 'bar', entryPx = null) {
+    if (!Array.isArray(candles) || !candles.length) return null;
+    const n = candles.length;
+    const last = candles[n - 1];
+    const isLong = side !== '空';
+    const rawEntry = Number(entryPx);
+    const entry = Number.isFinite(rawEntry) && rawEntry > 0 ? rawEntry : barClose(last);
+    if (!Number.isFinite(entry) || !(entry > 0)) return null;
+
+    let v = null;
+    if (method === 'bar') {
+      v = isLong ? barLow(last) : barHigh(last);
+    } else if (method === 'atr') {
+      const a = atr14(candles);
+      v = a ? (isLong ? entry - STOP_CFG.atrStopMult * a : entry + STOP_CFG.atrStopMult * a) : null;
+    } else if (method === 'swing') {
+      // 最近一个已确认的 5 根分型极值（左右各 2 根），不含当前根；找不到时退回近 swingLookback 区间极值
+      const from = Math.max(2, n - 1 - STOP_CFG.swingLookback);
+      for (let k = n - 3; k >= from; k--) {
+        const x = candles[k];
+        const l1 = candles[k - 1], l2 = candles[k - 2];
+        const r1 = candles[k + 1], r2 = candles[k + 2];
+        if (!r2) continue;
+        const px = isLong ? barLow(x) : barHigh(x);
+        if (!Number.isFinite(px) || !(px > 0)) continue;
+        const ok = isLong
+          ? (barLow(l1) > px && barLow(l2) > px && barLow(r1) > px && barLow(r2) > px)
+          : (barHigh(l1) < px && barHigh(l2) < px && barHigh(r1) < px && barHigh(r2) < px);
+        if (ok && (isLong ? px < entry : px > entry)) {
+          v = px;
+          break;
+        }
+      }
+      if (v == null) {
+        const start = Math.max(0, n - 1 - STOP_CFG.swingLookback);
+        let ext = isLong ? Infinity : -Infinity;
+        for (let k = start; k < n; k++) {
+          const p = isLong ? barLow(candles[k]) : barHigh(candles[k]);
+          if (!Number.isFinite(p) || !(p > 0)) continue;
+          if (isLong ? p < ext : p > ext) ext = p;
+        }
+        if (Number.isFinite(ext) && ext > 0) v = ext;
+      }
+    }
+
+    if (!Number.isFinite(v) || !(v > 0)) return null;
+    if (!(isLong ? v < entry : v > entry)) return null;
+    const rounded = roundSig(v, 7);
+    const entrySig = roundSig(entry, 7);
+    if (!(rounded > 0) || !(isLong ? (rounded < entry && rounded < entrySig) : (rounded > entry && rounded > entrySig))) {
+      return null;
+    }
+    return rounded;
+  }
+
+  function calcStopTiers(candles, side = '多', entryPx = null) {
+    return {
+      bar: calcStopTier(candles, side, 'bar', entryPx),
+      swing: calcStopTier(candles, side, 'swing', entryPx),
+      atr: calcStopTier(candles, side, 'atr', entryPx),
+    };
+  }
+
   // 构建历史乖离缓存（仅在 K 线数或前一根收盘价变化时构建一次，实时 Tick O(log N) 零分配查询）
   function createBiasCache(candles, tf = '1D') {
     if (!Array.isArray(candles) || candles.length < 60) return null;
@@ -2030,6 +2120,7 @@
     DEFAULT_WATCHLIST,
     DEFAULT_CFG,
     BIAS_CFG,
+    STOP_CFG,
     normalizeCfg,
     effectiveFeeSlipBps,
     effectiveFeeRate,
@@ -2073,6 +2164,9 @@
     computeMacdWithState,
     stepMacdPoint,
     autoDetectMarketTags,
+    atr14,
+    calcStopTier,
+    calcStopTiers,
     createBiasCache,
     evalBiasFromCache,
     computeBiasSnapshot,

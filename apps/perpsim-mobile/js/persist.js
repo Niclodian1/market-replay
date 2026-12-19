@@ -26,7 +26,7 @@
     tf: '1H',
     tab: 'trade', // 'markets' | 'trade' | 'positions' | 'review'
     orderMode: 'risk', // 'risk' | 'margin'
-    overlays: { ma: true, vol: true, macd: false },
+    overlays: { ma: true, vol: true, macd: false, stops: false },
   };
 
   let dbPromise = null;

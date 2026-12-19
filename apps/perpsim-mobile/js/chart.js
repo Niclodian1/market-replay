@@ -5,6 +5,13 @@
 
   const MA_COLORS = ['#f5a623', '#60a5fa', '#a78bfa', '#26c485', '#f2647d', '#8c97a8'];
   const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif';
+  const STOP_TIER_ORDER = ['bar', 'swing', 'atr'];
+  const STOP_TIER_SPEC = {
+    bar:   { label: '本根极值', short: '本根', color: '#f59e0b' },
+    swing: { label: '前波段',   short: '波段', color: '#0ea5e9' },
+    atr:   { label: '1.5×ATR',  short: 'ATR',  color: '#a855f7' },
+  };
+  const CUSTOM_STOP_COLOR = '#f23645';
 
   const THEMES = {
     dark: {
@@ -24,6 +31,7 @@
       tp: '#22c55e',
       liq: '#fb7185',
       pick: '#38bdf8',
+      draftEntry: '#94a3b8',
     },
     light: {
       bg: '#ffffff',
@@ -42,6 +50,7 @@
       tp: '#16a34a',
       liq: '#dc2626',
       pick: '#0284c7',
+      draftEntry: '#64748b',
     },
   };
 
@@ -80,7 +89,7 @@
       this.onCrosshair = opts.onCrosshair || null;
       this.themeName = opts.theme === 'light' ? 'light' : 'dark';
       this.tf = opts.tf || '1H';
-      this.overlays = { ma: true, vol: true, macd: false, ...(opts.overlays || {}) };
+      this.overlays = { ma: true, vol: true, macd: false, stops: false, ...(opts.overlays || {}) };
       this.maPeriods = parseMaPeriods(opts.maPeriods || '20,60,120');
 
       this.chart = null;
@@ -93,6 +102,9 @@
       this.macdDea = null;
       this.maSeries = [];
       this.priceLines = [];
+      this.draftStopLines = [];
+      this.draftStopState = null;
+      this._draftStopSig = '';
       this.pickLine = null;
       this.pickCallback = null;
 
@@ -100,6 +112,12 @@
       this.livePrice = 0;
       this._lastCursorY = null;
       this.axisPctEl = null;
+      this.stopDragBadgeEl = null;
+      this._stopDrag = null;
+      this._suppressPickClickUntil = 0;
+      this._stopPointerDown = null;
+      this._stopPointerMove = null;
+      this._stopPointerEnd = null;
       this._syncing = false;
       this._resizeHandler = null;
       this._leaveHandler = null;
@@ -258,15 +276,32 @@
         this.mainEl.addEventListener('pointerleave', this._leaveHandler);
       }
 
+      if (this.mainEl && !this.stopDragBadgeEl) {
+        const dBadge = document.createElement('div');
+        dBadge.className = 'chart-stop-drag-badge num hidden';
+        dBadge.setAttribute('aria-hidden', 'true');
+        this.mainEl.appendChild(dBadge);
+        this.stopDragBadgeEl = dBadge;
+        this._bindStopDragListeners();
+      }
+
       this.chart.subscribeClick(param => {
+        if (Date.now() < this._suppressPickClickUntil) return;
         if (!this.pickCallback || !param || !param.point || !this.candleSeries) return;
+        const hit = this._hitDraftStopLine(param.point.y, 14);
+        if (hit && STOP_TIER_SPEC[hit.key]) {
+          const cb = this.pickCallback;
+          this.pickCallback = null;
+          cb(hit.price, hit.key);
+          return;
+        }
         const px = this.candleSeries.coordinateToPrice(param.point.y);
         if (Number.isFinite(px) && px > 0) {
           const rounded = root.SimCore ? root.SimCore.roundSig(px, 7) : Number(px.toPrecision(7));
           this._setPickLine(rounded);
           const cb = this.pickCallback;
           this.pickCallback = null;
-          cb(rounded);
+          cb(rounded, 'chart');
         }
       });
 
@@ -464,6 +499,10 @@
       });
       this.macdChart?.applyOptions(this._baseOpts(false));
       if (this.candles.length) this._renderSubPanes();
+      if (this.draftStopState?.active) {
+        this._draftStopSig = '';
+        this._redrawDraftStopLines();
+      }
     }
 
     setOverlays(overlays) {
@@ -838,6 +877,289 @@
       this.pickLine = null;
     }
 
+    setDraftStopOverlay(opts) {
+      if (!opts || !opts.active) {
+        this.clearDraftStopOverlay();
+        return;
+      }
+      const stops = opts.stops || {};
+      const side = opts.side === '空' ? '空' : '多';
+      const entry = Number(opts.entry) || 0;
+      const selectedStop = Number(opts.selectedStop) || 0;
+      const stopMethod = opts.stopMethod || '';
+      const draggable = !!opts.draggable;
+      const showEntry = !!opts.showEntry;
+      const labelPrefix = opts.labelPrefix || '';
+      const sig = [
+        this.themeName,
+        side,
+        entry,
+        stops.bar || '',
+        stops.swing || '',
+        stops.atr || '',
+        selectedStop,
+        stopMethod,
+        draggable ? 1 : 0,
+        showEntry ? 1 : 0,
+        labelPrefix,
+      ].join('|');
+
+      this.draftStopState = {
+        active: true,
+        side,
+        entry,
+        stops: { bar: stops.bar || null, swing: stops.swing || null, atr: stops.atr || null },
+        selectedStop: selectedStop > 0 ? selectedStop : null,
+        stopMethod,
+        draggable,
+        showEntry,
+        labelPrefix,
+        onSelectTier: typeof opts.onSelectTier === 'function' ? opts.onSelectTier : null,
+        onDragStop: typeof opts.onDragStop === 'function' ? opts.onDragStop : null,
+        onDragInvalid: typeof opts.onDragInvalid === 'function' ? opts.onDragInvalid : null,
+      };
+
+      if (this._stopDrag) return;
+      if (sig === this._draftStopSig) return;
+      this._draftStopSig = sig;
+      this._redrawDraftStopLines();
+    }
+
+    clearDraftStopOverlay() {
+      this._abortStopDrag(false);
+      this._removeDraftStopLines();
+      this.draftStopState = null;
+      this._draftStopSig = '';
+    }
+
+    _removeDraftStopLines() {
+      if (this.candleSeries) {
+        for (const item of this.draftStopLines) {
+          try { this.candleSeries.removePriceLine(item.line); } catch {}
+        }
+      }
+      this.draftStopLines = [];
+    }
+
+    _redrawDraftStopLines() {
+      this._removeDraftStopLines();
+      const st = this.draftStopState;
+      if (!st || !st.active || !this.candleSeries || !root.LightweightCharts) return;
+      const LC = root.LightweightCharts;
+      const T = this._t();
+
+      if (st.showEntry && st.entry > 0) {
+        try {
+          const line = this.candleSeries.createPriceLine({
+            price: st.entry,
+            color: T.draftEntry,
+            lineWidth: 1,
+            lineStyle: LC.LineStyle.Dotted,
+            axisLabelVisible: false,
+            title: st.side === '空' ? '空单参考' : '多单参考',
+          });
+          this.draftStopLines.push({ key: 'entry', price: st.entry, color: T.draftEntry, lineWidth: 1, line });
+        } catch {}
+      }
+
+      for (const k of STOP_TIER_ORDER) {
+        const p = Number(st.stops?.[k]);
+        if (!(p > 0)) continue;
+        const spec = STOP_TIER_SPEC[k];
+        const selected = st.stopMethod === k;
+        const lw = selected ? 2 : 1;
+        const title = selected
+          ? (st.draggable ? `↕ 止损·${spec.short}` : `止损·${spec.short}`)
+          : `${st.labelPrefix}${spec.short}`;
+        try {
+          const line = this.candleSeries.createPriceLine({
+            price: p,
+            color: spec.color,
+            lineWidth: lw,
+            lineStyle: selected ? LC.LineStyle.Solid : LC.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title,
+          });
+          this.draftStopLines.push({ key: k, price: p, color: spec.color, lineWidth: lw, line });
+        } catch {}
+      }
+
+      if (st.selectedStop > 0 && !STOP_TIER_SPEC[st.stopMethod]) {
+        const title = st.draggable ? '↕ 止损·自定' : '止损·自定';
+        try {
+          const line = this.candleSeries.createPriceLine({
+            price: st.selectedStop,
+            color: CUSTOM_STOP_COLOR,
+            lineWidth: 2,
+            lineStyle: LC.LineStyle.Solid,
+            axisLabelVisible: true,
+            title,
+          });
+          this.draftStopLines.push({ key: 'custom', price: st.selectedStop, color: CUSTOM_STOP_COLOR, lineWidth: 2, line });
+        } catch {}
+      }
+    }
+
+    _hitDraftStopLine(localY, tol = 14) {
+      if (!this.candleSeries || !this.draftStopLines.length || !Number.isFinite(localY)) return null;
+      let best = null;
+      let bestDist = tol + 1;
+      for (const item of this.draftStopLines) {
+        if (item.key === 'entry') continue;
+        let py = null;
+        try { py = this.candleSeries.priceToCoordinate(item.price); } catch {}
+        if (py == null || !Number.isFinite(py)) continue;
+        const dist = Math.abs(py - localY);
+        if (dist <= tol && (dist < bestDist - 2 || (Math.abs(dist - bestDist) <= 2 && item.lineWidth === 2))) {
+          bestDist = dist;
+          best = item;
+        }
+      }
+      return best;
+    }
+
+    _restoreChartInteraction() {
+      if (!this.chart) return;
+      try {
+        this.chart.applyOptions({
+          handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+          handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+        });
+      } catch {}
+    }
+
+    _abortStopDrag(redraw = true) {
+      if (!this._stopDrag) return;
+      this._stopDrag = null;
+      this.mainEl?.classList.remove('is-stop-dragging');
+      this.stopDragBadgeEl?.classList.add('hidden');
+      this._restoreChartInteraction();
+      if (redraw && this.draftStopState?.active) {
+        this._redrawDraftStopLines();
+      }
+    }
+
+    _bindStopDragListeners() {
+      if (!this.mainEl || this._stopPointerDown) return;
+      const core = () => root.SimCore;
+
+      this._stopPointerDown = e => {
+        const st = this.draftStopState;
+        if (!st || !st.active || !st.draggable || !this.draftStopLines.length || !this.candleSeries) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const rc = this.mainEl.getBoundingClientRect();
+        const localY = e.clientY - rc.top;
+        const tol = e.pointerType === 'touch' ? 18 : 11;
+        const hit = this._hitDraftStopLine(localY, tol);
+        if (!hit) return;
+        const entry = st.entry > 0 ? st.entry : this._getRefPrice();
+        if (!(entry > 0)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        this._stopDrag = {
+          id: e.pointerId,
+          hitKey: hit.key,
+          origPrice: hit.price,
+          entry,
+          side: st.side,
+          startY: e.clientY,
+          moved: false,
+          price: hit.price,
+          liveLine: hit.line,
+        };
+        this.mainEl.classList.add('is-stop-dragging');
+        try { this.chart?.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
+        try { this.mainEl.setPointerCapture(e.pointerId); } catch {}
+      };
+
+      this._stopPointerMove = e => {
+        const drag = this._stopDrag;
+        if (!drag || e.pointerId !== drag.id || !this.candleSeries || !this.mainEl) return;
+        const rc = this.mainEl.getBoundingClientRect();
+        const plotH = Math.max(40, rc.height - (this._cachedTsH || 26));
+        const localY = Math.max(8, Math.min(plotH - 8, e.clientY - rc.top));
+        if (Math.abs(e.clientY - drag.startY) >= 5) drag.moved = true;
+        if (!drag.moved) return;
+
+        const rawPx = this.candleSeries.coordinateToPrice(localY);
+        if (!Number.isFinite(rawPx) || !(rawPx > 0)) return;
+        const c = core();
+        const rounded = c ? c.roundSig(rawPx, 7) : Number(rawPx.toPrecision(7));
+        const entrySig = c ? c.roundSig(drag.entry, 7) : drag.entry;
+        drag.price = rounded;
+        const valid = drag.side === '空'
+          ? (rounded > drag.entry && rounded > entrySig)
+          : (rounded < drag.entry && rounded < entrySig);
+
+        try {
+          drag.liveLine.applyOptions({
+            price: rounded,
+            color: valid ? CUSTOM_STOP_COLOR : '#94a3b8',
+            lineWidth: 2,
+            lineStyle: root.LightweightCharts.LineStyle.Solid,
+            title: '↕ 止损·拖拽',
+          });
+        } catch {}
+
+        const badge = this.stopDragBadgeEl;
+        if (badge) {
+          const pct = ((rounded / drag.entry) - 1) * 100;
+          const pxTxt = c ? c.formatPrice(rounded) : String(rounded);
+          badge.textContent = valid
+            ? `↕ 止损 ${pxTxt} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`
+            : `⚠ 止损须在${drag.side === '空' ? '现价上方' : '现价下方'}`;
+          badge.dataset.valid = valid ? 'true' : 'false';
+          const top = Math.round(Math.max(8, Math.min(plotH - 32, localY - 14)));
+          badge.style.transform = `translate3d(0, ${top}px, 0)`;
+          badge.classList.remove('hidden');
+        }
+      };
+
+      this._stopPointerEnd = e => {
+        const drag = this._stopDrag;
+        if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
+        const cancelled = e.type === 'pointercancel';
+        this._stopDrag = null;
+        this.mainEl?.classList.remove('is-stop-dragging');
+        this.stopDragBadgeEl?.classList.add('hidden');
+        this._restoreChartInteraction();
+
+        const st = this.draftStopState;
+        if (cancelled || !st || !st.active) {
+          if (st?.active) this._redrawDraftStopLines();
+          return;
+        }
+        this._suppressPickClickUntil = Date.now() + 280;
+
+        if (!drag.moved) {
+          if (STOP_TIER_SPEC[drag.hitKey] && st.onSelectTier) {
+            st.onSelectTier(drag.hitKey, drag.origPrice);
+          } else {
+            this._redrawDraftStopLines();
+          }
+          return;
+        }
+
+        const c = core();
+        const entrySig = c ? c.roundSig(drag.entry, 7) : drag.entry;
+        const valid = drag.side === '空'
+          ? (drag.price > drag.entry && drag.price > entrySig)
+          : (drag.price < drag.entry && drag.price < entrySig);
+        if (!valid) {
+          this._redrawDraftStopLines();
+          st.onDragInvalid?.(drag.side, drag.entry);
+          return;
+        }
+        st.onDragStop?.(drag.price);
+      };
+
+      this.mainEl.addEventListener('pointerdown', this._stopPointerDown, true);
+      root.addEventListener('pointermove', this._stopPointerMove);
+      root.addEventListener('pointerup', this._stopPointerEnd);
+      root.addEventListener('pointercancel', this._stopPointerEnd);
+    }
+
     alignPanes() {
       if (!this.chart) return;
       this._refreshMetrics();
@@ -857,10 +1179,21 @@
     }
 
     destroy() {
+      this._abortStopDrag(false);
       if (this._resizeHandler) root.removeEventListener('resize', this._resizeHandler);
       if (this._leaveHandler && this.mainEl) this.mainEl.removeEventListener('pointerleave', this._leaveHandler);
+      if (this._stopPointerDown && this.mainEl) this.mainEl.removeEventListener('pointerdown', this._stopPointerDown, true);
+      if (this._stopPointerMove) root.removeEventListener('pointermove', this._stopPointerMove);
+      if (this._stopPointerEnd) {
+        root.removeEventListener('pointerup', this._stopPointerEnd);
+        root.removeEventListener('pointercancel', this._stopPointerEnd);
+      }
       try { this.axisPctEl?.remove(); } catch {}
+      try { this.stopDragBadgeEl?.remove(); } catch {}
       this.axisPctEl = null;
+      this.stopDragBadgeEl = null;
+      this.draftStopLines = [];
+      this.draftStopState = null;
       try { this._ro?.disconnect(); } catch {}
       this._destroyMacdChart();
       try { this.chart?.remove(); } catch {}
@@ -868,6 +1201,13 @@
     }
   }
 
-  root.PerpChart = { PerpChartController, priceFormatFor, parseMaPeriods };
+  root.PerpChart = {
+    PerpChartController,
+    priceFormatFor,
+    parseMaPeriods,
+    STOP_TIER_ORDER,
+    STOP_TIER_SPEC,
+    CUSTOM_STOP_COLOR,
+  };
   if (typeof module !== 'undefined') module.exports = root.PerpChart;
 })(typeof window !== 'undefined' ? window : globalThis);

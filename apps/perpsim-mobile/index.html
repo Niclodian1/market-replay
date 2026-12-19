@@ -44,12 +44,19 @@
       </div>
     </div>
 
-    <!-- 点图选价提示条（平滑 Grid 展开/收起） -->
+    <!-- 点图选价提示条（平滑 Grid 展开/收起，支持三线快捷吸附与图上拖拽） -->
     <div id="pickBanner" class="collapse-wrap" data-expanded="false" role="status">
       <div class="collapse-inner">
-        <div class="banner banner-pick">
-          <div class="banner-body" id="pickBannerText">点击 K 线图任意价格位设为止损价</div>
-          <button type="button" class="banner-close" id="btnCancelPick">取消</button>
+        <div class="banner banner-pick banner-pick-col">
+          <div class="banner-pick-top">
+            <div class="banner-body" id="pickBannerText">点击或拖动图上三线设为止损价</div>
+            <button type="button" class="banner-close" id="btnCancelPick">取消</button>
+          </div>
+          <div class="stop-tiers stop-tiers-compact" id="pickStopTiers" role="group" aria-label="三线止损快捷吸附">
+            <button type="button" class="stop-tier-btn" data-stop-tier="bar" style="--st-c:#f59e0b"><span class="st-head"><span class="st-dot"></span><span class="st-name">本根</span></span><span class="st-pct num" data-st-pct="bar">—</span></button>
+            <button type="button" class="stop-tier-btn" data-stop-tier="swing" style="--st-c:#0ea5e9"><span class="st-head"><span class="st-dot"></span><span class="st-name">波段</span></span><span class="st-pct num" data-st-pct="swing">—</span></button>
+            <button type="button" class="stop-tier-btn" data-stop-tier="atr" style="--st-c:#a855f7"><span class="st-head"><span class="st-dot"></span><span class="st-name">1.5×ATR</span></span><span class="st-pct num" data-st-pct="atr">—</span></button>
+          </div>
         </div>
       </div>
     </div>
@@ -119,6 +126,7 @@
             <button type="button" class="ov-btn active" data-ov="ma">MA</button>
             <button type="button" class="ov-btn active" data-ov="vol">VOL</button>
             <button type="button" class="ov-btn" data-ov="macd">MACD</button>
+            <button type="button" class="ov-btn" data-ov="stops" title="在图上叠加三线止损参考（本根 / 波段 / 1.5×ATR）">三线</button>
           </div>
         </div>
 
@@ -253,18 +261,22 @@
           <div class="form-block">
             <div class="form-row-head">
               <label class="form-label" for="ordStopInput">止损价（必填）</label>
-              <button type="button" class="link-btn" id="btnPickStopOnChart">⌖ 点图选价</button>
+              <button type="button" class="link-btn" id="btnPickStopOnChart">⌖ 点图 / 拖三线</button>
             </div>
             <div class="input-wrap">
               <input type="number" id="ordStopInput" class="field-input num" inputmode="decimal" step="any" placeholder="输入止损触发价" />
             </div>
             <div class="form-hint" id="ordStopSmartHint"></div>
+            <div class="stop-tiers" id="ordStopTiers" role="group" aria-label="三线止损快捷档位">
+              <button type="button" class="stop-tier-btn" data-stop-tier="bar" style="--st-c:#f59e0b"><span class="st-head"><span class="st-dot"></span><span class="st-name">本根</span></span><span class="st-pct num" data-st-pct="bar">—</span></button>
+              <button type="button" class="stop-tier-btn" data-stop-tier="swing" style="--st-c:#0ea5e9"><span class="st-head"><span class="st-dot"></span><span class="st-name">波段</span></span><span class="st-pct num" data-st-pct="swing">—</span></button>
+              <button type="button" class="stop-tier-btn" data-stop-tier="atr" style="--st-c:#a855f7"><span class="st-head"><span class="st-dot"></span><span class="st-name">1.5×ATR</span></span><span class="st-pct num" data-st-pct="atr">—</span></button>
+            </div>
             <div class="chip-row" id="ordStopPresets">
               <button type="button" class="mini-chip" data-stop-pct="1">1%</button>
               <button type="button" class="mini-chip" data-stop-pct="2">2%</button>
               <button type="button" class="mini-chip" data-stop-pct="3">3%</button>
               <button type="button" class="mini-chip" data-stop-pct="5">5%</button>
-              <button type="button" class="mini-chip" data-stop-swing="1" id="btnOrdStopSwing">近10根低点</button>
             </div>
           </div>
 
@@ -299,9 +311,14 @@
           <div class="form-block">
             <div class="form-row-head">
               <label class="form-label" for="ordMarginStopInput">止损价（选填，设后自动算盈亏比）</label>
-              <button type="button" class="link-btn" id="btnPickMarginStop">⌖ 点图选价</button>
+              <button type="button" class="link-btn" id="btnPickMarginStop">⌖ 点图 / 拖三线</button>
             </div>
             <input type="number" id="ordMarginStopInput" class="field-input num" inputmode="decimal" step="any" placeholder="留空则暂不设止损" />
+            <div class="stop-tiers" id="ordMarginStopTiers" role="group" aria-label="三线止损快捷档位">
+              <button type="button" class="stop-tier-btn" data-stop-tier="bar" style="--st-c:#f59e0b"><span class="st-head"><span class="st-dot"></span><span class="st-name">本根</span></span><span class="st-pct num" data-st-pct="bar">—</span></button>
+              <button type="button" class="stop-tier-btn" data-stop-tier="swing" style="--st-c:#0ea5e9"><span class="st-head"><span class="st-dot"></span><span class="st-name">波段</span></span><span class="st-pct num" data-st-pct="swing">—</span></button>
+              <button type="button" class="stop-tier-btn" data-stop-tier="atr" style="--st-c:#a855f7"><span class="st-head"><span class="st-dot"></span><span class="st-name">1.5×ATR</span></span><span class="st-pct num" data-st-pct="atr">—</span></button>
+            </div>
           </div>
         </div>
       </div>
@@ -379,13 +396,18 @@
         <div class="form-row-head">
           <label class="form-label" for="lvlStopInput">止损价</label>
           <div class="chip-inline">
-            <button type="button" class="link-btn" id="btnPickLvlStop">⌖ 点图选价</button>
+            <button type="button" class="link-btn" id="btnPickLvlStop">⌖ 点图 / 拖三线</button>
             <button type="button" class="link-btn hidden" id="btnFillBeStop">填入保本价</button>
           </div>
         </div>
         <div class="input-wrap">
           <input type="number" id="lvlStopInput" class="field-input num" inputmode="decimal" step="any" placeholder="留空表示不设止损" />
           <button type="button" class="input-clear hidden" id="btnClearLvlStop" aria-label="清空止损价">✕</button>
+        </div>
+        <div class="stop-tiers hidden" id="lvlStopTiers" role="group" aria-label="三线止损快捷档位">
+          <button type="button" class="stop-tier-btn" data-stop-tier="bar" style="--st-c:#f59e0b"><span class="st-head"><span class="st-dot"></span><span class="st-name">本根</span></span><span class="st-pct num" data-st-pct="bar">—</span></button>
+          <button type="button" class="stop-tier-btn" data-stop-tier="swing" style="--st-c:#0ea5e9"><span class="st-head"><span class="st-dot"></span><span class="st-name">波段</span></span><span class="st-pct num" data-st-pct="swing">—</span></button>
+          <button type="button" class="stop-tier-btn" data-stop-tier="atr" style="--st-c:#a855f7"><span class="st-head"><span class="st-dot"></span><span class="st-name">1.5×ATR</span></span><span class="st-pct num" data-st-pct="atr">—</span></button>
         </div>
         <div class="form-hint" id="lvlStopHint"></div>
       </div>

@@ -9,7 +9,7 @@
   const ChartMod = window.PerpChart;
   const M = window.PerpMotion;
 
-  const APP_BUILD_REV = '20261201-2';
+  const APP_BUILD_REV = '20261219-1';
   const MARKET_PAGE_SIZE = 20;
   const CANDLE_CACHE_MAX = 8;
   const CANDLE_CACHE_SOFT_MS = 15_000;
@@ -113,6 +113,14 @@
   let isCompactViewport = window.innerWidth <= 359;
   let cachedPerfStatic = { trades: null, funding: null, stats: null };
 
+  // 三线止损元信息（与 chart.js / 练习模式保持同一色标与文案）
+  const STOP_TIER_ORDER = ChartMod?.STOP_TIER_ORDER || ['bar', 'swing', 'atr'];
+  const STOP_TIER_SPEC = ChartMod?.STOP_TIER_SPEC || {
+    bar:   { label: '本根极值', short: '本根', color: '#f59e0b' },
+    swing: { label: '前波段',   short: '波段', color: '#0ea5e9' },
+    atr:   { label: '1.5×ATR',  short: 'ATR',  color: '#a855f7' },
+  };
+
   // 开单表单态
   const orderDraft = {
     side: '多',
@@ -124,6 +132,9 @@
     selectedEntryTags: new Set(),
     pickingFor: null, // 'risk' | 'margin' | 'levels' | null
     stopPresetKey: '',
+    stopMethod: '', // 'bar' | 'swing' | 'atr' | 'pct' | 'chart' | 'manual' | ''
+    marginStopMethod: '', // 'bar' | 'swing' | 'atr' | 'chart' | 'manual' | ''
+    lvlStopMethod: '', // 'bar' | 'swing' | 'atr' | 'chart' | 'manual' | ''
     marginPctKey: '',
     smartStopHint: '',
   };
@@ -446,6 +457,10 @@
         renderTradeHeader();
         patchSymPosMini();
         renderTradeDock();
+        if (orderDraft.pickingFor || ui.overlays.stops) {
+          syncChartStopOverlay();
+          if (orderDraft.pickingFor) syncPickStopTierButtons();
+        }
       }
     }
     if (dirty.positions) {
@@ -473,7 +488,9 @@
       if (activeSheet === 'sheetOrder') {
         const px = getTradablePrice(ui.exchange, ui.symbol);
         $('orderLivePx').textContent = px > 0 ? C.formatPrice(px) : '等待报价';
+        syncOrderStopTierButtons(px);
         updateOrderPreview();
+        syncChartStopOverlay();
       } else {
         refreshOpenPositionSheet();
       }
@@ -1407,6 +1424,7 @@
       chartCtrl?.setMaPeriods(state.cfg.maPeriods);
       chartCtrl?.setCandles(activeCandles, tf);
       syncChartPositionLines();
+      syncChartStopOverlay();
       renderTradeHeader();
       patchSymPosMini();
       renderTradeDock();
@@ -1417,6 +1435,7 @@
     } else {
       activeCandles = [];
       activeCandlesMeta = { exchange: ex, symbol: sym, tf, loaded: false };
+      chartCtrl?.clearDraftStopOverlay();
       $('chartProgress')?.classList.remove('hidden');
       setLegendPlainText(`正在加载 ${C.EXCHANGES[ex]?.short || ex} ${C.displayCoin(ex, sym)} ${tf} K 线…`);
       renderTradeDock();
@@ -1475,6 +1494,14 @@
       chartCtrl?.setMaPeriods(state.cfg.maPeriods);
       chartCtrl?.setCandles(activeCandles, tf);
       syncChartPositionLines();
+      syncChartStopOverlay();
+      if (activeSheet === 'sheetOrder') syncOrderStopTierButtons();
+      else if (activeSheet === 'sheetLevels') {
+        const p = state.positions.find(x => x.id === sheetPosId);
+        if (p) syncLevelsStopTierButtons(p);
+      } else if (orderDraft.pickingFor) {
+        syncPickStopTierButtons();
+      }
       renderTradeHeader();
       patchSymPosMini();
       renderTradeDock();
@@ -1493,6 +1520,7 @@
       activeCandles = [];
       activeCandlesMeta = { exchange: ex, symbol: sym, tf, loaded: false };
       biasCache = null;
+      chartCtrl?.clearDraftStopOverlay();
       overlay.classList.remove('hidden');
 
       if (err?.code === 'GEO_BLOCKED_451') {
@@ -1614,6 +1642,189 @@
     if (!chartCtrl) return;
     const matching = state.positions.filter(p => p.exchange === ui.exchange && p.symbol === ui.symbol);
     chartCtrl.syncPositionLines(matching, getCurrentPrice(ui.exchange, ui.symbol), state.cfg);
+  }
+
+  // ---- 三线止损（本根极值 / 前波段 / 1.5×ATR）统一计算、按钮同步与图表叠层 ----
+  function getActiveStopTiers(side, entryPx = null) {
+    if (!activeCandlesMatch(ui.exchange, ui.symbol) || !activeCandles.length || typeof C.calcStopTiers !== 'function') {
+      return { bar: null, swing: null, atr: null };
+    }
+    const px = Number(entryPx) > 0 ? Number(entryPx) : getTradablePrice(ui.exchange, ui.symbol);
+    return C.calcStopTiers(activeCandles, side === '空' ? '空' : '多', px > 0 ? px : null);
+  }
+
+  function patchStopTierGroup(container, tiers, refPx, activeMethod, activeStopVal = null) {
+    if (!container) return;
+    const buttons = container.querySelectorAll('[data-stop-tier]');
+    for (let i = 0; i < buttons.length; i++) {
+      const btn = buttons[i];
+      const k = btn.dataset.stopTier;
+      const sp = STOP_TIER_SPEC[k];
+      const px = tiers?.[k];
+      const ok = Number.isFinite(px) && px > 0;
+      btn.disabled = !ok;
+      let isActive = ok && activeMethod === k;
+      if (!isActive && ok && !activeMethod && Number.isFinite(activeStopVal) && activeStopVal > 0) {
+        isActive = Math.abs(px - activeStopVal) <= C.calcPriceEps(px);
+      }
+      btn.classList.toggle('active', isActive);
+      const pctEl = btn.querySelector('[data-st-pct]');
+      if (pctEl) {
+        let nextTxt = '—';
+        if (ok && refPx > 0) {
+          const pct = ((px / refPx) - 1) * 100;
+          nextTxt = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+        } else if (ok) {
+          nextTxt = C.formatPrice(px);
+        }
+        if (pctEl.textContent !== nextTxt) pctEl.textContent = nextTxt;
+      }
+      const nextTitle = ok && sp ? `${sp.label}：${C.formatPrice(px)}` : `${sp?.label || k}：当前 K 线不可用`;
+      if (btn.title !== nextTitle) btn.title = nextTitle;
+    }
+  }
+
+  function syncOrderStopTierButtons(pxOverride = null) {
+    const px = Number(pxOverride) > 0 ? Number(pxOverride) : getTradablePrice(ui.exchange, ui.symbol);
+    const tiers = getActiveStopTiers(orderDraft.side, px);
+    const riskStop = Number($('ordStopInput')?.value);
+    const marginStop = Number($('ordMarginStopInput')?.value);
+    patchStopTierGroup($('ordStopTiers'), tiers, px, orderDraft.stopMethod, riskStop);
+    patchStopTierGroup($('ordMarginStopTiers'), tiers, px, orderDraft.marginStopMethod, marginStop);
+    return tiers;
+  }
+
+  function syncLevelsStopTierButtons(pos) {
+    const el = $('lvlStopTiers');
+    if (!el || !pos) return null;
+    const matched = pos.exchange === ui.exchange && pos.symbol === ui.symbol && activeCandlesMatch(ui.exchange, ui.symbol);
+    el.classList.toggle('hidden', !matched);
+    if (!matched) return null;
+    const px = getCurrentPrice(pos.exchange, pos.symbol);
+    const tiers = getActiveStopTiers(pos.side, px);
+    const curVal = Number($('lvlStopInput')?.value);
+    patchStopTierGroup(el, tiers, px, orderDraft.lvlStopMethod, curVal);
+    return tiers;
+  }
+
+  function syncPickStopTierButtons() {
+    if (!orderDraft.pickingFor) return null;
+    const target = orderDraft.pickingFor;
+    const pos = target === 'levels' ? state.positions.find(p => p.id === sheetPosId) : null;
+    const side = target === 'levels' ? (pos?.side || '多') : orderDraft.side;
+    const px = target === 'levels' && pos
+      ? getCurrentPrice(pos.exchange, pos.symbol)
+      : getTradablePrice(ui.exchange, ui.symbol);
+    const tiers = getActiveStopTiers(side, px);
+    const activeMethod = target === 'levels'
+      ? orderDraft.lvlStopMethod
+      : (target === 'margin' ? orderDraft.marginStopMethod : orderDraft.stopMethod);
+    const curVal = Number($(target === 'levels' ? 'lvlStopInput' : (target === 'margin' ? 'ordMarginStopInput' : 'ordStopInput'))?.value);
+    patchStopTierGroup($('pickStopTiers'), tiers, px, activeMethod, curVal);
+    return tiers;
+  }
+
+  function syncChartStopOverlay() {
+    if (!chartCtrl) return;
+    if (!activeCandlesMatch(ui.exchange, ui.symbol) || !activeCandles.length) {
+      chartCtrl.clearDraftStopOverlay();
+      return;
+    }
+
+    // 1) 点图选价 / 拖拽止损态（全图可点选三线 + 垂直拖拽）
+    if (orderDraft.pickingFor) {
+      const target = orderDraft.pickingFor;
+      const pos = target === 'levels' ? state.positions.find(p => p.id === sheetPosId) : null;
+      const side = target === 'levels' ? (pos?.side || '多') : orderDraft.side;
+      const entry = target === 'levels' && pos
+        ? getCurrentPrice(pos.exchange, pos.symbol)
+        : getTradablePrice(ui.exchange, ui.symbol);
+      const stops = getActiveStopTiers(side, entry);
+      const inputId = target === 'levels' ? 'lvlStopInput' : (target === 'margin' ? 'ordMarginStopInput' : 'ordStopInput');
+      const selectedStop = Number($(inputId)?.value) || 0;
+      const stopMethod = target === 'levels'
+        ? orderDraft.lvlStopMethod
+        : (target === 'margin' ? orderDraft.marginStopMethod : orderDraft.stopMethod);
+      chartCtrl.setDraftStopOverlay({
+        active: true,
+        side,
+        entry,
+        stops,
+        selectedStop,
+        stopMethod,
+        draggable: true,
+        showEntry: true,
+        onSelectTier: (tierKey, tierPrice) => commitPickedStop(tierPrice, tierKey),
+        onDragStop: draggedPrice => commitPickedStop(draggedPrice, 'chart'),
+        onDragInvalid: (dragSide, dragEntry) => {
+          showToast(`止损须在${dragSide === '空' ? '现价上方' : '现价下方'}（${C.formatPrice(dragEntry)}）`, { tone: 'warn' });
+        },
+      });
+      return;
+    }
+
+    // 2) 开仓抽屉打开态：实时在图表上同步预览所选方向的三线止损
+    if (activeSheet === 'sheetOrder') {
+      const entry = getTradablePrice(ui.exchange, ui.symbol);
+      const stops = getActiveStopTiers(orderDraft.side, entry);
+      const isRisk = orderDraft.mode === 'risk';
+      const selectedStop = Number($(isRisk ? 'ordStopInput' : 'ordMarginStopInput')?.value) || 0;
+      const stopMethod = isRisk ? orderDraft.stopMethod : orderDraft.marginStopMethod;
+      chartCtrl.setDraftStopOverlay({
+        active: true,
+        side: orderDraft.side,
+        entry,
+        stops,
+        selectedStop,
+        stopMethod,
+        draggable: false,
+        showEntry: true,
+      });
+      return;
+    }
+
+    // 3) 改损盈抽屉打开且为当前图表合约
+    if (activeSheet === 'sheetLevels') {
+      const pos = state.positions.find(p => p.id === sheetPosId);
+      if (pos && pos.exchange === ui.exchange && pos.symbol === ui.symbol) {
+        const entry = getCurrentPrice(pos.exchange, pos.symbol);
+        const stops = getActiveStopTiers(pos.side, entry);
+        const selectedStop = Number($('lvlStopInput')?.value) || 0;
+        chartCtrl.setDraftStopOverlay({
+          active: true,
+          side: pos.side,
+          entry,
+          stops,
+          selectedStop,
+          stopMethod: orderDraft.lvlStopMethod,
+          draggable: false,
+          showEntry: false,
+        });
+        return;
+      }
+    }
+
+    // 4) 主图工具栏「三线」常驻参考开关
+    if (ui.overlays.stops) {
+      const matching = state.positions.filter(p => p.exchange === ui.exchange && p.symbol === ui.symbol);
+      const idleSide = matching.length === 1 ? matching[0].side : orderDraft.side;
+      const entry = getTradablePrice(ui.exchange, ui.symbol);
+      const stops = getActiveStopTiers(idleSide, entry);
+      chartCtrl.setDraftStopOverlay({
+        active: true,
+        side: idleSide,
+        entry,
+        stops,
+        selectedStop: 0,
+        stopMethod: '',
+        draggable: false,
+        showEntry: false,
+        labelPrefix: `${idleSide}·`,
+      });
+      return;
+    }
+
+    chartCtrl.clearDraftStopOverlay();
   }
 
   function computeGlobalBeStatus() {
@@ -2678,24 +2889,50 @@
       if (orderDraft.pickingFor) cancelPricePick();
       else chartCtrl?.clearPickLine();
     }
+    syncChartStopOverlay();
   }
 
-  // ---- 抽屉 1: 开仓流程（自适应默认止损 + 镜像翻转 + 强平一键降杠杆 + 止盈实时校验 + 折叠标签） ----
+  // ---- 抽屉 1: 开仓流程（三线止损 + 镜像翻转 + 强平一键降杠杆 + 止盈实时校验 + 折叠标签） ----
+  function formatTierHint(tierKey, stopPx, refPx, autoLabel = '已选') {
+    const sp = STOP_TIER_SPEC[tierKey];
+    if (!sp || !(stopPx > 0)) return '';
+    if (refPx > 0) {
+      const pct = ((stopPx / refPx) - 1) * 100;
+      return `${autoLabel}「${sp.label}」 · 距现价 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+    }
+    return `${autoLabel}「${sp.label}」止损`;
+  }
+
   function computeSmartDefaultStop(side, px) {
-    // 1) 优先参考近 10 根 K 线结构极值（仅在 0.6%~6% 合理止损区间内采用）
-    if (activeCandlesMatch(ui.exchange, ui.symbol) && activeCandles.length >= 10) {
-      const recent = activeCandles.slice(-10);
-      const extreme = side === '多'
-        ? Math.min(...recent.map(b => b.low)) * 0.999
-        : Math.max(...recent.map(b => b.high)) * 1.001;
-      const distPct = Math.abs(px - extreme) / px * 100;
-      const validSide = side === '多' ? extreme < px : extreme > px;
-      if (validSide && distPct >= 0.6 && distPct <= 6.0) {
-        return {
-          stop: C.roundSig(extreme, 7),
-          presetKey: 'swing',
-          hint: `已参考近10根${side === '多' ? '低点' : '高点'} · 距现价 ${distPct.toFixed(1)}%`,
-        };
+    // 1) 优先从三线止损（本根极值 / 前波段 / 1.5×ATR）选取处于合理风控距离（0.35%~10%）的档位
+    if (activeCandlesMatch(ui.exchange, ui.symbol) && activeCandles.length) {
+      const tiers = getActiveStopTiers(side, px);
+      for (const k of STOP_TIER_ORDER) {
+        const v = tiers[k];
+        if (!(v > 0)) continue;
+        const distPct = Math.abs(px - v) / px * 100;
+        if (distPct >= 0.35 && distPct <= 10.0) {
+          return {
+            stop: v,
+            presetKey: '',
+            method: k,
+            hint: formatTierHint(k, v, px, '默认参考三线'),
+          };
+        }
+      }
+      // 极窄或极宽行情下仍优先采用可用结构档（波段 -> ATR -> 本根）
+      for (const k of ['swing', 'atr', 'bar']) {
+        const v = tiers[k];
+        if (!(v > 0)) continue;
+        const distPct = Math.abs(px - v) / px * 100;
+        if (distPct >= 0.1 && distPct <= 15.0) {
+          return {
+            stop: v,
+            presetKey: '',
+            method: k,
+            hint: formatTierHint(k, v, px, '默认参考三线'),
+          };
+        }
       }
     }
     // 2) 回退为周期自适应默认止损距离
@@ -2705,6 +2942,7 @@
     return {
       stop: C.roundSig(stop, 7),
       presetKey: String(pct),
+      method: 'pct',
       hint: `已按 ${ui.tf} 周期默认预设 ${pct}% 止损距离`,
     };
   }
@@ -2731,6 +2969,8 @@
       const smart = computeSmartDefaultStop(orderDraft.side, px);
       $('ordStopInput').value = String(smart.stop);
       orderDraft.stopPresetKey = smart.presetKey;
+      orderDraft.stopMethod = smart.method || '';
+      orderDraft.marginStopMethod = '';
       orderDraft.smartStopHint = smart.hint;
 
       $('ordMarginStopInput').value = '';
@@ -2760,16 +3000,16 @@
 
     syncOrderSheetUi();
     openSheet('sheetOrder');
+    syncChartStopOverlay();
   }
 
   function flipOrderDirection(nextSide) {
     if (orderDraft.side === nextSide) return;
-    const prevSide = orderDraft.side;
     const px = getTradablePrice(ui.exchange, ui.symbol);
     orderDraft.side = nextSide;
 
     if (px > 0) {
-      // 镜像保留当前止损百分比距离（风险与保证金两种模式同步镜像）
+      // 镜像保留自定义/百分比止损距离；若当前选用三线档位则按新方向重算同档三线止损
       const mirrorPrice = (inputEl, isStop) => {
         const oldVal = Number(inputEl?.value);
         if (!(oldVal > 0)) return;
@@ -2780,15 +3020,42 @@
           : (nextSide === '多' ? px * (1 + distPct) : px * (1 - distPct));
         if (mirrored > 0) inputEl.value = String(C.roundSig(mirrored, 7));
       };
-      if (orderDraft.stopPresetKey === 'swing') {
-        const smart = computeSmartDefaultStop(nextSide, px);
-        $('ordStopInput').value = String(smart.stop);
-        orderDraft.smartStopHint = smart.hint;
+
+      const tiers = getActiveStopTiers(nextSide, px);
+      if (STOP_TIER_SPEC[orderDraft.stopMethod]) {
+        const same = tiers[orderDraft.stopMethod];
+        if (same > 0) {
+          $('ordStopInput').value = String(same);
+          orderDraft.smartStopHint = formatTierHint(orderDraft.stopMethod, same, px, '已切换三线');
+        } else {
+          const smart = computeSmartDefaultStop(nextSide, px);
+          $('ordStopInput').value = String(smart.stop);
+          orderDraft.stopPresetKey = smart.presetKey;
+          orderDraft.stopMethod = smart.method || '';
+          orderDraft.smartStopHint = smart.hint;
+        }
       } else {
         mirrorPrice($('ordStopInput'), true);
         orderDraft.smartStopHint = '';
       }
-      mirrorPrice($('ordMarginStopInput'), true);
+
+      if (STOP_TIER_SPEC[orderDraft.marginStopMethod]) {
+        const sameM = tiers[orderDraft.marginStopMethod];
+        if (sameM > 0) {
+          $('ordMarginStopInput').value = String(sameM);
+        } else {
+          const fb = STOP_TIER_ORDER.find(k => tiers[k] > 0);
+          if (fb) {
+            orderDraft.marginStopMethod = fb;
+            $('ordMarginStopInput').value = String(tiers[fb]);
+          } else {
+            orderDraft.marginStopMethod = '';
+            mirrorPrice($('ordMarginStopInput'), true);
+          }
+        }
+      } else {
+        mirrorPrice($('ordMarginStopInput'), true);
+      }
 
       if (orderDraft.tpMode === '1.5' || orderDraft.tpMode === '2' || orderDraft.tpMode === '3') {
         syncOrderTpWithStop();
@@ -2859,11 +3126,10 @@
     $('ordRiskUnitPct').classList.toggle('active', orderDraft.riskUnit === 'pct');
     $('ordRiskUnitUsd').classList.toggle('active', orderDraft.riskUnit === 'usd');
 
-    $('btnOrdStopSwing').textContent = orderDraft.side === '多' ? '近10根低点' : '近10根高点';
     $('ordStopSmartHint').textContent = orderDraft.smartStopHint || '';
+    syncOrderStopTierButtons(px);
     document.querySelectorAll('#ordStopPresets .mini-chip').forEach(btn => {
-      const k = btn.dataset.stopSwing ? 'swing' : btn.dataset.stopPct;
-      btn.classList.toggle('active', k === orderDraft.stopPresetKey);
+      btn.classList.toggle('active', btn.dataset.stopPct === orderDraft.stopPresetKey);
     });
     document.querySelectorAll('#ordMarginPctChips .mini-chip').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.mpct === orderDraft.marginPctKey);
@@ -2907,6 +3173,7 @@
     updateOrdTagsSummary();
 
     updateOrderPreview();
+    if (activeSheet === 'sheetOrder') syncChartStopOverlay();
   }
 
   function calcCurrentOrderPlan() {
@@ -3127,37 +3394,58 @@
       : `${baseSideLabel} · 占用 ${fmtU(plan.margin, { digits: 0 })}`;
   }
 
+  function commitPickedStop(price, method = 'chart') {
+    const forTarget = orderDraft.pickingFor;
+    if (!forTarget || !(Number(price) > 0)) return;
+    const rounded = C.roundSig(Number(price), 7);
+    orderDraft.pickingFor = null;
+    setCollapse($('pickBanner'), false);
+    chartCtrl?.cancelPricePick();
+    const sp = STOP_TIER_SPEC[method];
+    const px = getTradablePrice(ui.exchange, ui.symbol);
+
+    if (forTarget === 'levels') {
+      $('lvlStopInput').value = String(rounded);
+      orderDraft.lvlStopMethod = sp ? method : 'chart';
+      openLevelsSheet(sheetPosId, true);
+    } else if (forTarget === 'margin') {
+      $('ordMarginStopInput').value = String(rounded);
+      orderDraft.marginStopMethod = sp ? method : 'chart';
+      syncOrderTpWithStop();
+      openOrderSheet(orderDraft.side, true);
+    } else {
+      $('ordStopInput').value = String(rounded);
+      orderDraft.stopPresetKey = '';
+      orderDraft.stopMethod = sp ? method : 'chart';
+      orderDraft.smartStopHint = sp
+        ? formatTierHint(method, rounded, px, '已选三线')
+        : '已从图表选取/拖拽止损价';
+      syncOrderTpWithStop();
+      openOrderSheet(orderDraft.side, true);
+    }
+    showToast(
+      sp ? `已选「${sp.label}」止损 ${C.formatPrice(rounded)}` : `已选取止损价 ${C.formatPrice(rounded)}`,
+      { tone: 'ok' }
+    );
+  }
+
   function startPricePick(target) {
     if (!activeCandlesMatch(ui.exchange, ui.symbol)) {
       showToast('当前合约 K 线尚未加载完成，暂不可点图选价', { tone: 'warn' });
       return;
     }
+    if (ui.tab !== 'trade') setTab('trade', true);
     orderDraft.pickingFor = target;
     closeAllSheets({ clearPick: false, restoreFocus: false });
     const sideTxt = target === 'levels'
       ? (state.positions.find(p => p.id === sheetPosId)?.side || '持仓')
       : orderDraft.side;
-    $('pickBannerText').textContent = `点击 K 线图任意价格位，设为【${sideTxt}单】止损价`;
+    $('pickBannerText').textContent = `点图或拖动三线，设为【${sideTxt}单】止损价`;
+    syncPickStopTierButtons();
     setCollapse($('pickBanner'), true);
-    chartCtrl?.startPricePick(price => {
-      setCollapse($('pickBanner'), false);
-      const forTarget = orderDraft.pickingFor;
-      orderDraft.pickingFor = null;
-      if (forTarget === 'levels') {
-        $('lvlStopInput').value = String(price);
-        openLevelsSheet(sheetPosId, true);
-      } else if (forTarget === 'margin') {
-        $('ordMarginStopInput').value = String(price);
-        syncOrderTpWithStop();
-        openOrderSheet(orderDraft.side, true);
-      } else {
-        $('ordStopInput').value = String(price);
-        orderDraft.stopPresetKey = '';
-        orderDraft.smartStopHint = '已从图表选取止损价';
-        syncOrderTpWithStop();
-        openOrderSheet(orderDraft.side, true);
-      }
-      showToast(`已选取止损价 ${C.formatPrice(price)}`, { tone: 'ok' });
+    syncChartStopOverlay();
+    chartCtrl?.startPricePick((price, method) => {
+      commitPickedStop(price, method || 'chart');
     });
   }
 
@@ -3165,6 +3453,7 @@
     orderDraft.pickingFor = null;
     setCollapse($('pickBanner'), false);
     chartCtrl?.cancelPricePick();
+    syncChartStopOverlay();
   }
 
   function handleConfirmOrder() {
@@ -3363,7 +3652,9 @@
     // 仅在浮盈可保本时显示「填入保本价」，避免亏损时点出报错
     $('btnFillBeStop').classList.toggle('hidden', !st.canBe);
     $('btnPickLvlStop').disabled = !(pos.exchange === ui.exchange && pos.symbol === ui.symbol && activeCandlesMatch(ui.exchange, ui.symbol));
+    syncLevelsStopTierButtons(pos);
     updateLevelsHints(pos, st);
+    if (activeSheet === 'sheetLevels') syncChartStopOverlay();
   }
 
   function updateLevelsHints(pos, stOverride = null) {
@@ -3519,10 +3810,12 @@
     if (!keepStopInput) {
       $('lvlStopInput').value = pos.stop != null ? String(pos.stop) : '';
       $('lvlTpInput').value = pos.tp != null ? String(pos.tp) : '';
+      orderDraft.lvlStopMethod = '';
     }
     $('levelsErr').classList.add('hidden');
     renderLevelsMeta(pos);
     openSheet('sheetLevels');
+    syncChartStopOverlay();
   }
 
   function handleSaveLevels() {
@@ -4170,6 +4463,19 @@
       if (target === 'levels' && sheetPosId != null) openLevelsSheet(sheetPosId, true);
       else openOrderSheet(orderDraft.side, true);
     });
+    $('pickStopTiers')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-stop-tier]');
+      if (!btn || btn.disabled || !orderDraft.pickingFor) return;
+      const tierKey = btn.dataset.stopTier;
+      const target = orderDraft.pickingFor;
+      const pos = target === 'levels' ? state.positions.find(p => p.id === sheetPosId) : null;
+      const side = target === 'levels' ? (pos?.side || '多') : orderDraft.side;
+      const px = target === 'levels' && pos
+        ? getCurrentPrice(pos.exchange, pos.symbol)
+        : getTradablePrice(ui.exchange, ui.symbol);
+      const tiers = getActiveStopTiers(side, px);
+      if (tiers[tierKey] > 0) commitPickedStop(tiers[tierKey], tierKey);
+    });
 
     $('tradeBiasPill').addEventListener('click', () => {
       const b20 = $('tradeBiasPill').dataset.b20;
@@ -4297,6 +4603,14 @@
       ui.overlays[k] = !ui.overlays[k];
       Persist.saveUiPrefs(ui);
       chartCtrl?.setOverlays(ui.overlays);
+      if (k === 'stops') {
+        syncChartStopOverlay();
+        if (ui.overlays.stops) {
+          const matching = state.positions.filter(p => p.exchange === ui.exchange && p.symbol === ui.symbol);
+          const sideLbl = matching.length === 1 ? matching[0].side : orderDraft.side;
+          showToast(`已显示${sideLbl}单三线止损参考（本根 / 波段 / 1.5×ATR）`, { tone: 'info', duration: 2200 });
+        }
+      }
       renderChartControls(false);
     });
     $('symPosMini').addEventListener('click', e => {
@@ -4382,32 +4696,38 @@
 
     $('ordStopInput').addEventListener('input', () => {
       orderDraft.stopPresetKey = '';
+      orderDraft.stopMethod = 'manual';
       orderDraft.smartStopHint = '';
       $('ordStopSmartHint').textContent = '';
       document.querySelectorAll('#ordStopPresets .mini-chip').forEach(c => c.classList.remove('active'));
       syncOrderTpWithStop();
       syncOrderSheetUi();
     });
+    $('ordStopTiers')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-stop-tier]');
+      if (!btn || btn.disabled) return;
+      const tierKey = btn.dataset.stopTier;
+      const px = getTradablePrice(ui.exchange, ui.symbol);
+      const tiers = getActiveStopTiers(orderDraft.side, px);
+      const v = tiers[tierKey];
+      if (!(v > 0)) return;
+      $('ordStopInput').value = String(v);
+      orderDraft.stopPresetKey = '';
+      orderDraft.stopMethod = tierKey;
+      orderDraft.smartStopHint = formatTierHint(tierKey, v, px, '已选三线');
+      syncOrderTpWithStop();
+      syncOrderSheetUi();
+    });
     $('ordStopPresets').addEventListener('click', e => {
       const pctBtn = e.target.closest('[data-stop-pct]');
-      const swingBtn = e.target.closest('[data-stop-swing]');
       const px = getTradablePrice(ui.exchange, ui.symbol);
-      if (!(px > 0)) return;
-      if (pctBtn) {
-        const pct = Number(pctBtn.dataset.stopPct) / 100;
-        const stop = orderDraft.side === '多' ? px * (1 - pct) : px * (1 + pct);
-        $('ordStopInput').value = String(C.roundSig(stop, 7));
-        orderDraft.stopPresetKey = pctBtn.dataset.stopPct;
-        orderDraft.smartStopHint = '';
-      } else if (swingBtn && activeCandlesMatch(ui.exchange, ui.symbol)) {
-        const recent = activeCandles.slice(-10);
-        const extreme = orderDraft.side === '多'
-          ? Math.min(...recent.map(b => b.low)) * 0.999
-          : Math.max(...recent.map(b => b.high)) * 1.001;
-        $('ordStopInput').value = String(C.roundSig(extreme, 7));
-        orderDraft.stopPresetKey = 'swing';
-        orderDraft.smartStopHint = `已填入近10根${orderDraft.side === '多' ? '低点' : '高点'}`;
-      }
+      if (!(px > 0) || !pctBtn) return;
+      const pct = Number(pctBtn.dataset.stopPct) / 100;
+      const stop = orderDraft.side === '多' ? px * (1 - pct) : px * (1 + pct);
+      $('ordStopInput').value = String(C.roundSig(stop, 7));
+      orderDraft.stopPresetKey = pctBtn.dataset.stopPct;
+      orderDraft.stopMethod = 'pct';
+      orderDraft.smartStopHint = '';
       syncOrderTpWithStop();
       syncOrderSheetUi();
     });
@@ -4438,6 +4758,20 @@
       updateOrderPreview();
     });
     $('ordMarginStopInput').addEventListener('input', () => {
+      orderDraft.marginStopMethod = $('ordMarginStopInput').value.trim() ? 'manual' : '';
+      syncOrderTpWithStop();
+      syncOrderSheetUi();
+    });
+    $('ordMarginStopTiers')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-stop-tier]');
+      if (!btn || btn.disabled) return;
+      const tierKey = btn.dataset.stopTier;
+      const px = getTradablePrice(ui.exchange, ui.symbol);
+      const tiers = getActiveStopTiers(orderDraft.side, px);
+      const v = tiers[tierKey];
+      if (!(v > 0)) return;
+      $('ordMarginStopInput').value = String(v);
+      orderDraft.marginStopMethod = tierKey;
       syncOrderTpWithStop();
       syncOrderSheetUi();
     });
@@ -4472,6 +4806,8 @@
         const stopInput = orderDraft.mode === 'risk' ? $('ordStopInput') : $('ordMarginStopInput');
         stopInput.value = stopBtn.dataset.applySafeStop;
         orderDraft.stopPresetKey = '';
+        if (orderDraft.mode === 'risk') orderDraft.stopMethod = 'manual';
+        else orderDraft.marginStopMethod = 'manual';
         orderDraft.smartStopHint = '已按安全强平距离自动收窄止损';
         syncOrderTpWithStop();
         syncOrderSheetUi();
@@ -4540,17 +4876,41 @@
 
     // 抽屉 2: 改损盈
     $('btnPickLvlStop').addEventListener('click', () => startPricePick('levels'));
+    $('lvlStopTiers')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-stop-tier]');
+      const pos = state.positions.find(p => p.id === sheetPosId);
+      if (!btn || btn.disabled || !pos) return;
+      const tierKey = btn.dataset.stopTier;
+      const px = getCurrentPrice(pos.exchange, pos.symbol);
+      const tiers = getActiveStopTiers(pos.side, px);
+      const v = tiers[tierKey];
+      if (!(v > 0)) return;
+      $('lvlStopInput').value = String(v);
+      $('levelsErr').classList.add('hidden');
+      orderDraft.lvlStopMethod = tierKey;
+      syncLevelsStopTierButtons(pos);
+      updateLevelsHints(pos);
+      syncChartStopOverlay();
+    });
     $('btnFillBeStop').addEventListener('click', () => {
       const pos = state.positions.find(p => p.id === sheetPosId);
       if (!pos) return;
       const st = C.posBeState(pos, getCurrentPrice(pos.exchange, pos.symbol), state.cfg);
       $('lvlStopInput').value = String(st.bePrice);
+      orderDraft.lvlStopMethod = '';
+      syncLevelsStopTierButtons(pos);
       updateLevelsHints(pos, st);
+      syncChartStopOverlay();
     });
     $('btnClearLvlStop').addEventListener('click', () => {
       $('lvlStopInput').value = '';
+      orderDraft.lvlStopMethod = '';
       const pos = state.positions.find(p => p.id === sheetPosId);
-      if (pos) updateLevelsHints(pos);
+      if (pos) {
+        syncLevelsStopTierButtons(pos);
+        updateLevelsHints(pos);
+        syncChartStopOverlay();
+      }
     });
     $('btnClearLvlTp').addEventListener('click', () => {
       $('lvlTpInput').value = '';
@@ -4559,8 +4919,13 @@
     });
     $('lvlStopInput').addEventListener('input', () => {
       $('levelsErr').classList.add('hidden');
+      orderDraft.lvlStopMethod = $('lvlStopInput').value.trim() ? 'manual' : '';
       const pos = state.positions.find(p => p.id === sheetPosId);
-      if (pos) updateLevelsHints(pos);
+      if (pos) {
+        syncLevelsStopTierButtons(pos);
+        updateLevelsHints(pos);
+        syncChartStopOverlay();
+      }
     });
     $('lvlTpInput').addEventListener('input', () => {
       $('levelsErr').classList.add('hidden');
@@ -4783,6 +5148,7 @@
     getState: () => state,
     getUi: () => ui,
     getPriceMap: () => priceMap,
+    getChartController: () => chartCtrl,
     reconcileNow: force => reconcileAllPositions(!!force),
     injectTickForTest: (ex, sym, tick) => handleLiveTick(ex, sym, tick),
   };

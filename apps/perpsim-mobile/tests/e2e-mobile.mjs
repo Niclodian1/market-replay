@@ -511,6 +511,24 @@ async function run() {
     const tagSummary = await cdp.eval(`document.getElementById('ordTagsSummary').textContent`);
     assert.ok(tagSummary.includes('MA120向上'), `expected MA120 summary, got: ${tagSummary}`);
 
+    // 验证三线止损（本根 / 波段 / 1.5×ATR）在开单抽屉与点图选价横幅中均可用且同步绘线
+    const stopTierCheck = await cdp.eval(`({
+      count: document.querySelectorAll('#ordStopTiers [data-stop-tier]').length,
+      allEnabled: [...document.querySelectorAll('#ordStopTiers [data-stop-tier]')].every(b => !b.disabled),
+      chartKeys: window.PerpSimApp.getChartController().draftStopLines.map(l => l.key),
+    })`);
+    assert.equal(stopTierCheck.count, 3, 'order sheet must render 3-tier stop buttons');
+    assert.equal(stopTierCheck.allEnabled, true, 'all 3 stop tiers must be enabled on 150-bar chart');
+    assert.ok(stopTierCheck.chartKeys.includes('bar') && stopTierCheck.chartKeys.includes('swing') && stopTierCheck.chartKeys.includes('atr'), 'chart must draw 3-tier stop lines while order sheet is open');
+    await cdp.eval(`document.getElementById('btnPickStopOnChart').click()`);
+    await wait(240);
+    assert.equal(await cdp.eval(`document.getElementById('pickBanner').dataset.expanded`), 'true');
+    assert.equal(await cdp.eval(`window.PerpSimApp.getChartController().draftStopState?.draggable`), true);
+    await cdp.eval(`document.querySelector('#pickStopTiers [data-stop-tier="swing"]').click()`);
+    await wait(260);
+    assert.equal(await cdp.eval(`document.getElementById('sheetOrder').dataset.open`), 'true');
+    assert.equal(await cdp.eval(`document.querySelector('#ordStopTiers [data-stop-tier="swing"]').classList.contains('active')`), true);
+
     // 拉高杠杆至 50x + 5% 止损 -> 触发强平早于止损，下单按钮禁用并给出「一键降至 Xx」；跳价期间按钮节点绝不销毁(P2-3)
     await cdp.eval(`(() => {
       const lev = document.getElementById('ordLevInput');
