@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261220t1">
+<link rel="stylesheet" href="dist/main.min.css?v=20261220t2">
 </head>
 <body>
 <div id="app">
@@ -515,7 +515,6 @@
         <h3>练习战绩 <span class="h3-sub" id="trStatMode"></span></h3>
         <div id="trTagEntryBar" class="tr-tag-entry-bar"></div>
         <div class="trade-stats" id="trStatsGrid"></div>
-        <div id="trPerSym" class="tr-per-sym"></div>
         <div class="sub-head">
           <span>历史练习<span class="sub-head-hint">（点击展开逐笔明细）</span></span>
           <label class="chk" title="只显示标记为错题/待重练的练习局">
@@ -575,7 +574,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261220t1"></script>
+<script src="dist/core.bundle.js?v=20261220t2"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

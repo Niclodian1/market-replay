@@ -836,7 +836,6 @@ body.trainer-blind .blind-overview-mask p { margin: 0; color: var(--muted); font
 }
 .sub-head-hint { font-weight: 400; color: var(--muted); font-size: 11px; }
 .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.tr-per-sym { font-size: 11px; color: var(--muted); line-height: 1.9; }
 
 /* 复盘交易表单 */
 .jform { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
@@ -927,12 +926,6 @@ body.trainer-blind .blind-overview-mask p { margin: 0; color: var(--muted); font
 .ts-empty { padding: 12px 10px; color: var(--muted); font-size: 11.5px; text-align: center; background: var(--surface-2); border: 1px dashed var(--border); border-radius: 7px; margin-top: 6px; }
 .ts-empty-cta { margin-top: 8px; }
 .ts-empty-span { grid-column: 1 / -1; margin-top: 0; }
-.sym-pill {
-  display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0;
-  padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
-  font-size: 11px; color: var(--ink-2);
-}
-.sym-pill b { color: var(--ink); }
 .ts-item {
   margin-top: 6px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-2); overflow: hidden;

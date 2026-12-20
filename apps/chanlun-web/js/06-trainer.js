@@ -1403,10 +1403,8 @@ function renderTrainerStats(){
   if (!g) return;
   const st = currentPracticeStats();
   document.getElementById('trStatMode').textContent = `共 ${st.sessions} 局`;
-  const perSymEl = document.getElementById('trPerSym');
   if (!st.orders){
     g.innerHTML = '<div class="ts-empty ts-empty-span">暂无已平仓数据，开始第一次盲测吧</div>';
-    perSymEl.innerHTML = '';
     return;
   }
   const avgU = st.pnlSum / st.orders;
@@ -1426,11 +1424,6 @@ function renderTrainerStats(){
     cell('盈亏比', `<strong>${payoffRatio}</strong>`, '单笔平均盈利 ÷ 单笔平均亏损') +
     cell('盈利因子PF', `<strong>${pf}</strong>`, '总盈利 ÷ 总亏损') +
     cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`);
-  perSymEl.innerHTML = Object.entries(st.perSymbol)
-    .sort((a,b) => b[1].orders - a[1].orders)
-    .map(([s,v]) =>
-      `<span class="sym-pill"><b>${prEscape(s)}</b> ${v.orders}笔 · 胜${v.orders ? (v.wins/v.orders*100).toFixed(0) : 0}% · <span class="tnum" style="color:${v.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${v.pnl >= 0 ? '+' : ''}${v.pnl.toFixed(0)}U</span></span>`
-    ).join('');
 }
 
 let _trCfgOpen = false;
