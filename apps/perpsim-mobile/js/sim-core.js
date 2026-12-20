@@ -56,7 +56,27 @@
     defaultRiskUsd: 50,
     proxyBaseUrl: '',
     maPeriods: '20,60,120',
+    autoPostTag: false, // 平仓后是否自动弹出复盘打标卡（默认关闭，改由 Toast 一键呼出）
   };
+
+  // 平仓后复盘标签组（与练习/复盘模式对齐）
+  const EXIT_TAG_GROUPS = [
+    {
+      id: 'exec',
+      label: '止盈止损',
+      tags: ['严格执行', '提前止损', '提前止盈', '拿不住', '推保本被打', '移损锁利', '恐慌平仓'],
+    },
+    {
+      id: 'hold',
+      label: '持仓波动',
+      tags: ['利润回吐', '大幅回吐', '浮盈转亏', '扛单', '加仓成功', '加仓拖累'],
+    },
+    {
+      id: 'review',
+      label: '机会复盘',
+      tags: ['典型好机会', '值得复盘', '经典错题', '噪音单', '买点完美'],
+    },
+  ];
 
   const BIAS_CFG = {
     l1: 20, l2: 30, rb: -20,
@@ -186,6 +206,7 @@
       defaultRiskUsd: r2(num(src.defaultRiskUsd, DEFAULT_CFG.defaultRiskUsd, 1, 1000000)),
       proxyBaseUrl: typeof src.proxyBaseUrl === 'string' ? src.proxyBaseUrl.trim().replace(/\/+$/, '').slice(0, 240) : '',
       maPeriods: typeof src.maPeriods === 'string' && src.maPeriods.trim() ? src.maPeriods.trim().slice(0, 40) : DEFAULT_CFG.maPeriods,
+      autoPostTag: src.autoPostTag === true,
     };
   }
 
@@ -940,6 +961,8 @@
       tags: pos.tags || null,
       exitReason: String(opts.reason || (isLiq ? '逐仓强平' : '手动平仓')).slice(0, 48),
       exitLogic: String(opts.exitLogic || '').trim().slice(0, 200),
+      exitTags: sanitizeExitTags(opts.exitTags),
+      reviewNote: String(opts.reviewNote || '').trim().slice(0, 300),
       reconciledOffline: opts.reconciledOffline === true,
     };
 
@@ -987,6 +1010,73 @@
     const eqMap = { ...(opts?.priceMap && typeof opts.priceMap === 'object' ? opts.priceMap : {}), [marketKey(pos.exchange, pos.symbol)]: fillPrice };
     appendEquityPoint(state, eqMap, ts);
     return { ok: true, state, trade };
+  }
+
+  function sanitizeExitTags(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      const s = String(item ?? '').trim().slice(0, 32);
+      if (!s || FORBIDDEN_KEYS.has(s) || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+      if (out.length >= 16) break;
+    }
+    return out;
+  }
+
+  function updateTradeReview(prevState, tradeId, opts = {}) {
+    if (!prevState || typeof prevState !== 'object' || !Array.isArray(prevState.trades)) {
+      return { ok: false, error: '账本状态无效' };
+    }
+    const id = String(tradeId || '');
+    const idx = prevState.trades.findIndex(t => t && t.id === id);
+    if (idx < 0) return { ok: false, error: '未找到该笔成交记录' };
+    const prev = prevState.trades[idx];
+    const nextTrade = {
+      ...prev,
+      exitTags: opts.exitTags !== undefined ? sanitizeExitTags(opts.exitTags) : sanitizeExitTags(prev.exitTags),
+      reviewNote: opts.reviewNote !== undefined
+        ? String(opts.reviewNote ?? '').trim().slice(0, 300)
+        : String(prev.reviewNote || '').trim().slice(0, 300),
+    };
+    const nextTrades = prevState.trades.slice();
+    nextTrades[idx] = nextTrade;
+    const state = {
+      ...prevState,
+      trades: nextTrades,
+      updatedAt: Number.isFinite(Number(opts.ts)) ? Number(opts.ts) : Date.now(),
+    };
+    return { ok: true, state, trade: nextTrade };
+  }
+
+  function suggestExitTags(trade) {
+    if (!trade || typeof trade !== 'object') return [];
+    const out = [];
+    const add = t => { if (t && !out.includes(t)) out.push(t); };
+    const reason = String(trade.exitReason || '');
+    const r = trade.rMult != null && Number.isFinite(Number(trade.rMult)) ? Number(trade.rMult) : null;
+    const maxR = trade.maxR != null && Number.isFinite(Number(trade.maxR)) ? Number(trade.maxR) : null;
+    const net = Number(trade.netPnl) || 0;
+    const adds = Number(trade.adds) || 0;
+
+    const hitBe = reason.includes('保本');
+    if (hitBe) add('推保本被打');
+    if (maxR != null && maxR >= 1.5 && r != null && (maxR - r) >= 0.8) {
+      add(maxR - r >= 2.0 ? '大幅回吐' : '利润回吐');
+      if (r <= -0.05) add('浮盈转亏');
+    }
+    if (!hitBe && (reason.includes('止盈') || reason.includes('止损')) && (r == null || r >= -1.15)) {
+      add('严格执行');
+    }
+    if (r != null && r <= -1.5) add('扛单');
+    if (adds > 0) {
+      if (net > 0) add('加仓成功');
+      else if (net < 0) add('加仓拖累');
+    }
+    if (r != null && r >= 2.0) add('典型好机会');
+    return out;
   }
 
   function hasUnsettledFundingBoundary(exchange, fromMs, toMs) {
@@ -1826,6 +1916,7 @@
     const byExchange = Object.create(null);
     const bySymbol = Object.create(null);
     const byLogic = Object.create(null);
+    const byExitTag = Object.create(null);
 
     const accGroup = (map, key, tr) => {
       if (!key || FORBIDDEN_KEYS.has(key)) return;
@@ -1861,6 +1952,13 @@
         tags.push('未记录逻辑');
       }
       for (const tg of new Set(tags)) accGroup(byLogic, tg, tr);
+
+      // 平仓复盘执行标签归因
+      if (Array.isArray(tr.exitTags) && tr.exitTags.length) {
+        for (const et of new Set(tr.exitTags.map(x => String(x).trim()).filter(Boolean))) {
+          accGroup(byExitTag, et, tr);
+        }
+      }
     }
 
     const sortGroups = map => Object.values(map)
@@ -1891,6 +1989,7 @@
       byExchange: sortGroups(byExchange),
       bySymbol: sortGroups(bySymbol),
       byLogic: sortGroups(byLogic),
+      byExitTag: sortGroups(byExitTag),
     };
   }
 
@@ -1904,12 +2003,16 @@
       'id', 'exchange', 'symbol', 'side', 'leverage', 'qty', 'ratio', 'avgEntry', 'exitPrice',
       'margin', 'grossPnl', 'openFee', 'closeFee', 'totalFee', 'fundingPnl', 'netPnl', 'netPnlPctMargin',
       'rMult', 'maxR', 'openedAt', 'closedAt', 'holdMin', 'adds', 'logic', 'note', 'exitReason', 'exitLogic',
+      'exitTags', 'reviewNote',
     ];
     const header = cols.join(',');
     const rows = (Array.isArray(trades) ? trades : []).map(tr => cols.map(k => {
       if (k === 'openedAt' || k === 'closedAt') {
         const ms = Number(tr[k]);
         return csvCell(Number.isFinite(ms) ? new Date(ms).toISOString() : '');
+      }
+      if (k === 'exitTags') {
+        return csvCell(Array.isArray(tr.exitTags) ? tr.exitTags.join('|') : '');
       }
       return csvCell(tr[k]);
     }).join(','));
@@ -2033,6 +2136,8 @@
           } : null,
           exitReason: String(tr.exitReason || '手动平仓').slice(0, 48),
           exitLogic: String(tr.exitLogic || '').slice(0, 200),
+          exitTags: sanitizeExitTags(tr.exitTags),
+          reviewNote: String(tr.reviewNote || '').trim().slice(0, 300),
           reconciledOffline: tr.reconciledOffline === true,
         });
       }
@@ -2119,6 +2224,7 @@
     EXCHANGE_IDS,
     DEFAULT_WATCHLIST,
     DEFAULT_CFG,
+    EXIT_TAG_GROUPS,
     BIAS_CFG,
     STOP_CFG,
     normalizeCfg,
@@ -2155,6 +2261,9 @@
     pushPosBreakeven,
     pushAllBreakeven,
     closePosition,
+    sanitizeExitTags,
+    updateTradeReview,
+    suggestExitTags,
     hasUnsettledFundingBoundary,
     reconcilePendingFundingOnEvents,
     evaluateLiveTick,

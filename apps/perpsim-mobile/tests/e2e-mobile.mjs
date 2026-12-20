@@ -501,33 +501,50 @@ async function run() {
     await cdp.eval(`document.querySelector('[data-pick-sym="BTC"]').click()`);
     await wait(450);
 
-    // 3) 开单抽屉：背景 inert(P2-2) + 强平早于止损一键降杠杆稳定引用(P2-3) + 1x 仍强平提供收窄止损(P2-4) + badInput 拦截(P1-7) + R 止盈切模式清空(P2-5) + 方向翻转镜像 + 开多
+    // 3) 非遮挡底部停靠开单条 (#quickOrderDock)：主图零遮挡 + 自动收起副图 + 三线止损直点直拖 + 更多抽屉 + 强平预警稳定引用(P2-3/P2-4) + badInput(P1-7) + R止盈切模式清空(P2-5) + 方向镜像 + 开多
     await cdp.eval(`document.getElementById('btnOpenLong').click()`);
     await wait(280);
-    assert.equal(await cdp.eval(`document.getElementById('sheetOrder').dataset.open`), 'true');
-    assert.equal(await cdp.eval(`document.getElementById('app').hasAttribute('inert')`), true, '[P2-2] #app must be inert while modal sheet is open');
+    const dockCheck = await cdp.eval(`(() => {
+      const dock = document.getElementById('quickOrderDock');
+      const chart = document.getElementById('chartWrap');
+      const cr = chart.getBoundingClientRect();
+      const dr = dock.getBoundingClientRect();
+      const ctrl = window.PerpSimApp.getChartController();
+      return {
+        open: dock.dataset.open,
+        appInert: document.getElementById('app').hasAttribute('inert'),
+        chartH: Math.round(cr.height),
+        noOverlap: cr.bottom <= dr.top + 2,
+        subPaused: !!ctrl._subPanePaused,
+        draggable: !!ctrl.draftStopState?.draggable,
+        tierCount: document.querySelectorAll('#ordStopTiers [data-stop-tier]').length,
+        allEnabled: [...document.querySelectorAll('#ordStopTiers [data-stop-tier]')].every(b => !b.disabled),
+        chartKeys: ctrl.draftStopLines.map(l => l.key),
+      };
+    })()`);
+    assert.equal(dockCheck.open, 'true', '#quickOrderDock must open on btnOpenLong click');
+    assert.equal(dockCheck.appInert, false, 'non-blocking quickOrderDock must NOT set #app inert');
+    assert.ok(dockCheck.chartH >= 180, `chart must remain >= 180px tall while quickOrderDock is open, got ${dockCheck.chartH}`);
+    assert.equal(dockCheck.noOverlap, true, 'quickOrderDock must not overlap #chartWrap');
+    assert.equal(dockCheck.subPaused, true, 'sub-panes (VOL/MACD) must pause while quickOrderDock is open');
+    assert.equal(dockCheck.draggable, true, 'draft stop line must be immediately draggable on chart when quickOrderDock opens');
+    assert.equal(dockCheck.tierCount, 3, 'quickOrderDock must render 3-tier stop buttons');
+    assert.equal(dockCheck.allEnabled, true, 'all 3 stop tiers must be enabled on 150-bar chart');
+    assert.ok(dockCheck.chartKeys.includes('bar') && dockCheck.chartKeys.includes('swing') && dockCheck.chartKeys.includes('atr'), 'chart must draw 3-tier stop lines while quickOrderDock is open');
+
+    // 直接切换「波段」止损档位（零弹窗遮挡）
+    await cdp.eval(`document.querySelector('#ordStopTiers [data-stop-tier="swing"]').click()`);
+    await wait(120);
+    assert.equal(await cdp.eval(`document.querySelector('#ordStopTiers [data-stop-tier="swing"]').classList.contains('active')`), true);
+
+    // 展开「更多 ▾」抽屉验证高级参数 + MA120 摘要 + 强平保护与输入校验
+    await cdp.eval(`document.getElementById('btnQoMore').click()`);
+    await wait(160);
+    assert.equal(await cdp.eval(`document.getElementById('quickOrderDock').dataset.more`), 'true');
 
     // 验证 MA120 自动识别摘要展示在折叠标题中
     const tagSummary = await cdp.eval(`document.getElementById('ordTagsSummary').textContent`);
     assert.ok(tagSummary.includes('MA120向上'), `expected MA120 summary, got: ${tagSummary}`);
-
-    // 验证三线止损（本根 / 波段 / 1.5×ATR）在开单抽屉与点图选价横幅中均可用且同步绘线
-    const stopTierCheck = await cdp.eval(`({
-      count: document.querySelectorAll('#ordStopTiers [data-stop-tier]').length,
-      allEnabled: [...document.querySelectorAll('#ordStopTiers [data-stop-tier]')].every(b => !b.disabled),
-      chartKeys: window.PerpSimApp.getChartController().draftStopLines.map(l => l.key),
-    })`);
-    assert.equal(stopTierCheck.count, 3, 'order sheet must render 3-tier stop buttons');
-    assert.equal(stopTierCheck.allEnabled, true, 'all 3 stop tiers must be enabled on 150-bar chart');
-    assert.ok(stopTierCheck.chartKeys.includes('bar') && stopTierCheck.chartKeys.includes('swing') && stopTierCheck.chartKeys.includes('atr'), 'chart must draw 3-tier stop lines while order sheet is open');
-    await cdp.eval(`document.getElementById('btnPickStopOnChart').click()`);
-    await wait(240);
-    assert.equal(await cdp.eval(`document.getElementById('pickBanner').dataset.expanded`), 'true');
-    assert.equal(await cdp.eval(`window.PerpSimApp.getChartController().draftStopState?.draggable`), true);
-    await cdp.eval(`document.querySelector('#pickStopTiers [data-stop-tier="swing"]').click()`);
-    await wait(260);
-    assert.equal(await cdp.eval(`document.getElementById('sheetOrder').dataset.open`), 'true');
-    assert.equal(await cdp.eval(`document.querySelector('#ordStopTiers [data-stop-tier="swing"]').classList.contains('active')`), true);
 
     // 拉高杠杆至 50x + 5% 止损 -> 触发强平早于止损，下单按钮禁用并给出「一键降至 Xx」；跳价期间按钮节点绝不销毁(P2-3)
     await cdp.eval(`(() => {
@@ -538,7 +555,7 @@ async function run() {
     })()`);
     await wait(120);
     const liqGuard = await cdp.eval(`(async () => {
-      const btnRef = document.querySelector('[data-apply-safe-lev]');
+      const btnRef = document.getElementById('btnQoSafeLev');
       window.PerpSimApp.injectTickForTest('hyperliquid', 'ETH', { lastPx: 3250, markPx: 3250, ts: Date.now() });
       window.PerpSimApp.injectTickForTest('hyperliquid', 'BTC', { lastPx: 100010, markPx: 100010, ts: Date.now() + 10 });
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -547,13 +564,13 @@ async function run() {
       return {
         disabled: document.getElementById('btnConfirmOrder').disabled,
         hasFixBtn: !!btnRef && !btnRef.classList.contains('hidden'),
-        sameRef: document.querySelector('[data-apply-safe-lev]') === btnRef,
+        sameRef: document.getElementById('btnQoSafeLev') === btnRef,
       };
     })()`);
     assert.deepEqual(liqGuard, { disabled: true, hasFixBtn: true, sameRef: true }, '[P2-3] must block order, offer 1-tap safe leverage, and keep button node attached across ticks');
 
     // 点「一键降至 Xx」自动恢复安全杠杆并解锁提交按钮
-    await cdp.eval(`document.querySelector('[data-apply-safe-lev]').click()`);
+    await cdp.eval(`document.getElementById('btnQoSafeLev').click()`);
     await wait(120);
     assert.equal(await cdp.eval(`document.getElementById('btnConfirmOrder').disabled`), false);
 
@@ -567,12 +584,12 @@ async function run() {
     })()`);
     await wait(100);
     const extremeLiq = await cdp.eval(`({
-      levBtnHidden: document.querySelector('[data-apply-safe-lev]').classList.contains('hidden'),
-      stopBtnShown: !document.querySelector('[data-apply-safe-stop]').classList.contains('hidden'),
+      levBtnHidden: document.getElementById('btnQoSafeLev').classList.contains('hidden'),
+      stopBtnShown: !document.getElementById('btnQoSafeStop').classList.contains('hidden'),
       disabled: document.getElementById('btnConfirmOrder').disabled
     })`);
     assert.deepEqual(extremeLiq, { levBtnHidden: true, stopBtnShown: true, disabled: true }, '[P2-4] 1x liq-before-stop must offer safe-stop fix instead of fake 1x leverage');
-    await cdp.eval(`document.querySelector('[data-apply-safe-stop]').click()`);
+    await cdp.eval(`document.getElementById('btnQoSafeStop').click()`);
     await wait(100);
     assert.equal(await cdp.eval(`document.getElementById('btnConfirmOrder').disabled`), false, '[P2-4] applying safe stop must unlock order');
     await cdp.eval(`document.getElementById('ordSideLong').click()`);
@@ -641,7 +658,36 @@ async function run() {
     await wait(320);
 
     assert.equal(await cdp.eval(`window.PerpSimApp.getState().positions.length`), 1);
-    assert.equal(await cdp.eval(`document.getElementById('tradeDock').dataset.hasPos`), 'true', 'dock BE slot should expand when holding');
+    assert.equal(await cdp.eval(`document.getElementById('quickOrderDock').dataset.open`), 'false', 'quickOrderDock must close after order submit');
+    assert.equal(await cdp.eval(`window.PerpSimApp.getChartController()._subPanePaused`), false, 'sub-panes must restore after closing quickOrderDock');
+    assert.equal(await cdp.eval(`document.getElementById('tradeDock').dataset.hasPos`), 'true', 'dock quick-pos / BE slot should expand when holding');
+
+    // 3b) 验证主图持仓止损线垂直拖拽改价 + Toast 撤销还原！
+    const posDragRes = await cdp.eval(`(() => {
+      const ctrl = window.PerpSimApp.getChartController();
+      const pos = window.PerpSimApp.getState().positions[0];
+      const origStop = pos.stop;
+      const y = ctrl.candleSeries.priceToCoordinate(origStop);
+      const rc = ctrl.mainEl.getBoundingClientRect();
+      if (y == null) return { skipped: true };
+      const clientX = rc.left + 80;
+      const startY = rc.top + y;
+      const endY = startY + 18; // drag lower for long (still below live 100000)
+      ctrl.mainEl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX, clientY: startY, pointerId: 31, pointerType: 'mouse', button: 0 }));
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX, clientY: endY, pointerId: 31, pointerType: 'mouse' }));
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX, clientY: endY, pointerId: 31, pointerType: 'mouse' }));
+      return {
+        origStop,
+        newStop: window.PerpSimApp.getState().positions[0].stop,
+        hasUndo: !document.getElementById('toastUndo').classList.contains('hidden'),
+      };
+    })()`);
+    assert.ok(!posDragRes.skipped, 'position stop line must be visible on chart for vertical drag');
+    assert.ok(posDragRes.newStop < posDragRes.origStop, `dragging long stop down must lower stop: ${JSON.stringify(posDragRes)}`);
+    assert.equal(posDragRes.hasUndo, true, 'dragging position stop must offer Undo toast');
+    await cdp.eval(`document.getElementById('toastUndo').click()`);
+    await wait(140);
+    assert.equal(await cdp.eval(`window.PerpSimApp.getState().positions[0].stop`), posDragRes.origStop, 'Undo must restore original position stop');
 
     // 4) 切到持仓 Tab -> 验证高频 20 次跳价下 Keyed DOM 零销毁 + 实测 rAF 帧率平滑度！
     await cdp.eval(`document.querySelector('[data-tab="positions"]').click()`);
@@ -672,6 +718,7 @@ async function run() {
     await wait(120);
     await cdp.eval(`document.querySelector('[data-act-add]').click()`);
     await wait(280);
+    assert.equal(await cdp.eval(`document.getElementById('app').hasAttribute('inert')`), true, '[P2-2] #app must be inert while modal sheet is open');
     assert.equal(await cdp.eval(`document.getElementById('addModeFloat').classList.contains('active')`), true);
     await cdp.eval(`window.PerpSimApp.injectTickForTest('hyperliquid', 'BTC', { lastPx: 99900, markPx: 99900, ts: Date.now() })`);
     await wait(120);
@@ -899,7 +946,7 @@ async function run() {
     await cdp.eval(`window.PerpSimApp.injectTickForTest('hyperliquid', 'ETH', { lastPx: 3200, markPx: 3200, ts: Date.now() })`);
     await cdp.eval(`window.PerpSimApp.injectTickForTest('hyperliquid', 'BTC', { lastPx: 103200, markPx: 103200, ts: Date.now() })`);
     await wait(160);
-    assert.ok(await cdp.eval(`document.getElementById('symPosMini').textContent.includes('BTC 2 笔持仓')`));
+    assert.ok(await cdp.eval(`document.getElementById('symPosMini').textContent.includes('BTC 2仓')`), 'mini bar must show compact BTC 2仓 summary');
     await cdp.eval(`document.querySelector('#symPosMini [data-mini-be-all]').click()`);
     await wait(160);
     const beScoped = await cdp.eval(`(() => {
@@ -912,6 +959,70 @@ async function run() {
     })()`);
     assert.equal(beScoped.ethStop, 3550, '[P1-6] BTC mini-bar BE must NOT push ETH stop');
     assert.ok(beScoped.btc1Stop > 98000 && beScoped.btc2Stop > 99000, '[P1-6] BTC mini-bar BE must push both BTC positions');
+
+    // 9b) 快捷仓位浮层 (#quickPosPop)：单击「减/平」弹出不遮主图 -> 一键「减 1/3」立即生效 -> 一键「全平」立即全平 + Toast「🏷 打标」-> 复盘标签落库与统计归因
+    await cdp.eval(`document.querySelector('#symPosMini [data-open-quick-pos]').click()`);
+    await wait(160);
+    const qppOpen = await cdp.eval(`({
+      visible: !document.getElementById('quickPosPop').classList.contains('hidden'),
+      rows: document.querySelectorAll('#quickPosPop .qpp-row').length,
+      appInert: document.getElementById('app').hasAttribute('inert'),
+    })`);
+    assert.deepEqual(qppOpen, { visible: true, rows: 2, appInert: false }, '#quickPosPop must open with 2 BTC rows without making #app inert');
+
+    // 1-tap 减 1/3 on BTC #3 (qty 0.05 -> ~0.033335)
+    await cdp.eval(`document.querySelector('#quickPosPop [data-qpp-reduce="3"][data-ratio="0.3333"]').click()`);
+    await wait(240);
+    const afterOneThird = await cdp.eval(`window.PerpSimApp.getState().positions.find(p => p.uid === 'pos_imp_btc2')?.qty`);
+    assert.ok(afterOneThird > 0.03 && afterOneThird < 0.035, `1-tap 减 1/3 must reduce qty from 0.05 to ~0.0333, got ${afterOneThird}`);
+
+    // 1-tap 全平 on BTC #3 -> closes full remaining qty and offers 🏷 打标 in toast
+    await cdp.eval(`document.querySelector('#quickPosPop [data-qpp-reduce="3"][data-ratio="1"]').click()`);
+    await wait(260);
+    const afterFullClose = await cdp.eval(`({
+      btc2Gone: !window.PerpSimApp.getState().positions.some(p => p.uid === 'pos_imp_btc2'),
+      toastUndoShown: !document.getElementById('toastUndo').classList.contains('hidden'),
+      toastUndoLabel: document.getElementById('toastUndo').textContent.trim(),
+    })`);
+    assert.equal(afterFullClose.btc2Gone, true, '1-tap 全平 must close BTC #3 immediately');
+    assert.equal(afterFullClose.toastUndoShown, true, 'full close must show post-tag toast action');
+    assert.ok(afterFullClose.toastUndoLabel.includes('打标'), `expected 打标 button, got ${afterFullClose.toastUndoLabel}`);
+
+    // 点 Toast「🏷 打标」打开复盘打标卡，选标签 + 写总结 -> 保存并校验落库与复盘归因
+    await cdp.eval(`document.getElementById('toastUndo').click()`);
+    await wait(260);
+    assert.equal(await cdp.eval(`document.getElementById('sheetPostTag').dataset.open`), 'true');
+    await cdp.eval(`(() => {
+      const btn = [...document.querySelectorAll('#postTagGroups .tag-btn')].find(b => b.dataset.ptag === '严格执行');
+      btn?.click();
+      const inp = document.getElementById('postTagNoteInput');
+      inp.value = '顺势分批落袋';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await wait(80);
+    await cdp.eval(`document.getElementById('btnPostTagSave').click()`);
+    await wait(240);
+    const savedTagCheck = await cdp.eval(`(() => {
+      const tr = window.PerpSimApp.getState().trades[0];
+      return { exitTags: tr?.exitTags, reviewNote: tr?.reviewNote };
+    })()`);
+    assert.deepEqual(savedTagCheck, { exitTags: ['严格执行'], reviewNote: '顺势分批落袋' }, 'post-trade tag sheet must persist exitTags & reviewNote');
+
+    // 验证复盘页统计归因（byExitTag）与成交明细标签显示
+    await cdp.eval(`document.querySelector('[data-tab="review"]').click()`);
+    await wait(160);
+    await cdp.eval(`document.querySelector('#reviewSubtabs [data-sub="stats"]').click()`);
+    await wait(160);
+    const statsHtml = await cdp.eval(`document.getElementById('review-stats').textContent`);
+    assert.ok(statsHtml.includes('按平仓执行标签归因') && statsHtml.includes('严格执行'), 'Review Stats must show byExitTag attribution');
+    await cdp.eval(`document.querySelector('#reviewSubtabs [data-sub="trades"]').click()`);
+    await wait(160);
+    const tradeTagCheck = await cdp.eval(`({
+      hasExitChip: !!document.querySelector('#review-trades .trade-exit-tags .exit-tag'),
+      hasEditBtn: !!document.querySelector('#review-trades [data-edit-trade-tag]'),
+      hasNote: document.getElementById('review-trades').textContent.includes('顺势分批落袋'),
+    })`);
+    assert.deepEqual(tradeTagCheck, { hasExitChip: true, hasEditBtn: true, hasNote: true }, 'Review Trades must display exit tags, note, and edit button');
 
     // [P1-2] 异步资金费挂起期间：对 ETH(id=1) 确认 50% 平仓 -> Escape -> 打开 BTC(id=2) 平仓抽屉（默认 100%）-> 放行 ETH 资金费 -> ETH 仅平 50% 且 BTC 面板不被误关！
     await cdp.eval(`document.querySelector('[data-tab="positions"]').click()`);
@@ -974,7 +1085,7 @@ async function run() {
     await wait(150);
     assert.equal(await cdp.eval(`document.documentElement.getAttribute('data-theme')`), 'light');
 
-    // 4 断点零横向溢出验证（320x568 / 390x844 / 844x390 横屏 / 1280x800 桌面宽屏）
+    // 4 断点零横向溢出验证（320x568 / 390x844 / 844x390 横屏 / 1280x800 桌面宽屏，含展开 #quickOrderDock）
     for (const [w, h, mob] of [[320, 568, true], [844, 390, true], [1280, 800, false]]) {
       await setViewport(w, h, mob);
       await wait(180);
@@ -983,6 +1094,14 @@ async function run() {
         await wait(120);
         const ok = await cdp.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`);
         assert.equal(ok, true, `horizontal overflow on tab=${tab} at ${w}x${h}`);
+        if (tab === 'trade') {
+          await cdp.eval(`document.getElementById('btnOpenLong').click()`);
+          await wait(160);
+          const dockOk = await cdp.eval(`document.documentElement.scrollWidth <= window.innerWidth + 1`);
+          assert.equal(dockOk, true, `horizontal overflow with quickOrderDock open at ${w}x${h}`);
+          await cdp.eval(`document.getElementById('btnQoCancel').click()`);
+          await wait(140);
+        }
       }
       if (w === 1280) {
         const shellW = await cdp.eval(`document.getElementById('app').getBoundingClientRect().width`);
@@ -997,7 +1116,7 @@ async function run() {
     await wait(100);
     const reducedCheck = await cdp.eval(`({
       durSlow: getComputedStyle(document.documentElement).getPropertyValue('--dur-slow').trim(),
-      sheetDur: getComputedStyle(document.getElementById('sheetOrder')).transitionDuration
+      sheetDur: getComputedStyle(document.getElementById('sheetClose')).transitionDuration
     })`);
     assert.equal(reducedCheck.durSlow, '1ms', `expected --dur-slow=1ms under reduced motion, got ${reducedCheck.durSlow}`);
     assert.ok(reducedCheck.sheetDur.includes('0.001s'), `[P2-2] sheet transition-duration must collapse to 1ms under reduced motion, got ${reducedCheck.sheetDur}`);

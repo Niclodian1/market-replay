@@ -9,7 +9,7 @@
   const ChartMod = window.PerpChart;
   const M = window.PerpMotion;
 
-  const APP_BUILD_REV = '20261219-1';
+  const APP_BUILD_REV = '20261220-1';
   const MARKET_PAGE_SIZE = 20;
   const CANDLE_CACHE_MAX = 8;
   const CANDLE_CACHE_SOFT_MS = 15_000;
@@ -85,6 +85,13 @@
   let lastDiagResults = null;
   let diagRunning = false;
   let activeSheet = null;
+  let orderDockOpen = false;
+  let orderMoreOpen = false;
+  let quickPosPopOpen = false;
+  let quickPosPopAnchor = null;
+  let quickPosPopSig = '';
+  let postTagTradeId = null;
+  const postTagSelected = new Set();
   let sheetPosId = null;
   let sheetSessionSeq = 0;
   let submittingOrder = false;
@@ -130,7 +137,7 @@
     tagsOpen: false,
     selectedMarketTags: new Set(),
     selectedEntryTags: new Set(),
-    pickingFor: null, // 'risk' | 'margin' | 'levels' | null
+    pickingFor: null, // 'levels' | null
     stopPresetKey: '',
     stopMethod: '', // 'bar' | 'swing' | 'atr' | 'pct' | 'chart' | 'manual' | ''
     marginStopMethod: '', // 'bar' | 'swing' | 'atr' | 'chart' | 'manual' | ''
@@ -457,7 +464,8 @@
         renderTradeHeader();
         patchSymPosMini();
         renderTradeDock();
-        if (orderDraft.pickingFor || ui.overlays.stops) {
+        if (quickPosPopOpen) refreshQuickPosPop();
+        if (orderDockOpen || orderDraft.pickingFor || ui.overlays.stops) {
           syncChartStopOverlay();
           if (orderDraft.pickingFor) syncPickStopTierButtons();
         }
@@ -468,7 +476,9 @@
       if (ui.tab === 'positions') {
         patchPositionsTab();
       } else if (ui.tab === 'trade') {
+        patchSymPosMini();
         renderTradeDock();
+        if (quickPosPopOpen) refreshQuickPosPop();
       } else if (ui.tab === 'review' && reviewSubtab === 'stats' && Date.now() - lastStatsLiveRefresh > 1200) {
         lastStatsLiveRefresh = Date.now();
         renderReviewTab(false, true);
@@ -485,15 +495,15 @@
     }
     if (dirty.sheet) {
       dirty.sheet = false;
-      if (activeSheet === 'sheetOrder') {
+      if (orderDockOpen) {
         const px = getTradablePrice(ui.exchange, ui.symbol);
-        $('orderLivePx').textContent = px > 0 ? C.formatPrice(px) : '等待报价';
+        const liveEl = $('orderLivePx');
+        if (liveEl) liveEl.textContent = px > 0 ? C.formatPrice(px) : '等待报价';
         syncOrderStopTierButtons(px);
         updateOrderPreview();
         syncChartStopOverlay();
-      } else {
-        refreshOpenPositionSheet();
       }
+      refreshOpenPositionSheet();
     }
   }
 
@@ -506,7 +516,7 @@
     }
     document.documentElement.setAttribute('data-theme', ui.theme);
     const meta = $('metaThemeColor');
-    if (meta) meta.setAttribute('content', ui.theme === 'light' ? '#f3f6fb' : '#090d14');
+    if (meta) meta.setAttribute('content', ui.theme === 'light' ? '#f8fafc' : '#090c10');
     const svg = $('themeIcoSvg');
     if (svg) {
       svg.innerHTML = ui.theme === 'light' ? SVG_MOON : SVG_SUN;
@@ -519,7 +529,7 @@
     Persist.saveUiPrefs(ui);
   }
 
-  // ---- Tab 切换（方向轻滑入 + 清理悬空点图选价 + 同步滑块） ----
+  // ---- Tab 切换（方向轻滑入 + 清理悬空点图选价/停靠栏/浮层 + 同步滑块） ----
   function setTab(tab, instant = false) {
     if (!TAB_ORDER.includes(tab)) tab = 'trade';
     const prevTab = ui.tab;
@@ -528,9 +538,11 @@
     ui.tab = tab;
     Persist.saveUiPrefs(ui);
 
-    // 离开交易 Tab 时自动退出点图选价，防止黄色横幅卡在其他页面
-    if (tab !== 'trade' && orderDraft.pickingFor) {
-      cancelPricePick();
+    // 离开交易 Tab 时自动收起停靠开仓栏、快捷仓位浮层与点图选价
+    if (tab !== 'trade') {
+      if (orderDockOpen) closeOrderDock();
+      if (quickPosPopOpen) closeQuickPosPop();
+      if (orderDraft.pickingFor) cancelPricePick();
     }
 
     document.querySelectorAll('.tab-panel').forEach(p => {
@@ -1275,7 +1287,8 @@
         chartCtrl?.setCandles([], ui.tf);
       }
       if (orderDraft.pickingFor) cancelPricePick();
-      if (activeSheet === 'sheetOrder') closeAllSheets();
+      if (orderDockOpen) closeOrderDock();
+      if (quickPosPopOpen) closeQuickPosPop();
       chartCtrl?.syncPositionLines([], 0, state.cfg);
     }
 
@@ -1495,8 +1508,10 @@
       chartCtrl?.setCandles(activeCandles, tf);
       syncChartPositionLines();
       syncChartStopOverlay();
-      if (activeSheet === 'sheetOrder') syncOrderStopTierButtons();
-      else if (activeSheet === 'sheetLevels') {
+      if (orderDockOpen) {
+        syncOrderStopTierButtons();
+        updateOrderPreview();
+      } else if (activeSheet === 'sheetLevels') {
         const p = state.positions.find(x => x.id === sheetPosId);
         if (p) syncLevelsStopTierButtons(p);
       } else if (orderDraft.pickingFor) {
@@ -1724,14 +1739,77 @@
     return tiers;
   }
 
+  function formatOrderDragRisk(draggedStop) {
+    const px = getTradablePrice(ui.exchange, ui.symbol);
+    if (!(px > 0) || !(draggedStop > 0)) return '';
+    const acct = C.accountSummary(state, priceMap);
+    const feeRate = C.effectiveFeeRate(state.cfg, ui.exchange);
+    const maxLev = getMarketMaxLev(ui.exchange, ui.symbol);
+    const lev = Math.max(1, Math.min(maxLev, Math.round(Number($('ordLevInput')?.value) || state.cfg.defaultLeverage || 5)));
+    if (orderDraft.mode === 'risk') {
+      const rVal = Number($('ordRiskInput')?.value);
+      if (!(rVal > 0)) return '';
+      const plan = C.calcRiskSizedOrder({
+        equity: acct.equity,
+        cashAvailable: state.cashBalance,
+        side: orderDraft.side,
+        entryPrice: C.roundSig(px, 7),
+        stopPrice: draggedStop,
+        riskMode: orderDraft.riskUnit,
+        riskValue: rVal,
+        leverage: lev,
+        feeSlipRate: feeRate,
+        mmr: state.cfg.mmr,
+      });
+      if (plan.ok && plan.estLossAtStop != null) return `亏 ${fmtU(plan.estLossAtStop, { digits: 0 })}`;
+      return '';
+    }
+    const mVal = Number($('ordMarginInput')?.value);
+    if (!(mVal > 0)) return '';
+    const plan = C.calcMarginSizedOrder({
+      equity: acct.equity,
+      cashAvailable: state.cashBalance,
+      side: orderDraft.side,
+      entryPrice: C.roundSig(px, 7),
+      margin: mVal,
+      leverage: lev,
+      stopPrice: draggedStop,
+      feeSlipRate: feeRate,
+      mmr: state.cfg.mmr,
+    });
+    if (plan.ok && plan.estLossAtStop != null) return `亏 ${fmtU(plan.estLossAtStop, { digits: 0 })}`;
+    return '';
+  }
+
+  function applyOrderDockStop(price, method = 'chart') {
+    const rounded = C.roundSig(Number(price), 7);
+    if (!(rounded > 0)) return;
+    const sp = STOP_TIER_SPEC[method];
+    const px = getTradablePrice(ui.exchange, ui.symbol);
+    if (orderDraft.mode === 'margin') {
+      $('ordMarginStopInput').value = String(rounded);
+      orderDraft.marginStopMethod = sp ? method : 'chart';
+    } else {
+      $('ordStopInput').value = String(rounded);
+      orderDraft.stopPresetKey = '';
+      orderDraft.stopMethod = sp ? method : 'chart';
+      orderDraft.smartStopHint = sp
+        ? formatTierHint(method, rounded, px, '已选三线')
+        : '已从图表直接点选/拖拽止损价';
+    }
+    syncOrderTpWithStop();
+    syncOrderSheetUi();
+  }
+
   function syncChartStopOverlay() {
     if (!chartCtrl) return;
     if (!activeCandlesMatch(ui.exchange, ui.symbol) || !activeCandles.length) {
       chartCtrl.clearDraftStopOverlay();
+      chartCtrl.clearOrderPriceFocus();
       return;
     }
 
-    // 1) 点图选价 / 拖拽止损态（全图可点选三线 + 垂直拖拽）
+    // 1) 点图选价 / 拖拽止损态（用于改损盈抽屉点图选价）
     if (orderDraft.pickingFor) {
       const target = orderDraft.pickingFor;
       const pos = target === 'levels' ? state.positions.find(p => p.id === sheetPosId) : null;
@@ -1763,8 +1841,8 @@
       return;
     }
 
-    // 2) 开仓抽屉打开态：实时在图表上同步预览所选方向的三线止损
-    if (activeSheet === 'sheetOrder') {
+    // 2) 非遮挡底部停靠开仓栏打开态：上方图表始终支持三线点选 + 空白点图设损 + 垂直直拖 + 价格轴聚焦
+    if (orderDockOpen) {
       const entry = getTradablePrice(ui.exchange, ui.symbol);
       const stops = getActiveStopTiers(orderDraft.side, entry);
       const isRisk = orderDraft.mode === 'risk';
@@ -1777,11 +1855,32 @@
         stops,
         selectedStop,
         stopMethod,
-        draggable: false,
+        draggable: true,
         showEntry: true,
+        onSelectTier: (tierKey, tierPrice) => applyOrderDockStop(tierPrice, tierKey),
+        onTapPrice: tappedPrice => {
+          const curPx = getTradablePrice(ui.exchange, ui.symbol);
+          const curSig = C.roundSig(curPx, 7);
+          const valid = orderDraft.side === '空'
+            ? (tappedPrice > curPx && tappedPrice > curSig)
+            : (tappedPrice < curPx && tappedPrice < curSig);
+          if (!valid) {
+            showToast(`止损须在${orderDraft.side === '空' ? '现价上方' : '现价下方'}（${C.formatPrice(curPx)}）`, { tone: 'warn' });
+            return;
+          }
+          applyOrderDockStop(tappedPrice, 'chart');
+        },
+        onDragStop: draggedPrice => applyOrderDockStop(draggedPrice, 'chart'),
+        onDragInvalid: (dragSide, dragEntry) => {
+          showToast(`止损须在${dragSide === '空' ? '现价上方' : '现价下方'}（${C.formatPrice(dragEntry)}）`, { tone: 'warn' });
+        },
+        formatDragRisk: formatOrderDragRisk,
       });
+      chartCtrl.setOrderPriceFocus(entry, selectedStop, [stops.bar, stops.swing, stops.atr]);
       return;
     }
+
+    chartCtrl.clearOrderPriceFocus();
 
     // 3) 改损盈抽屉打开且为当前图表合约
     if (activeSheet === 'sheetLevels') {
@@ -1841,16 +1940,18 @@
     return { total: state.positions.length, canCount, readyCount, protCount };
   }
 
-  // 当前品种持仓迷你条（支持多笔持仓聚合 + 原地定点 patch + 品种签名防串标）
+  // 当前品种持仓迷你条（点击浮盈胶囊或「减/平」直接呼出复盘同款快捷仓位浮层 #quickPosPop）
   function patchSymPosMini() {
     const wrap = $('symPosMiniWrap');
     const bar = $('symPosMini');
     const symKey = `${ui.exchange}|${ui.symbol}`;
     const matching = state.positions.filter(p => p.exchange === ui.exchange && p.symbol === ui.symbol);
-    if (!matching.length) {
+    if (!matching.length || orderDockOpen) {
       setCollapse(wrap, false);
-      bar.dataset.mode = '';
-      bar.dataset.sig = '';
+      if (!matching.length) {
+        bar.dataset.mode = '';
+        bar.dataset.sig = '';
+      }
       return;
     }
     setCollapse(wrap, true);
@@ -1867,17 +1968,22 @@
       if (bar.dataset.sig !== sig) {
         bar.dataset.sig = sig;
         bar.innerHTML = `
-          <div class="sym-pos-info num">
+          <button type="button" class="sym-pos-pill num" data-open-quick-pos="1" data-mf="pill">
             <span class="side-badge ${pos.side === '多' ? 'long' : 'short'}">${pos.side} ${pos.leverage}x</span>
-            <span data-mf="upnl" style="font-weight:700"></span>
+            <span data-mf="upnl" style="font-weight:800"></span>
             <span class="muted" data-mf="r"></span>
             ${st.protected ? `<span class="pill-tag be-ok">${isLocked ? '已锁利' : '已保本'}</span>` : ''}
-          </div>
+          </button>
           <div class="sym-pos-acts">
-            ${st.canBe ? `<button type="button" class="mini-chip ${st.ready ? 'active' : ''}" data-mini-be="${pos.id}">${st.ready ? '一键保本' : '移至保本'}</button>` : ''}
-            <button type="button" class="mini-chip" data-mini-close="${pos.id}">平仓</button>
+            ${st.canBe ? `<button type="button" class="mini-chip ${st.ready ? 'active' : ''}" data-mini-be="${pos.id}">${st.ready ? '保本' : '移保本'}</button>` : ''}
+            <button type="button" class="mini-chip active" data-open-quick-pos="1">减/平</button>
           </div>
         `;
+      }
+      const pillEl = bar.querySelector('[data-mf="pill"]');
+      if (pillEl) {
+        pillEl.classList.toggle('is-up', upnl > 0);
+        pillEl.classList.toggle('is-down', upnl < 0);
       }
       const uEl = bar.querySelector('[data-mf="upnl"]');
       if (uEl) {
@@ -1885,11 +1991,10 @@
         uEl.className = upnl >= 0 ? 'up' : 'down';
       }
       const rEl = bar.querySelector('[data-mf="r"]');
-      if (rEl) rEl.textContent = st.r != null ? `(${C.formatR(st.r)})` : '';
+      if (rEl) rEl.textContent = st.r != null ? C.formatR(st.r) : '';
       return;
     }
 
-    // 多笔同品种持仓聚合展示，绝不漏报第 2+ 笔；sig 含 symKey 防切品种复用旧币种名
     let sumPnl = 0;
     let anyCanBe = false;
     let anyReady = false;
@@ -1904,19 +2009,24 @@
     if (bar.dataset.sig !== sig) {
       bar.dataset.sig = sig;
       bar.innerHTML = `
-        <div class="sym-pos-info num">
-          <span class="pill-tag">${escHtml(C.displayCoin(ui.exchange, ui.symbol))} ${matching.length} 笔持仓</span>
-          <span data-mf="upnl" style="font-weight:700"></span>
-        </div>
+        <button type="button" class="sym-pos-pill num" data-open-quick-pos="1" data-mf="pill">
+          <span class="pill-tag">${escHtml(C.displayCoin(ui.exchange, ui.symbol))} ${matching.length}仓</span>
+          <span data-mf="upnl" style="font-weight:800"></span>
+        </button>
         <div class="sym-pos-acts">
-          ${anyCanBe ? `<button type="button" class="mini-chip ${anyReady ? 'active' : ''}" data-mini-be-all="1">一键保本</button>` : ''}
-          <button type="button" class="mini-chip" data-mini-view-pos="1">查看</button>
+          ${anyCanBe ? `<button type="button" class="mini-chip ${anyReady ? 'active' : ''}" data-mini-be-all="1">保本</button>` : ''}
+          <button type="button" class="mini-chip active" data-open-quick-pos="1">减/平(${matching.length})</button>
         </div>
       `;
     }
+    const pillEl = bar.querySelector('[data-mf="pill"]');
+    if (pillEl) {
+      pillEl.classList.toggle('is-up', sumPnl > 0);
+      pillEl.classList.toggle('is-down', sumPnl < 0);
+    }
     const uEl = bar.querySelector('[data-mf="upnl"]');
     if (uEl) {
-      uEl.textContent = `合计 ${fmtU(sumPnl, { signed: true })}`;
+      uEl.textContent = fmtU(sumPnl, { signed: true });
       uEl.className = sumPnl >= 0 ? 'up' : 'down';
     }
   }
@@ -1944,24 +2054,169 @@
     const beBtn = $('btnDockBe');
     const beMain = $('dockBeMain');
     const beSub = $('dockBeSub');
-    beBtn.classList.remove('can-be', 'be-ready');
+    beBtn.classList.remove('can-be', 'be-ready', 'mode-quick');
     if (g.total === 0) {
       beBtn.disabled = true;
+      beBtn.dataset.dockAction = 'none';
       beMain.innerHTML = `${SVG_SHIELD}<span>一键保本</span>`;
       beSub.textContent = '浮盈后可用';
     } else if (g.canCount > 0) {
       beBtn.disabled = false;
+      beBtn.dataset.dockAction = 'be';
       beBtn.classList.add(g.readyCount > 0 ? 'be-ready' : 'can-be');
       beMain.innerHTML = `${SVG_SHIELD}<span>${g.readyCount > 0 ? '一键保本' : '移至保本'}</span>`;
       beSub.textContent = g.readyCount > 0 ? `${g.readyCount}笔达标` : `可保护 ${g.canCount} 笔`;
-    } else if (g.protCount === g.total) {
-      beBtn.disabled = true;
-      beMain.innerHTML = `${SVG_CHECK}<span>已全部保本</span>`;
-      beSub.textContent = `共 ${g.total} 笔`;
     } else {
-      beBtn.disabled = true;
-      beMain.innerHTML = `${SVG_SHIELD}<span>一键保本</span>`;
-      beSub.textContent = '浮盈后可用';
+      beBtn.disabled = false;
+      beBtn.dataset.dockAction = 'quickpos';
+      beBtn.classList.add('mode-quick');
+      beMain.innerHTML = `<span>减/平 (${g.total})</span>`;
+      beSub.textContent = g.protCount === g.total ? '已保本 · 快捷平' : '1键减仓/全平';
+    }
+  }
+
+  // ---- 快捷仓位减/平浮层 (#quickPosPop，同步复盘模式 openQuickPosPop) ----
+  function getQuickPosTargets() {
+    const symMatches = state.positions
+      .filter(p => p.exchange === ui.exchange && p.symbol === ui.symbol)
+      .slice()
+      .reverse();
+    if (symMatches.length) return { list: symMatches, scope: 'symbol' };
+    return { list: state.positions.slice().reverse(), scope: 'all' };
+  }
+
+  function positionQuickPosPop(anchorEl) {
+    const pop = $('quickPosPop');
+    if (!pop || pop.classList.contains('hidden')) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popW = Math.min(352, vw - 16);
+    pop.style.width = `${popW}px`;
+
+    const refEl = anchorEl && anchorEl.isConnected ? anchorEl : ($('symPosMiniWrap')?.dataset.expanded === 'true' ? $('symPosMini') : $('tradeDock'));
+    const rc = refEl ? refEl.getBoundingClientRect() : { left: vw / 2, right: vw / 2, top: vh - 110, width: 0 };
+    const anchorCenter = rc.left + (rc.width || 0) / 2;
+    const left = Math.max(8, Math.min(vw - popW - 8, Math.round(anchorCenter - popW / 2)));
+    const popH = pop.offsetHeight || 180;
+    const bottom = Math.max(12, Math.round(vh - rc.top + 8));
+    const maxBottom = Math.max(12, vh - popH - 54);
+    pop.style.left = `${left}px`;
+    pop.style.bottom = `${Math.min(bottom, maxBottom)}px`;
+  }
+
+  function openQuickPosPop(anchorEl = null) {
+    const { list } = getQuickPosTargets();
+    if (!list.length) {
+      showToast('当前暂无持仓', { tone: 'info' });
+      return;
+    }
+    if (quickPosPopOpen && anchorEl && quickPosPopAnchor === anchorEl) {
+      closeQuickPosPop();
+      return;
+    }
+    if (orderDockOpen) closeOrderDock();
+    quickPosPopOpen = true;
+    quickPosPopAnchor = anchorEl;
+    quickPosPopSig = '';
+    const pop = $('quickPosPop');
+    pop.classList.remove('hidden');
+    refreshQuickPosPop();
+    requestAnimationFrame(() => positionQuickPosPop(anchorEl));
+  }
+
+  function closeQuickPosPop() {
+    if (!quickPosPopOpen) return;
+    quickPosPopOpen = false;
+    quickPosPopAnchor = null;
+    quickPosPopSig = '';
+    $('quickPosPop')?.classList.add('hidden');
+  }
+
+  function refreshQuickPosPop() {
+    if (!quickPosPopOpen) return;
+    const pop = $('quickPosPop');
+    if (!pop) return;
+    const { list, scope } = getQuickPosTargets();
+    if (!list.length) {
+      closeQuickPosPop();
+      return;
+    }
+
+    // 仅在持仓集合或保本按钮可用态变化时重建结构，跳价时原地更新盈亏数字不破坏点击事件
+    const structSig = scope + '|' + list.map(p => {
+      const px = getCurrentPrice(p.exchange, p.symbol);
+      const st = C.posBeState(p, px, state.cfg);
+      return `${p.uid}:${p.id}:${p.side}:${p.leverage}:${st.canBe ? 1 : 0}:${st.protected ? 1 : 0}:${closingPositionUids.has(p.uid) ? 1 : 0}`;
+    }).join(',');
+
+    if (quickPosPopSig !== structSig) {
+      quickPosPopSig = structSig;
+      const scopeLabel = scope === 'symbol'
+        ? `${escHtml(C.displayCoin(ui.exchange, ui.symbol))} 快捷仓位 (${list.length})`
+        : `全部持仓快捷操作 (${list.length})`;
+      pop.innerHTML = `
+        <div class="qpp-head">
+          <span class="qpp-title">${scopeLabel}</span>
+          <div class="qpp-head-acts">
+            <button type="button" class="qpp-link" data-qpp-all="1">持仓明细 ▸</button>
+            <button type="button" class="qpp-close" data-qpp-close="1" aria-label="关闭">✕</button>
+          </div>
+        </div>
+        <div class="qpp-list">
+          ${list.map(p => {
+            const px = getCurrentPrice(p.exchange, p.symbol);
+            const st = C.posBeState(p, px, state.cfg);
+            const busy = closingPositionUids.has(p.uid);
+            const showBe = !st.protected && st.canBe;
+            return `
+              <div class="qpp-row" data-qpp-uid="${escHtml(p.uid)}">
+                <div class="qpp-meta">
+                  <div class="qpp-meta-l">
+                    <span class="side-badge ${p.side === '多' ? 'long' : 'short'}">#${p.id} ${p.side} ${p.leverage}x</span>
+                    <strong>${escHtml(p.coin)}</strong>
+                    ${st.protected ? '<span class="pill-tag be-ok">已保本</span>' : ''}
+                  </div>
+                  <span class="qpp-meta-r num" data-qpp-pnl="${p.id}">—</span>
+                </div>
+                <div class="qpp-sub num">
+                  <span>均 ${C.formatPrice(C.posAvgEntry(p))} · 保 ${fmtU(p.cashMargin, { digits: 0 })}</span>
+                  <span data-qpp-stop="${p.id}">损 ${p.stop ? C.formatPrice(p.stop) : '未设'}</span>
+                </div>
+                <div class="qpp-acts">
+                  ${showBe ? `<button type="button" class="qpp-btn be" data-qpp-be="${p.id}" ${busy ? 'disabled' : ''}>🛡 保本</button>` : ''}
+                  <button type="button" class="qpp-btn" data-qpp-reduce="${p.id}" data-ratio="0.3333" ${busy ? 'disabled' : ''}>减 1/3</button>
+                  <button type="button" class="qpp-btn" data-qpp-reduce="${p.id}" data-ratio="0.5" ${busy ? 'disabled' : ''}>减半</button>
+                  <button type="button" class="qpp-btn close-all" data-qpp-reduce="${p.id}" data-ratio="1" ${busy ? 'disabled' : ''}>全平</button>
+                </div>
+                <div class="qpp-sub-acts">
+                  <button type="button" class="qpp-sub-btn" data-qpp-lvl="${p.id}">改损盈</button>
+                  <button type="button" class="qpp-sub-btn" data-qpp-add="${p.id}">加仓</button>
+                  <button type="button" class="qpp-sub-btn" data-qpp-sheet-close="${p.id}">自定义平仓…</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+      requestAnimationFrame(() => positionQuickPosPop(quickPosPopAnchor));
+    }
+
+    for (const p of list) {
+      const px = getCurrentPrice(p.exchange, p.symbol);
+      const upnl = C.posUnrealizedPnl(p, px);
+      const r = C.rMultiple(p, px);
+      const pnlEl = pop.querySelector(`[data-qpp-pnl="${p.id}"]`);
+      if (pnlEl) {
+        const nextTxt = `${fmtU(upnl, { signed: true })}${r != null ? ' · ' + C.formatR(r) : ''}`;
+        if (pnlEl.textContent !== nextTxt) pnlEl.textContent = nextTxt;
+        const nextCls = `qpp-meta-r num ${upnl >= 0 ? 'up' : 'down'}`;
+        if (pnlEl.className !== nextCls) pnlEl.className = nextCls;
+      }
+      const stopEl = pop.querySelector(`[data-qpp-stop="${p.id}"]`);
+      if (stopEl) {
+        const stTxt = `损 ${p.stop ? C.formatPrice(p.stop) : '未设'}`;
+        if (stopEl.textContent !== stTxt) stopEl.textContent = stTxt;
+      }
     }
   }
 
@@ -2415,9 +2670,10 @@
       const a = st.account;
       const pfText = st.profitFactor == null ? '—' : (Number.isFinite(st.profitFactor) ? st.profitFactor.toFixed(2) : '∞');
       const attrHtml = st.tradeCount === 0
-        ? '<div class="card"><div class="empty-state" style="padding:18px 8px"><span>完成第一笔平仓后，这里会自动按入场理由、交易所与品种生成复盘归因。</span></div></div>'
+        ? '<div class="card"><div class="empty-state" style="padding:18px 8px"><span>完成第一笔平仓后，这里会自动按入场理由、复盘标签、交易所与品种生成复盘归因。</span></div></div>'
         : [
             renderAttrTable('按入场理由归因', '入场理由', st.byLogic),
+            renderAttrTable('按平仓执行标签归因', '复盘标签', st.byExitTag || []),
             renderAttrTable('按交易所归因', '交易所', st.byExchange.map(x => ({ ...x, key: C.EXCHANGES[x.key]?.name || x.key }))),
             renderAttrTable('按合约品种归因', '合约品种', st.bySymbol),
           ].join('');
@@ -2456,7 +2712,9 @@
         $('review-trades').innerHTML = '<div class="empty-state"><span>暂无已平仓成交流水</span></div>';
         return;
       }
-      $('review-trades').innerHTML = trades.slice(0, 150).map(tr => `
+      $('review-trades').innerHTML = trades.slice(0, 150).map(tr => {
+        const exitTags = Array.isArray(tr.exitTags) ? tr.exitTags : [];
+        return `
         <div class="card">
           <div class="pos-card-head">
             <div class="pos-title-wrap">
@@ -2476,15 +2734,21 @@
             <div class="pos-kv"><span class="pos-kv-k">手续费 / 资金费</span><span class="pos-kv-v">-${Number(tr.totalFee).toFixed(2)} / ${tr.fundingPnl >= 0 ? '+' : ''}${Number(tr.fundingPnl).toFixed(2)}</span></div>
             <div class="pos-kv"><span class="pos-kv-k">持仓时长</span><span class="pos-kv-v">${fmtHold(tr.holdMin)} · ${fmtTimeShort(tr.closedAt)}</span></div>
           </div>
-          <div class="pos-tags-line">
-            <span class="pill-tag">${escHtml(tr.exitReason)}</span>
-            ${(tr.tags?.market || []).map(t => `<span class="pill-tag">${escHtml(t)}</span>`).join('')}
-            ${(tr.tags?.entry || []).map(t => `<span class="pill-tag">${escHtml(t)}</span>`).join('')}
-            ${tr.note ? `<span class="muted">${escHtml(tr.note)}</span>` : ''}
-            ${tr.exitLogic ? `<span class="muted">离场：${escHtml(tr.exitLogic)}</span>` : ''}
+          <div class="trade-tag-row">
+            <div class="trade-exit-tags">
+              <span class="pill-tag">${escHtml(tr.exitReason)}</span>
+              ${exitTags.map(t => `<span class="pill-tag exit-tag">🏷 ${escHtml(t)}</span>`).join('')}
+              ${(tr.tags?.market || []).map(t => `<span class="pill-tag">${escHtml(t)}</span>`).join('')}
+              ${(tr.tags?.entry || []).map(t => `<span class="pill-tag">${escHtml(t)}</span>`).join('')}
+              ${tr.note ? `<span class="muted">${escHtml(tr.note)}</span>` : ''}
+              ${tr.exitLogic ? `<span class="muted">离场：${escHtml(tr.exitLogic)}</span>` : ''}
+              ${tr.reviewNote ? `<span class="muted">复盘：${escHtml(tr.reviewNote)}</span>` : ''}
+            </div>
+            <button type="button" class="trade-tag-edit-btn" data-edit-trade-tag="${escHtml(tr.id)}">${exitTags.length ? '🏷 改标签' : '🏷 打标'}</button>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
       return;
     }
 
@@ -2559,6 +2823,16 @@
           </div>
           <label class="switch">
             <input type="checkbox" id="setBeCoverFees" ${cfg.beCoverFees ? 'checked' : ''} />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-title">平仓后自动弹出复盘打标</span>
+            <span class="setting-desc">关闭时仅在底部提示条给出「🏷 打标」快捷入口，不打断连续盯盘</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="setAutoPostTag" ${cfg.autoPostTag ? 'checked' : ''} />
             <span class="switch-slider"></span>
           </label>
         </div>
@@ -2687,6 +2961,7 @@
         },
         fundingEnabled: !!$('setFundingOn')?.checked,
         beCoverFees: !!$('setBeCoverFees')?.checked,
+        autoPostTag: !!$('setAutoPostTag')?.checked,
         maPeriods: String($('setMaPeriods')?.value || '20,60,120').trim() || '20,60,120',
         proxyBaseUrl: String($('setProxyUrl')?.value || '').trim(),
       });
@@ -2717,6 +2992,7 @@
 
     $('setFundingOn')?.addEventListener('change', saveSettingsNow);
     $('setBeCoverFees')?.addEventListener('change', saveSettingsNow);
+    $('setAutoPostTag')?.addEventListener('change', saveSettingsNow);
     $('setUseGlobalFee')?.addEventListener('change', e => {
       const on = e.target.checked;
       $('globalFeeWrap')?.classList.toggle('hidden', !on);
@@ -2835,7 +3111,10 @@
     offlineGapMarkets.clear();
     reconcilingMarkets.clear();
     state = C.resetAccountState(state, { initialCapital: cap });
+    cachedPerfStatic = { trades: null, funding: null, stats: null };
     Persist.saveState(state);
+    closeOrderDock();
+    closeQuickPosPop();
     closeAllSheets();
     resetPositionListCards();
     syncMarketHeldTags();
@@ -2847,20 +3126,18 @@
   }
 
   // ---- 抽屉统一开关（使用 PerpMotion 可打断弹簧过渡 + 会话版本号防异步串单） ----
-  const ALL_SHEETS = ['sheetOrder', 'sheetLevels', 'sheetAdd', 'sheetClose', 'sheetImport'];
+  const ALL_SHEETS = ['sheetLevels', 'sheetAdd', 'sheetClose', 'sheetImport', 'sheetPostTag'];
 
   function openSheet(id) {
     sheetSessionSeq++;
+    if (quickPosPopOpen) closeQuickPosPop();
     const backdrop = $('sheetBackdrop');
     for (const sid of ALL_SHEETS) {
       if (sid !== id) M.closeSheet($(sid), backdrop, { immediate: true, keepBackdrop: true, restoreFocus: false });
     }
     activeSheet = id;
     M.openSheet($(id), backdrop, () => {
-      if (id === 'sheetOrder') {
-        M.syncSegThumb($('ordDirSwitch'), '.dir-btn.active', true);
-        M.syncSegThumb($('ordModeSwitch'), '.mode-btn.active', true);
-      } else if (id === 'sheetAdd') {
+      if (id === 'sheetAdd') {
         M.syncSegThumb($('addModeSwitch'), '.mode-btn.active', true);
       }
     });
@@ -2892,7 +3169,7 @@
     syncChartStopOverlay();
   }
 
-  // ---- 抽屉 1: 开仓流程（三线止损 + 镜像翻转 + 强平一键降杠杆 + 止盈实时校验 + 折叠标签） ----
+  // ---- 非遮挡底部停靠开仓栏（同步复盘模式：零遮挡图表 + 三线直点直拖 + 展开更多） ----
   function formatTierHint(tierKey, stopPx, refPx, autoLabel = '已选') {
     const sp = STOP_TIER_SPEC[tierKey];
     if (!sp || !(stopPx > 0)) return '';
@@ -2947,18 +3224,75 @@
     };
   }
 
+  function toggleOrderMore(force = null) {
+    const next = force === null ? !orderMoreOpen : !!force;
+    orderMoreOpen = next;
+    const dock = $('quickOrderDock');
+    const drawer = $('qoMoreDrawer');
+    const btn = $('btnQoMore');
+    if (dock) dock.dataset.more = next ? 'true' : 'false';
+    if (drawer) drawer.classList.toggle('hidden', !next);
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(next));
+      btn.textContent = next ? '收起 ▴' : '更多 ▾';
+    }
+    if (next) {
+      requestAnimationFrame(() => {
+        M.syncSegThumb($('ordModeSwitch'), '.mode-btn.active', true);
+        chartCtrl?.alignPanes();
+      });
+    } else {
+      requestAnimationFrame(() => chartCtrl?.alignPanes());
+    }
+  }
+
+  function closeOrderDock() {
+    if (!orderDockOpen) return;
+    orderDockOpen = false;
+    orderMoreOpen = false;
+    const dock = $('quickOrderDock');
+    if (dock) {
+      dock.dataset.open = 'false';
+      dock.dataset.more = 'false';
+      dock.classList.add('hidden');
+    }
+    $('qoMoreDrawer')?.classList.add('hidden');
+    const moreBtn = $('btnQoMore');
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-expanded', 'false');
+      moreBtn.textContent = '更多 ▾';
+    }
+    $('tradeDock')?.classList.remove('hidden');
+    patchSymPosMini();
+    chartCtrl?.clearOrderPriceFocus();
+    chartCtrl?.setSubPanePaused(false);
+    syncChartStopOverlay();
+    requestAnimationFrame(() => chartCtrl?.alignPanes());
+  }
+
   function openOrderSheet(side = '多', keepDraft = false) {
+    const nextSide = side === '空' ? '空' : '多';
+    // 再次点击同方向底座按钮即收起（与复盘模式 qoOpen 一致）
+    if (orderDockOpen && !keepDraft && orderDraft.side === nextSide) {
+      closeOrderDock();
+      return;
+    }
     const px = getTradablePrice(ui.exchange, ui.symbol);
     if (!(px > 0)) {
       showToast('正在等待当前合约实时报价，请稍候', { tone: 'warn' });
       return;
     }
-    orderDraft.side = side === '空' ? '空' : '多';
+    if (ui.tab !== 'trade') setTab('trade', true);
+    if (quickPosPopOpen) closeQuickPosPop();
+    if (activeSheet) closeAllSheets({ immediate: true, restoreFocus: false });
+
+    orderDraft.side = nextSide;
     if (!keepDraft) {
       orderDraft.mode = ui.orderMode || 'risk';
       orderDraft.riskUnit = state.cfg.defaultRiskMode || 'pct';
       orderDraft.tpMode = 'none';
       orderDraft.tagsOpen = false;
+      orderMoreOpen = false;
 
       const maxLev = getMarketMaxLev(ui.exchange, ui.symbol);
       const defLev = Math.min(maxLev, state.cfg.defaultLeverage || 5);
@@ -2998,9 +3332,29 @@
       orderDraft.selectedEntryTags.clear();
     }
 
+    orderDockOpen = true;
+    const dock = $('quickOrderDock');
+    if (dock) {
+      dock.classList.remove('hidden');
+      dock.dataset.open = 'true';
+      dock.dataset.side = orderDraft.side;
+      dock.dataset.more = orderMoreOpen ? 'true' : 'false';
+    }
+    $('qoMoreDrawer')?.classList.toggle('hidden', !orderMoreOpen);
+    const moreBtn = $('btnQoMore');
+    if (moreBtn) {
+      moreBtn.setAttribute('aria-expanded', String(orderMoreOpen));
+      moreBtn.textContent = orderMoreOpen ? '收起 ▴' : '更多 ▾';
+    }
+    $('tradeDock')?.classList.add('hidden');
+    setCollapse($('symPosMiniWrap'), false);
+
+    chartCtrl?.setSubPanePaused(true);
     syncOrderSheetUi();
-    openSheet('sheetOrder');
-    syncChartStopOverlay();
+    requestAnimationFrame(() => {
+      chartCtrl?.alignPanes();
+      syncChartStopOverlay();
+    });
   }
 
   function flipOrderDirection(nextSide) {
@@ -3100,26 +3454,33 @@
     if (mTags.length) parts.push(`已识别：${mTags.join(' · ')}`);
     if (eTags.length) parts.push(`理由：${eTags.join('、')}`);
     if (note) parts.push('含备注');
-    $('ordTagsSummary').textContent = parts.length ? parts.join(' ｜ ') : '点击补充入场理由与备注';
+    const sumEl = $('ordTagsSummary');
+    if (sumEl) sumEl.textContent = parts.length ? parts.join(' ｜ ') : '点击补充入场理由与备注';
+
+    const tagPill = $('btnQoTagPill');
+    if (tagPill) {
+      const cnt = eTags.length + (note ? 1 : 0);
+      tagPill.classList.toggle('has-tags', cnt > 0);
+      tagPill.textContent = eTags.length
+        ? (eTags.length === 1 ? `🏷 ${eTags[0]}` : `🏷 ${eTags.length}标签`)
+        : (note ? '🏷 含备注' : '+ 标签');
+    }
   }
 
   function syncOrderSheetUi() {
     const px = getTradablePrice(ui.exchange, ui.symbol);
-    const exInfo = C.EXCHANGES[ui.exchange];
-    $('orderSheetTitle').textContent = `${exInfo.short} · ${C.displayCoin(ui.exchange, ui.symbol)} 市价开仓`;
-    $('orderLivePx').textContent = px > 0 ? C.formatPrice(px) : '等待报价';
-    const chartReady = activeCandlesMatch(ui.exchange, ui.symbol);
-    $('btnPickStopOnChart').disabled = !chartReady;
-    $('btnPickMarginStop').disabled = !chartReady;
+    const liveEl = $('orderLivePx');
+    if (liveEl) liveEl.textContent = px > 0 ? `现价 ${C.formatPrice(px)}` : '等待报价';
 
+    const dock = $('quickOrderDock');
+    if (dock) dock.dataset.side = orderDraft.side;
     $('ordDirSwitch').dataset.side = orderDraft.side;
     $('ordSideLong').classList.toggle('active', orderDraft.side === '多');
     $('ordSideShort').classList.toggle('active', orderDraft.side === '空');
-    M.syncSegThumb($('ordDirSwitch'), '.dir-btn.active');
 
     $('ordModeRisk').classList.toggle('active', orderDraft.mode === 'risk');
     $('ordModeMargin').classList.toggle('active', orderDraft.mode === 'margin');
-    M.syncSegThumb($('ordModeSwitch'), '.mode-btn.active');
+    if (orderMoreOpen) M.syncSegThumb($('ordModeSwitch'), '.mode-btn.active');
     $('ordRiskSection').classList.toggle('hidden', orderDraft.mode !== 'risk');
     $('ordMarginSection').classList.toggle('hidden', orderDraft.mode !== 'margin');
 
@@ -3147,6 +3508,26 @@
       btn.disabled = chipLev > maxLev;
       btn.classList.toggle('active', chipLev === lev);
     });
+    document.querySelectorAll('#ordQuickLev .qo-pill').forEach(btn => {
+      const chipLev = Number(btn.dataset.qlev);
+      btn.disabled = chipLev > maxLev;
+      btn.classList.toggle('active', chipLev === lev);
+    });
+
+    // 快捷模式胶囊（按风险 / 按保证金）
+    const modePill = $('btnQoModePill');
+    if (modePill) {
+      if (orderDraft.mode === 'risk') {
+        const rv = Number($('ordRiskInput').value);
+        const rTxt = Number.isFinite(rv) && rv > 0
+          ? (orderDraft.riskUnit === 'pct' ? `${rv}%风险` : `${rv}U风险`)
+          : '风险算仓';
+        modePill.textContent = `🎯 ${rTxt}`;
+      } else {
+        const mv = Number($('ordMarginInput').value);
+        modePill.textContent = Number.isFinite(mv) && mv > 0 ? `💰 ${Math.round(mv)}U保` : '💰 保证金';
+      }
+    }
 
     // 风险快捷芯片
     const riskChips = orderDraft.riskUnit === 'pct'
@@ -3173,7 +3554,7 @@
     updateOrdTagsSummary();
 
     updateOrderPreview();
-    if (activeSheet === 'sheetOrder') syncChartStopOverlay();
+    if (orderDockOpen) syncChartStopOverlay();
   }
 
   function calcCurrentOrderPlan() {
@@ -3312,13 +3693,21 @@
     const tpHintEl = $('ordTpHint');
     const plan = calcCurrentOrderPlan();
 
-    const baseSideLabel = orderDraft.side === '多' ? '确认市价做多' : '确认市价做空';
-    btn.className = `submit-btn ${orderDraft.side === '多' ? 'submit-long' : 'submit-short'}`;
+    const baseSideLabel = orderDraft.side === '多' ? '确认做多' : '确认做空';
+    btn.className = `qo-submit-btn ${orderDraft.side === '多' ? 'long' : 'short'}`;
 
     const errEl = box.querySelector('[data-op="err"]');
     const gridEl = box.querySelector('[data-op="grid"]');
     const liqWarnEl = box.querySelector('[data-op="liqWarn"]');
     const cashWarnEl = box.querySelector('[data-op="cashWarn"]');
+
+    const metaStop = $('qoMetaStop');
+    const metaRisk = $('qoMetaRisk');
+    const metaLiq = $('qoMetaLiq');
+    const alertSlot = $('qoAlertSlot');
+    const alertMsg = $('qoAlertMsg');
+    const qoLevBtn = $('btnQoSafeLev');
+    const qoStopBtn = $('btnQoSafeStop');
 
     if (!plan.ok) {
       errEl.textContent = plan.error || '请完善下单参数';
@@ -3327,6 +3716,12 @@
       liqWarnEl.classList.add('hidden');
       cashWarnEl.classList.add('hidden');
       if (tpHintEl) tpHintEl.textContent = '';
+
+      if (metaStop) { metaStop.textContent = plan.error || '请完善下单参数'; metaStop.className = 'qo-meta-item is-err'; }
+      if (metaRisk) { metaRisk.textContent = ''; metaRisk.className = 'qo-meta-item'; }
+      if (metaLiq) { metaLiq.textContent = ''; metaLiq.className = 'qo-meta-item'; }
+      if (alertSlot) alertSlot.classList.add('hidden');
+
       btn.disabled = true;
       btn.textContent = baseSideLabel;
       return;
@@ -3343,6 +3738,27 @@
       } else {
         tpHintEl.textContent = '';
       }
+    }
+
+    // 精简单行风控遥测条（止损 / 风险 / 强平）
+    if (metaStop) {
+      if (plan.stopPrice != null && plan.entryPrice > 0) {
+        const spPct = ((plan.stopPrice / plan.entryPrice) - 1) * 100;
+        metaStop.textContent = `损 ${C.formatPrice(plan.stopPrice)} (${spPct >= 0 ? '+' : ''}${spPct.toFixed(1)}%)`;
+      } else {
+        metaStop.textContent = '损 未设';
+      }
+      metaStop.className = 'qo-meta-item';
+    }
+    if (metaRisk) {
+      metaRisk.textContent = plan.estLossAtStop != null
+        ? `亏 ${fmtU(plan.estLossAtStop, { digits: 0 })} (${plan.estRiskPct}%)`
+        : `值 ${fmtU(plan.notional, { digits: 0 })}`;
+      metaRisk.className = `qo-meta-item ${plan.cappedByCash ? 'is-warn' : ''}`;
+    }
+    if (metaLiq) {
+      metaLiq.textContent = plan.estLiqPrice > 0 ? `强平 ${C.formatPrice(plan.estLiqPrice)}` : '强平 —';
+      metaLiq.className = `qo-meta-item ${plan.liqBeforeStop ? 'is-err' : ''}`;
     }
 
     const setOp = (k, val) => {
@@ -3364,25 +3780,53 @@
       const liqMsgEl = box.querySelector('[data-op="liqMsg"]');
       const levBtn = box.querySelector('[data-apply-safe-lev]');
       const stopBtn = box.querySelector('[data-apply-safe-stop]');
+      let msg = '强平价将早于止损价触发，请降低杠杆或收窄止损距离';
       if (plan.safeLev) {
-        liqMsgEl.textContent = '强平价将早于止损价触发，请先降低杠杆';
+        msg = '强平价将早于止损价触发，请先降低杠杆';
         levBtn.dataset.applySafeLev = String(plan.safeLev);
         levBtn.textContent = `一键降至 ${plan.safeLev}x`;
         levBtn.classList.remove('hidden');
         stopBtn.classList.add('hidden');
+        if (qoLevBtn) {
+          qoLevBtn.dataset.applySafeLev = String(plan.safeLev);
+          qoLevBtn.textContent = `一键降至 ${plan.safeLev}x`;
+          qoLevBtn.classList.remove('hidden');
+        }
+        qoStopBtn?.classList.add('hidden');
       } else if (plan.safeStopPrice) {
-        liqMsgEl.textContent = '止损距离过大，即使 1x 也会提前强平，请收窄止损';
+        msg = '止损距离过大，即使 1x 也会提前强平，请收窄止损';
         levBtn.classList.add('hidden');
         stopBtn.dataset.applySafeStop = String(plan.safeStopPrice);
         stopBtn.textContent = `一键收窄至 ${C.formatPrice(plan.safeStopPrice)}`;
         stopBtn.classList.remove('hidden');
+        qoLevBtn?.classList.add('hidden');
+        if (qoStopBtn) {
+          qoStopBtn.dataset.applySafeStop = String(plan.safeStopPrice);
+          qoStopBtn.textContent = `一键收窄至 ${C.formatPrice(plan.safeStopPrice)}`;
+          qoStopBtn.classList.remove('hidden');
+        }
       } else {
-        liqMsgEl.textContent = '强平价将早于止损价触发，请降低杠杆或收窄止损距离';
         levBtn.classList.add('hidden');
         stopBtn.classList.add('hidden');
+        qoLevBtn?.classList.add('hidden');
+        qoStopBtn?.classList.add('hidden');
+      }
+      liqMsgEl.textContent = msg;
+      if (alertSlot && alertMsg) {
+        alertSlot.classList.remove('hidden', 'is-warn');
+        alertMsg.textContent = msg;
       }
     } else {
       liqWarnEl.classList.add('hidden');
+      if (plan.cappedByCash && alertSlot && alertMsg) {
+        alertSlot.classList.remove('hidden');
+        alertSlot.classList.add('is-warn');
+        alertMsg.textContent = '受可用余额限制，已自动调整为最大可开仓位';
+        qoLevBtn?.classList.add('hidden');
+        qoStopBtn?.classList.add('hidden');
+      } else if (alertSlot) {
+        alertSlot.classList.add('hidden');
+      }
     }
 
     cashWarnEl.classList.toggle('hidden', !plan.cappedByCash);
@@ -3391,7 +3835,37 @@
     btn.disabled = !!plan.liqBeforeStop || submittingOrder;
     btn.textContent = plan.liqBeforeStop
       ? (plan.safeLev ? '请先降低杠杆以防提前强平' : '请先收窄止损以防提前强平')
-      : `${baseSideLabel} · 占用 ${fmtU(plan.margin, { digits: 0 })}`;
+      : `${baseSideLabel} · ${plan.leverage}x · 占 ${fmtU(plan.margin, { digits: 0 })}`;
+  }
+
+  function applySafeLevValue(safeLevVal) {
+    if (!safeLevVal) return;
+    $('ordLevInput').value = String(safeLevVal);
+    syncOrderSheetUi();
+    const after = calcCurrentOrderPlan();
+    if (after.ok && !after.liqBeforeStop) {
+      showToast(`已降至安全杠杆 ${safeLevVal}x`, { tone: 'ok', duration: 1800 });
+    } else {
+      showToast('已下调杠杆，但止损距离仍偏大，请继续收窄止损', { tone: 'warn', duration: 2400 });
+    }
+  }
+
+  function applySafeStopValue(safeStopVal) {
+    if (!safeStopVal) return;
+    const stopInput = orderDraft.mode === 'risk' ? $('ordStopInput') : $('ordMarginStopInput');
+    stopInput.value = String(safeStopVal);
+    orderDraft.stopPresetKey = '';
+    if (orderDraft.mode === 'risk') orderDraft.stopMethod = 'manual';
+    else orderDraft.marginStopMethod = 'manual';
+    orderDraft.smartStopHint = '已按安全强平距离自动收窄止损';
+    syncOrderTpWithStop();
+    syncOrderSheetUi();
+    const after = calcCurrentOrderPlan();
+    if (after.ok && !after.liqBeforeStop) {
+      showToast(`已收窄止损至 ${C.formatPrice(Number(safeStopVal))}`, { tone: 'ok', duration: 1800 });
+    } else {
+      showToast('请进一步调低杠杆或收窄止损距离', { tone: 'warn', duration: 2400 });
+    }
   }
 
   function commitPickedStop(price, method = 'chart') {
@@ -3402,25 +3876,13 @@
     setCollapse($('pickBanner'), false);
     chartCtrl?.cancelPricePick();
     const sp = STOP_TIER_SPEC[method];
-    const px = getTradablePrice(ui.exchange, ui.symbol);
 
     if (forTarget === 'levels') {
       $('lvlStopInput').value = String(rounded);
       orderDraft.lvlStopMethod = sp ? method : 'chart';
       openLevelsSheet(sheetPosId, true);
-    } else if (forTarget === 'margin') {
-      $('ordMarginStopInput').value = String(rounded);
-      orderDraft.marginStopMethod = sp ? method : 'chart';
-      syncOrderTpWithStop();
-      openOrderSheet(orderDraft.side, true);
     } else {
-      $('ordStopInput').value = String(rounded);
-      orderDraft.stopPresetKey = '';
-      orderDraft.stopMethod = sp ? method : 'chart';
-      orderDraft.smartStopHint = sp
-        ? formatTierHint(method, rounded, px, '已选三线')
-        : '已从图表选取/拖拽止损价';
-      syncOrderTpWithStop();
+      applyOrderDockStop(rounded, sp ? method : 'chart');
       openOrderSheet(orderDraft.side, true);
     }
     showToast(
@@ -3435,6 +3897,7 @@
       return;
     }
     if (ui.tab !== 'trade') setTab('trade', true);
+    if (orderDockOpen) closeOrderDock();
     orderDraft.pickingFor = target;
     closeAllSheets({ clearPick: false, restoreFocus: false });
     const sideTxt = target === 'levels'
@@ -3460,7 +3923,7 @@
     if (submittingOrder) return;
     const plan = calcCurrentOrderPlan();
     if (!plan.ok || plan.liqBeforeStop) {
-      M.shake($('ordPreviewBox'));
+      M.shake($('quickOrderDock'));
       showToast(plan.liqBeforeStop ? '强平价早于止损价，请先调低杠杆或收窄止损' : (plan.error || '下单参数无效'), { tone: 'err' });
       return;
     }
@@ -3490,7 +3953,7 @@
         ts: Date.now(),
       });
       if (!res.ok) {
-        M.shake($('ordPreviewBox'));
+        M.shake($('quickOrderDock'));
         showToast(res.error || '开仓失败', { tone: 'err' });
         return;
       }
@@ -3508,7 +3971,7 @@
       Persist.saveUiPrefs(ui);
       Persist.saveState(state);
       chartCtrl?.clearPickLine();
-      closeAllSheets();
+      closeOrderDock();
       syncSubscriptions();
       syncChartPositionLines();
       syncMarketHeldTags();
@@ -3635,6 +4098,35 @@
 
   function handlePushAllBe() {
     handlePushBeForPositions(null);
+  }
+
+  // ---- 图上直接垂直拖拽持仓止损线（含 4 秒撤销） ----
+  function handleDragPositionStop(posId, newStop, origStop) {
+    const pos = state.positions.find(p => p.id === posId);
+    if (!pos) return;
+    const px = getCurrentPrice(pos.exchange, pos.symbol);
+    const res = C.updatePositionLevels(state, posId, {
+      stop: newStop,
+      tp: pos.tp,
+      curPrice: px,
+    });
+    if (!res.ok) {
+      syncChartPositionLines();
+      showToast(res.error || '止损价无效，已还原原止损位', { tone: 'warn' });
+      return;
+    }
+    const snap = [{ uid: pos.uid, prevStop: origStop, pushedStop: res.position.stop }];
+    state = res.state;
+    Persist.saveState(state);
+    syncChartPositionLines();
+    renderAllVisible();
+    if (quickPosPopOpen) refreshQuickPosPop();
+    const st = C.posBeState(res.position, px, state.cfg);
+    const label = st.protected ? '锁利/保本止损' : '止损';
+    showToast(`#${pos.id} ${pos.coin} ${label}已拖改至 ${C.formatPrice(res.position.stop)}`, {
+      tone: 'ok',
+      undo: { label: '撤销', onUndo: () => restoreStopsFromSnapshot(snap) },
+    });
   }
 
   // ---- 抽屉 2/3/4 实时元数据刷新（绝不覆写用户输入草稿；持仓平仓自动关闭面板） ----
@@ -3790,7 +4282,7 @@
   }
 
   function refreshOpenPositionSheet() {
-    if (!activeSheet || activeSheet === 'sheetOrder' || activeSheet === 'sheetImport') return;
+    if (!activeSheet || activeSheet === 'sheetImport' || activeSheet === 'sheetPostTag') return;
     const pos = state.positions.find(p => p.id === sheetPosId);
     if (!pos) {
       closeAllSheets();
@@ -3980,42 +4472,68 @@
     ).join('');
   }
 
-  async function handleConfirmClose() {
-    const targetId = sheetPosId;
-    let pos = state.positions.find(p => p.id === targetId);
-    if (!pos) {
-      closeAllSheets();
-      showToast('该持仓已平仓或触发离场', { tone: 'info' });
+  function notifyTradeClosed(trade, prefix = '') {
+    if (!trade) return;
+    const isFull = !trade.partial;
+    const baseMsg = prefix
+      ? `${prefix} · ${trade.coin} (${fmtU(trade.netPnl, { signed: true })})`
+      : `${isFull ? '已平仓' : `已减仓 ${Math.round((trade.ratio || 0) * 100)}%`} ${trade.coin} · 净盈亏 ${fmtU(trade.netPnl, { signed: true })}`;
+    const tone = trade.netPnl >= 0 ? 'ok' : 'warn';
+
+    if (isFull && state.cfg.autoPostTag && !activeSheet && !orderDockOpen) {
+      showToast(baseMsg, { tone, duration: 2800 });
+      openPostTagSheet(trade.id);
       return;
     }
-    const targetUid = pos.uid;
-    if (closingPositionUids.has(targetUid)) return;
 
-    // 在任何 await 前完整快照本次平仓意图与抽屉会话编号，防止期间切到另一仓位串单或误关他人抽屉
+    if (isFull) {
+      showToast(baseMsg, {
+        tone,
+        duration: 5200,
+        undo: { label: '🏷 打标', onUndo: () => openPostTagSheet(trade.id) },
+      });
+    } else {
+      showToast(baseMsg, { tone });
+    }
+  }
+
+  async function executeClosePosition(posId, { ratio = 1, reason = null, exitLogic = '', fromSheetSession = null } = {}) {
+    let pos = state.positions.find(p => p.id === posId);
+    if (!pos) {
+      if (fromSheetSession != null && sheetSessionSeq === fromSheetSession) closeAllSheets();
+      showToast('该持仓已平仓或触发离场', { tone: 'info' });
+      return { ok: false };
+    }
+    const targetUid = pos.uid;
+    if (closingPositionUids.has(targetUid)) return { ok: false };
+
+    const initPx = getCurrentPrice(pos.exchange, pos.symbol);
+    const effRatio = Math.min(1, Math.max(0.01, Number(ratio) || 1));
     const captured = {
       uid: targetUid,
-      ratio: closeDraft.ratio,
-      reason: closeDraft.reason,
-      exitLogic: $('closeNoteInput').value.trim(),
-      sheetSession: sheetSessionSeq,
+      ratio: effRatio,
+      reason: reason || (effRatio < 0.999 ? `快捷减仓 ${Math.round(effRatio * 100)}%` : suggestExitReason(pos, initPx)),
+      exitLogic: String(exitLogic || '').trim(),
+      sheetSession: fromSheetSession,
     };
     const runEpoch = accountEpoch;
     const now = Date.now();
     closingPositionUids.add(targetUid);
-    const closeBtn = $('btnConfirmClose');
+    const closeBtn = fromSheetSession != null ? $('btnConfirmClose') : null;
     if (closeBtn) closeBtn.disabled = true;
+    if (quickPosPopOpen) refreshQuickPosPop();
 
     try {
       const lastF = pos.lastFundedTs || pos.openedAt || 0;
       if (state.cfg.fundingEnabled && C.hasUnsettledFundingBoundary(pos.exchange, lastF, now)) {
         try {
           const evs = await Hub.fetchFundingHistory(pos.exchange, pos.symbol, lastF, now, { ...apiOpts(), timeoutMs: 3500 });
-          if (accountEpoch !== runEpoch) return;
+          if (accountEpoch !== runEpoch) return { ok: false };
           const liveNow = state.positions.find(p => p.uid === captured.uid);
           if (!liveNow) {
-            if (sheetSessionSeq === captured.sheetSession) closeAllSheets();
+            if (captured.sheetSession != null && sheetSessionSeq === captured.sheetSession) closeAllSheets();
             showToast('该持仓已在等待期间自动平仓', { tone: 'info' });
-            return;
+            return { ok: false };
           }
           if (evs.length) {
             const rec = C.reconcilePositionOnBars(state, liveNow.id, [], evs, state.cfg, { nowMs: now });
@@ -4024,12 +4542,12 @@
         } catch {}
       }
 
-      if (accountEpoch !== runEpoch) return;
+      if (accountEpoch !== runEpoch) return { ok: false };
       pos = state.positions.find(p => p.uid === captured.uid);
       if (!pos) {
-        if (sheetSessionSeq === captured.sheetSession) closeAllSheets();
+        if (captured.sheetSession != null && sheetSessionSeq === captured.sheetSession) closeAllSheets();
         showToast('该持仓已平仓或触发离场', { tone: 'info' });
-        return;
+        return { ok: false };
       }
       const px = getCurrentPrice(pos.exchange, pos.symbol);
       const res = C.closePosition(state, pos.id, {
@@ -4041,30 +4559,112 @@
         ts: Date.now(),
       });
       if (!res.ok) {
-        if (sheetSessionSeq === captured.sheetSession) {
+        if (captured.sheetSession != null && sheetSessionSeq === captured.sheetSession) {
           $('closeErr').textContent = res.error;
           $('closeErr').classList.remove('hidden');
           M.shake($('closeErr'));
         } else {
           showToast(res.error || '平仓失败', { tone: 'err' });
         }
-        return;
+        return { ok: false };
       }
       state = res.state;
       Persist.saveState(state);
-      if (sheetSessionSeq === captured.sheetSession) closeAllSheets();
+      if (captured.sheetSession != null && sheetSessionSeq === captured.sheetSession) closeAllSheets();
       syncSubscriptions();
       syncChartPositionLines();
       syncMarketHeldTags();
       renderAllVisible();
+      if (quickPosPopOpen) refreshQuickPosPop();
       refreshOpenPositionSheet();
-      showToast(`已平仓 ${res.trade.coin} · 净盈亏 ${fmtU(res.trade.netPnl, { signed: true })}`, {
-        tone: res.trade.netPnl >= 0 ? 'ok' : 'warn',
-      });
+      notifyTradeClosed(res.trade);
+      return { ok: true, trade: res.trade };
     } finally {
       closingPositionUids.delete(targetUid);
-      if (closeBtn && sheetSessionSeq === captured.sheetSession) closeBtn.disabled = false;
+      if (closeBtn && captured.sheetSession != null && sheetSessionSeq === captured.sheetSession) closeBtn.disabled = false;
+      if (quickPosPopOpen) refreshQuickPosPop();
     }
+  }
+
+  async function handleConfirmClose() {
+    await executeClosePosition(sheetPosId, {
+      ratio: closeDraft.ratio,
+      reason: closeDraft.reason,
+      exitLogic: $('closeNoteInput').value.trim(),
+      fromSheetSession: sheetSessionSeq,
+    });
+  }
+
+  // ---- 抽屉 6: 平仓后复盘打标卡（同步练习模式平仓多维标签） ----
+  function renderPostTagGroups(suggestedSet) {
+    const host = $('postTagGroups');
+    if (!host) return;
+    const groups = C.EXIT_TAG_GROUPS || [];
+    host.innerHTML = groups.map(g => `
+      <div class="post-tag-group">
+        <span class="post-tag-group-lbl">${escHtml(g.label)}</span>
+        <div class="tag-cloud">
+          ${g.tags.map(t => {
+            const isAct = postTagSelected.has(t);
+            const isSug = suggestedSet.has(t);
+            return `<button type="button" class="tag-btn ${isAct ? 'active' : ''} ${isSug ? 'suggested' : ''}" data-ptag="${escHtml(t)}">${escHtml(t)}</button>`;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function openPostTagSheet(tradeId) {
+    const tr = (state.trades || []).find(t => t && t.id === tradeId);
+    if (!tr) {
+      showToast('未找到该笔成交记录', { tone: 'warn' });
+      return;
+    }
+    postTagTradeId = tr.id;
+    postTagSelected.clear();
+    for (const t of (tr.exitTags || [])) postTagSelected.add(t);
+    const suggested = new Set(typeof C.suggestExitTags === 'function' ? C.suggestExitTags(tr) : []);
+
+    const meta = $('postTagMeta');
+    if (meta) {
+      const rTxt = tr.rMult != null ? C.formatR(tr.rMult) : '—';
+      const maxRTxt = tr.maxR != null ? ` / 最高 ${C.formatR(tr.maxR)}` : '';
+      meta.innerHTML = `
+        <div class="preview-grid num">
+          <div class="preview-kv"><span class="preview-k">成交合约</span><span class="preview-v">${escHtml(tr.coin)} ${tr.side} ${tr.leverage}x</span></div>
+          <div class="preview-kv"><span class="preview-k">净盈亏 / R 倍数</span><span class="preview-v ${tr.netPnl >= 0 ? 'up' : 'down'}">${fmtU(tr.netPnl, { signed: true })} (${rTxt}${maxRTxt})</span></div>
+          <div class="preview-kv"><span class="preview-k">离场原因</span><span class="preview-v">${escHtml(tr.exitReason || '手动平仓')}</span></div>
+          <div class="preview-kv"><span class="preview-k">均价 → 离场</span><span class="preview-v">${C.formatPrice(tr.avgEntry)} → ${C.formatPrice(tr.exitPrice)}</span></div>
+        </div>
+      `;
+    }
+    $('postTagSuggestHint')?.classList.toggle('hidden', suggested.size === 0);
+    renderPostTagGroups(suggested);
+    const noteEl = $('postTagNoteInput');
+    if (noteEl) noteEl.value = tr.reviewNote || '';
+    openSheet('sheetPostTag');
+  }
+
+  function handleSavePostTag() {
+    if (!postTagTradeId) {
+      closeAllSheets();
+      return;
+    }
+    const res = C.updateTradeReview(state, postTagTradeId, {
+      exitTags: [...postTagSelected],
+      reviewNote: $('postTagNoteInput')?.value || '',
+    });
+    if (!res.ok) {
+      showToast(res.error || '保存复盘标签失败', { tone: 'err' });
+      return;
+    }
+    state = res.state;
+    cachedPerfStatic = { trades: null, funding: null, stats: null };
+    Persist.saveState(state);
+    closeAllSheets();
+    if (ui.tab === 'review') renderReviewTab(false);
+    const cnt = res.trade.exitTags?.length || 0;
+    showToast(cnt > 0 ? `已保存 ${cnt} 个复盘标签` : '已更新成交复盘记录', { tone: 'ok' });
   }
 
   // ---- 导出 / 导入（带二次对比确认抽屉，防误覆盖当前账本） ----
@@ -4127,7 +4727,10 @@
     offlineGapMarkets.clear();
     reconcilingMarkets.clear();
     state = imported;
+    cachedPerfStatic = { trades: null, funding: null, stats: null };
     markPositionsNeedOfflineReconcile(15_000);
+    closeOrderDock();
+    closeQuickPosPop();
     closeAllSheets();
     resetPositionListCards();
     syncSubscriptions();
@@ -4241,17 +4844,14 @@
       syncMarketHeldTags();
       for (const trig of triggeredList) {
         const tr = trig.trade;
-        showToast(`${tr.exitReason} · ${tr.coin} @ ${C.formatPrice(tr.exitPrice)} (${fmtU(tr.netPnl, { signed: true })})`, {
-          tone: tr.netPnl >= 0 ? 'ok' : 'warn',
-          duration: 3800,
-        });
+        notifyTradeClosed(tr, `${tr.exitReason} @ ${C.formatPrice(tr.exitPrice)}`);
       }
     }
 
     const isActiveSym = exchange === ui.exchange && symbol === ui.symbol;
     const matchedPos = !!matching;
     let sheetAffected = false;
-    if (activeSheet === 'sheetOrder') {
+    if (orderDockOpen) {
       sheetAffected = isActiveSym || stateDirty;
     } else if (activeSheet === 'sheetLevels' || activeSheet === 'sheetAdd' || activeSheet === 'sheetClose') {
       const sp = state.positions.find(p => p.id === sheetPosId);
@@ -4623,13 +5223,47 @@
         handlePushBeForPositions(symIds);
         return;
       }
+      const qppTrigger = e.target.closest('[data-open-quick-pos]');
+      if (qppTrigger) { openQuickPosPop(qppTrigger); return; }
       if (e.target.closest('[data-mini-view-pos]')) { setTab('positions'); return; }
       const clBtn = e.target.closest('[data-mini-close]');
       if (clBtn) { openCloseSheet(Number(clBtn.dataset.miniClose)); return; }
     });
     $('btnOpenLong').addEventListener('click', () => openOrderSheet('多'));
     $('btnOpenShort').addEventListener('click', () => openOrderSheet('空'));
-    $('btnDockBe').addEventListener('click', handlePushAllBe);
+    $('btnDockBe').addEventListener('click', () => {
+      const act = $('btnDockBe')?.dataset.dockAction;
+      if (act === 'quickpos') openQuickPosPop($('btnDockBe'));
+      else if (act === 'be') handlePushAllBe();
+    });
+
+    // 快捷仓位浮层 (#quickPosPop)：1 键保本 / 减 1/3 / 减半 / 全平 + 外部点击收起
+    $('quickPosPop')?.addEventListener('click', e => {
+      if (e.target.closest('[data-qpp-close]')) { closeQuickPosPop(); return; }
+      if (e.target.closest('[data-qpp-all]')) { closeQuickPosPop(); setTab('positions'); return; }
+      const be = e.target.closest('[data-qpp-be]');
+      if (be) { handlePushSingleBe(Number(be.dataset.qppBe)); refreshQuickPosPop(); return; }
+      const red = e.target.closest('[data-qpp-reduce]');
+      if (red) {
+        const pid = Number(red.dataset.qppReduce);
+        const ratio = Number(red.dataset.ratio) || 1;
+        executeClosePosition(pid, { ratio });
+        return;
+      }
+      const lvl = e.target.closest('[data-qpp-lvl]');
+      if (lvl) { closeQuickPosPop(); openLevelsSheet(Number(lvl.dataset.qppLvl)); return; }
+      const add = e.target.closest('[data-qpp-add]');
+      if (add) { closeQuickPosPop(); openAddSheet(Number(add.dataset.qppAdd)); return; }
+      const cl = e.target.closest('[data-qpp-sheet-close]');
+      if (cl) { closeQuickPosPop(); openCloseSheet(Number(cl.dataset.qppSheetClose)); return; }
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!quickPosPopOpen) return;
+      const pop = $('quickPosPop');
+      if (pop && pop.contains(e.target)) return;
+      if (e.target.closest?.('[data-open-quick-pos], #btnDockBe')) return;
+      closeQuickPosPop();
+    }, true);
 
     // Tab 3: 持仓操作委托
     $('btnPosGlobalBe').addEventListener('click', handlePushAllBe);
@@ -4650,15 +5284,20 @@
       if (cl) { openCloseSheet(Number(cl.dataset.actClose)); return; }
     });
 
-    // Tab 4: 子 Tab
+    // Tab 4: 子 Tab & 成交列表补标/改标签
     $('reviewSubtabs').addEventListener('click', e => {
       const btn = e.target.closest('[data-sub]');
       if (!btn) return;
       reviewSubtab = btn.dataset.sub;
       renderReviewTab(false);
     });
+    $('review-trades')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-edit-trade-tag]');
+      if (!btn) return;
+      openPostTagSheet(btn.dataset.editTradeTag);
+    });
 
-    // 抽屉通用关闭 + 全部绑定 1:1 拖拽关闭手势 + Escape 退出
+    // 抽屉通用关闭 + 全部绑定 1:1 拖拽关闭手势 + 快捷键（对齐复盘模式 B/S/L/P/A/H/Enter/Esc）
     $('sheetBackdrop').addEventListener('click', () => closeAllSheets());
     document.querySelectorAll('[data-close-sheet]').forEach(btn => {
       btn.addEventListener('click', () => closeAllSheets());
@@ -4667,28 +5306,111 @@
       M.bindSheetGesture($(sid), $('sheetBackdrop'), opts => closeAllSheets(opts));
     }
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape') return;
-      if (activeSheet) {
+      if (e.key === 'Escape') {
+        if (quickPosPopOpen) {
+          e.preventDefault();
+          closeQuickPosPop();
+        } else if (activeSheet) {
+          e.preventDefault();
+          closeAllSheets();
+        } else if (orderDockOpen) {
+          e.preventDefault();
+          closeOrderDock();
+        } else if (orderDraft.pickingFor) {
+          e.preventDefault();
+          const target = orderDraft.pickingFor;
+          cancelPricePick();
+          if (target === 'levels' && sheetPosId != null) openLevelsSheet(sheetPosId, true);
+          else openOrderSheet(orderDraft.side, true);
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (ui.tab !== 'trade' || activeSheet) return;
+
+      const k = e.key.toLowerCase();
+      if (k === 'b') {
         e.preventDefault();
-        closeAllSheets();
-      } else if (orderDraft.pickingFor) {
+        openOrderSheet('多');
+      } else if (k === 's') {
         e.preventDefault();
-        const target = orderDraft.pickingFor;
-        cancelPricePick();
-        if (target === 'levels' && sheetPosId != null) openLevelsSheet(sheetPosId, true);
-        else openOrderSheet(orderDraft.side, true);
+        openOrderSheet('空');
+      } else if (orderDockOpen) {
+        if (k === 'l' || k === 'p' || k === 'a') {
+          const tierMap = { l: 'bar', p: 'swing', a: 'atr' };
+          const tk = tierMap[k];
+          const px = getTradablePrice(ui.exchange, ui.symbol);
+          const tiers = getActiveStopTiers(orderDraft.side, px);
+          if (tiers[tk] > 0) {
+            e.preventDefault();
+            applyOrderDockStop(tiers[tk], tk);
+          }
+        } else if (k === 'h') {
+          e.preventDefault();
+          toggleOrderMore();
+        } else if (e.key === 'Enter' && !$('btnConfirmOrder')?.disabled) {
+          e.preventDefault();
+          handleConfirmOrder();
+        }
       }
     });
 
-    // 抽屉 1: 开仓表单交互
+    // 非遮挡底部停靠开仓栏 (#quickOrderDock) 交互
+    $('btnQoCancel')?.addEventListener('click', closeOrderDock);
+    $('btnQoMore')?.addEventListener('click', () => toggleOrderMore());
+    $('btnQoModePill')?.addEventListener('click', () => {
+      if (!orderMoreOpen) {
+        toggleOrderMore(true);
+      } else {
+        orderDraft.mode = orderDraft.mode === 'risk' ? 'margin' : 'risk';
+        syncOrderTpWithStop();
+        syncOrderSheetUi();
+      }
+    });
+    $('btnQoTagPill')?.addEventListener('click', () => {
+      if (!orderMoreOpen) toggleOrderMore(true);
+      orderDraft.tagsOpen = true;
+      $('btnToggleOrdTags')?.setAttribute('aria-expanded', 'true');
+      setCollapse($('ordTagsBody'), true);
+      requestAnimationFrame(() => {
+        $('ordTagsCard')?.scrollIntoView({ behavior: M.prefersReduced() ? 'auto' : 'smooth', block: 'nearest' });
+      });
+    });
+
+    // 停靠栏顶部下滑把手手势（先收起「更多」，精简态下滑直接收起开仓栏）
+    let qoSwipe = null;
+    $('qoHandleBar')?.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      qoSwipe = { id: e.pointerId, startY: e.clientY };
+      try { $('qoHandleBar').setPointerCapture(e.pointerId); } catch {}
+    });
+    $('qoHandleBar')?.addEventListener('pointerup', e => {
+      if (!qoSwipe || e.pointerId !== qoSwipe.id) return;
+      const dy = e.clientY - qoSwipe.startY;
+      qoSwipe = null;
+      if (dy >= 34) {
+        if (orderMoreOpen) toggleOrderMore(false);
+        else closeOrderDock();
+      }
+    });
+    $('qoHandleBar')?.addEventListener('pointercancel', () => { qoSwipe = null; });
+
     $('ordSideLong').addEventListener('click', () => flipOrderDirection('多'));
     $('ordSideShort').addEventListener('click', () => flipOrderDirection('空'));
     $('ordModeRisk').addEventListener('click', () => { orderDraft.mode = 'risk'; syncOrderTpWithStop(); syncOrderSheetUi(); });
     $('ordModeMargin').addEventListener('click', () => { orderDraft.mode = 'margin'; syncOrderTpWithStop(); syncOrderSheetUi(); });
 
+    $('ordQuickLev')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-qlev]');
+      if (!btn || btn.disabled) return;
+      $('ordLevInput').value = btn.dataset.qlev;
+      syncOrderSheetUi();
+    });
     $('ordLevChips').addEventListener('click', e => {
       const btn = e.target.closest('[data-lev]');
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       $('ordLevInput').value = btn.dataset.lev;
       syncOrderSheetUi();
     });
@@ -4711,12 +5433,7 @@
       const tiers = getActiveStopTiers(orderDraft.side, px);
       const v = tiers[tierKey];
       if (!(v > 0)) return;
-      $('ordStopInput').value = String(v);
-      orderDraft.stopPresetKey = '';
-      orderDraft.stopMethod = tierKey;
-      orderDraft.smartStopHint = formatTierHint(tierKey, v, px, '已选三线');
-      syncOrderTpWithStop();
-      syncOrderSheetUi();
+      applyOrderDockStop(v, tierKey);
     });
     $('ordStopPresets').addEventListener('click', e => {
       const pctBtn = e.target.closest('[data-stop-pct]');
@@ -4731,8 +5448,6 @@
       syncOrderTpWithStop();
       syncOrderSheetUi();
     });
-    $('btnPickStopOnChart').addEventListener('click', () => startPricePick('risk'));
-    $('btnPickMarginStop').addEventListener('click', () => startPricePick('margin'));
 
     $('ordRiskUnitPct').addEventListener('click', () => {
       orderDraft.riskUnit = 'pct';
@@ -4755,7 +5470,7 @@
     $('ordMarginInput').addEventListener('input', () => {
       orderDraft.marginPctKey = '';
       document.querySelectorAll('#ordMarginPctChips .mini-chip').forEach(c => c.classList.remove('active'));
-      updateOrderPreview();
+      syncOrderSheetUi();
     });
     $('ordMarginStopInput').addEventListener('input', () => {
       orderDraft.marginStopMethod = $('ordMarginStopInput').value.trim() ? 'manual' : '';
@@ -4787,36 +5502,16 @@
       syncOrderSheetUi();
     });
 
-    // 强平早于止损的一键降杠杆 / 一键收窄止损按钮委托（执行后二次核验确保真安全）
-    $('ordPreviewBox').addEventListener('click', e => {
+    // 强平早于止损的一键降杠杆 / 一键收窄止损按钮委托（同时覆盖精简预警槽位与更多内预估框）
+    $('quickOrderDock')?.addEventListener('click', e => {
       const levBtn = e.target.closest('[data-apply-safe-lev]');
       if (levBtn && levBtn.dataset.applySafeLev) {
-        $('ordLevInput').value = levBtn.dataset.applySafeLev;
-        syncOrderSheetUi();
-        const after = calcCurrentOrderPlan();
-        if (after.ok && !after.liqBeforeStop) {
-          showToast(`已降至安全杠杆 ${levBtn.dataset.applySafeLev}x`, { tone: 'ok', duration: 1800 });
-        } else {
-          showToast('已下调杠杆，但止损距离仍偏大，请继续收窄止损', { tone: 'warn', duration: 2400 });
-        }
+        applySafeLevValue(levBtn.dataset.applySafeLev);
         return;
       }
       const stopBtn = e.target.closest('[data-apply-safe-stop]');
       if (stopBtn && stopBtn.dataset.applySafeStop) {
-        const stopInput = orderDraft.mode === 'risk' ? $('ordStopInput') : $('ordMarginStopInput');
-        stopInput.value = stopBtn.dataset.applySafeStop;
-        orderDraft.stopPresetKey = '';
-        if (orderDraft.mode === 'risk') orderDraft.stopMethod = 'manual';
-        else orderDraft.marginStopMethod = 'manual';
-        orderDraft.smartStopHint = '已按安全强平距离自动收窄止损';
-        syncOrderTpWithStop();
-        syncOrderSheetUi();
-        const after = calcCurrentOrderPlan();
-        if (after.ok && !after.liqBeforeStop) {
-          showToast(`已收窄止损至 ${C.formatPrice(Number(stopBtn.dataset.applySafeStop))}`, { tone: 'ok', duration: 1800 });
-        } else {
-          showToast('请进一步调低杠杆或收窄止损距离', { tone: 'warn', duration: 2400 });
-        }
+        applySafeStopValue(stopBtn.dataset.applySafeStop);
       }
     });
 
@@ -4992,6 +5687,18 @@
     $('btnExportBeforeImport').addEventListener('click', handleExportJson);
     $('btnConfirmImport').addEventListener('click', applyPendingImport);
 
+    // 抽屉 6: 平仓后复盘打标卡
+    $('postTagGroups')?.addEventListener('click', e => {
+      const btn = e.target.closest('[data-ptag]');
+      if (!btn) return;
+      const t = btn.dataset.ptag;
+      if (postTagSelected.has(t)) postTagSelected.delete(t);
+      else postTagSelected.add(t);
+      btn.classList.toggle('active', postTagSelected.has(t));
+    });
+    $('btnPostTagSkip')?.addEventListener('click', () => closeAllSheets());
+    $('btnPostTagSave')?.addEventListener('click', handleSavePostTag);
+
     // JSON 文件导入
     $('importJsonInput').addEventListener('change', e => {
       const file = e.target.files?.[0];
@@ -4999,16 +5706,18 @@
       e.target.value = '';
     });
 
-    // 窗口变化时同步所有可见分段胶囊滑块与紧凑断点标记
+    // 窗口变化时同步所有可见分段胶囊滑块、停靠开仓栏与快捷仓位浮层定位
     window.addEventListener('resize', () => {
       isCompactViewport = window.innerWidth <= 359;
       requestAnimationFrame(() => {
         M.syncSegThumb($('marketExSeg'), '.seg-btn.active', true);
         M.syncSegThumb($('tfGroup'), '.tf-btn.active', true);
         M.syncSegThumb($('reviewSubtabs'), '.subtab-btn.active', true);
-        if (activeSheet === 'sheetOrder') {
-          M.syncSegThumb($('ordDirSwitch'), '.dir-btn.active', true);
+        if (orderDockOpen && orderMoreOpen) {
           M.syncSegThumb($('ordModeSwitch'), '.mode-btn.active', true);
+        }
+        if (quickPosPopOpen) {
+          positionQuickPosPop(quickPosPopAnchor);
         }
         if (activeSheet === 'sheetAdd') {
           M.syncSegThumb($('addModeSwitch'), '.mode-btn.active', true);
@@ -5062,6 +5771,12 @@
       overlays: ui.overlays,
       maPeriods: state.cfg.maPeriods,
       onCrosshair: (bar, mas) => renderChartLegend(bar, mas),
+    });
+    chartCtrl.setPositionDragHandlers({
+      onDragPosStop: (pid, newStop, origStop) => handleDragPositionStop(pid, newStop, origStop),
+      onDragPosStopInvalid: (side, curPx) => {
+        showToast(`止损须在${side === '空' ? '现价上方' : '现价下方'}（${C.formatPrice(curPx)}）`, { tone: 'warn' });
+      },
     });
 
     liveFeed = new Hub.LiveFeedClient({

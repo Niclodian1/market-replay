@@ -538,4 +538,95 @@ test('3-tier stop-loss (bar / swing fractal & fallback / 1.5xATR) matches chanlu
   }
 });
 
+test('exitTags, autoPostTag config, updateTradeReview, suggestExitTags, byExitTag stats, CSV & backup sanitization', () => {
+  // 1) autoPostTag defaults false and normalizes boolean
+  assert.equal(C.normalizeCfg({}).autoPostTag, false);
+  assert.equal(C.normalizeCfg({ autoPostTag: true }).autoPostTag, true);
+  assert.equal(C.normalizeCfg({ autoPostTag: 0 }).autoPostTag, false);
+
+  // 2) closePosition initializes exitTags: [] & reviewNote: ''
+  let st = C.createInitialState({ initialCapital: 10000, useGlobalFeeSlip: true, globalFeeSlipBps: 5, fundingEnabled: false });
+  const o1 = C.openMarketPosition(st, {
+    exchange: 'hyperliquid', symbol: 'BTC', coin: 'BTC', tf: '1H', side: '多',
+    fillPrice: 100000, qty: 0.05, leverage: 5, stop: 98000,
+    tags: { market: ['MA120向上'], entry: ['箱体突破'] }, ts: 1_700_000_000_000,
+  });
+  assert.equal(o1.ok, true);
+  st = o1.state;
+  const c1 = C.closePosition(st, st.positions[0].id, { ratio: 1, fillPrice: 104500, reason: '手动全平', ts: 1_700_003_600_000 });
+  assert.equal(c1.ok, true);
+  st = c1.state;
+  assert.deepEqual(c1.trade.exitTags, []);
+  assert.equal(c1.trade.reviewNote, '');
+
+  // 3) updateTradeReview updates exitTags (deduped, sanitized, max 16) & reviewNote immutably
+  const beforeTrades = st.trades;
+  const revRes = C.updateTradeReview(st, c1.trade.id, {
+    exitTags: ['  严格执行 ', '典型好机会', '严格执行', '', '  ', '__proto__'],
+    reviewNote: '  顺势拿满2R  ',
+  });
+  assert.equal(revRes.ok, true);
+  const stReviewed = revRes.state;
+  assert.notEqual(stReviewed, st);
+  assert.deepEqual(beforeTrades[0].exitTags, [], 'original state trade must not be mutated');
+  assert.deepEqual(stReviewed.trades[0].exitTags, ['严格执行', '典型好机会'], 'sanitizeExitTags must trim, dedupe, and strip __proto__');
+  assert.equal(stReviewed.trades[0].reviewNote, '顺势拿满2R');
+
+  // 4) computePerformanceStats aggregates byExitTag and drops FORBIDDEN_KEYS safely
+  const stats = C.computePerformanceStats(stReviewed);
+  assert.ok(Array.isArray(stats.byExitTag));
+  const execRow = stats.byExitTag.find(r => r.key === '严格执行');
+  assert.ok(execRow && execRow.count === 1 && execRow.netPnl > 0);
+  const rawStats = C.computePerformanceStats({
+    ...stReviewed,
+    trades: [{ ...stReviewed.trades[0], exitTags: ['__proto__', 'constructor', '严格执行'] }],
+  });
+  assert.equal(rawStats.byExitTag.some(r => r.key === '__proto__' || r.key === 'constructor'), false, 'byExitTag must drop prototype-pollution keys');
+  assert.equal(rawStats.byExitTag.some(r => r.key === '严格执行' && r.count === 1), true);
+
+  // 5) buildTradesCsv includes exitTags (joined by |) and reviewNote
+  const csv = C.buildTradesCsv(stReviewed.trades);
+  const lines = csv.trim().split('\n');
+  assert.ok(lines[0].includes('exitTags') && lines[0].includes('reviewNote'));
+  assert.ok(lines[1].includes('严格执行|典型好机会') && lines[1].includes('顺势拿满2R'));
+
+  // 6) sanitizeStateBackup preserves & sanitizes exitTags, reviewNote, and autoPostTag
+  const backup = C.sanitizeStateBackup({
+    ...stReviewed,
+    cfg: { ...stReviewed.cfg, autoPostTag: true },
+    trades: [{
+      ...stReviewed.trades[0],
+      exitTags: Array.from({ length: 20 }, (_, i) => `标签${i + 1}`),
+      reviewNote: 'x'.repeat(400),
+    }],
+  });
+  assert.equal(backup.cfg.autoPostTag, true);
+  assert.equal(backup.trades[0].exitTags.length, 16, 'exitTags must be capped at 16');
+  assert.equal(backup.trades[0].reviewNote.length, 300, 'reviewNote must be capped at 300 chars');
+
+  // 7) suggestExitTags heuristic coverage
+  const beTags = C.suggestExitTags({ exitReason: '保本止损', rMult: 0.02, maxR: 1.8, netPnl: 1 });
+  assert.ok(beTags.includes('推保本被打') && beTags.includes('利润回吐') && !beTags.includes('浮盈转亏'));
+  assert.ok(C.suggestExitTags({ exitReason: '手动全平', rMult: 0.4, maxR: 2.5, netPnl: 40 }).includes('大幅回吐'));
+  assert.ok(C.suggestExitTags({ exitReason: '触发止损', rMult: -0.9, maxR: 1.6, netPnl: -90 }).includes('浮盈转亏'));
+  const bigWin = C.suggestExitTags({ exitReason: '触发止盈', rMult: 2.5, maxR: 2.6, netPnl: 250, adds: 1 });
+  assert.ok(bigWin.includes('严格执行') && bigWin.includes('加仓成功') && bigWin.includes('典型好机会'));
+  assert.ok(C.suggestExitTags({ exitReason: '手动全平', rMult: -1.6, maxR: 0.1, netPnl: -160, adds: 1 }).includes('加仓拖累'));
+  assert.ok(C.suggestExitTags({ exitReason: '强平', rMult: -3.0, maxR: 0, netPnl: -300 }).includes('扛单'));
+});
+
+test('PerpChart.computeStopFocusBounds frames entry & stops with +-30% outlier guard', () => {
+  const PerpChart = require('../js/chart.js');
+  assert.equal(PerpChart.computeStopFocusBounds(0, 98000, []), null);
+  assert.equal(PerpChart.computeStopFocusBounds(100000, null, []), null);
+  // Outlier stop > 30% away (e.g., 250000 vs 100000) must be ignored so chart never squashes
+  assert.equal(PerpChart.computeStopFocusBounds(100000, 250000, [40000]), null);
+  const b = PerpChart.computeStopFocusBounds(100000, 98000, [99200, 96500, 250000]);
+  assert.ok(b && b.minValue < 96500 && b.maxValue > 100000 && b.maxValue < 105000, `unexpected bounds: ${JSON.stringify(b)}`);
+  // Very tight stop enforces minimum visual span padding
+  const tight = PerpChart.computeStopFocusBounds(100000, 99990, []);
+  assert.ok(tight && tight.maxValue - tight.minValue >= 400);
+});
+
 console.log(`All ${passed} sim-core tests passed.`);
+
