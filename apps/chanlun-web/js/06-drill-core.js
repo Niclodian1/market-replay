@@ -30,16 +30,16 @@
 
   const utc = (y, m, d) => Date.UTC(y, m - 1, d) / 1000;
   const mkTradFi = (sym, kind, session, binance, bDate, okx, oDate) => {
-    const binanceInceptionSec = utc(...bDate);
-    const okxInceptionSec = utc(...oDate);
+    const binanceInceptionSec = bDate ? utc(...bDate) : Infinity;
+    const okxInceptionSec = (okx && oDate) ? utc(...oDate) : Infinity;
     return {
-      sym, kind, session, binance, okx,
+      sym, kind, session, binance: binance || null, okx: okx || null,
       binanceInceptionSec, okxInceptionSec,
       inceptionSec: Math.min(binanceInceptionSec, okxInceptionSec),
     };
   };
 
-  // 支持列表（共 26 个：3 加密 + 2 贵金属 + 21 美股；不含 PEPE / HYPE / FCX）
+  // 支持列表（共 38 个：3 加密 + 2 贵金属 + 33 美股/ETF；不含 PEPE / HYPE / FCX）
   const SUPPORTED_SYMBOLS = {
     BTC: { sym: 'BTC', kind: 'crypto', session: 'utc24', binance: 'BTCUSDT', okx: 'BTC-USDT-SWAP', inceptionSec: utc(2017, 8, 17), binanceInceptionSec: utc(2017, 8, 17), okxInceptionSec: utc(2019, 1, 1) },
     ETH: { sym: 'ETH', kind: 'crypto', session: 'utc24', binance: 'ETHUSDT', okx: 'ETH-USDT-SWAP', inceptionSec: utc(2017, 8, 17), binanceInceptionSec: utc(2017, 8, 17), okxInceptionSec: utc(2019, 1, 1) },
@@ -51,23 +51,35 @@
     AAPL:  mkTradFi('AAPL',  'us_stock', 'us_et', 'AAPLUSDT',  [2026, 4, 6],  'AAPL-USDT-SWAP',  [2026, 3, 4]),
     AMD:   mkTradFi('AMD',   'us_stock', 'us_et', 'AMDUSDT',   [2026, 5, 6],  'AMD-USDT-SWAP',   [2026, 3, 11]),
     AMZN:  mkTradFi('AMZN',  'us_stock', 'us_et', 'AMZNUSDT',  [2026, 2, 9],  'AMZN-USDT-SWAP',  [2026, 2, 26]),
+    ANET:  mkTradFi('ANET',  'us_stock', 'us_et', 'ANETUSDT',  [2026, 9, 18], null,              null),
+    ASML:  mkTradFi('ASML',  'us_stock', 'us_et', 'ASMLUSDT',  [2026, 6, 11], 'ASML-USDT-SWAP',  [2026, 6, 3]),
     AVGO:  mkTradFi('AVGO',  'us_stock', 'us_et', 'AVGOUSDT',  [2026, 4, 20], 'AVGO-USDT-SWAP',  [2026, 4, 29]),
     BRK_B: mkTradFi('BRK_B', 'us_stock', 'us_et', 'BRKBUSDT',  [2026, 5, 18], 'BRKB-USDT-SWAP',  [2026, 8, 6]),
+    CAT:   mkTradFi('CAT',   'us_stock', 'us_et', 'CATUSDT',   [2026, 7, 2],  null,              null),
     COIN:  mkTradFi('COIN',  'us_stock', 'us_et', 'COINUSDT',  [2026, 2, 9],  'COIN-USDT-SWAP',  [2026, 2, 26]),
+    COST:  mkTradFi('COST',  'us_stock', 'us_et', 'COSTUSDT',  [2026, 6, 9],  'COST-USDT-SWAP',  [2026, 4, 27]),
+    CRWD:  mkTradFi('CRWD',  'us_stock', 'us_et', 'CRWDUSDT',  [2026, 6, 8],  'CRWD-USDT-SWAP',  [2026, 5, 26]),
     GOOGL: mkTradFi('GOOGL', 'us_stock', 'us_et', 'GOOGLUSDT', [2026, 3, 26], 'GOOGL-USDT-SWAP', [2026, 3, 4]),
+    GS:    mkTradFi('GS',    'us_stock', 'us_et', 'GSUSDT',    [2026, 7, 29], 'GS-USDT-SWAP',    [2026, 10, 16]),
     INTC:  mkTradFi('INTC',  'us_stock', 'us_et', 'INTCUSDT',  [2026, 2, 2],  'INTC-USDT-SWAP',  [2026, 2, 26]),
+    IWM:   mkTradFi('IWM',   'us_stock', 'us_et', 'IWMUSDT',   [2026, 6, 8],  'IWM-USDT-SWAP',   [2026, 4, 10]),
     JPM:   mkTradFi('JPM',   'us_stock', 'us_et', 'JPMUSDT',   [2026, 5, 18], 'JPM-USDT-SWAP',   [2026, 10, 16]),
     LLY:   mkTradFi('LLY',   'us_stock', 'us_et', 'LLYUSDT',   [2026, 6, 1],  'LLY-USDT-SWAP',   [2026, 4, 27]),
     META:  mkTradFi('META',  'us_stock', 'us_et', 'METAUSDT',  [2026, 3, 26], 'META-USDT-SWAP',  [2026, 3, 4]),
     MSFT:  mkTradFi('MSFT',  'us_stock', 'us_et', 'MSFTUSDT',  [2026, 4, 20], 'MSFT-USDT-SWAP',  [2026, 3, 4]),
+    MSTR:  mkTradFi('MSTR',  'us_stock', 'us_et', 'MSTRUSDT',  [2026, 2, 9],  'MSTR-USDT-SWAP',  [2026, 2, 25]),
     MU:    mkTradFi('MU',    'us_stock', 'us_et', 'MUUSDT',    [2026, 4, 7],  'MU-USDT-SWAP',    [2026, 3, 4]),
     NFLX:  mkTradFi('NFLX',  'us_stock', 'us_et', 'NFLXUSDT',  [2026, 6, 9],  'NFLX-USDT-SWAP',  [2026, 3, 11]),
     NVDA:  mkTradFi('NVDA',  'us_stock', 'us_et', 'NVDAUSDT',  [2026, 3, 26], 'NVDA-USDT-SWAP',  [2026, 3, 4]),
+    ORCL:  mkTradFi('ORCL',  'us_stock', 'us_et', 'ORCLUSDT',  [2026, 5, 15], 'ORCL-USDT-SWAP',  [2026, 3, 11]),
     PLTR:  mkTradFi('PLTR',  'us_stock', 'us_et', 'PLTRUSDT',  [2026, 2, 9],  'PLTR-USDT-SWAP',  [2026, 2, 26]),
+    SHOP:  mkTradFi('SHOP',  'us_stock', 'us_et', 'SHOPUSDT',  [2026, 8, 17], 'SHOP-USDT-SWAP',  [2026, 8, 6]),
     SNDK:  mkTradFi('SNDK',  'us_stock', 'us_et', 'SNDKUSDT',  [2026, 4, 7],  'SNDK-USDT-SWAP',  [2026, 3, 4]),
     TSLA:  mkTradFi('TSLA',  'us_stock', 'us_et', 'TSLAUSDT',  [2026, 1, 28], 'TSLA-USDT-SWAP',  [2026, 2, 25]),
     TSM:   mkTradFi('TSM',   'us_stock', 'us_et', 'TSMUSDT',   [2026, 4, 6],  'TSM-USDT-SWAP',   [2026, 3, 11]),
+    UNH:   mkTradFi('UNH',   'us_stock', 'us_et', 'UNHUSDT',   [2026, 9, 29], 'UNH-USDT-SWAP',   [2026, 7, 6]),
     WMT:   mkTradFi('WMT',   'us_stock', 'us_et', 'WMTUSDT',   [2026, 5, 18], 'WMT-USDT-SWAP',   [2026, 8, 27]),
+    XBI:   mkTradFi('XBI',   'us_stock', 'us_et', 'XBIUSDT',   [2026, 7, 9],  'XBI-USDT-SWAP',   [2026, 7, 14]),
     XOM:   mkTradFi('XOM',   'us_stock', 'us_et', 'XOMUSDT',   [2026, 9, 28], 'XOM-USDT-SWAP',   [2026, 9, 10]),
   };
   const SUPPORTED_LIST = Object.keys(SUPPORTED_SYMBOLS);
@@ -492,7 +504,7 @@
       }
     }
 
-    if (e0 > meta.okxInceptionSec) {
+    if (meta.okx && e0 > meta.okxInceptionSec) {
       try {
         const bars = await fetchOkxSwap(meta, interval, Math.max(s0, meta.okxInceptionSec), e0, stepSec, fetchFn, opts);
         const hit = consider(bars, `okx-${interval}`);

@@ -1491,7 +1491,7 @@ function syncTrainerConfigUI(){
       const eff = drillOnlyOn ? drillPool(base) : base;
       scopeTxt = drillOnlyOn
         ? `从 ${eff.length} 个可下钻品种中随机抽取`
-        : `从 ${hasCore ? window.MarketContext.CORE_SYMBOLS.length : 30} 个 S/A 核心主池中随机抽取`;
+        : `从 ${hasCore ? window.MarketContext.CORE_SYMBOLS.length : 42} 个 S/A 核心主池中随机抽取`;
       poolForHint = eff;
     } else {
       const eff = drillOnlyOn ? drillPool(allSyms) : allSyms;
@@ -1768,12 +1768,16 @@ const DRILL_INCEPTION = {
   BTC: _dUtc(2017, 8, 17), ETH: _dUtc(2017, 8, 17), SOL: _dUtc(2020, 8, 11),
   XAUUSD: _dUtc(2025, 4, 9), XAGUSD: _dUtc(2026, 1, 7),
   AAPL: _dUtc(2026, 3, 4), AMD: _dUtc(2026, 3, 11), AMZN: _dUtc(2026, 2, 9),
-  AVGO: _dUtc(2026, 4, 20), BRK_B: _dUtc(2026, 5, 18), COIN: _dUtc(2026, 2, 9),
-  GOOGL: _dUtc(2026, 3, 4), INTC: _dUtc(2026, 2, 2), JPM: _dUtc(2026, 5, 18),
-  LLY: _dUtc(2026, 4, 27), META: _dUtc(2026, 3, 4), MSFT: _dUtc(2026, 3, 4),
-  MU: _dUtc(2026, 3, 4), NFLX: _dUtc(2026, 3, 11), NVDA: _dUtc(2026, 3, 4),
-  PLTR: _dUtc(2026, 2, 9), SNDK: _dUtc(2026, 3, 4), TSLA: _dUtc(2026, 1, 28),
-  TSM: _dUtc(2026, 3, 11), WMT: _dUtc(2026, 5, 18), XOM: _dUtc(2026, 9, 10),
+  ANET: _dUtc(2026, 9, 18), ASML: _dUtc(2026, 6, 3), AVGO: _dUtc(2026, 4, 20),
+  BRK_B: _dUtc(2026, 5, 18), CAT: _dUtc(2026, 7, 2), COIN: _dUtc(2026, 2, 9),
+  COST: _dUtc(2026, 4, 27), CRWD: _dUtc(2026, 5, 26), GOOGL: _dUtc(2026, 3, 4),
+  GS: _dUtc(2026, 7, 29), INTC: _dUtc(2026, 2, 2), IWM: _dUtc(2026, 4, 10),
+  JPM: _dUtc(2026, 5, 18), LLY: _dUtc(2026, 4, 27), META: _dUtc(2026, 3, 4),
+  MSFT: _dUtc(2026, 3, 4), MSTR: _dUtc(2026, 2, 9), MU: _dUtc(2026, 3, 4),
+  NFLX: _dUtc(2026, 3, 11), NVDA: _dUtc(2026, 3, 4), ORCL: _dUtc(2026, 3, 11),
+  PLTR: _dUtc(2026, 2, 9), SHOP: _dUtc(2026, 8, 6), SNDK: _dUtc(2026, 3, 4),
+  TSLA: _dUtc(2026, 1, 28), TSM: _dUtc(2026, 3, 11), UNH: _dUtc(2026, 7, 6),
+  WMT: _dUtc(2026, 5, 18), XBI: _dUtc(2026, 7, 9), XOM: _dUtc(2026, 9, 10),
 };
 const DRILL_MIN_BG_SEC = 2 * 86400;
 const DRILL_PICK_BG_SEC = 25 * 86400;
@@ -1854,8 +1858,8 @@ function getDrillState(targetMode = null){
     return {
       visible: true, enabled: false, mode, blind, reason: 'unsupported_sym',
       title: blind
-        ? '当前品种暂不支持小周期下钻（支持 BTC/ETH/SOL、金银及 21 只美股）'
-        : `${sym} 暂不支持小周期下钻（目前支持 BTC/ETH/SOL、XAU/XAG 及 21 只美股，不含 PEPE/HYPE/FCX）`,
+        ? '当前品种暂不支持小周期下钻（支持 BTC/ETH/SOL、金银及 33 只美股/ETF）'
+        : `${sym} 暂不支持小周期下钻（目前支持 BTC/ETH/SOL、XAU/XAG 及 33 只美股/ETF，不含 PEPE/HYPE/FCX）`,
     };
   }
   const bar = curBar();

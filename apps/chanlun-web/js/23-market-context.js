@@ -3,7 +3,7 @@
 //   2) 相对强弱 RS：标的 20 日超额收益 vs 基准（NDX / SPX / BTC / 创业板 / 腾讯）
 //   3) 周期水位标尺：距 52 周高点回撤 % + 所处阶段（盲测同样可用，纯相对指标不泄露坐标）
 //   4) 业绩锚与防雷：历史财报日 E+/E- 标记（可一键开关）+ 距下次财报倒计时（盲测仅提示防雷不泄露日期/业绩）
-//   5) 品种分层注册表：S / A 核心主池 (23) vs B / C 观察池 (16)
+//   5) 品种分层注册表：S / A 核心主池 (42) vs B / C 观察池 (16)
 (function (root) {
   'use strict';
 
@@ -11,14 +11,16 @@
 
   // 品种分层（来自 5 维综合评估：周期 / 流动性 / 技术纯度 / 宏观映射 / 业绩锚定）
   const TIER_MAP = {
-    // S 级 · 核心压舱石 (18)
+    // S 级 · 核心压舱石 (22)
     BTC: 'S', ETH: 'S', SOL: 'S', XAUUSD: 'S', XAGUSD: 'S',
     TLT: 'S', USDJPY: 'S',
-    SPX: 'S', NDX: 'S',
+    SPX: 'S', NDX: 'S', IWM: 'S',
     NVDA: 'S', TSM: 'S', META: 'S', TSLA: 'S', MSFT: 'S', AAPL: 'S', GOOGL: 'S', AMZN: 'S', AVGO: 'S',
-    // A 级 · 高弹性周期/跨行业龙头/事件主池 (12)
+    CAT: 'S', COST: 'S', ASML: 'S',
+    // A 级 · 高弹性周期/跨行业龙头/事件主池 (20)
     AMD: 'A', MU: 'A', COIN: 'A', PLTR: 'A', NFLX: 'A',
     LLY: 'A', XOM: 'A', FCX: 'A',
+    XBI: 'A', MSTR: 'A', ANET: 'A', CRWD: 'A', SHOP: 'A', UNH: 'A', GS: 'A', ORCL: 'A',
     '0700_HK': 'A', '9988_HK': 'A', N225: 'A', HSI: 'A',
     // B 级 · 慢趋势/风格对照/宽基 (6)
     WMT: 'B', JPM: 'B', BRK_B: 'B', INTC: 'B',
@@ -38,6 +40,7 @@
     SOL: { key: 'BTC', label: 'BTC' },
     PEPE: { key: 'BTC', label: 'BTC' },
     HYPE: { key: 'BTC', label: 'BTC' },
+    MSTR: { key: 'BTC', label: 'BTC' },
     BTC: { key: 'NDX', label: 'NDX' },
     NVDA: { key: 'NDX', label: 'NDX' }, TSM: { key: 'NDX', label: 'NDX' },
     AAPL: { key: 'NDX', label: 'NDX' }, MSFT: { key: 'NDX', label: 'NDX' },
@@ -47,8 +50,14 @@
     MU: { key: 'NDX', label: 'NDX' }, INTC: { key: 'NDX', label: 'NDX' },
     SNDK: { key: 'NDX', label: 'NDX' }, PLTR: { key: 'NDX', label: 'NDX' },
     COIN: { key: 'NDX', label: 'NDX' }, NFLX: { key: 'NDX', label: 'NDX' },
+    ANET: { key: 'NDX', label: 'NDX' }, CRWD: { key: 'NDX', label: 'NDX' },
+    SHOP: { key: 'NDX', label: 'NDX' }, ASML: { key: 'NDX', label: 'NDX' },
+    ORCL: { key: 'NDX', label: 'NDX' },
     LLY: { key: 'SPX', label: 'SPX' }, XOM: { key: 'SPX', label: 'SPX' },
     FCX: { key: 'SPX', label: 'SPX' }, TLT: { key: 'SPX', label: 'SPX' },
+    IWM: { key: 'SPX', label: 'SPX' }, XBI: { key: 'SPX', label: 'SPX' },
+    CAT: { key: 'SPX', label: 'SPX' }, COST: { key: 'SPX', label: 'SPX' },
+    UNH: { key: 'SPX', label: 'SPX' }, GS: { key: 'SPX', label: 'SPX' },
     USDJPY: { key: 'SPX', label: 'SPX' }, HSI: { key: 'SPX', label: 'SPX' },
     WMT: { key: 'SPX', label: 'SPX' }, JPM: { key: 'SPX', label: 'SPX' },
     BRK_B: { key: 'SPX', label: 'SPX' }, XAUUSD: { key: 'SPX', label: 'SPX' },

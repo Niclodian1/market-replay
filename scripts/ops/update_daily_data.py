@@ -61,6 +61,19 @@ STOCK_PANELS = {
     "LLY_1day": ("LLY", "礼来", "stocks"),
     "XOM_1day": ("XOM", "埃克森美孚", "stocks"),
     "FCX_1day": ("FCX", "自由港铜矿", "stocks"),
+    # ---- 2026-12 核心主池扩容（美股跨风格 ETF + 工业/网安/高波/慢牛/设备/金融） ----
+    "IWM_1day": ("IWM", "罗素2000ETF", "stocks"),
+    "XBI_1day": ("XBI", "生物科技ETF", "stocks"),
+    "MSTR_1day": ("MSTR", "Strategy", "stocks"),
+    "CAT_1day": ("CAT", "卡特彼勒", "stocks"),
+    "ANET_1day": ("ANET", "Arista", "stocks"),
+    "CRWD_1day": ("CRWD", "CrowdStrike", "stocks"),
+    "SHOP_1day": ("SHOP", "Shopify", "stocks"),
+    "COST_1day": ("COST", "好市多", "stocks"),
+    "UNH_1day": ("UNH", "联合健康", "stocks"),
+    "ASML_1day": ("ASML", "阿斯麦", "stocks"),
+    "GS_1day": ("GS", "高盛", "stocks"),
+    "ORCL_1day": ("ORCL", "甲骨文", "stocks"),
 }
 # A股: panel_id → (yahoo_symbol, 显示名); 落盘 cn_equity/
 CN_PANELS = {

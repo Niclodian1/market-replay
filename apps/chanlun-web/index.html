@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261217t9">
+<link rel="stylesheet" href="dist/main.min.css?v=20261220t1">
 </head>
 <body>
 <div id="app">
@@ -79,6 +79,18 @@
           <option value="WMT">WMT · 沃尔玛</option>
           <option value="JPM">JPM · 摩根大通</option>
           <option value="BRK_B">BRK.B · 伯克希尔</option>
+          <option value="IWM">IWM · 罗素2000ETF</option>
+          <option value="XBI">XBI · 生物科技ETF</option>
+          <option value="MSTR">MSTR · Strategy</option>
+          <option value="CAT">CAT · 卡特彼勒</option>
+          <option value="ANET">ANET · Arista</option>
+          <option value="CRWD">CRWD · CrowdStrike</option>
+          <option value="SHOP">SHOP · Shopify</option>
+          <option value="COST">COST · 好市多</option>
+          <option value="UNH">UNH · 联合健康</option>
+          <option value="ASML">ASML · 阿斯麦</option>
+          <option value="GS">GS · 高盛</option>
+          <option value="ORCL">ORCL · 甲骨文</option>
         </optgroup>
         <optgroup label="港股">
           <option value="0700_HK">0700.HK · 腾讯</option>
@@ -325,11 +337,11 @@
             </div>
           </div>
           <div id="trRandBody">
-          <div class="cfg-scope-pill" id="trScopePreview">将从 30 个 S/A 核心主池中随机抽取 · 日线 200 步</div>
+          <div class="cfg-scope-pill" id="trScopePreview">将从 42 个 S/A 核心主池中随机抽取 · 日线 200 步</div>
           <div class="cfg-grid">
             <span class="cfg-k" title="不选=随机">品种</span>
             <select id="trSymSel"><option value="">随机</option></select>
-            <label class="cfg-hint chk" id="trCoreOnlyWrap" title="全市场随机时仅抽 S+A 级 30 个核心主池（跳过短样本、Meme 及停牌特征股）">
+            <label class="cfg-hint chk" id="trCoreOnlyWrap" title="全市场随机时仅抽 S+A 级 42 个核心主池（跳过短样本、Meme 及停牌特征股）">
               <input type="checkbox" id="trCoreOnly" checked> 仅核心主池
             </label>
 
@@ -346,7 +358,7 @@
               <option value="1D" selected>1D（日线）</option>
               <option value="1W">1W（周线）</option>
             </select>
-            <label class="cfg-hint chk" id="trDrillOnlyWrap" title="支持 1D / 1W；仅抽取 BTC/ETH/SOL、XAU/XAG 及 21 只美股（2026 年起，不含 PEPE/HYPE/FCX）且位于 15m/4H 历史之后的区间"><input type="checkbox" id="trDrillOnly"> 仅可下钻区间</label>
+            <label class="cfg-hint chk" id="trDrillOnlyWrap" title="支持 1D / 1W；仅抽取 BTC/ETH/SOL、XAU/XAG 及 33 只美股/ETF（2026 年起，不含 PEPE/HYPE/FCX）且位于 15m/4H 历史之后的区间"><input type="checkbox" id="trDrillOnly"> 仅可下钻区间</label>
 
             <span class="cfg-k" title="按本局窗口形态挑起点; 练习中未来仍然隐藏">专项</span>
             <select id="trDrillSel">
@@ -563,7 +575,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261217t9"></script>
+<script src="dist/core.bundle.js?v=20261220t1"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

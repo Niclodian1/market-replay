@@ -110,16 +110,16 @@ assert.equal(btcHud.rec.bias, 'bull');
 await saveShot('shot_01_sbg_bull_dark.png');
 console.log('✓ 2a. BTC S 级悬浮框绿色看多编辑与侧栏同步正常');
 
-// Cmd+K 品种分层（核心主池 30 vs 全部 46）+ 模糊搜索切到 TLT/TSM/NVDA + 验证最小充分信息集状态带与财报 E 标记
+// Cmd+K 品种分层（核心主池 42 vs 全部 58）+ 模糊搜索切到 TLT/TSM/IWM/MSTR/NVDA + 验证最小充分信息集状态带与财报 E 标记
 await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`);
 await until(`!document.getElementById('symPalette')?.hidden`);
 const coreLen = await ev(`document.querySelectorAll('#symPalette .sp-item').length`);
-assert.equal(coreLen, 30, 'Cmd+K 默认应显示核心主池 30 个品种');
+assert.equal(coreLen, 42, 'Cmd+K 默认应显示核心主池 42 个品种');
 await saveShot('ctx_palette_core.png');
 await ev(`document.querySelector('#symPalette [data-sp-scope="all"]').click()`);
-assert.equal(await ev(`document.querySelectorAll('#symPalette .sp-item').length`), 46, '切到全部应显示 46 个品种');
+assert.equal(await ev(`document.querySelectorAll('#symPalette .sp-item').length`), 58, '切到全部应显示 58 个品种');
 await ev(`document.querySelector('#symPalette [data-sp-scope="core"]').click()`);
-// 先验证新纳入的宏观品种 TLT、跨行业个股 TSM 以及港股 RS/HSI 基准升级
+// 先验证新纳入的宏观品种 TLT、跨行业个股 TSM、新增核心美股 IWM/MSTR 以及港股 RS/HSI 基准升级
 await ev(`(() => {
   const inp = document.querySelector('#symPalette .sp-input');
   inp.value = '20年美债';
@@ -132,6 +132,18 @@ await until(`currentSym === 'TLT'`);
 await sleep(220);
 const tltCheck = await ev(`({ bars: candlesFor('raw').length, txt: document.getElementById('ctxStrip')?.textContent || '' })`);
 assert.ok(tltCheck.bars > 5000 && tltCheck.txt.includes('RS/SPX'), 'TLT 应加载完整日线并显示 RS/SPX: ' + JSON.stringify(tltCheck));
+
+await ev(`switchSymbol('IWM')`);
+await until(`currentSym === 'IWM'`);
+await sleep(220);
+const iwmCheck = await ev(`({ bars: candlesFor('raw').length, txt: document.getElementById('ctxStrip')?.textContent || '' })`);
+assert.ok(iwmCheck.bars > 5000 && iwmCheck.txt.includes('RS/SPX'), 'IWM 应加载完整日线并显示 RS/SPX: ' + JSON.stringify(iwmCheck));
+
+await ev(`switchSymbol('MSTR')`);
+await until(`currentSym === 'MSTR'`);
+await sleep(220);
+const mstrCheck = await ev(`({ bars: candlesFor('raw').length, txt: document.getElementById('ctxStrip')?.textContent || '', earn: (window.MarketContext?.earningsMarkers('raw') || []).length })`);
+assert.ok(mstrCheck.bars > 5000 && mstrCheck.txt.includes('RS/BTC') && mstrCheck.earn >= 10, 'MSTR 应加载完整日线、显示 RS/BTC 与历史财报标记: ' + JSON.stringify(mstrCheck));
 
 await ev(`switchSymbol('TSM')`);
 await until(`currentSym === 'TSM'`);
@@ -168,7 +180,7 @@ const ctxCheck = await ev(`(() => {
 assert.ok(ctxCheck.txt.includes('10Y') && ctxCheck.txt.includes('DXY') && ctxCheck.txt.includes('VIX'), '状态带应显示 10Y/DXY/VIX: ' + ctxCheck.txt);
 assert.ok(ctxCheck.txt.includes('RS/NDX') && ctxCheck.txt.includes('52W'), '状态带应显示 RS/NDX 与 52W 水位: ' + ctxCheck.txt);
 assert.ok(ctxCheck.earnCount >= 10, 'NVDA 应绘制历史财报日 E 标记，实际=' + ctxCheck.earnCount);
-console.log('✓ 2a+. Cmd+K 核心主池(30)/全部(46) + TLT/TSM 新品种切换 + 宏观水位 + RS + 52W + 财报标记(NVDA ' + ctxCheck.earnCount + '条 / TSM ' + tsmEarn + '条)全部就绪');
+console.log('✓ 2a+. Cmd+K 核心主池(42)/全部(58) + TLT/IWM/MSTR/TSM 新品种切换 + 宏观水位 + RS + 52W + 财报标记(NVDA ' + ctxCheck.earnCount + '条 / TSM ' + tsmEarn + '条 / MSTR ' + mstrCheck.earn + '条)全部就绪');
 
 const nvdaInitial = await ev(`({
   cls: document.getElementById('sBgFloat').className,

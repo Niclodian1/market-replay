@@ -25,14 +25,19 @@ function makeBars15(startSec, count, basePx = 100) {
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-test('canDrill: 仅允许 26 个支持品种（3 加密 + 2 贵金属 + 21 美股，不含 PEPE/HYPE/FCX/指数）', () => {
-  assert.equal(DrillCore.SUPPORTED_LIST.length, 26);
+test('canDrill: 仅允许 38 个支持品种（3 加密 + 2 贵金属 + 33 美股/ETF，不含 PEPE/HYPE/FCX/指数）', () => {
+  assert.equal(DrillCore.SUPPORTED_LIST.length, 38);
   assert.equal(DrillCore.canDrill({ sym: 'BTC', tf: '1D', dayOpenSec: D0, remainSteps: 10 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'ETHUSDT', tf: '1D', dayOpenSec: D0, remainSteps: 1 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'SOL', tf: '1D', dayOpenSec: D0, remainSteps: 5 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'XAU', tf: '1D', dayOpenSec: Date.UTC(2025, 4, 1) / 1000, remainSteps: 5 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'BRK.B', tf: '1D', dayOpenSec: Date.UTC(2026, 6, 1) / 1000, remainSteps: 5 }).ok, true);
   assert.equal(DrillCore.canDrill({ sym: 'AAPL', tf: '1D', dayOpenSec: Date.UTC(2026, 6, 1) / 1000, remainSteps: 5 }).ok, true);
+  for (const sym of ['IWM', 'XBI', 'MSTR', 'CAT', 'ANET', 'CRWD', 'SHOP', 'COST', 'UNH', 'ASML', 'GS', 'ORCL']) {
+    assert.equal(DrillCore.canDrill({ sym, tf: '1D', dayOpenSec: Date.UTC(2026, 10, 1) / 1000, remainSteps: 5 }).ok, true, `${sym} 应支持下钻`);
+  }
+  assert.equal(DrillCore.getSymbolMeta('CAT').okx, null);
+  assert.equal(DrillCore.getSymbolMeta('ANET').okx, null);
 
   for (const bad of ['PEPE', '1000PEPEUSDT', 'HYPE', 'FCX', 'SPX', 'SPXUSDT', 'NDX', '0700_HK', '9988_HK', '600519_SS', 'TLT', 'USDJPY']) {
     assert.equal(DrillCore.canDrill({ sym: bad, tf: '1D', dayOpenSec: Date.UTC(2026, 10, 1) / 1000, remainSteps: 5 }).reason, 'unsupported_sym', `${bad} 应被拒绝`);

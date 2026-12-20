@@ -435,8 +435,8 @@
             <kbd>Esc</kbd>
           </div>
           <div class="sp-tier-bar">
-            <button type="button" class="sp-scope-btn active" data-sp-scope="core">核心主池 (30)</button>
-            <button type="button" class="sp-scope-btn" data-sp-scope="all">全部 (46)</button>
+            <button type="button" class="sp-scope-btn active" data-sp-scope="core">核心主池 (42)</button>
+            <button type="button" class="sp-scope-btn" data-sp-scope="all">全部 (58)</button>
             <span class="sp-tier-hint">S/A 高流动主池 · 输入关键词全库搜索</span>
           </div>
           <div class="sp-list"></div>

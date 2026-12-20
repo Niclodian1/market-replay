@@ -70,7 +70,7 @@ jobs:
         run: |
           python scripts/ops/update_all_data.py --only-1d --skip-intraday --no-backup --fetch-only --cache-dir _cached_data
 
-      - name: Build lossless KBIN binary market assets (46 symbols)
+      - name: Build lossless KBIN binary market assets (58 symbols)
         run: |
           python apps/chanlun-web/build_all_symbols.py --mode fast
 

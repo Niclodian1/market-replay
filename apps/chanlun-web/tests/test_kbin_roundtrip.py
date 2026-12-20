@@ -50,7 +50,7 @@ def test_kbin_roundtrip_all_symbols():
         assert np.allclose(dec["volume"], v.astype(np.float32), rtol=1e-6, atol=1e-6), f"{key}: vol err"
         checked += 1
 
-    assert checked >= 40, f"Expected >=40 symbols checked, got {checked}"
+    assert checked >= 58, f"Expected >=58 symbols checked, got {checked}"
 
 
 def test_kbin_odd_and_micro_price_alignment():

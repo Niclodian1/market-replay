@@ -23,20 +23,29 @@ const MOCK_CTX = {
   },
 };
 
-test('MarketContext: 品种分层注册表准确区分核心主池(30)与观察池', () => {
-  assert.equal(MC.CORE_SYMBOLS.length, 30);
+test('MarketContext: 品种分层注册表准确区分核心主池(42)与观察池', () => {
+  assert.equal(MC.CORE_SYMBOLS.length, 42);
   assert.equal(MC.tierOf('NVDA'), 'S');
   assert.equal(MC.tierOf('BTC'), 'S');
   assert.equal(MC.tierOf('TLT'), 'S');
   assert.equal(MC.tierOf('USDJPY'), 'S');
   assert.equal(MC.tierOf('TSM'), 'S');
+  assert.equal(MC.tierOf('IWM'), 'S');
+  assert.equal(MC.tierOf('CAT'), 'S');
+  assert.equal(MC.tierOf('COST'), 'S');
+  assert.equal(MC.tierOf('ASML'), 'S');
   assert.equal(MC.tierOf('HSI'), 'A');
   assert.equal(MC.tierOf('LLY'), 'A');
   assert.equal(MC.tierOf('XOM'), 'A');
   assert.equal(MC.tierOf('FCX'), 'A');
   assert.equal(MC.tierOf('0700_HK'), 'A');
+  for (const s of ['XBI', 'MSTR', 'ANET', 'CRWD', 'SHOP', 'UNH', 'GS', 'ORCL']) {
+    assert.equal(MC.tierOf(s), 'A', `${s} should be tier A`);
+    assert.equal(MC.isCore(s), true, `${s} should be in core pool`);
+  }
   assert.equal(MC.isCore('NVDA'), true);
   assert.equal(MC.isCore('TLT'), true);
+  assert.equal(MC.isCore('IWM'), true);
   assert.equal(MC.isCore('600900_SS'), false);
   assert.equal(MC.isCore('PEPE'), false);
 });

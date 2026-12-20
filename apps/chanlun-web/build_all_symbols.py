@@ -87,6 +87,19 @@ PANELS: list[tuple[str, str, dict[str, str]]] = [
     ("LLY", "LLY 礼来", {"1D": "stocks/LLY_1day.parquet"}),
     ("XOM", "XOM 埃克森美孚", {"1D": "stocks/XOM_1day.parquet"}),
     ("FCX", "FCX 自由港铜矿", {"1D": "stocks/FCX_1day.parquet"}),
+    # ---- 2026-12 核心主池扩容（美股跨风格 ETF + 工业/网安/高波/慢牛/设备/金融） ----
+    ("IWM", "IWM 罗素2000ETF", {"1D": "stocks/IWM_1day.parquet"}),
+    ("XBI", "XBI 生物科技ETF", {"1D": "stocks/XBI_1day.parquet"}),
+    ("MSTR", "MSTR Strategy", {"1D": "stocks/MSTR_1day.parquet"}),
+    ("CAT", "CAT 卡特彼勒", {"1D": "stocks/CAT_1day.parquet"}),
+    ("ANET", "ANET Arista", {"1D": "stocks/ANET_1day.parquet"}),
+    ("CRWD", "CRWD CrowdStrike", {"1D": "stocks/CRWD_1day.parquet"}),
+    ("SHOP", "SHOP Shopify", {"1D": "stocks/SHOP_1day.parquet"}),
+    ("COST", "COST 好市多", {"1D": "stocks/COST_1day.parquet"}),
+    ("UNH", "UNH 联合健康", {"1D": "stocks/UNH_1day.parquet"}),
+    ("ASML", "ASML 阿斯麦", {"1D": "stocks/ASML_1day.parquet"}),
+    ("GS", "GS 高盛", {"1D": "stocks/GS_1day.parquet"}),
+    ("ORCL", "ORCL 甲骨文", {"1D": "stocks/ORCL_1day.parquet"}),
 ]
 
 

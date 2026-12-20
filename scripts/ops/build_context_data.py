@@ -47,6 +47,9 @@ EARNINGS_TICKERS = {
     "PLTR": "PLTR", "COIN": "COIN", "NFLX": "NFLX", "WMT": "WMT",
     "JPM": "JPM", "BRK_B": "BRK-B",
     "TSM": "TSM", "LLY": "LLY", "XOM": "XOM", "FCX": "FCX",
+    "MSTR": "MSTR", "CAT": "CAT", "ANET": "ANET", "CRWD": "CRWD",
+    "SHOP": "SHOP", "COST": "COST", "UNH": "UNH", "ASML": "ASML",
+    "GS": "GS", "ORCL": "ORCL",
     "0700_HK": "0700.HK", "9988_HK": "9988.HK",
 }
 
@@ -63,13 +66,36 @@ def _round_or_none(v, digits: int = 2):
         return None
 
 
-def fetch_macro() -> dict:
+def fetch_macro(prev_macro: dict | None = None) -> dict:
+    prev_series: dict[str, pd.Series] = {}
+    if isinstance(prev_macro, dict) and prev_macro.get("dates"):
+        p_dates = prev_macro["dates"]
+        for key in MACRO_TICKERS:
+            vals = prev_macro.get(key)
+            if isinstance(vals, list) and len(vals) == len(p_dates):
+                s = pd.Series(vals, index=p_dates, dtype=float).dropna()
+                if not s.empty:
+                    prev_series[key] = s
+
     series_map: dict[str, pd.Series] = {}
     for key, ticker in MACRO_TICKERS.items():
-        raw = yf.download(ticker, start="1980-01-01", progress=False, threads=False, auto_adjust=False)
-        if raw.empty:
-            print(f"[macro] ⚠ {key} ({ticker}) 下载为空")
-            series_map[key] = pd.Series(dtype=float)
+        raw = pd.DataFrame()
+        for attempt in range(3):
+            try:
+                raw = yf.download(ticker, start="1980-01-01", progress=False, threads=False, auto_adjust=False)
+                if raw is not None and not raw.empty:
+                    break
+            except Exception:
+                pass
+            if attempt < 2:
+                time.sleep(1.5)
+        if raw is None or raw.empty:
+            if key in prev_series:
+                series_map[key] = prev_series[key]
+                print(f"[macro] ⚠ {key} ({ticker}) 下载为空，沿用缓存 ({len(prev_series[key])} 天)")
+            else:
+                print(f"[macro] ⚠ {key} ({ticker}) 下载为空")
+                series_map[key] = pd.Series(dtype=float)
             continue
         if isinstance(raw.columns, pd.MultiIndex):
             raw.columns = raw.columns.get_level_values(0)
@@ -167,9 +193,19 @@ def main() -> None:
         txt = OUT_JS.read_text(encoding="utf-8")
         payload = json.loads(txt[txt.find("{") : txt.rfind("}") + 1])
     else:
-        macro = fetch_macro()
+        prev_payload = {}
+        if (CACHE_DIR / "context_cache.json").exists():
+            try:
+                prev_payload = json.loads((CACHE_DIR / "context_cache.json").read_text(encoding="utf-8"))
+            except Exception:
+                prev_payload = {}
+        macro = fetch_macro(prev_payload.get("macro"))
         benchmarks = build_benchmarks()
         earnings = fetch_earnings()
+        for sym, rows in (prev_payload.get("earnings") or {}).items():
+            if sym in EARNINGS_TICKERS and sym not in earnings and rows:
+                earnings[sym] = rows
+        earnings = dict(sorted(earnings.items()))
 
         payload = {
             "meta": {
