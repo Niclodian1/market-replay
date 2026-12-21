@@ -287,3 +287,34 @@ test('Portfolio partial close conserves margin and full loss triggers liquidatio
   assert.equal(pf2.balance, 0);
 });
 
+test('computeThreeTierStops respects 5-bar causal fractals (zero-lookahead) and calcRiskSizing computes exact risk budget', () => {
+  const t0 = Math.floor(Date.UTC(2024, 8, 1) / 1000);
+  const bars = [];
+  // 构造明确分型低点在 idx=12 (low=92)，其余单调缓升避免产生更近的随机分型，idx=19 收在 100 (low=98.5)
+  for (let i = 0; i < 25; i++) {
+    const low = i === 12 ? 92 : (i === 19 ? 98.5 : 95 + i * 0.15);
+    const close = i === 19 ? 100 : low + 1.5;
+    bars.push({ time: t0 + i * Core.H1_SEC, open: close - 0.5, high: close + 1, low, close, volume: 500 });
+  }
+  const sClean = Core.computeThreeTierStops(bars, 19, '多', 100);
+  assert.equal(sClean.bar, 98.5);
+  assert.equal(sClean.swing, 92);
+  assert.ok(sClean.atr != null && sClean.atr < 100);
+
+  // 篡改 idx > 19 的未来数据不应影响三档止损
+  const poisoned = bars.map((b, idx) => idx > 19 ? { ...b, low: 1, high: 99999, close: 99999 } : b);
+  const sPoison = Core.computeThreeTierStops(poisoned, 19, '多', 100);
+  assert.deepEqual(sPoison, sClean);
+
+  // 以损定仓 1.5% 风险计算
+  const sz = Core.calcRiskSizing({ equity: 100000, riskPct: 1.5, entry: 100, stop: 97, side: '多', maxLeverage: 10, availMargin: 80000 });
+  assert.equal(sz.valid, true);
+  assert.equal(sz.maxLossU, 1500);
+  // 3% 止损距离，1500U 风险 -> 名义 50,000U -> 1x 杠杆即可，保证金 50,000U
+  assert.equal(sz.suggestedLev, 1);
+  assert.equal(sz.suggestedMargin, 50000);
+  const actualRisk = Core.riskAt(100, 97, '多', sz.suggestedMargin, sz.suggestedLev);
+  assert.ok(Math.abs(actualRisk + 1500) < 1);
+});
+
+

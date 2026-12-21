@@ -896,7 +896,8 @@ function qoTopModalOpen(){
     window.isTagStudioOpen?.() ||
     window.isPostTradeTagOpen?.() ||
     window.isDrillEntryOpen?.() ||
-    window.isTraderReplayOpen?.()
+    window.isTraderReplayOpen?.() ||
+    window.isCryptoDrillOpen?.()
   );
 }
 function qoOnKey(e){

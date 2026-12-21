@@ -154,6 +154,8 @@
         anonSyms: ST.anonSyms,
         capital0: ST.capital0,
         defaultLev: ST.defaultLev,
+        qoMin: ST.qo?.min !== false,
+        qoExpect: ST.qo?.expect || '中线',
       }));
     } catch {}
   }
@@ -218,7 +220,36 @@
     charts: Object.create(null), // sym -> { chart, candle, vol, maSeries, macd, markersApi, priceLines, trendSeries, bars, hoverBar, host, hud }
     syncingCross: false,
     syncingRange: false,
-    orderPop: null,         // { sym, side } | null
+    qo: {
+      open: false,
+      min: P.qoMin !== false,
+      sym: 'BTC',
+      side: '多',
+      expect: ['短线', '中线', '长线'].includes(P.qoExpect) ? P.qoExpect : '中线',
+      barTime: null,
+      entry: null,
+      stop: null,
+      tp: null,
+      stopMethod: 'bar',
+      stopPicked: true,
+      stops: { bar: null, swing: null, atr: null },
+      margin: null,
+      leverage: Math.max(1, Math.min(50, Number(P.defaultLev) || 5)),
+      autoEntry: new Set(),
+      selEntry: new Set(),
+      manualEntry: new Set(),
+      rejectedEntry: new Set(),
+      autoMaLevels: {},
+      maLevels: {},
+      touchedMaLevels: new Set(),
+      cryptoTags: new Set(),
+      note: '',
+      err: '',
+      lines: [],
+      entryLine: null,
+      tpLine: null,
+      dragSuppressUntil: 0,
+    },
     addPopPosId: null,
   };
 
@@ -334,7 +365,7 @@
     ST.loading = true;
     ST.loadError = '';
     ST.loadMsg = `正在为 ${syms.join(' / ')} 生成 ${tf} ${ST.mode === 'blind' ? '盲测练习题' : '自由复盘'}…`;
-    ST.orderPop = null;
+    qoClose();
     ST.addPopPosId = null;
     ST.drawTool = null;
     ST.trendDraft = null;
@@ -618,6 +649,7 @@
     }
 
     renderFrame({ fitMode: 'follow' });
+    if (ST.qo.open) qoSyncBar();
 
     if (allEvents.length) {
       stopPlay();
@@ -641,7 +673,7 @@
     if (!ST.drill || ST.revealed) return;
     stopPlay();
     stopTimer();
-    ST.orderPop = null;
+    qoClose();
     ST.addPopPosId = null;
     ST.drawTool = null;
     ST.trendDraft = null;
@@ -897,8 +929,13 @@
       };
       ST.charts[sym] = inst;
 
-      // 1) 多品种同步十字光标
+      // 1) 多品种同步十字光标 + 三档止损线悬浮手势
       chart.subscribeCrosshairMove(param => {
+        if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool && param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
+          host.classList.toggle('cd-stop-hover', qoHitStopLine(sym, param.point.y) != null);
+        } else {
+          host.classList.remove('cd-stop-hover');
+        }
         if (ST.syncingCross) return;
         if (!param || !param.time) {
           inst.hoverBar = null;
@@ -944,11 +981,137 @@
         } catch {} finally { ST.syncingRange = false; }
       });
 
-      // 3) 图表单击交互：切焦点 + 水平参考线 / 趋势线绘制
+      // 3) 图上直接拖拽止损线（与主站三档止损卡一致，松手即更新止损与风险）
+      let stopDrag = null;
+      host.addEventListener('pointerdown', e => {
+        if (!ST.qo.open || ST.qo.sym !== sym || ST.drawTool) return;
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        const rc = host.getBoundingClientRect();
+        const localY = e.clientY - rc.top;
+        const tol = e.pointerType === 'touch' ? 16 : 10;
+        const hit = qoHitStopLine(sym, localY, tol);
+        if (!hit) return;
+        const entry = qoEntryPx();
+        if (!(entry > 0)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const liveObj = ST.qo.lines.find(l => l.sym === sym && l.key === hit);
+        stopDrag = {
+          id: e.pointerId,
+          hit,
+          entry,
+          startY: e.clientY,
+          moved: false,
+          price: ST.qo.stop ?? ST.qo.stops[hit] ?? entry,
+          liveLine: liveObj?.line || null,
+        };
+        host.classList.add('cd-stop-dragging');
+        try { chart.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
+        try { host.setPointerCapture(e.pointerId); } catch {}
+      }, true);
+
+      const onStopDragMove = e => {
+        if (!stopDrag || e.pointerId !== stopDrag.id) return;
+        const rc = host.getBoundingClientRect();
+        const localY = Math.max(8, Math.min(rc.height - 8, e.clientY - rc.top));
+        if (Math.abs(e.clientY - stopDrag.startY) >= 4) stopDrag.moved = true;
+        const rawPx = candle.coordinateToPrice(localY);
+        if (!Number.isFinite(rawPx) || rawPx <= 0) return;
+        stopDrag.price = +rawPx.toFixed(prec);
+        const valid = ST.qo.side === '空' ? stopDrag.price > stopDrag.entry : stopDrag.price < stopDrag.entry;
+        try {
+          if (!stopDrag.liveLine) {
+            stopDrag.liveLine = candle.createPriceLine({
+              price: stopDrag.price, color: '#f23645', lineWidth: 2,
+              lineStyle: 0, axisLabelVisible: true, title: '↕ 止损·拖拽',
+            });
+            ST.qo.lines.push({ sym, key: 'chart', price: stopDrag.price, line: stopDrag.liveLine });
+          } else {
+            stopDrag.liveLine.applyOptions({
+              price: stopDrag.price,
+              color: valid ? '#f23645' : '#94a3b8',
+              lineWidth: 2,
+              lineStyle: 0,
+              title: '↕ 止损·拖拽',
+            });
+          }
+        } catch {}
+        const badge = document.getElementById(`cdStopDragBadge_${sym}`);
+        if (badge) {
+          const risk = valid ? C().riskAt(stopDrag.entry, stopDrag.price, ST.qo.side, qoCurrentMargin(), ST.qo.leverage) : null;
+          const pct = ((stopDrag.price / stopDrag.entry - 1) * 100);
+          badge.textContent = valid
+            ? `↕ 止损 ${fmtPx(stopDrag.price, prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${Math.round(Math.abs(risk))}U` : ''})`
+            : `⚠ 止损须在${ST.qo.side === '空' ? '上方' : '下方'}`;
+          badge.style.top = `${Math.round(Math.max(8, Math.min(rc.height - 30, localY - 13)))}px`;
+          badge.hidden = false;
+        }
+      };
+
+      const onStopDragEnd = e => {
+        if (!stopDrag || (e.pointerId != null && e.pointerId !== stopDrag.id)) return;
+        const d = stopDrag;
+        stopDrag = null;
+        host.classList.remove('cd-stop-dragging');
+        try { chart.applyOptions({ handleScroll: true, handleScale: true }); } catch {}
+        const badge = document.getElementById(`cdStopDragBadge_${sym}`);
+        if (badge) badge.hidden = true;
+        ST.qo.dragSuppressUntil = Date.now() + 280;
+        if (!d.moved) {
+          if (C().STOP_TIER_SPEC[d.hit]) qoSelectStopMethod(d.hit);
+          return;
+        }
+        const valid = ST.qo.side === '空' ? d.price > d.entry : d.price < d.entry;
+        if (!valid) {
+          ST.qo.err = `止损须在开仓价不利方向：${ST.qo.side === '空' ? '空单拖至上方' : '多单拖至下方'}`;
+          qoRender();
+          return;
+        }
+        ST.qo.stop = d.price;
+        ST.qo.stopMethod = 'chart';
+        ST.qo.stopPicked = true;
+        ST.qo.err = '';
+        qoRender();
+      };
+
+      host.addEventListener('pointermove', onStopDragMove);
+      host.addEventListener('pointerup', onStopDragEnd);
+      host.addEventListener('pointercancel', onStopDragEnd);
+
+      // 4) 图表单击交互：切焦点 + 开仓点选止损 + 水平参考线 / 趋势线绘制
       chart.subscribeClick(param => {
         setFocusSym(sym);
-        if (!ST.drawTool || !param?.point) return;
+        if (!param?.point) return;
         if (param.paneIndex != null && param.paneIndex !== 0) return;
+
+        // 开仓卡打开且未激活画线工具：支持点击吸附三档虚线或点击任意不利价位设止损
+        if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool) {
+          if (Date.now() < ST.qo.dragSuppressUntil) return;
+          const hit = qoHitStopLine(sym, param.point.y, 10);
+          if (hit && C().STOP_TIER_SPEC[hit]) {
+            qoSelectStopMethod(hit);
+            return;
+          }
+          const rawPx = candle.coordinateToPrice(param.point.y);
+          const entry = qoEntryPx();
+          if (Number.isFinite(rawPx) && rawPx > 0 && entry > 0) {
+            const snapped = +rawPx.toFixed(prec);
+            const ok = ST.qo.side === '空' ? snapped > entry : snapped < entry;
+            if (!ok) {
+              ST.qo.err = `止损须在开仓价不利方向：${ST.qo.side === '空' ? '空单点在上方' : '多单点在下方'}`;
+              qoRender();
+              return;
+            }
+            ST.qo.stop = snapped;
+            ST.qo.stopMethod = 'chart';
+            ST.qo.stopPicked = true;
+            ST.qo.err = '';
+            qoRender();
+          }
+          return;
+        }
+
+        if (!ST.drawTool) return;
         const px = candle.coordinateToPrice(param.point.y);
         if (!Number.isFinite(px) || px <= 0) return;
         const snappedPx = +px.toFixed(prec);
@@ -1235,6 +1398,7 @@
     renderPriceLinesAndDrawings();
     renderMarkers();
     renderTransport();
+    if (ST.qo.open) qoDrawLines();
     if (ST.drawerOpen) renderDrawer();
   }
 
@@ -1275,6 +1439,16 @@
     });
     if (ST.symbols.length === 3 && ST.layout3 === 'focus') {
       applyStageGridClasses();
+    }
+    if (ST.qo.open && ST.qo.sym !== sym) {
+      ST.qo.sym = sym;
+      ST.qo.entry = null;
+      ST.qo.tp = null;
+      ST.qo.stopMethod = 'bar';
+      ST.qo.stopPicked = true;
+      ST.qo.err = '';
+      qoRecalc(true);
+      qoRender();
     }
     renderTransport();
   }
@@ -1336,6 +1510,7 @@
           </div>
           <div class="cd-chart-wrap">
             <div class="cd-chart-hud tnum" id="cdHud_${sym}"></div>
+            <div class="cd-stop-drag-badge tnum" id="cdStopDragBadge_${sym}" hidden></div>
             <div class="cd-chart-host" id="cdChart_${sym}"></div>
           </div>
         </section>`;
@@ -1747,224 +1922,697 @@
     ov.hidden = true;
   }
 
-  // ==================== 快捷下单、持仓管理与标记 ====================
+  // ==================== 底部停靠三档止损开仓卡（参照主站 06-quick-order.js） ====================
 
-  function openOrderPopover(side, symOverride) {
-    if (!ST.drill || !ST.lastFrame) return;
-    if (ST.mode === 'blind' && ST.revealed) return;
-    const sym = symOverride && ST.symbols.includes(symOverride) ? symOverride : ST.focusSym;
-    setFocusSym(sym);
-    ST.orderPop = { sym, side: side === '空' ? '空' : '多' };
-    renderOrderPopover();
+  const QO_EXPECTS = ['短线', '中线', '长线'];
+  const QO_LEV_PRESETS = [1, 3, 5, 10];
+  const QO_CUSTOM_STOP_COLOR = '#f23645';
+
+  function qoTargetBars() {
+    if (!ST.drill) return { bars: [], cutIdx: -1 };
+    const bars = ST.drill.aligned[ST.qo.sym] || [];
+    const cutIdx = Math.min(bars.length - 1, ST.cursorIdx);
+    return { bars, cutIdx };
   }
 
-  function closeOrderPopover() {
-    ST.orderPop = null;
-    const pop = document.getElementById('cdOrderPop');
-    if (pop) pop.hidden = true;
+  function qoEntryPx() {
+    const fs = ST.lastFrame?.perSym?.[ST.qo.sym];
+    const close = fs?.curBar?.close ?? null;
+    if (ST.mode === 'blind' || ST.qo.entry == null) return close;
+    return Number.isFinite(ST.qo.entry) && ST.qo.entry > 0 ? ST.qo.entry : close;
   }
 
-  function renderOrderPopover() {
-    const pop = document.getElementById('cdOrderPop');
-    if (!pop) return;
-    if (!ST.orderPop || !ST.lastFrame || !ST.portfolio) {
-      pop.hidden = true;
+  function qoCurrentMargin() {
+    const avail = Math.max(0, Math.floor((ST.portfolio?.balance ?? 0) * 100) / 100);
+    if (Number.isFinite(ST.qo.margin) && ST.qo.margin > 0) {
+      return Math.min(avail, ST.qo.margin);
+    }
+    const def = Math.min(avail, Math.round((ST.portfolio?.capital0 || ST.capital0) * 0.25));
+    return Math.max(0, def);
+  }
+
+  function qoAccountEquity() {
+    if (!ST.portfolio || !ST.lastFrame) return ST.capital0;
+    const prices = {};
+    for (const s of ST.lastFrame.symbols) prices[s] = ST.lastFrame.perSym[s]?.curBar?.close;
+    return ST.portfolio.equityAt(prices).eq;
+  }
+
+  function qoEntryCatalog() {
+    if (typeof root.TagStore?.getEntryCatalog === 'function') return root.TagStore.getEntryCatalog();
+    if (typeof root.QuickCore?.SIGNAL_CATALOG !== 'undefined') return root.QuickCore.SIGNAL_CATALOG;
+    return [];
+  }
+
+  function qoMaLevelOf(id) {
+    const item = root.TagStore?.findItem?.('entry', id) || root.QuickCore?.SIGNAL_META?.[id];
+    if (!item || !item.maLevels) return null;
+    return ST.qo.maLevels[id] || ST.qo.autoMaLevels[id] || item.defaultLevel || item.maLevels[0];
+  }
+
+  function qoFmtEntry(id) {
+    const lv = qoMaLevelOf(id);
+    if (typeof root.TagStore?.formatEntry === 'function') return root.TagStore.formatEntry(id, lv);
+    if (lv && typeof root.QuickCore?.formatSignal === 'function') return root.QuickCore.formatSignal(id, lv);
+    return id;
+  }
+
+  function qoClearLines() {
+    for (const it of ST.qo.lines) {
+      try { ST.charts[it.sym]?.candle?.removePriceLine(it.line); } catch {}
+    }
+    ST.qo.lines = [];
+    if (ST.qo.entryLine) {
+      try { ST.charts[ST.qo.entryLine.sym]?.candle?.removePriceLine(ST.qo.entryLine.line); } catch {}
+      ST.qo.entryLine = null;
+    }
+    if (ST.qo.tpLine) {
+      try { ST.charts[ST.qo.tpLine.sym]?.candle?.removePriceLine(ST.qo.tpLine.line); } catch {}
+      ST.qo.tpLine = null;
+    }
+    for (const s of Object.keys(ST.charts)) {
+      ST.charts[s]?.host?.classList.remove('cd-stop-hover', 'cd-stop-dragging');
+    }
+  }
+
+  function qoDrawLines() {
+    qoClearLines();
+    if (!ST.qo.open || !ST.drill) return;
+    const sym = ST.qo.sym;
+    const inst = ST.charts[sym];
+    const L = root.LightweightCharts;
+    if (!inst?.candle || !L) return;
+    const entry = qoEntryPx();
+    const SOLID = L.LineStyle.Solid;
+    const DASHED = L.LineStyle.Dashed;
+    const DOTTED = L.LineStyle.Dotted;
+
+    if (Number.isFinite(entry) && entry > 0) {
+      try {
+        const line = inst.candle.createPriceLine({
+          price: entry,
+          color: ST.qo.side === '空' ? '#ef4452' : '#0d9f86',
+          lineWidth: 1,
+          lineStyle: DOTTED,
+          axisLabelVisible: true,
+          title: ST.qo.side === '空' ? '开空参考' : '开多参考',
+        });
+        ST.qo.entryLine = { sym, line };
+      } catch {}
+    }
+
+    const addStopLine = (key, price, color, lineStyle, lineWidth, title) => {
+      if (!Number.isFinite(price) || price <= 0) return;
+      try {
+        const line = inst.candle.createPriceLine({
+          price, color, lineWidth, lineStyle, axisLabelVisible: true, title,
+        });
+        ST.qo.lines.push({ sym, key, price, line });
+      } catch {}
+    };
+
+    // 先画未选中的候选虚线，再画选中的实线（两档重合时实线压在最上层）
+    const specMap = C().STOP_TIER_SPEC;
+    for (const m of C().STOP_TIER_ORDER) {
+      const px = ST.qo.stops[m];
+      if (px == null) continue;
+      if (ST.qo.stopPicked && ST.qo.stopMethod === m) continue;
+      const sp = specMap[m];
+      addStopLine(m, px, sp.color, DASHED, 1, `${sp.short}(${sp.key})`);
+    }
+    if (ST.qo.stopPicked && specMap[ST.qo.stopMethod] && ST.qo.stops[ST.qo.stopMethod] != null) {
+      const sp = specMap[ST.qo.stopMethod];
+      addStopLine(ST.qo.stopMethod, ST.qo.stops[ST.qo.stopMethod], sp.color, SOLID, 2, `↕ 止损·${sp.short}`);
+    } else if (ST.qo.stopPicked && (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') && ST.qo.stop != null) {
+      addStopLine(ST.qo.stopMethod, ST.qo.stop, QO_CUSTOM_STOP_COLOR, SOLID, 2, `↕ 止损·${ST.qo.stopMethod === 'chart' ? '拖拽/点选' : '手动'}`);
+    }
+
+    if (Number.isFinite(ST.qo.tp) && ST.qo.tp > 0) {
+      try {
+        const line = inst.candle.createPriceLine({
+          price: ST.qo.tp, color: '#10b981', lineWidth: 1, lineStyle: DASHED,
+          axisLabelVisible: true, title: '目标止盈',
+        });
+        ST.qo.tpLine = { sym, line };
+      } catch {}
+    }
+  }
+
+  function qoHitStopLine(sym, y, tol = 9) {
+    if (!ST.qo.open || ST.qo.sym !== sym || !Number.isFinite(y)) return null;
+    const inst = ST.charts[sym];
+    if (!inst?.candle) return null;
+    let best = null;
+    let bestD = tol + 0.0001;
+    if (ST.qo.stop != null) {
+      const py = inst.candle.priceToCoordinate(ST.qo.stop);
+      if (py != null) {
+        const d = Math.abs(py - y);
+        if (d <= tol && d < bestD) { bestD = d; best = ST.qo.stopPicked ? ST.qo.stopMethod : 'bar'; }
+      }
+    }
+    for (const m of C().STOP_TIER_ORDER) {
+      const px = ST.qo.stops[m];
+      if (px == null) continue;
+      const py = inst.candle.priceToCoordinate(px);
+      if (py == null) continue;
+      const d = Math.abs(py - y);
+      if (d <= tol && d < bestD) { bestD = d; best = m; }
+    }
+    return best;
+  }
+
+  function qoResetStop() {
+    const { bars, cutIdx } = qoTargetBars();
+    const entry = qoEntryPx();
+    ST.qo.stops = C().computeThreeTierStops(bars, cutIdx, ST.qo.side, entry);
+
+    if (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') {
+      const ok = ST.qo.stop != null && entry > 0 && (ST.qo.side === '空' ? ST.qo.stop > entry : ST.qo.stop < entry);
+      if (ok) return;
+      ST.qo.stopMethod = 'bar';
+    }
+    if (ST.qo.stops[ST.qo.stopMethod] != null) {
+      ST.qo.stop = ST.qo.stops[ST.qo.stopMethod];
+      ST.qo.stopPicked = true;
       return;
     }
-    const { sym, side } = ST.orderPop;
-    const fs = ST.lastFrame.perSym[sym];
-    if (!fs) { pop.hidden = true; return; }
-
-    const prec = C().calcPrecision(fs.curBar.close);
-    const px = fs.curBar.close;
-    const presets = C().calcCausalStopPresets(fs, side);
-    const defStop = presets[0]?.price || '';
-    const avail = Math.max(0, ST.portfolio.balance);
-    const defCap = Math.min(avail, Math.round(ST.portfolio.capital0 * 0.25));
-    const lev = ST.defaultLev;
-
-    // 合并加密联动标签 + 主站 QuickCore 标签
-    const extraTags = C().CRYPTO_ENTRY_TAGS;
-    const isLong = side !== '空';
-
-    pop.hidden = false;
-    pop.innerHTML = `
-      <div class="cd-ord-card">
-        <div class="cd-ord-head">
-          <div class="cd-ord-title">
-            <span class="cd-side-badge ${isLong ? 'is-long' : 'is-short'}">${isLong ? '做多 LONG' : '做空 SHORT'}</span>
-            <select id="cdOrdSym" class="cd-sel">
-              ${ST.symbols.map(s => `<option value="${s}"${s === sym ? ' selected' : ''}>${esc(displaySymLabel(s))}</option>`).join('')}
-            </select>
-            <span class="cd-ord-px tnum">@ ${fmtPx(px, prec)}</span>
-          </div>
-          <div class="cd-ord-side-sw">
-            <button type="button" class="cd-mini-btn${isLong ? ' is-long' : ''}" data-ord-side="多">做多</button>
-            <button type="button" class="cd-mini-btn${!isLong ? ' is-short' : ''}" data-ord-side="空">做空</button>
-            <button type="button" class="cd-mini-btn" id="cdOrdClose">✕</button>
-          </div>
-        </div>
-
-        <div class="cd-ord-grid">
-          <label class="cd-field">
-            <span>保证金 (可用 ${Math.round(avail).toLocaleString('en-US')}U)</span>
-            <input type="number" id="cdOrdCap" class="cd-inp tnum" value="${defCap}" min="10" max="${avail}" step="100">
-            <div class="cd-pills">
-              ${[0.1, 0.25, 0.5, 1].map(r => `<button type="button" class="cd-pill" data-cap-pct="${r}">${Math.round(r * 100)}%</button>`).join('')}
-              <button type="button" class="cd-pill is-risk" data-risk-pct="0.01" title="按止损距离反推：触发止损恰好亏 1% 本金">1%风控</button>
-              <button type="button" class="cd-pill is-risk" data-risk-pct="0.02" title="按止损距离反推：触发止损恰好亏 2% 本金">2%风控</button>
-            </div>
-          </label>
-
-          <label class="cd-field">
-            <span>杠杆倍数</span>
-            <input type="number" id="cdOrdLev" class="cd-inp tnum" value="${lev}" min="1" max="50" step="1">
-            <div class="cd-pills">
-              ${[2, 3, 5, 10, 20].map(l => `<button type="button" class="cd-pill${l === lev ? ' is-on' : ''}" data-lev="${l}">${l}x</button>`).join('')}
-            </div>
-          </label>
-
-          <label class="cd-field">
-            <span>因果止损价 (SL)</span>
-            <input type="number" id="cdOrdStop" class="cd-inp tnum" value="${defStop}" step="${Math.pow(10, -prec)}" placeholder="可选">
-            <div class="cd-pills">
-              ${presets.map(pr => `<button type="button" class="cd-pill" data-sl="${pr.price}" title="${pr.label} ${fmtPx(pr.price, prec)}">${pr.label} (${pr.distPct}%)</button>`).join('')}
-              <button type="button" class="cd-pill" data-sl="">不设</button>
-            </div>
-          </label>
-
-          <label class="cd-field">
-            <span>目标止盈价 (TP · 可选)</span>
-            <input type="number" id="cdOrdTp" class="cd-inp tnum" value="" step="${Math.pow(10, -prec)}" placeholder="留空手动平仓">
-            <div class="cd-pills">
-              ${[1.5, 2, 3, 5].map(rr => `<button type="button" class="cd-pill" data-rr="${rr}">${rr}R</button>`).join('')}
-              <button type="button" class="cd-pill" data-tp-clear="1">清空</button>
-            </div>
-          </label>
-        </div>
-
-        <div class="cd-ord-tags">
-          <div class="cd-ord-lbl">入场逻辑标签（可选，点击多选）</div>
-          <div class="cd-tag-list" id="cdOrdTagList">
-            ${extraTags.map(t => `<button type="button" class="cd-tag-pill" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
-          </div>
-        </div>
-
-        <div class="cd-ord-foot">
-          <span class="cd-ord-risk tnum" id="cdOrdRiskInfo"></span>
-          <div class="cd-ord-btns">
-            <button type="button" class="cd-btn" id="cdOrdCancel">取消 <kbd>Esc</kbd></button>
-            <button type="button" class="cd-btn ${isLong ? 'is-long-cta' : 'is-short-cta'}" id="cdOrdSubmit">确认${isLong ? '做多' : '做空'} <kbd>Enter</kbd></button>
-          </div>
-        </div>
-      </div>`;
-
-    const capEl = document.getElementById('cdOrdCap');
-    const levEl = document.getElementById('cdOrdLev');
-    const stopEl = document.getElementById('cdOrdStop');
-    const tpEl = document.getElementById('cdOrdTp');
-    const riskEl = document.getElementById('cdOrdRiskInfo');
-
-    const updateRiskPreview = () => {
-      const cap = Number(capEl.value) || 0;
-      const lv = Number(levEl.value) || 1;
-      const stp = Number(stopEl.value);
-      const notional = cap * lv;
-      if (Number.isFinite(stp) && stp > 0) {
-        const riskPct = Math.abs(px - stp) / px;
-        const riskU = notional * riskPct;
-        const acctPct = (riskU / ST.portfolio.capital0) * 100;
-        riskEl.textContent = `名义 ${Math.round(notional).toLocaleString('en-US')}U · 止损风险 -${Math.round(riskU)}U (${acctPct.toFixed(2)}%本金)`;
-      } else {
-        riskEl.textContent = `名义 ${Math.round(notional).toLocaleString('en-US')}U · 未设止损`;
-      }
-    };
-    updateRiskPreview();
-
-    document.getElementById('cdOrdSym')?.addEventListener('change', e => {
-      ST.orderPop.sym = e.target.value;
-      setFocusSym(e.target.value);
-      renderOrderPopover();
-    });
-    pop.querySelectorAll('[data-ord-side]').forEach(b => b.addEventListener('click', () => {
-      ST.orderPop.side = b.dataset.ordSide;
-      renderOrderPopover();
-    }));
-    document.getElementById('cdOrdClose')?.addEventListener('click', closeOrderPopover);
-    document.getElementById('cdOrdCancel')?.addEventListener('click', closeOrderPopover);
-
-    pop.querySelectorAll('[data-cap-pct]').forEach(b => b.addEventListener('click', () => {
-      capEl.value = String(Math.floor(avail * Number(b.dataset.capPct)));
-      updateRiskPreview();
-    }));
-    pop.querySelectorAll('[data-risk-pct]').forEach(b => b.addEventListener('click', () => {
-      const stp = Number(stopEl.value);
-      const lv = Math.max(1, Number(levEl.value) || 5);
-      if (!Number.isFinite(stp) || stp <= 0 || Math.abs(px - stp) <= 0) {
-        root.showToast?.('请先选择止损价后再按固定风险反推仓位', 'warn', 2000);
-        return;
-      }
-      const dist = Math.abs(px - stp) / px;
-      const targetRiskU = ST.portfolio.capital0 * Number(b.dataset.riskPct);
-      const needCap = Math.min(avail, Math.floor(targetRiskU / (dist * lv)));
-      capEl.value = String(Math.max(10, needCap));
-      updateRiskPreview();
-    }));
-    pop.querySelectorAll('[data-lev]').forEach(b => b.addEventListener('click', () => {
-      levEl.value = b.dataset.lev;
-      ST.defaultLev = Number(b.dataset.lev);
-      savePrefs();
-      pop.querySelectorAll('[data-lev]').forEach(x => x.classList.toggle('is-on', x === b));
-      updateRiskPreview();
-    }));
-    pop.querySelectorAll('[data-sl]').forEach(b => b.addEventListener('click', () => {
-      stopEl.value = b.dataset.sl;
-      updateRiskPreview();
-    }));
-    pop.querySelectorAll('[data-rr]').forEach(b => b.addEventListener('click', () => {
-      const stp = Number(stopEl.value);
-      if (!Number.isFinite(stp) || stp <= 0) {
-        root.showToast?.('请先设止损价以按盈亏比计算目标止盈', 'warn', 1800);
-        return;
-      }
-      const rr = Number(b.dataset.rr);
-      const dist = Math.abs(px - stp);
-      const tpPx = isLong ? px + dist * rr : px - dist * rr;
-      if (tpPx > 0) tpEl.value = tpPx.toFixed(prec);
-    }));
-    pop.querySelector('[data-tp-clear]')?.addEventListener('click', () => { tpEl.value = ''; });
-    pop.querySelectorAll('[data-tag]').forEach(b => b.addEventListener('click', () => b.classList.toggle('is-on')));
-
-    [capEl, levEl, stopEl].forEach(el => el.addEventListener('input', updateRiskPreview));
-
-    const submit = () => {
-      const tags = [...pop.querySelectorAll('[data-tag].is-on')].map(b => b.dataset.tag);
-      const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
-      const res = ST.portfolio.openPosition({
-        sym, tf: ST.drill.tf, side, price: px, t: fs.curBar.time, step,
-        capital: Number(capEl.value),
-        leverage: Number(levEl.value),
-        stop: stopEl.value ? Number(stopEl.value) : null,
-        tp: tpEl.value ? Number(tpEl.value) : null,
-        tags,
-      });
-      if (!res.ok) {
-        root.showToast?.(`⚠ ${res.error}`, 'warn', 2400);
-        return;
-      }
-      ST.defaultLev = Math.max(1, Math.min(50, Number(levEl.value) || 5));
-      savePrefs();
-      closeOrderPopover();
-      renderFrame({ fitMode: 'none' });
-      root.showToast?.(`✓ 已${side} ${displaySymLabel(sym)} @ ${fmtPx(px, prec)}`, 'ok', 2000);
-    };
-    document.getElementById('cdOrdSubmit')?.addEventListener('click', submit);
-    pop.onkeydown = e => {
-      if (e.key === 'Enter') { e.preventDefault(); submit(); }
-      else if (e.key === 'Escape') { e.preventDefault(); closeOrderPopover(); }
-    };
-    setTimeout(() => capEl?.focus(), 20);
+    const fb = C().STOP_TIER_ORDER.find(m => ST.qo.stops[m] != null) || 'bar';
+    ST.qo.stopMethod = fb;
+    ST.qo.stop = ST.qo.stops[fb] ?? null;
+    ST.qo.stopPicked = ST.qo.stop != null;
   }
+
+  function qoComputeAutoSignals(fresh) {
+    const { bars, cutIdx } = qoTargetBars();
+    const prevAuto = new Set(ST.qo.autoEntry);
+    ST.qo.autoEntry = new Set();
+    ST.qo.autoMaLevels = {};
+    if (typeof root.QuickCore?.detectSignals === 'function' && cutIdx >= 1) {
+      // 严格仅传 0..cutIdx 因果数据，杜绝未来泄露
+      const tuples = [];
+      const from = Math.max(0, cutIdx - 160);
+      for (let i = from; i <= cutIdx; i++) {
+        const b = bars[i];
+        tuples.push([b.time, b.open, b.high, b.low, b.close, b.volume || 0]);
+      }
+      const det = root.QuickCore.detectSignals(tuples, ST.qo.side);
+      const activeIds = new Set(qoEntryCatalog().flatMap(c => (c.items || []).map(x => x.id)));
+      for (const it of (det.items || [])) {
+        if (!activeIds.size || activeIds.has(it.id)) ST.qo.autoEntry.add(it.id);
+      }
+      ST.qo.autoMaLevels = { ...(det.levels || {}) };
+    }
+    if (fresh) {
+      ST.qo.selEntry = new Set(ST.qo.autoEntry);
+      ST.qo.manualEntry = new Set();
+      ST.qo.rejectedEntry = new Set();
+      ST.qo.maLevels = {};
+      ST.qo.touchedMaLevels = new Set();
+      ST.qo.cryptoTags = new Set();
+    } else {
+      for (const v of prevAuto) {
+        if (!ST.qo.autoEntry.has(v) && !ST.qo.manualEntry.has(v)) ST.qo.selEntry.delete(v);
+      }
+      for (const v of ST.qo.autoEntry) {
+        if (!ST.qo.rejectedEntry.has(v)) ST.qo.selEntry.add(v);
+      }
+    }
+    const maCat = qoEntryCatalog().find(c => c.key === 'ma');
+    if (maCat) {
+      for (const it of (maCat.items || [])) {
+        if (fresh || !ST.qo.touchedMaLevels.has(it.id)) {
+          ST.qo.maLevels[it.id] = ST.qo.autoMaLevels[it.id] || it.defaultLevel;
+        }
+      }
+    }
+  }
+
+  function qoRecalc(fresh = false) {
+    qoComputeAutoSignals(fresh);
+    qoResetStop();
+  }
+
+  function qoSyncBar() {
+    if (!ST.qo.open || !ST.drill || !ST.lastFrame) return;
+    const t = ST.drill.timeline[ST.cursorIdx];
+    if (t === ST.qo.barTime) return;
+    ST.qo.barTime = t;
+    ST.qo.entry = null;
+    ST.qo.tp = null;
+    if (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') ST.qo.stopMethod = 'bar';
+    ST.qo.err = '';
+    qoRecalc(false);
+    qoRender();
+  }
+
+  function qoOpen(side, symOverride) {
+    if (!ST.drill || !ST.lastFrame) return;
+    if (ST.mode === 'blind' && ST.revealed) return;
+    const targetSym = symOverride && ST.symbols.includes(symOverride) ? symOverride : ST.focusSym;
+    const targetSide = side === '空' ? '空' : '多';
+    const curT = ST.drill.timeline[ST.cursorIdx];
+
+    // 按下去有回应，再按同方向能收回（与主站完全一致）
+    if (ST.qo.open && ST.qo.sym === targetSym && ST.qo.side === targetSide && ST.qo.barTime === curT) {
+      qoClose();
+      return;
+    }
+
+    const reopenSame = ST.qo.barTime === curT && ST.qo.sym === targetSym;
+    ST.qo.sym = targetSym;
+    if (ST.focusSym !== targetSym) setFocusSym(targetSym);
+    if (!reopenSame) {
+      ST.qo.entry = null;
+      ST.qo.tp = null;
+      ST.qo.note = '';
+      ST.qo.stopMethod = 'bar';
+      ST.qo.stopPicked = true;
+      ST.qo.margin = Math.min(Math.max(0, Math.floor((ST.portfolio?.balance ?? 0))), Math.round((ST.portfolio?.capital0 || ST.capital0) * 0.25));
+      ST.qo.leverage = ST.defaultLev;
+    } else if (targetSide !== ST.qo.side && (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual')) {
+      ST.qo.stopMethod = 'bar';
+      ST.qo.stopPicked = true;
+    }
+    ST.qo.side = targetSide;
+    ST.qo.barTime = curT;
+    ST.qo.err = '';
+    ST.qo.open = true;
+    qoRecalc(!reopenSame);
+    qoRender();
+  }
+
+  function qoClose() {
+    ST.qo.open = false;
+    ST.qo.err = '';
+    qoClearLines();
+    const el = document.getElementById('cdQuickOrder');
+    if (el) el.hidden = true;
+  }
+
+  function qoSelectStopMethod(m) {
+    const sp = C().STOP_TIER_SPEC[m];
+    if (!sp) return false;
+    if (ST.qo.stops[m] == null) {
+      ST.qo.err = `${sp.label}止损在当前 K 线不可用`;
+      qoRender();
+      return false;
+    }
+    ST.qo.stopMethod = m;
+    ST.qo.stopPicked = true;
+    ST.qo.stop = ST.qo.stops[m];
+    ST.qo.err = '';
+    qoRender();
+    return true;
+  }
+
+  function qoToggleMin() {
+    ST.qo.min = !ST.qo.min;
+    savePrefs();
+    qoRender();
+  }
+
+  function qoSizeByRisk(riskPct = 1.5) {
+    const entry = qoEntryPx();
+    const eq = qoAccountEquity();
+    const avail = Math.max(0, ST.portfolio?.balance ?? 0);
+    const sz = C().calcRiskSizing({
+      equity: eq, riskPct, entry, stop: ST.qo.stop, side: ST.qo.side, maxLeverage: 10, availMargin: avail,
+    });
+    if (!sz.valid) {
+      ST.qo.err = sz.error;
+      qoRender();
+      return;
+    }
+    ST.qo.margin = sz.suggestedMargin;
+    ST.qo.leverage = sz.suggestedLev;
+    ST.defaultLev = sz.suggestedLev;
+    ST.qo.err = '';
+    savePrefs();
+    qoRender();
+    root.showToast?.(`✓ 以损定仓 (${riskPct}% ≈ ${Math.round(sz.maxLossU)}U): ${sz.suggestedMargin.toLocaleString('en-US')}U · ${sz.suggestedLev}x`, 'ok', 2200);
+  }
+
+  function qoSubmit() {
+    if (!ST.qo.open || !ST.drill || !ST.lastFrame || !ST.portfolio) return;
+    const sym = ST.qo.sym;
+    const fs = ST.lastFrame.perSym[sym];
+    if (!fs) return;
+    const entry = qoEntryPx();
+    const prec = C().calcPrecision(entry || fs.curBar.close);
+    if (!(entry > 0)) { ST.qo.err = '开仓价须大于 0'; qoRender(); return; }
+    if (ST.qo.stop != null) {
+      const okStop = ST.qo.side === '空' ? ST.qo.stop > entry : ST.qo.stop < entry;
+      if (!okStop) {
+        ST.qo.err = ST.qo.side === '空' ? '空单止损须高于开仓价' : '多单止损须低于开仓价';
+        qoRender();
+        return;
+      }
+    }
+    const margin = qoCurrentMargin();
+    const lev = Math.max(1, Math.min(50, Number(ST.qo.leverage) || ST.defaultLev || 5));
+    const entryTags = [
+      ...[...ST.qo.selEntry].map(qoFmtEntry),
+      ...[...ST.qo.cryptoTags],
+    ];
+    const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
+    const res = ST.portfolio.openPosition({
+      sym, tf: ST.drill.tf, side: ST.qo.side, price: entry, t: fs.curBar.time, step,
+      capital: margin,
+      leverage: lev,
+      stop: ST.qo.stop,
+      tp: ST.qo.tp,
+      tags: entryTags,
+      logic: ST.qo.note || entryTags.join(' + ') || `${ST.qo.expect}·快速开单`,
+    });
+    if (!res.ok) {
+      ST.qo.err = res.error;
+      qoRender();
+      return;
+    }
+    ST.defaultLev = lev;
+    ST.qo.note = '';
+    ST.qo.barTime = null;
+    savePrefs();
+    qoClose();
+    renderFrame({ fitMode: 'none' });
+    root.showToast?.(`✓ 已${ST.qo.side} ${displaySymLabel(sym)} @ ${fmtPx(entry, prec)} · ${lev}x`, 'ok', 2000);
+  }
+
+  function qoStopBtnsHtml(compact, entry) {
+    const specMap = C().STOP_TIER_SPEC;
+    return `<div class="cd-qo-seg cd-qo-stopm${compact ? ' is-min' : ''}">` + C().STOP_TIER_ORDER.map(m => {
+      const sp = specMap[m];
+      const px = ST.qo.stops[m];
+      const avail = px != null;
+      const on = ST.qo.stopPicked && ST.qo.stopMethod === m;
+      const pct = (avail && entry > 0) ? ((px / entry - 1) * 100) : null;
+      const pctTxt = pct != null ? `<em class="cd-qo-spct">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</em>` : '';
+      const title = avail
+        ? `${sp.label} (${fmtPx(px)}) · 快捷键 ${sp.key} · 可直接在图上拖动止损线`
+        : `${sp.label}在当前 K 线不可用`;
+      return `<button type="button" data-cdqo-stop="${m}" style="--stop-col:${sp.color}" class="${on ? 'is-active' : ''}" ${avail ? '' : 'disabled'} title="${esc(title)}"><i class="cd-qo-sdot"></i>${sp.short}${pctTxt}<kbd>${sp.key}</kbd></button>`;
+    }).join('') + '</div>';
+  }
+
+  function qoLevBtnsHtml(lev) {
+    return `<div class="cd-qo-seg cd-qo-levs" aria-label="快捷杠杆">` +
+      QO_LEV_PRESETS.map(v => `<button type="button" data-cdqo-lev="${v}" class="${Math.round(lev) === v ? 'is-active' : ''}">${v}x</button>`).join('') +
+      '</div>';
+  }
+
+  function qoCatRowHtml(key) {
+    const cat = qoEntryCatalog().find(c => c.key === key);
+    if (!cat) return '';
+    return (cat.items || []).map(it => {
+      const on = ST.qo.selEntry.has(it.id);
+      const auto = ST.qo.autoEntry.has(it.id);
+      if (it.maLevels) {
+        const lv = qoMaLevelOf(it.id);
+        const lvAuto = auto && ST.qo.autoMaLevels[it.id] === lv;
+        return `<span class="cd-qo-ma-wrap${on ? ' is-on' : ''}${auto ? ' is-auto' : ''}">` +
+          `<button type="button" class="cd-qo-chip cd-qo-ma-btn${on ? ' is-on' : ''}${auto ? ' is-auto' : ''}" data-cdqo-entry="${esc(it.id)}" title="${auto ? '系统自动识别 ' + esc(lv) : '点击选择 ' + esc(it.id)}">${esc(it.short || it.id)}</button>` +
+          `<button type="button" class="cd-qo-ma-lv${lvAuto ? ' is-auto' : ''}" data-cdqo-malv="${esc(it.id)}" title="点击切换均线级别 (${it.maLevels.join(' / ')})">${esc(lv)}</button>` +
+          `</span>`;
+      }
+      return `<button type="button" class="cd-qo-chip${on ? ' is-on' : ''}${auto ? ' is-auto' : ''}" data-cdqo-entry="${esc(it.id)}" title="${auto ? '系统自动预选' : ''}">${esc(it.short || it.id)}</button>`;
+    }).join('');
+  }
+
+  function qoRender() {
+    const el = document.getElementById('cdQuickOrder');
+    if (!el) return;
+    if (!ST.qo.open || !ST.drill || !ST.lastFrame || !ST.portfolio) {
+      el.hidden = true;
+      qoClearLines();
+      return;
+    }
+    const sym = ST.qo.sym;
+    const fs = ST.lastFrame.perSym[sym];
+    if (!fs) { el.hidden = true; return; }
+
+    const entry = qoEntryPx();
+    const prec = C().calcPrecision(entry || fs.curBar.close);
+    const margin = qoCurrentMargin();
+    const avail = Math.max(0, Math.floor(ST.portfolio.balance));
+    const lev = Math.max(1, Math.min(50, Number(ST.qo.leverage) || ST.defaultLev || 5));
+    const eq = qoAccountEquity();
+    const risk = ST.qo.stop != null ? C().riskAt(entry, ST.qo.stop, ST.qo.side, margin, lev) : null;
+    const riskTxt = risk == null
+      ? '<span class="cd-qo-warn">无止损</span>'
+      : `亏 <b class="cd-dn">${Math.round(Math.abs(risk)).toLocaleString('en-US')}U</b>${eq > 0 ? ` (${(Math.abs(risk) / eq * 100).toFixed(1)}%)` : ''}`;
+    const stopPct = (ST.qo.stop != null && entry > 0)
+      ? `${((ST.qo.stop / entry - 1) * 100) >= 0 ? '+' : ''}${((ST.qo.stop / entry - 1) * 100).toFixed(2)}%`
+      : '—';
+    const isLong = ST.qo.side !== '空';
+
+    const symPills = ST.symbols.length > 1
+      ? `<div class="cd-qo-seg cd-qo-syms" title="切换下单品种 (快捷键 1/2/3)">` +
+        ST.symbols.map(s => `<button type="button" data-cdqo-sym="${s}" class="${s === sym ? 'is-active' : ''}"><i class="cd-sym-dot" style="background:${C().SYMBOLS[s].color}"></i>${esc(displaySymLabel(s))}</button>`).join('') +
+        '</div>'
+      : `<span class="cd-qo-sym-tag"><i class="cd-sym-dot" style="background:${C().SYMBOLS[sym].color}"></i><b>${esc(displaySymLabel(sym))}</b></span>`;
+
+    const allSigLabels = [...[...ST.qo.selEntry].map(qoFmtEntry), ...[...ST.qo.cryptoTags]];
+    const sigPreviewHtml = allSigLabels.length
+      ? `<span class="cd-qo-sig" title="${esc(allSigLabels.join('、'))}">⚡ ${esc(allSigLabels.slice(0, 3).join('、'))}${allSigLabels.length > 3 ? ` +${allSigLabels.length - 3}` : ''}</span>`
+      : '<span class="cd-qo-sig-fast">快速开单</span>';
+
+    el.classList.toggle('is-long', isLong);
+    el.classList.toggle('is-short', !isLong);
+    el.classList.toggle('is-min', !!ST.qo.min);
+
+    if (ST.qo.min) {
+      el.innerHTML = `
+        <div class="cd-qo-row cd-qo-dock-bar">
+          ${symPills}
+          <div class="cd-qo-seg cd-qo-side">
+            <button type="button" data-cdqo-side="多" class="${isLong ? 'is-active is-long' : ''}">做多 <kbd>B</kbd></button>
+            <button type="button" data-cdqo-side="空" class="${!isLong ? 'is-active is-short' : ''}">做空 <kbd>S</kbd></button>
+          </div>
+          ${qoStopBtnsHtml(true, entry)}
+          ${qoLevBtnsHtml(lev)}
+          <button type="button" class="cd-btn cd-qo-risk-btn" data-cdqo-act="size-risk" data-rp="1.5" title="按账户净值 1.5% 风险以损定仓">🎯 1.5%</button>
+          <span class="cd-sep"></span>
+          <span class="cd-qo-meta tnum">
+            <span class="cd-qo-k">价</span><b>${fmtPx(entry, prec)}</b>
+            <span class="cd-qo-k">损</span><b>${ST.qo.stop != null ? fmtPx(ST.qo.stop, prec) : '—'}</b><span class="cd-qo-dim">${stopPct}</span>
+            <span class="cd-qo-k">仓</span><b title="保证金 ${margin.toLocaleString('en-US')}U / 可用 ${avail.toLocaleString('en-US')}U">${margin >= 1000 ? `${(margin / 1000).toFixed(1)}k` : margin}U</b>
+            <span class="cd-qo-risk">${riskTxt}</span>
+          </span>
+          ${sigPreviewHtml}
+          <span class="cd-qo-end">
+            <button type="button" class="cd-btn" data-cdqo-act="toggle-min" title="展开全部信号/止盈/本金设置 (H)">⚙ 更多 <kbd>H</kbd></button>
+            <button type="button" class="cd-btn" data-cdqo-act="close" title="取消 (Esc)">取消</button>
+            <button type="button" class="cd-btn cd-qo-go ${isLong ? 'is-long-cta' : 'is-short-cta'}" data-cdqo-act="submit">确认${isLong ? '开多' : '开空'} · ${lev}x <kbd>Enter</kbd></button>
+          </span>
+        </div>
+        <div class="cd-qo-err" role="status">${esc(ST.qo.err)}</div>`;
+    } else {
+      const expBtns = `<div class="cd-qo-seg cd-qo-exp">${QO_EXPECTS.map(x => `<button type="button" data-cdqo-exp="${x}" class="${ST.qo.expect === x ? 'is-active' : ''}">${x}</button>`).join('')}</div>`;
+      const cryptoChips = C().CRYPTO_ENTRY_TAGS.slice(0, 5).map(t =>
+        `<button type="button" class="cd-qo-chip${ST.qo.cryptoTags.has(t) ? ' is-on' : ''}" data-cdqo-ctag="${esc(t)}">${esc(t)}</button>`
+      ).join('');
+      const hasQuickCatalog = qoEntryCatalog().length > 0;
+
+      el.innerHTML = `
+        <div class="cd-qo-row cd-qo-top">
+          ${symPills}
+          <div class="cd-qo-seg cd-qo-side">
+            <button type="button" data-cdqo-side="多" class="${isLong ? 'is-active is-long' : ''}">多 <kbd>B</kbd></button>
+            <button type="button" data-cdqo-side="空" class="${!isLong ? 'is-active is-short' : ''}">空 <kbd>S</kbd></button>
+          </div>
+          ${expBtns}
+          <span class="cd-sep"></span>
+          <span class="cd-qo-k">价</span>${ST.mode === 'blind'
+            ? `<b class="tnum">${fmtPx(entry, prec)}</b>`
+            : `<input class="cd-inp cd-qo-inp cd-qo-entry tnum" type="number" step="any" value="${ST.qo.entry ?? ''}" placeholder="${fmtPx(fs.curBar.close, prec)}" title="留空=当前收盘价">`}
+          <span class="cd-qo-k">损</span>
+          <input class="cd-inp cd-qo-inp cd-qo-stop tnum" type="number" step="${Math.pow(10, -prec)}" value="${ST.qo.stop ?? ''}" placeholder="止损价">
+          <span class="cd-qo-dim tnum">${stopPct}</span>
+          ${qoStopBtnsHtml(false, entry)}
+          <span class="cd-sep"></span>
+          <label class="cd-qo-k" title="可用保证金 ${avail.toLocaleString('en-US')}U">本金<input class="cd-inp cd-qo-inp cd-qo-margin tnum" type="number" min="10" max="${avail}" value="${margin}"></label>
+          <label class="cd-qo-k">杠杆<input class="cd-inp cd-qo-inp cd-qo-lev tnum" type="number" min="1" max="50" value="${lev}"></label>
+          ${qoLevBtnsHtml(lev)}
+          <button type="button" class="cd-btn cd-qo-risk-btn" data-cdqo-act="size-risk" data-rp="1.5" title="按账户净值 1.5% 风险以损定仓">🎯 1.5%</button>
+          <label class="cd-qo-k">止盈<input class="cd-inp cd-qo-inp cd-qo-tp tnum" type="number" step="${Math.pow(10, -prec)}" value="${ST.qo.tp ?? ''}" placeholder="可选"></label>
+          <button type="button" class="cd-mini-btn" data-cdqo-rr="2" title="按 2R 设置目标止盈">2R</button>
+          <button type="button" class="cd-mini-btn" data-cdqo-rr="3" title="按 3R 设置目标止盈">3R</button>
+          <span class="cd-qo-risk tnum">${riskTxt}</span>
+          <span class="cd-spacer"></span>
+          <button type="button" class="cd-btn" data-cdqo-act="toggle-min" title="收起为单行极简停靠栏 (H)">▾ 精简 <kbd>H</kbd></button>
+          <button type="button" class="cd-mini-btn" data-cdqo-act="close" title="关闭 (Esc)">✕</button>
+        </div>
+        ${hasQuickCatalog ? `
+          <div class="cd-qo-row"><span class="cd-qo-k cd-qo-lbl">均线<b class="cd-qo-opt">可选</b></span>${qoCatRowHtml('ma')}<span class="cd-qo-dim cd-qo-hint">虚线框=系统因果预选 · 可直接在图上点击/拖拽三档止损线</span></div>
+          <div class="cd-qo-row"><span class="cd-qo-k cd-qo-lbl">裸K</span>${qoCatRowHtml('kline')}<span class="cd-qo-gap"></span><span class="cd-qo-k cd-qo-lbl-sm">动能</span>${qoCatRowHtml('mom')}<span class="cd-qo-gap"></span><span class="cd-qo-k cd-qo-lbl-sm">结构</span>${qoCatRowHtml('struct')}</div>
+        ` : ''}
+        <div class="cd-qo-row"><span class="cd-qo-k cd-qo-lbl">联动</span>${cryptoChips}</div>
+        <div class="cd-qo-row cd-qo-bottom">
+          <input class="cd-inp cd-qo-note" maxlength="200" value="${esc(ST.qo.note)}" placeholder="开单备注 / 联动观察（可选，回车确认下单）">
+          <button type="button" class="cd-btn" data-cdqo-act="close" title="取消 (Esc)">取消</button>
+          <button type="button" class="cd-btn cd-qo-go ${isLong ? 'is-long-cta' : 'is-short-cta'}" data-cdqo-act="submit">确认${isLong ? '开多' : '开空'} · ${lev}x <kbd>Enter</kbd></button>
+        </div>
+        <div class="cd-qo-err" role="status">${esc(ST.qo.err)}</div>`;
+    }
+
+    el.hidden = false;
+    qoDrawLines();
+  }
+
+  function qoBindDockEvents(el) {
+    if (!el || el._cdQoBound) return;
+    el._cdQoBound = true;
+
+    el.addEventListener('click', e => {
+      const t = e.target;
+      const symB = t.closest('[data-cdqo-sym]');
+      if (symB) { setFocusSym(symB.dataset.cdqoSym); return; }
+
+      const sideB = t.closest('[data-cdqo-side]');
+      if (sideB) {
+        const nextSide = sideB.dataset.cdqoSide;
+        if (nextSide !== ST.qo.side) {
+          ST.qo.side = nextSide;
+          ST.qo.tp = null;
+          if (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') ST.qo.stopMethod = 'bar';
+          ST.qo.err = '';
+          qoRecalc(false);
+          qoRender();
+        }
+        return;
+      }
+
+      const stopB = t.closest('[data-cdqo-stop]');
+      if (stopB) { qoSelectStopMethod(stopB.dataset.cdqoStop); return; }
+
+      const levB = t.closest('[data-cdqo-lev]');
+      if (levB) {
+        ST.qo.leverage = Math.max(1, Math.min(50, Number(levB.dataset.cdqoLev) || 5));
+        ST.defaultLev = ST.qo.leverage;
+        savePrefs();
+        qoRender();
+        return;
+      }
+
+      const expB = t.closest('[data-cdqo-exp]');
+      if (expB) { ST.qo.expect = expB.dataset.cdqoExp; savePrefs(); qoRender(); return; }
+
+      const rrB = t.closest('[data-cdqo-rr]');
+      if (rrB) {
+        const entry = qoEntryPx();
+        if (!(ST.qo.stop > 0) || !(entry > 0)) {
+          ST.qo.err = '请先选定止损位再按盈亏比设止盈';
+          qoRender();
+          return;
+        }
+        const rr = Number(rrB.dataset.cdqoRr);
+        const dist = Math.abs(entry - ST.qo.stop);
+        const tpPx = ST.qo.side === '空' ? entry - dist * rr : entry + dist * rr;
+        if (tpPx > 0) {
+          ST.qo.tp = +tpPx.toFixed(C().calcPrecision(entry));
+          ST.qo.err = '';
+          qoRender();
+        }
+        return;
+      }
+
+      const maLvB = t.closest('[data-cdqo-malv]');
+      if (maLvB) {
+        const id = maLvB.dataset.cdqoMalv;
+        const cur = qoMaLevelOf(id);
+        const next = root.QuickCore?.nextMaLevel?.(id, cur);
+        if (next) {
+          ST.qo.maLevels[id] = next;
+          ST.qo.touchedMaLevels.add(id);
+          ST.qo.selEntry.add(id);
+          ST.qo.rejectedEntry.delete(id);
+          if (!ST.qo.autoEntry.has(id)) ST.qo.manualEntry.add(id);
+          qoRender();
+        }
+        return;
+      }
+
+      const entryB = t.closest('[data-cdqo-entry]');
+      if (entryB) {
+        const id = entryB.dataset.cdqoEntry;
+        if (ST.qo.selEntry.has(id)) {
+          ST.qo.selEntry.delete(id);
+          ST.qo.manualEntry.delete(id);
+          if (ST.qo.autoEntry.has(id)) ST.qo.rejectedEntry.add(id);
+        } else {
+          ST.qo.selEntry.add(id);
+          ST.qo.rejectedEntry.delete(id);
+          if (!ST.qo.autoEntry.has(id)) ST.qo.manualEntry.add(id);
+        }
+        qoRender();
+        return;
+      }
+
+      const ctagB = t.closest('[data-cdqo-ctag]');
+      if (ctagB) {
+        const tag = ctagB.dataset.cdqoCtag;
+        if (ST.qo.cryptoTags.has(tag)) ST.qo.cryptoTags.delete(tag);
+        else ST.qo.cryptoTags.add(tag);
+        qoRender();
+        return;
+      }
+
+      const actB = t.closest('[data-cdqo-act]');
+      if (actB) {
+        const act = actB.dataset.cdqoAct;
+        if (act === 'close') qoClose();
+        else if (act === 'toggle-min') qoToggleMin();
+        else if (act === 'size-risk') qoSizeByRisk(Number(actB.dataset.rp) || 1.5);
+        else if (act === 'submit') qoSubmit();
+      }
+    });
+
+    el.addEventListener('input', e => {
+      const t = e.target;
+      if (t.classList.contains('cd-qo-note')) { ST.qo.note = t.value; return; }
+      if (t.classList.contains('cd-qo-entry')) {
+        const v = Number(t.value);
+        ST.qo.entry = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
+        qoResetStop();
+        qoDrawLines();
+        return;
+      }
+      if (t.classList.contains('cd-qo-stop')) {
+        const v = Number(t.value);
+        ST.qo.stop = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
+        ST.qo.stopMethod = 'manual';
+        ST.qo.stopPicked = ST.qo.stop != null;
+        qoDrawLines();
+        return;
+      }
+      if (t.classList.contains('cd-qo-tp')) {
+        const v = Number(t.value);
+        ST.qo.tp = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
+        qoDrawLines();
+        return;
+      }
+      if (t.classList.contains('cd-qo-margin')) {
+        const v = Number(t.value);
+        if (Number.isFinite(v) && v > 0) ST.qo.margin = v;
+        return;
+      }
+      if (t.classList.contains('cd-qo-lev')) {
+        const v = Number(t.value);
+        if (Number.isFinite(v) && v >= 1) ST.qo.leverage = Math.min(50, v);
+      }
+    });
+
+    el.addEventListener('change', e => {
+      if (e.target.matches('.cd-qo-entry, .cd-qo-stop, .cd-qo-tp, .cd-qo-margin, .cd-qo-lev')) {
+        if (e.target.classList.contains('cd-qo-entry')) qoResetStop();
+        qoRender();
+      }
+    });
+  }
+
+  const openOrderPopover = qoOpen;
+  const closeOrderPopover = qoClose;
 
   function quickBeOne(posId) {
     if (!ST.portfolio || !ST.lastFrame) return;
@@ -2256,13 +2904,45 @@
     if (!ST.open) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const qoEl = document.getElementById('cdQuickOrder');
+    const inQo = !!(qoEl && qoEl.contains(e.target));
 
-    // 若下单弹窗打开，由弹窗自己处理 Enter / Esc
-    if (ST.orderPop) return;
+    if (typing) {
+      if (ST.qo.open && inQo) {
+        if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); e.target.blur(); qoSubmit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); e.target.blur(); qoClose(); }
+      }
+      return;
+    }
+
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+
+    // 底部停靠开仓卡打开时，独占主站同款开仓快捷键 (L/P/A 切三档止损, H 展开/精简, Enter 确认, Esc 收起)
+    if (ST.qo.open) {
+      if (k === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); qoClose(); return; }
+      if (k === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); qoSubmit(); return; }
+      if (k === 'h') { e.preventDefault(); e.stopImmediatePropagation(); qoToggleMin(); return; }
+      if (k === 'l' || k === 'p' || k === 'a') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        qoSelectStopMethod({ l: 'bar', p: 'swing', a: 'atr' }[k]);
+        return;
+      }
+      if (k === 'b' || k === 's') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        qoOpen(k === 'b' ? '多' : '空');
+        return;
+      }
+      if (k === '1' && ST.symbols[0]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[0]); return; }
+      if (k === '2' && ST.symbols[1]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[1]); return; }
+      if (k === '3' && ST.symbols[2]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[2]); return; }
+    }
 
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (ST.drawTool) { ST.drawTool = null; ST.trendDraft = null; syncDrawButtons(); return; }
       if (ST.zoomSym) { toggleZoomSym(ST.zoomSym); return; }
       if (ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); return; }
@@ -2272,24 +2952,25 @@
 
     if (e.key === 'ArrowRight' || e.key === ' ') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       stepForward(e.shiftKey ? 5 : 1);
       return;
     }
 
-    const k = e.key.toLowerCase();
-    if (k === 'p') { e.preventDefault(); togglePlay(); }
-    else if (k === '1' && ST.symbols[0]) { e.preventDefault(); setFocusSym(ST.symbols[0]); }
-    else if (k === '2' && ST.symbols[1]) { e.preventDefault(); setFocusSym(ST.symbols[1]); }
-    else if (k === '3' && ST.symbols[2]) { e.preventDefault(); setFocusSym(ST.symbols[2]); }
-    else if (k === '0' && ST.zoomSym) { e.preventDefault(); toggleZoomSym(ST.zoomSym); }
-    else if (k === 'f' && ST.symbols.length > 1) { e.preventDefault(); toggleZoomSym(ST.focusSym); }
-    else if (k === 'b') { e.preventDefault(); openOrderPopover('多'); }
-    else if (k === 's') { e.preventDefault(); openOrderPopover('空'); }
-    else if (k === 'e') { e.preventDefault(); quickBeAll(); }
-    else if (k === 'q') { e.preventDefault(); toggleMark('signal'); }
-    else if (k === 'w') { e.preventDefault(); toggleMark('watch'); }
+    if (k === 'p') { e.preventDefault(); e.stopImmediatePropagation(); togglePlay(); }
+    else if (k === '1' && ST.symbols[0]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[0]); }
+    else if (k === '2' && ST.symbols[1]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[1]); }
+    else if (k === '3' && ST.symbols[2]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[2]); }
+    else if (k === '0' && ST.zoomSym) { e.preventDefault(); e.stopImmediatePropagation(); toggleZoomSym(ST.zoomSym); }
+    else if (k === 'f' && ST.symbols.length > 1) { e.preventDefault(); e.stopImmediatePropagation(); toggleZoomSym(ST.focusSym); }
+    else if (k === 'b') { e.preventDefault(); e.stopImmediatePropagation(); qoOpen('多'); }
+    else if (k === 's') { e.preventDefault(); e.stopImmediatePropagation(); qoOpen('空'); }
+    else if (k === 'e') { e.preventDefault(); e.stopImmediatePropagation(); quickBeAll(); }
+    else if (k === 'q') { e.preventDefault(); e.stopImmediatePropagation(); toggleMark('signal'); }
+    else if (k === 'w') { e.preventDefault(); e.stopImmediatePropagation(); toggleMark('watch'); }
     else if (k === 'h') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       ST.drawTool = ST.drawTool === 'hline' ? null : 'hline';
       ST.trendDraft = null;
       syncDrawButtons();
@@ -2297,6 +2978,7 @@
     }
     else if (k === 'l') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       ST.drawTool = ST.drawTool === 'trend' ? null : 'trend';
       ST.trendDraft = null;
       syncDrawButtons();
@@ -2304,10 +2986,12 @@
     }
     else if (k === 'r' && ST.mode === 'blind' && ST.drill && !ST.revealed) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (confirm('提前揭示本局真实日期与答案？未平仓仓位将按当前收盘结算。')) revealDrill(false);
     }
     else if (k === 'n' && ST.mode === 'blind' && ST.revealed) {
       e.preventDefault();
+      e.stopImmediatePropagation();
       startNewDrill();
     }
   }
@@ -2617,46 +3301,133 @@
       .cd-cond.is-bad { background: rgba(244,63,94,.16); color: #f43f5e; }
       .cd-cond.is-muted { background: rgba(148,163,184,.18); opacity: .8; }
 
-      /* Quick Order Popover */
-      .cd-ord-pop {
-        position: absolute; inset: 0; z-index: 30;
-        background: rgba(5,8,14,.55); backdrop-filter: blur(2px);
-        display: flex; align-items: center; justify-content: center; padding: 16px;
+      /* 非遮挡底部停靠三档止损开仓卡（与主站 .qo 风格完全一致） */
+      .cd-chart-host.cd-stop-hover, .cd-chart-host.cd-stop-hover canvas,
+      .cd-chart-host.cd-stop-dragging, .cd-chart-host.cd-stop-dragging canvas { cursor: ns-resize !important; }
+      .cd-stop-drag-badge {
+        position: absolute; right: 72px; z-index: 12; pointer-events: none;
+        padding: 3px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 600;
+        background: rgba(242,54,69,.92); color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.35);
+        white-space: nowrap;
       }
-      .cd-ord-card {
-        width: 520px; max-width: 96vw;
-        background: var(--surface, #131926); color: inherit;
-        border: 1px solid var(--border, #2b364d); border-radius: 10px;
-        padding: 14px; box-shadow: 0 18px 48px rgba(0,0,0,.45);
-        display: flex; flex-direction: column; gap: 12px;
+
+      .cd-qo {
+        position: relative; flex: 0 0 auto; width: 100%; max-height: 44vh; overflow-y: auto;
+        z-index: 30; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px;
+        background: var(--surface, #111620);
+        border-top: 2px solid #3b82f6;
+        box-shadow: 0 -6px 20px rgba(0,0,0,.28);
+        font-size: 12px;
       }
-      html[data-theme="light"] .cd-ord-card { background: #fff; border-color: #cbd5e1; }
-      .cd-ord-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-      .cd-ord-title { display: flex; align-items: center; gap: 8px; }
-      .cd-ord-px { font-weight: 700; font-size: 14px; }
-      .cd-side-badge { padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; }
+      html[data-theme="light"] .cd-qo { background: #ffffff; box-shadow: 0 -4px 16px rgba(15,23,42,.10); }
+      .cd-qo.is-long { border-top-color: #0d9f86; }
+      .cd-qo.is-short { border-top-color: #ef4452; }
+      .cd-qo.is-min { padding: 7px 12px; gap: 4px; }
+
+      .cd-qo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; }
+      .cd-qo-top { padding-bottom: 6px; border-bottom: 1px solid var(--border, #1f2736); }
+      html[data-theme="light"] .cd-qo-top { border-color: #e2e8f0; }
+      .cd-qo-dock-bar { gap: 5px 7px; }
+      .cd-qo-meta { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; }
+      .cd-qo-end { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; flex-wrap: nowrap; }
+      .cd-qo-k { opacity: .72; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+      .cd-qo-lbl { width: 48px; flex: 0 0 48px; }
+      .cd-qo-lbl-sm { margin-left: 2px; }
+      .cd-qo-opt { font-size: 9px; border: 1px solid var(--border, #334155); border-radius: 3px; padding: 0 3px; opacity: .78; }
+      .cd-qo-dim { opacity: .68; font-size: 11px; white-space: nowrap; }
+      .cd-qo-hint { margin-left: auto; }
+      .cd-qo-gap { width: 8px; }
+      .cd-qo-warn { color: #f59e0b; font-weight: 600; }
+      .cd-qo-risk { white-space: nowrap; font-size: 11.5px; }
+      .cd-qo-sig {
+        font-size: 11.5px; padding: 2px 7px; border-radius: 999px;
+        background: rgba(59,130,246,.14); color: #60a5fa;
+        max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      html[data-theme="light"] .cd-qo-sig { background: #dbeafe; color: #1d4ed8; }
+      .cd-qo-sig-fast { font-size: 11px; opacity: .58; }
+      .cd-qo-sym-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 6px; }
+
+      .cd-qo-seg {
+        display: inline-flex; align-items: center;
+        background: rgba(148,163,184,.08); border: 1px solid var(--border, #283246);
+        border-radius: 6px; padding: 1px; gap: 1px;
+      }
+      html[data-theme="light"] .cd-qo-seg { background: #f1f5f9; border-color: #cbd5e1; }
+      .cd-qo-seg button {
+        border: 0; background: transparent; color: inherit; cursor: pointer;
+        border-radius: 5px; padding: 4px 8px; font-size: 11.5px; font-weight: 600;
+        display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; min-height: 28px;
+      }
+      .cd-qo-seg button:hover:not(:disabled) { background: rgba(148,163,184,.16); }
+      .cd-qo-seg button:disabled { opacity: .35; cursor: not-allowed; }
+      .cd-qo-seg button.is-active { background: rgba(59,130,246,.2); color: #60a5fa; box-shadow: inset 0 0 0 1px rgba(59,130,246,.55); }
+      html[data-theme="light"] .cd-qo-seg button.is-active { background: #dbeafe; color: #1d4ed8; }
+
+      .cd-qo-side button.is-active.is-long { background: rgba(13,159,134,.18); color: #10b981; box-shadow: inset 0 0 0 1px rgba(16,185,129,.55); }
+      .cd-qo-side button.is-active.is-short { background: rgba(239,68,82,.18); color: #f43f5e; box-shadow: inset 0 0 0 1px rgba(244,63,94,.55); }
+      html[data-theme="light"] .cd-qo-side button.is-active.is-long { background: #d1fae5; color: #059669; }
+      html[data-theme="light"] .cd-qo-side button.is-active.is-short { background: #ffe4e6; color: #e11d48; }
+
+      /* 三档彩色止损按钮与虚/实心圆点（琥珀橙 本根 / 天青蓝 波段 / 紫罗兰 ATR） */
+      .cd-qo-sdot {
+        display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+        border: 1.5px dashed var(--stop-col); opacity: .88;
+      }
+      .cd-qo-stopm button.is-active {
+        color: var(--stop-col);
+        background: color-mix(in srgb, var(--stop-col) 15%, transparent);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stop-col) 70%, transparent);
+      }
+      .cd-qo-stopm button.is-active .cd-qo-sdot {
+        border-style: solid; background: var(--stop-col); opacity: 1;
+        box-shadow: 0 0 6px color-mix(in srgb, var(--stop-col) 60%, transparent);
+      }
+      .cd-qo-spct { font-style: normal; font-family: var(--font-mono, monospace); font-size: 10px; opacity: .78; }
+      .cd-qo-seg kbd {
+        font-size: 9.5px; opacity: .75; padding: 0 3px; border-radius: 3px;
+        border: 1px solid currentColor; font-family: var(--font-mono, monospace);
+      }
+
+      .cd-qo-inp { height: 28px; padding: 2px 6px; font-size: 12px; }
+      .cd-qo-entry, .cd-qo-stop, .cd-qo-tp { width: 92px; }
+      .cd-qo-margin { width: 82px; }
+      .cd-qo-lev { width: 48px; }
+      .cd-qo-note { flex: 1 1 220px; min-width: 150px; height: 28px; }
+      .cd-qo-risk-btn { border-color: rgba(245,158,11,.45); color: #f59e0b; }
+      .cd-qo-go { min-height: 30px; padding: 4px 14px; font-size: 12.5px; font-weight: 700; }
+      .cd-qo-err { color: #f59e0b; font-size: 11.5px; }
+      .cd-qo-err:empty { display: none; }
+
+      /* 自动识别信号胶囊 + 均线级别分段胶囊 */
+      .cd-qo-chip {
+        padding: 2px 9px; border: 1px solid var(--border, #283246); border-radius: 999px;
+        cursor: pointer; background: rgba(148,163,184,.08); color: inherit; font-size: 11px; line-height: 1.45;
+      }
+      .cd-qo-chip:hover { background: rgba(148,163,184,.18); }
+      .cd-qo-chip.is-auto { border-style: dashed; border-color: #f59e0b; }
+      .cd-qo-chip.is-on { background: #2563eb; border-color: #2563eb; color: #fff; border-style: solid; }
+      .cd-qo-chip.is-on.is-auto { box-shadow: 0 0 0 2px rgba(245,158,11,.28); }
+
+      .cd-qo-ma-wrap {
+        display: inline-flex; align-items: stretch; border-radius: 999px;
+        border: 1px solid var(--border, #283246); background: rgba(148,163,184,.08); overflow: hidden;
+      }
+      .cd-qo-ma-wrap.is-auto { border-style: dashed; border-color: #f59e0b; }
+      .cd-qo-ma-wrap.is-on { border-color: #2563eb; border-style: solid; }
+      .cd-qo-ma-wrap.is-on.is-auto { box-shadow: 0 0 0 2px rgba(245,158,11,.28); }
+      .cd-qo-ma-wrap .cd-qo-ma-btn { border: 0; border-radius: 0; background: transparent; padding: 2px 6px 2px 8px; box-shadow: none !important; }
+      .cd-qo-ma-wrap.is-on .cd-qo-ma-btn { background: #2563eb; color: #fff; }
+      .cd-qo-ma-lv {
+        border: 0; border-left: 1px solid var(--border, #283246); background: transparent;
+        color: inherit; opacity: .75; font-family: var(--font-mono, monospace); font-size: 10px; font-weight: 700;
+        padding: 2px 6px; cursor: pointer; white-space: nowrap;
+      }
+      .cd-qo-ma-lv.is-auto { color: #f59e0b; opacity: 1; }
+      .cd-qo-ma-wrap.is-on .cd-qo-ma-lv { background: #1d4ed8; border-left-color: rgba(255,255,255,.24); color: #fff; opacity: 1; }
+      .cd-side-badge { padding: 2px 6px; border-radius: 5px; font-size: 11px; font-weight: 700; }
       .cd-side-badge.is-long { background: rgba(16,185,129,.2); color: #10b981; }
       .cd-side-badge.is-short { background: rgba(244,63,94,.2); color: #f43f5e; }
-      .cd-ord-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .cd-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; }
-      .cd-field > span { opacity: .8; }
-      .cd-pills { display: flex; gap: 4px; flex-wrap: wrap; }
-      .cd-pill {
-        border: 1px solid var(--border, #283246); background: rgba(148,163,184,.08);
-        color: inherit; border-radius: 4px; padding: 2px 6px; font-size: 10.5px; cursor: pointer;
-      }
-      .cd-pill:hover, .cd-pill.is-on { background: #2563eb; border-color: #2563eb; color: #fff; }
-      .cd-pill.is-risk { border-color: rgba(245,158,11,.45); color: #f59e0b; }
-      .cd-ord-lbl { font-size: 11.5px; opacity: .8; margin-bottom: 5px; }
-      .cd-tag-list { display: flex; gap: 5px; flex-wrap: wrap; }
-      .cd-tag-pill {
-        border: 1px solid var(--border, #283246); background: rgba(148,163,184,.08);
-        color: inherit; border-radius: 12px; padding: 2px 9px; font-size: 11px; cursor: pointer;
-      }
-      .cd-tag-pill.is-on { background: rgba(59,130,246,.22); border-color: #3b82f6; color: #60a5fa; font-weight: 600; }
-      .cd-ord-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--border, #1f2736); }
-      .cd-ord-risk { font-size: 11.5px; opacity: .85; }
-      .cd-ord-btns { display: flex; gap: 6px; }
 
       /* Loading / Error Overlay */
       .cd-overlay {
@@ -2780,11 +3551,13 @@
       <div class="cd-body">
         <div class="cd-stage" id="cdStage"></div>
         <aside class="cd-drawer" id="cdDrawer" hidden></aside>
-        <div class="cd-ord-pop" id="cdOrderPop" hidden></div>
         <div class="cd-overlay" id="cdOverlay" hidden></div>
       </div>
+
+      <section class="cd-qo" id="cdQuickOrder" hidden aria-label="三档止损快速开仓"></section>
     `;
     document.body.appendChild(el);
+    qoBindDockEvents(document.getElementById('cdQuickOrder'));
     bindDomEvents(el);
   }
 
@@ -2951,6 +3724,7 @@
   function closeStudio() {
     if (!ST.open) return;
     stopPlay();
+    qoClose();
     if (ST.abortCtrl) { try { ST.abortCtrl.abort(); } catch {} ST.abortCtrl = null; }
     ST.open = false;
     const modal = document.getElementById('cryptoDrillModal');
@@ -2974,5 +3748,6 @@
   root.setupCryptoDrill = setupCryptoDrill;
   root.openCryptoDrill = openStudio;
   root.closeCryptoDrill = closeStudio;
+  root.isCryptoDrillOpen = () => ST.open;
   root.CryptoDrillUI = { setup: setupCryptoDrill, open: openStudio, close: closeStudio, state: ST };
 })(typeof window !== 'undefined' ? window : globalThis);

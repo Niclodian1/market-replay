@@ -915,6 +915,119 @@
 
   // ==================== 5. 多品种并发模拟交易引擎 (Portfolio) ====================
 
+  const STOP_TIER_ORDER = ['bar', 'swing', 'atr'];
+  const STOP_TIER_SPEC = {
+    bar:   { key: 'L', label: '本根极值', short: '本根', color: '#f59e0b' },
+    swing: { key: 'P', label: '前波段',   short: '波段', color: '#0ea5e9' },
+    atr:   { key: 'A', label: '1.5×ATR',  short: 'ATR',  color: '#a855f7' },
+  };
+
+  /**
+   * 与主站 QuickCore.stops 口径一致的严格因果三档止损计算：
+   * - bar: 本根极值 (多=bar.low, 空=bar.high)，须严格处于开仓价不利方向；
+   * - swing: 前 20 根内最近一个已确认的 5-bar 分型极值 (k+2 <= cutIdx，零未来函数)，找不到则退回前 20 根极值；
+   * - atr: 入场价 ∓ 1.5 × ATR(14)。
+   */
+  function computeThreeTierStops(bars, cutIdx, side = '多', entryPx = null) {
+    if (!Array.isArray(bars) || !bars.length || cutIdx < 0 || cutIdx >= bars.length) {
+      return { bar: null, swing: null, atr: null };
+    }
+    const cur = bars[cutIdx];
+    const isLong = side !== '空';
+    const entry = Number.isFinite(entryPx) && entryPx > 0 ? Number(entryPx) : cur.close;
+    if (!Number.isFinite(entry) || entry <= 0) return { bar: null, swing: null, atr: null };
+    const prec = calcPrecision(entry);
+    const validStop = v => {
+      if (!Number.isFinite(v) || v <= 0) return null;
+      const r = +Number(v).toFixed(prec);
+      if (!(r > 0)) return null;
+      return (isLong ? r < entry : r > entry) ? r : null;
+    };
+
+    // 1) 本根极值
+    const barStop = validStop(isLong ? cur.low : cur.high);
+
+    // 2) 前波段确认分型极值 (左右各 2 根严格确认，右边界 <= cutIdx)
+    let rawSwing = null;
+    const from = Math.max(2, cutIdx - 20);
+    for (let k = cutIdx - 2; k >= from; k--) {
+      const x = bars[k];
+      const neighbors = [bars[k - 2], bars[k - 1], bars[k + 1], bars[k + 2]];
+      const ok = isLong
+        ? neighbors.every(y => y && y.low > x.low)
+        : neighbors.every(y => y && y.high < x.high);
+      const px = isLong ? x.low : x.high;
+      if (ok && (isLong ? px < entry : px > entry)) {
+        rawSwing = px;
+        break;
+      }
+    }
+    if (rawSwing == null) {
+      const partStart = Math.max(0, cutIdx - 20);
+      let ext = isLong ? Infinity : -Infinity;
+      for (let k = partStart; k <= cutIdx; k++) {
+        if (isLong && bars[k].low < ext) ext = bars[k].low;
+        if (!isLong && bars[k].high > ext) ext = bars[k].high;
+      }
+      rawSwing = Number.isFinite(ext) ? ext : null;
+    }
+    const swingStop = validStop(rawSwing);
+
+    // 3) 1.5 × ATR(14)
+    const atr = computeCausalATR(bars, cutIdx, 14);
+    const atrStop = atr > 0 ? validStop(isLong ? entry - 1.5 * atr : entry + 1.5 * atr) : null;
+
+    return { bar: barStop, swing: swingStop, atr: atrStop };
+  }
+
+  function riskAt(entry, stopPx, side, margin, leverage) {
+    const en = Number(entry);
+    const st = Number(stopPx);
+    const mg = Number(margin);
+    const lv = Number(leverage);
+    if (!(en > 0) || !(st > 0) || !(mg > 0) || !(lv > 0)) return null;
+    const dir = side === '空' ? -1 : 1;
+    return ((st - en) / en) * dir * lv * mg;
+  }
+
+  function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, side = '多', maxLeverage = 10, availMargin = null }) {
+    const eq = Number(equity);
+    const rp = Number(riskPct);
+    const en = Number(entry);
+    const st = Number(stop);
+    const maxLev = Math.max(1, Math.min(50, Number(maxLeverage) || 10));
+    const dir = side === '空' ? -1 : 1;
+
+    if (!Number.isFinite(eq) || eq <= 0 || !Number.isFinite(en) || en <= 0 || !Number.isFinite(st) || st <= 0) {
+      return { valid: false, error: '请先选择有效止损位再按风险算仓' };
+    }
+    const riskPerUnit = (en - st) * dir;
+    if (riskPerUnit <= 0) {
+      return { valid: false, error: side === '空' ? '空单止损须高于开仓价' : '多单止损须低于开仓价' };
+    }
+    if (!Number.isFinite(rp) || rp <= 0) {
+      return { valid: false, error: '风险比例须大于 0%' };
+    }
+
+    const stopDistPct = (riskPerUnit / en) * 100;
+    const maxLossU = +(eq * (rp / 100)).toFixed(2);
+    const notionalU = maxLossU / (stopDistPct / 100);
+    const effectiveLev = notionalU / eq;
+    const suggestedLev = Math.min(maxLev, Math.max(1, Math.ceil(effectiveLev)));
+    let suggestedMargin = Math.max(1, Math.round(notionalU / suggestedLev));
+    if (Number.isFinite(availMargin) && availMargin > 0) {
+      suggestedMargin = Math.min(Math.floor(availMargin), suggestedMargin);
+    }
+    return {
+      valid: true,
+      stopDistPct: +stopDistPct.toFixed(2),
+      maxLossU,
+      notionalU: +notionalU.toFixed(2),
+      suggestedLev,
+      suggestedMargin,
+    };
+  }
+
   function calcCausalStopPresets(frameSym, side) {
     if (!frameSym || !frameSym.curBar) return [];
     const bar = frameSym.curBar;
@@ -1481,6 +1594,7 @@
     computeEraBounds, pickDailyAnchors, scoreCandidateWindow, pickDrillStartIndex,
     computeCausalSMA, computeCausalMACD, computeCausalATR, computeCausalSwing,
     buildCausalDailyContext, buildCausalFrame,
+    STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,
   };
