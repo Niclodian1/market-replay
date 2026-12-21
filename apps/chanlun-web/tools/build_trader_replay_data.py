@@ -8,12 +8,18 @@ Supports all 6 data sheets in 加密交易员开平仓记录_2026-12-21.xlsx:
   3) bit浪浪_2026实盘信号91笔 -> dataset `bll_2026`
   4) bit浪浪_官方交割单4807笔 -> dataset `bll_hist`
 
+Optional enrichment:
+  --aoying-orders <orders.csv> --aoying-positions <positions.csv>
+    Attaches 2,351 Binance order-history rows onto matching `aoying_2026` trades
+    as wave-clustered legs (120s same-direction grouping) with raw sub-orders preserved.
+
 Usage:
-  python3 apps/chanlun-web/tools/build_trader_replay_data.py <input.xlsx> [--out <output.json>]
+  python3 apps/chanlun-web/tools/build_trader_replay_data.py <input.xlsx> [--aoying-orders orders.csv --aoying-positions positions.csv] [--out <output.json>]
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import gzip
 import json
 import math
@@ -215,7 +221,187 @@ def _annotate_concurrency(trades: list[dict]) -> None:
                 ds_trades[idx]["concurrent"] = cnt
 
 
-def build_dataset(xlsx_path: Path) -> dict:
+def _cluster_aoying_orders(raw_orders: list[dict], side: int, wave_gap_sec: int = 120, is_open_pos: bool = False) -> tuple[list[dict], str]:
+    """Cluster chronological Binance copy-trade orders into same-action execution waves.
+
+    Preserves exact individual orders inside `subs` whenever a wave merges >1 raw order,
+    so charts remain readable while every fill (including 1,983-slice TWAP exits) is inspectable.
+    """
+    ordered = sorted(raw_orders, key=lambda o: (int(o["order_ms"]), float(o.get("qty") or 0)))
+    if not ordered:
+        return [], ""
+
+    n_open = sum(1 for o in ordered if o["action"] == "open")
+    n_close = sum(1 for o in ordered if o["action"] == "close")
+
+    waves: list[dict] = []
+    for o in ordered:
+        sec = int(o["order_ms"]) // 1000
+        act = "close" if o["action"] == "close" else "open"
+        if (
+            not is_open_pos
+            and waves
+            and waves[-1]["act"] == act
+            and sec - waves[-1]["last_sec"] <= wave_gap_sec
+        ):
+            waves[-1]["last_sec"] = sec
+            waves[-1]["orders"].append(o)
+        else:
+            waves.append({"act": act, "first_sec": sec, "last_sec": sec, "orders": [o]})
+
+    legs: list[dict] = []
+    seen_open = False
+    for idx, w in enumerate(waves):
+        olist = w["orders"]
+        act = w["act"]
+        qty_sum = sum(float(x.get("qty") or 0.0) for x in olist)
+        notional_sum = sum(float(x.get("notional_usdt") or 0.0) for x in olist)
+        wpx = (
+            sum(float(x.get("qty") or 0.0) * float(x.get("avg_price") or 0.0) for x in olist) / qty_sum
+            if qty_sum > 0
+            else float(olist[0].get("avg_price") or 0.0)
+        )
+        pnl_sum = sum(float(x.get("pnl_usdt") or 0.0) for x in olist)
+        types = {str(x.get("type") or "").upper() for x in olist if x.get("type")}
+        ord_type = next(iter(types)) if len(types) == 1 else ("MIXED" if types else None)
+
+        if act == "open":
+            if not seen_open and n_open > 0:
+                act_label = "首开多" if side == 1 else "首开空"
+                seen_open = True
+            else:
+                act_label = "加仓"
+        else:
+            if not is_open_pos and idx == len(waves) - 1:
+                act_label = "全平"
+            else:
+                act_label = "减仓"
+
+        subs = None
+        if len(olist) > 1:
+            subs = [
+                [
+                    int(x["order_ms"]) // 1000,
+                    "L" if str(x.get("type") or "").upper() == "LIMIT" else "M",
+                    _round_opt(float(x.get("qty") or 0.0), 6),
+                    _round_opt(float(x.get("avg_price") or 0.0), 8),
+                    _round_opt(float(x.get("notional_usdt") or 0.0), 2),
+                    _round_opt(float(x.get("pnl_usdt") or 0.0), 2),
+                ]
+                for x in olist
+            ]
+
+        leg = _compact({
+            "no": idx + 1,
+            "sec": w["first_sec"],
+            "endSec": w["last_sec"] if w["last_sec"] > w["first_sec"] else None,
+            "act": act,
+            "actLabel": act_label,
+            "ordType": ord_type,
+            "qty": _round_opt(qty_sum, 6),
+            "px": _round_opt(wpx, 8),
+            "notional": _round_opt(notional_sum, 2),
+            "pnl": _round_opt(pnl_sum, 2) if (act == "close" or abs(pnl_sum) > 1e-6) else None,
+            "n": len(olist),
+            "subs": subs,
+        })
+        legs.append(leg)
+
+    if is_open_pos:
+        leg_comp = "挂单已录"
+    elif n_open > 0 and n_close > 0:
+        leg_comp = "完整"
+    else:
+        leg_comp = "部分"
+    return legs, leg_comp
+
+
+def _enrich_aoying_orders(
+    trades: list[dict],
+    orders_csv: Path,
+    positions_csv: Path,
+    wave_gap_sec: int = 120,
+) -> dict:
+    """Attach Binance order-history CSV rows onto `aoying_2026` trades via `positions.csv`."""
+    pos_by_key: dict[tuple[str, int, int], str] = {}
+    with positions_csv.open("r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            pid = (row.get("position_id") or "").strip()
+            if not pid:
+                continue
+            sym = (row.get("symbol") or "").strip()
+            side = 1 if (row.get("side") or "").strip().lower() == "long" else -1
+            o_sec = int(row["opened_ms"]) // 1000
+            pos_by_key[(sym, side, o_sec)] = pid
+
+    orders_by_pid: dict[str, list[dict]] = defaultdict(list)
+    open_pos_orders: list[dict] = []
+    total_csv_orders = 0
+    with orders_csv.open("r", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            total_csv_orders += 1
+            pid = (row.get("position_id") or "").strip()
+            if pid:
+                orders_by_pid[pid].append(row)
+            else:
+                open_pos_orders.append(row)
+
+    matched_trades = 0
+    matched_orders = 0
+    total_waves = 0
+    for tr in trades:
+        if tr.get("ds") != "aoying_2026":
+            continue
+        if tr.get("isOpen"):
+            matching_open = [
+                o for o in open_pos_orders
+                if (o.get("symbol") or "").strip() == tr["sym"]
+            ]
+            if matching_open:
+                legs, leg_comp = _cluster_aoying_orders(matching_open, tr["side"], wave_gap_sec=wave_gap_sec, is_open_pos=True)
+                tr["legs"] = legs
+                tr["legComp"] = leg_comp
+                tr["rawOrderCount"] = len(matching_open)
+                matched_trades += 1
+                matched_orders += len(matching_open)
+                total_waves += len(legs)
+            continue
+
+        pid = None
+        for delta in (0, -1, 1, -2, 2):
+            pid = pos_by_key.get((tr["sym"], tr["side"], tr["openSec"] + delta))
+            if pid:
+                break
+        if not pid:
+            continue
+        tr["extId"] = pid
+        ol = orders_by_pid.get(pid)
+        if not ol:
+            continue
+        legs, leg_comp = _cluster_aoying_orders(ol, tr["side"], wave_gap_sec=wave_gap_sec, is_open_pos=False)
+        tr["legs"] = legs
+        tr["legComp"] = leg_comp
+        tr["rawOrderCount"] = len(ol)
+        if leg_comp == "部分" and not tr.get("note"):
+            tr["note"] = "币安委托归档始于 2026-10-01，本笔仅含平仓侧逐腿明细。"
+        matched_trades += 1
+        matched_orders += len(ol)
+        total_waves += len(legs)
+
+    return {
+        "totalCsvOrders": total_csv_orders,
+        "matchedTrades": matched_trades,
+        "matchedOrders": matched_orders,
+        "totalWaves": total_waves,
+    }
+
+
+def build_dataset(
+    xlsx_path: Path,
+    aoying_orders_csv: Path | None = None,
+    aoying_positions_csv: Path | None = None,
+    wave_gap_sec: int = 120,
+) -> dict:
     sheets = read_xlsx_sheets(xlsx_path)
     trades: list[dict] = []
 
@@ -466,10 +652,23 @@ def build_dataset(xlsx_path: Path) -> dict:
             }))
             bll_hist_count += 1
 
+    aoying_enrich = None
+    if aoying_orders_csv and aoying_positions_csv and aoying_orders_csv.exists() and aoying_positions_csv.exists():
+        aoying_enrich = _enrich_aoying_orders(trades, aoying_orders_csv, aoying_positions_csv, wave_gap_sec=wave_gap_sec)
+
     _annotate_concurrency(trades)
 
+    aoying_leg_trades = sum(1 for t in trades if t["ds"] == "aoying_2026" and t.get("legs"))
+    aoying_raw_orders = sum(int(t.get("rawOrderCount") or len(t.get("legs") or [])) for t in trades if t["ds"] == "aoying_2026")
+    aoying_note = (
+        f"币安带单公开数据（第三方重建）；已接入 2026-10-01 起 {aoying_leg_trades}/{aoying_count} 笔共 {aoying_raw_orders:,} 条逐笔开/加/减/平明细"
+        f"（按 120 秒同向合并为波次并保留全部原始拆单）；7~9 月较早 66 笔仅有仓位级汇总均价。"
+        if aoying_enrich
+        else "币安带单账户公开数据（第三方重建，含 1 笔未平仓 ETH 空单及 2 笔 LIMIT 挂单）；盈利高度集中在单笔 ETH 空单。"
+    )
+
     return {
-        "version": 1,
+        "version": 2 if aoying_enrich else 1,
         "generatedAt": "2026-12-21",
         "sourceFile": xlsx_path.name,
         "datasets": [
@@ -480,8 +679,10 @@ def build_dataset(xlsx_path: Path) -> dict:
                 "badge": f"{aoying_count - 1}+1",
                 "exchange": "binance",
                 "period": "2026-07-31 ~ 2026-12-21",
-                "note": "币安带单账户公开数据（第三方重建，含 1 笔未平仓 ETH 空单及 2 笔 LIMIT 挂单）；盈利高度集中在单笔 ETH 空单。",
+                "note": aoying_note,
                 "tradeCount": aoying_count,
+                "legTradeCount": aoying_leg_trades,
+                "rawOrderCount": aoying_raw_orders,
             },
             {
                 "id": "laoemo_2026",
@@ -492,6 +693,7 @@ def build_dataset(xlsx_path: Path) -> dict:
                 "period": "2026-10-30 ~ 2026-12-05",
                 "note": "币coin 第 7 实盘第三方归档重建，含 41 条逐腿开/加/减/平明细；部分平仓时间为推断，请结合可信度徽章参考。",
                 "tradeCount": laoemo_count,
+                "legTradeCount": sum(1 for t in trades if t["ds"] == "laoemo_2026" and t.get("legs")),
             },
             {
                 "id": "bll_2026",
@@ -542,9 +744,17 @@ def write_dataset(data: dict, out_path: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("xlsx", type=Path, help="Path to 加密交易员开平仓记录 .xlsx")
+    ap.add_argument("--aoying-orders", type=Path, default=None, help="Optional 熬鹰 orders.csv from aoying-strategy")
+    ap.add_argument("--aoying-positions", type=Path, default=None, help="Optional 熬鹰 positions.csv from aoying-strategy")
+    ap.add_argument("--wave-gap-sec", type=int, default=120, help="Seconds threshold to merge same-side orders into waves")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output JSON path")
     args = ap.parse_args()
-    data = build_dataset(args.xlsx)
+    data = build_dataset(
+        args.xlsx,
+        aoying_orders_csv=args.aoying_orders,
+        aoying_positions_csv=args.aoying_positions,
+        wave_gap_sec=args.wave_gap_sec,
+    )
     write_dataset(data, args.out)
 
 

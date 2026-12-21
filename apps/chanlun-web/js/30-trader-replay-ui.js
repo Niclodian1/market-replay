@@ -10,7 +10,7 @@
   const ANN_LS_KEY = 'chan.trader_replay.annotations.v1';
   const PREF_LS_KEY = 'chan.trader_replay.prefs.v1';
   const CUSTOM_TAGS_KEY = 'chan.trader_replay.custom_tags.v1';
-  const BUILTIN_DATA_URL = 'data-traders/traders-2026-12-21.json';
+  const BUILTIN_DATA_URL = 'data-traders/traders-2026-12-21.json?v=20261220t4';
   const MAX_KLINE_CACHE = 120;
   const LIST_PAGE_SIZE = 120;
 
@@ -207,9 +207,11 @@
     annotations: new Map(),
     customEntryTags: loadCustomTags(),
     activeDs: 'aoying_2026',
-    filters: { query: '', side: '', outcome: '', dur: '', cat: '', ann: '', sort: 'seq_asc' },
+    filters: { query: '', side: '', outcome: '', dur: '', cat: '', ann: '', legs: '', sort: 'seq_asc' },
     listLimit: LIST_PAGE_SIZE,
     filteredCache: [],
+    expandedLegKeys: new Set(),
+    expandedSubFull: new Set(),
 
     selectedId: null,
     bundle: null,
@@ -323,6 +325,8 @@
       .trp-trade-title{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:#f8fafc;white-space:nowrap}
       .trp-ma-inp{width:64px;padding:2px 5px;border-radius:5px;border:1px solid #253047;background:#0b0f17;color:#cbd5e1;font-size:11px;font-family:var(--font-mono,monospace)}
       .trp-warn-strip{padding:4px 10px;background:rgba(245,158,11,.10);border-bottom:1px solid rgba(245,158,11,.25);color:#fcd34d;font-size:11px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .trp-info-strip{padding:4px 10px;background:rgba(59,130,246,.10);border-bottom:1px solid rgba(59,130,246,.28);color:#93c5fd;font-size:11px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;line-height:1.45}
+      .trp-drift-box{font-size:11.5px;line-height:1.5;background:rgba(59,130,246,.10);border:1px solid rgba(59,130,246,.30);border-radius:6px;padding:7px 8px;color:#bfdbfe}
       .trp-mob-tabs{display:none;gap:4px;padding:5px 8px;border-bottom:1px solid #1d2636;background:#0e131c}
 
       .trp-arena{flex:1 1 0;min-height:0;display:grid;gap:4px;padding:4px;background:#090c11;position:relative;overflow:hidden}
@@ -390,9 +394,17 @@
       .trp-kpi{background:#0d121c;border:1px solid #1d2638;border-radius:6px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
       .trp-kpi span{font-size:10.5px;color:#8291a8}
       .trp-kpi b{font-size:12.5px;font-family:var(--font-mono,monospace);color:#f1f5f9}
+      .trp-leg-wrap{display:flex;flex-direction:column;gap:3px}
       .trp-leg-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;border:1px solid #1d2638;background:#0d121c;cursor:pointer;font-size:11.5px;width:100%;text-align:left;color:#cbd5e1;font-family:inherit}
       .trp-leg-row:hover{border-color:#3b82f6;background:#131c2e}
       .trp-leg-row.is-future{opacity:.42}
+      .trp-leg-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+      .trp-leg-vals{display:flex;flex-direction:column;align-items:flex-end;gap:1px;font-family:var(--font-mono,monospace);font-size:11px;white-space:nowrap}
+      .trp-leg-subbtn{align-self:flex-start;padding:1px 7px;border-radius:4px;border:1px solid #243044;background:#111827;color:#93c5fd;font-size:10.5px;cursor:pointer;font-family:inherit}
+      .trp-leg-subbtn:hover{border-color:#3b82f6;background:#172236}
+      .trp-subs-box{margin-left:8px;padding:5px 6px;border-left:2px solid #2563eb;background:#0a0f18;border-radius:0 6px 6px 0;display:flex;flex-direction:column;gap:3px;max-height:220px;overflow-y:auto}
+      .trp-sub-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-family:var(--font-mono,monospace);font-size:10.5px;color:#9eb0c9;padding:2px 3px;border-bottom:1px dashed rgba(148,163,184,.12)}
+      .trp-sub-row:last-child{border-bottom:0}
       .trp-add-tag-row{display:flex;gap:5px}
       .trp-add-tag-row input{flex:1;padding:4px 7px;border-radius:6px;border:1px solid #253047;background:#0b0f17;color:#e2e8f0;font-size:11.5px}
 
@@ -418,6 +430,10 @@
       :root[data-theme="light"] .trp-item.active{background:#eff6ff;border-color:#2563eb}
       :root[data-theme="light"] .trp-it-sym,:root[data-theme="light"] .trp-trade-title,:root[data-theme="light"] .trp-card h4,:root[data-theme="light"] .trp-kpi b,:root[data-theme="light"] .trp-rtab.active{color:#0f172a}
       :root[data-theme="light"] .trp-search,:root[data-theme="light"] .trp-sel,:root[data-theme="light"] .trp-textarea,:root[data-theme="light"] .trp-ma-inp,:root[data-theme="light"] .trp-add-tag-row input{background:#ffffff;border-color:#cbd5e1;color:#0f172a}
+      :root[data-theme="light"] .trp-info-strip,:root[data-theme="light"] .trp-drift-box{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
+      :root[data-theme="light"] .trp-leg-subbtn{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
+      :root[data-theme="light"] .trp-subs-box{background:#f8fafc;border-left-color:#2563eb}
+      :root[data-theme="light"] .trp-sub-row{color:#475569}
       :root[data-theme="light"] .trp-hud{color:#475569}
       :root[data-theme="light"] .trp-up{color:#059669}
       :root[data-theme="light"] .trp-dn{color:#e11d48}
@@ -560,6 +576,8 @@
       if (f.dur === 'intraday' && !(t.holdMin != null && t.holdMin >= 60 && t.holdMin <= 1440)) return false;
       if (f.dur === 'swing' && !(t.holdMin != null && t.holdMin > 1440)) return false;
       if (f.cat && t.cat !== f.cat) return false;
+      if (f.legs === 'with' && !(t.legs && t.legs.length)) return false;
+      if (f.legs === 'without' && t.legs && t.legs.length) return false;
       if (f.ann === 'reviewed' && !isAnnotated(t.id)) return false;
       if (f.ann === 'unreviewed' && isAnnotated(t.id)) return false;
       if (f.ann === 'star' && getAnn(t.id).rating !== 'star') return false;
@@ -785,6 +803,10 @@
     inst.hud.innerHTML = `${C().fmtBjtAxis(b.time, false)} · O ${fmtPx(b.open, ST.precision)} H ${fmtPx(b.high, ST.precision)} L ${fmtPx(b.low, ST.precision)} C <b class="${chg >= 0 ? 'trp-up' : 'trp-dn'}">${fmtPx(b.close, ST.precision)}</b> (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)${distHtml}${formTag}`;
   }
 
+  function getActiveDrift() {
+    return ST.pathology?.entryDrift || ST.bundle?.entryDrift || null;
+  }
+
   function renderPriceLinesAll() {
     const tr = ST.tradeMap.get(ST.selectedId);
     if (!tr || !ST.bundle) return;
@@ -792,6 +814,9 @@
     const showExit = !ST.blindMode || ST.blindRevealed;
     const live = C().computeLiveState(tr, ST.lastFrame, ST.cursorEndSec, ST.blindMode && !ST.blindRevealed);
     const refs = ST.userRefLines.get(tr.id) || [];
+    const drift = getActiveDrift();
+    const isAvgLabel = !!(drift?.isWeightedAvg || (drift?.openLegsCount > 1 && drift?.firstLegPx != null && Number.isFinite(tr.openPx) && Math.abs(tr.openPx - drift.firstLegPx) / drift.firstLegPx >= 0.002));
+    const showFirstLegLine = !!(live.revealedOpen && drift?.firstLegPx != null && Number.isFinite(tr.openPx) && Math.abs(tr.openPx - drift.firstLegPx) / drift.firstLegPx >= 0.002);
 
     for (const tf of C().TF_LIST) {
       const inst = ST.charts[tf];
@@ -810,7 +835,13 @@
       };
 
       if (live.revealedOpen && Number.isFinite(tr.openPx)) {
-        addLine(tr.openPx, pal.open, `${tr.side === 1 ? '开多' : '开空'} ${fmtPx(tr.openPx, ST.precision)}`, 2, 1.5);
+        const openTitle = isAvgLabel
+          ? `开仓均价 ${fmtPx(tr.openPx, ST.precision)}`
+          : `${tr.side === 1 ? '开多' : '开空'} ${fmtPx(tr.openPx, ST.precision)}`;
+        addLine(tr.openPx, pal.open, openTitle, 2, 1.5);
+      }
+      if (showFirstLegLine) {
+        addLine(drift.firstLegPx, pal.refLine, `首${tr.side === 1 ? '多' : '空'} ${fmtPx(drift.firstLegPx, ST.precision)}`, 3, 1);
       }
       if (live.revealedOpen && Number.isFinite(tr.initStop)) {
         addLine(tr.initStop, pal.initStop, `初始止损`, 1, 1);
@@ -836,6 +867,10 @@
     const showExit = !ST.blindMode || ST.blindRevealed;
     const openSec = Math.min(tr.openSec, tr.closeSec);
     const closeSec = Math.max(tr.openSec, tr.closeSec);
+    const drift = getActiveDrift();
+    const legs = Array.isArray(tr.legs) ? tr.legs : [];
+    const firstLegMerged = legs.length && legs[0].act === 'open' && Math.abs(legs[0].sec - openSec) <= 120 ? legs[0] : null;
+    const lastLegMerged = !tr.isOpen && legs.length && legs[legs.length - 1].act === 'close' && Math.abs(legs[legs.length - 1].sec - closeSec) <= 120 ? legs[legs.length - 1] : null;
 
     for (const tf of C().TF_LIST) {
       const inst = ST.charts[tf];
@@ -854,30 +889,43 @@
       if (ST.cursorEndSec >= openBk + C().M15_SEC) {
         const ot = findSnapTime(openSec);
         if (ot != null) {
+          const dirTxt = tr.side === 1 ? '多' : '空';
+          let openText;
+          if (firstLegMerged && Number.isFinite(firstLegMerged.px)) {
+            const cnt = firstLegMerged.n > 1 ? `(${firstLegMerged.n}笔)` : '';
+            openText = `首${dirTxt}${cnt} ${fmtPx(firstLegMerged.px, ST.precision)}`;
+          } else if (drift?.isWeightedAvg) {
+            openText = `首${dirTxt}(均价${fmtPx(tr.openPx, ST.precision)})`;
+          } else {
+            openText = `开${dirTxt} ${fmtPx(tr.openPx, ST.precision)}`;
+          }
           markers.push({
             time: ot,
             position: tr.side === 1 ? 'belowBar' : 'aboveBar',
             shape: tr.side === 1 ? 'arrowUp' : 'arrowDown',
             color: tr.side === 1 ? pal.up : pal.down,
-            text: `${tr.side === 1 ? '开多' : '开空'} ${fmtPx(tr.openPx, ST.precision)}`,
+            text: openText,
           });
         }
       }
 
-      // 逐腿明细（老恶魔 / 熬鹰挂单）
-      if (Array.isArray(tr.legs) && tr.legs.length) {
-        for (const leg of tr.legs) {
+      // 逐腿明细（熬鹰 / 老恶魔波次加减仓）
+      if (legs.length) {
+        for (const leg of legs) {
           if (leg.sec > ST.cursorEndSec) continue;
           if (leg.act === 'close' && !showExit) continue;
+          if (firstLegMerged && leg === firstLegMerged) continue;
+          if (lastLegMerged && leg === lastLegMerged) continue;
           const lt = findSnapTime(leg.sec);
           if (lt == null) continue;
           const isAdd = leg.act !== 'close';
+          const cnt = leg.n > 1 ? `(${leg.n}笔)` : '';
           markers.push({
             time: lt,
             position: isAdd ? (tr.side === 1 ? 'belowBar' : 'aboveBar') : (tr.side === 1 ? 'aboveBar' : 'belowBar'),
             shape: 'circle',
             color: isAdd ? '#38bdf8' : '#f59e0b',
-            text: `${isAdd ? '+加' : '-减'}#${leg.no}${leg.px ? '@' + fmtPx(leg.px, ST.precision) : ''}`,
+            text: `${isAdd ? '+加' : '-减'}#${leg.no}${cnt}${leg.px ? '@' + fmtPx(leg.px, ST.precision) : ''}`,
           });
         }
       }
@@ -888,12 +936,13 @@
         const ct = findSnapTime(closeSec);
         if (ct != null) {
           const roiTxt = tr.roi != null ? ` ${tr.roi >= 0 ? '+' : ''}${tr.roi.toFixed(1)}%` : '';
+          const cnt = lastLegMerged && lastLegMerged.n > 1 ? `(${lastLegMerged.n}笔)` : '';
           markers.push({
             time: ct,
             position: tr.side === 1 ? 'aboveBar' : 'belowBar',
             shape: 'square',
             color: pal.close,
-            text: `平仓${roiTxt}`,
+            text: `平仓${cnt}${roiTxt}`,
           });
         }
       }
@@ -1008,6 +1057,8 @@
     ST.selectedId = tr.id;
     ST.view = 'replay';
     ST.blindRevealed = !ST.blindMode;
+    ST.expandedLegKeys.clear();
+    ST.expandedSubFull.clear();
     ST.bundle = null;
     ST.pathology = null;
     ST.loadError = '';
@@ -1163,6 +1214,7 @@
         </aside>
         <main class="trp-center" id="trpCenter">
           <div class="trp-bar" id="trpCenterBar"></div>
+          <div class="trp-info-strip" id="trpInfoStrip" hidden></div>
           <div class="trp-warn-strip" id="trpWarnStrip" hidden></div>
           <div class="trp-mob-tabs" id="trpMobTabs"></div>
           <section class="trp-arena layout-${ST.layout}" id="trpArena">
@@ -1225,10 +1277,20 @@
     const el = document.getElementById('trpLeftHead');
     if (!el) return;
     const ds = ST.datasets.find(d => d.id === ST.activeDs);
-    const cats = [...new Set(ST.trades.filter(t => ST.activeDs === '__ALL__' || t.ds === ST.activeDs).map(t => t.cat).filter(Boolean))];
+    const scope = ST.trades.filter(t => ST.activeDs === '__ALL__' || t.ds === ST.activeDs);
+    const cats = [...new Set(scope.map(t => t.cat).filter(Boolean))];
+    const legCnt = scope.filter(t => t.legs && t.legs.length).length;
+    const rawOrdSum = scope.reduce((s, t) => s + (t.rawOrderCount || 0), 0);
     const f = ST.filters;
+    const extraCount = (cats.length > 1 ? 1 : 0) + (legCnt > 0 ? 1 : 0);
     el.innerHTML = `
-      ${ds?.note ? `<div class="trp-ds-note"><b>${esc(ds.period || '')}</b><br>${esc(ds.note)}</div>` : ''}
+      ${ds?.note ? `<div class="trp-ds-note">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:2px">
+          <b>${esc(ds.period || '')}</b>
+          ${legCnt > 0 ? `<span class="trp-pill accent">${legCnt}/${scope.length} 含逐腿${rawOrdSum > legCnt ? ` · ${rawOrdSum.toLocaleString('en-US')}单` : ''}</span>` : ''}
+        </div>
+        <div>${esc(ds.note)}</div>
+      </div>` : ''}
       <input type="search" class="trp-search" id="trpSearch" value="${esc(f.query)}" placeholder="搜品种 / 序号 / 平仓原因 / 笔记…">
       <div class="trp-fgrid">
         <select class="trp-sel" data-filter="side">
@@ -1254,13 +1316,20 @@
           <option value="star" ${f.ann === 'star' ? 'selected' : ''}>★ 核心样本</option>
           <option value="doubt" ${f.ann === 'doubt' ? 'selected' : ''}>看不懂/存疑</option>
         </select>
+        ${legCnt > 0 ? `
+          <select class="trp-sel" data-filter="legs">
+            <option value="">全部明细粒度</option>
+            <option value="with" ${f.legs === 'with' ? 'selected' : ''}>仅看含逐腿明细 (${legCnt})</option>
+            <option value="without" ${f.legs === 'without' ? 'selected' : ''}>仅看仓位汇总 (${scope.length - legCnt})</option>
+          </select>
+        ` : ''}
         ${cats.length > 1 ? `
           <select class="trp-sel" data-filter="cat">
             <option value="">全部资产类别</option>
             ${cats.map(c => `<option value="${esc(c)}" ${f.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
         ` : ''}
-        <select class="trp-sel" data-filter="sort" style="${cats.length <= 1 ? 'grid-column:1 / -1' : ''}">
+        <select class="trp-sel" data-filter="sort" style="${extraCount % 2 === 0 ? 'grid-column:1 / -1' : ''}">
           <option value="seq_asc" ${f.sort === 'seq_asc' ? 'selected' : ''}>按时间升序</option>
           <option value="seq_desc" ${f.sort === 'seq_desc' ? 'selected' : ''}>按时间降序</option>
           <option value="pnl_desc" ${f.sort === 'pnl_desc' ? 'selected' : ''}>按盈利额从高到低</option>
@@ -1280,7 +1349,8 @@
     const arr = computeFilteredTrades();
     if (meta) {
       const rev = arr.filter(t => isAnnotated(t.id)).length;
-      meta.innerHTML = `<span>匹配 ${arr.length} 笔</span><span>已标注 ${rev} 笔</span>`;
+      const withLeg = arr.filter(t => t.legs && t.legs.length).length;
+      meta.innerHTML = `<span>匹配 ${arr.length} 笔${withLeg ? ` (${withLeg}含逐腿)` : ''}</span><span>已标注 ${rev} 笔</span>`;
     }
     if (!arr.length) {
       box.innerHTML = `<div class="trp-muted" style="padding:20px 10px;text-align:center;font-size:12px">当前筛选条件下暂无交易记录</div>`;
@@ -1296,6 +1366,11 @@
       const pnlCell = maskPnl && !(active && ST.blindRevealed)
         ? `<span class="trp-muted" style="font-size:11px">盲看中</span>`
         : `<span class="${(t.pnl ?? 0) >= 0 ? 'trp-up' : 'trp-dn'}" style="font-weight:700;font-size:11.5px">${t.roi != null ? fmtPct(t.roi, true, 1) : fmtU(t.pnl)}</span>`;
+      const legPill = t.legs?.length
+        ? (t.rawOrderCount > t.legs.length
+            ? `<span class="trp-pill accent" title="含 ${t.legs.length} 个执行波次 / ${t.rawOrderCount} 笔原始委托">${t.legs.length}波/${t.rawOrderCount}单</span>`
+            : `<span class="trp-pill accent">${t.legs.length}腿</span>`)
+        : '';
       return `
         <button type="button" class="trp-item ${active ? 'active' : ''}" data-trade="${esc(t.id)}">
           <div class="trp-it-r1">
@@ -1310,7 +1385,7 @@
             <span class="trp-it-sub">
               <span>${C().fmtBjt(t.openSec).slice(2, 16)}</span>
               <span>· ${t.isOpen ? '持仓中' : fmtHold(t.holdMin)}</span>
-              ${t.legs?.length ? `<span class="trp-pill accent">${t.legs.length}腿</span>` : ''}
+              ${legPill}
               ${hasInv ? `<span class="trp-pill warn">时序异常</span>` : ''}
             </span>
             ${badge ? `<span class="${ann.rating === 'star' ? 'trp-warn-txt' : 'trp-up'}" style="font-size:11.5px">${badge}</span>` : ''}
@@ -1322,15 +1397,31 @@
       : '');
   }
 
+  function formatDriftBanner(drift, tr, showExit) {
+    if (!drift || !drift.isWeightedAvg || !tr) return null;
+    if (showExit) return drift.summary;
+    if (drift.firstLegPx != null) {
+      return `首开成交价 ${fmtPx(drift.firstLegPx, ST.precision)}（落于首根K线内），因盘中含多笔加仓，全仓加权均价为 ${fmtPx(tr.openPx, ST.precision)}（蓝线为全仓均价；盲看中已遮蔽后续加仓细节）`;
+    }
+    return `首开柱区间 ${fmtPx(drift.openBar.low, ST.precision)} ~ ${fmtPx(drift.openBar.high, ST.precision)}，记录价 ${fmtPx(tr.openPx, ST.precision)} 属交易所「首次开仓时间 + 全仓加权均价」口径（蓝线为开仓均价；盲看中已隐藏盘中极值，揭晓后可查看补仓/加仓方向）`;
+  }
+
   function renderCenterBar() {
     const bar = document.getElementById('trpCenterBar');
+    const infoEl = document.getElementById('trpInfoStrip');
     const warnEl = document.getElementById('trpWarnStrip');
     const mobTabs = document.getElementById('trpMobTabs');
     if (!bar) return;
     const tr = ST.tradeMap.get(ST.selectedId);
     const showExit = !ST.blindMode || ST.blindRevealed;
+    const drift = getActiveDrift();
     const srcTxt = ST.bundle ? (ST.bundle.sources['15m'] || ST.bundle.sources['1H'] || ST.bundle.sources['4H'] || '—') : '';
-    const basisTxt = ST.bundle?.basisPct != null ? ` · 价差 ${ST.bundle.basisPct >= 0 ? '+' : ''}${ST.bundle.basisPct}%` : '';
+    const basisTxt = drift?.isWeightedAvg
+      ? ''
+      : (ST.bundle?.basisPct != null ? ` · 价差 ${ST.bundle.basisPct >= 0 ? '+' : ''}${ST.bundle.basisPct}%` : '');
+    const driftPill = drift?.isWeightedAvg
+      ? `<span class="trp-pill accent" title="${esc(formatDriftBanner(drift, tr, showExit) || '')}">ℹ ${esc(showExit ? drift.label : '全仓加权均价')}</span>`
+      : '';
 
     bar.innerHTML = `
       <div class="trp-trade-title">
@@ -1343,6 +1434,7 @@
         ` : '<span>请从左侧选择一笔交易</span>'}
       </div>
       ${srcTxt ? `<span class="trp-pill" title="历史行情来源与开仓价差校验">${esc(srcTxt)}${basisTxt}</span>` : ''}
+      ${driftPill}
       <div class="trp-spacer"></div>
       <button type="button" class="trp-btn ${ST.blindMode ? (ST.blindRevealed ? 'up' : 'warn') : ''}" data-act="toggleBlind" title="盲看模式：遮蔽平仓与盈亏，先独立判断开单逻辑 (快捷键 B)">
         ${ST.blindMode ? (ST.blindRevealed ? '👁 盲看·已揭晓' : '👁 盲看推理中') : '👁 盲看:关'}
@@ -1362,8 +1454,21 @@
       <button type="button" class="trp-btn xs" data-act="nextTrade" title="下一笔 (])">下笔 ▶</button>
     `;
 
+    if (infoEl) {
+      const driftMsg = formatDriftBanner(drift, tr, showExit);
+      if (driftMsg) {
+        infoEl.hidden = false;
+        infoEl.innerHTML = `<span>ℹ <b>汇总均价偏移：</b>${esc(driftMsg)}</span>`;
+      } else {
+        infoEl.hidden = true;
+      }
+    }
+
     if (warnEl) {
-      const warns = ST.bundle?.warnings || [];
+      const rawWarns = ST.bundle?.warnings || [];
+      const warns = drift?.isWeightedAvg
+        ? rawWarns.filter(w => !/异所替代源或合约基差/.test(w))
+        : rawWarns;
       if (warns.length) {
         warnEl.hidden = false;
         warnEl.innerHTML = warns.map(w => `<span>⚠ ${esc(w)}</span>`).join('');
@@ -1571,6 +1676,8 @@
 
     // Tab 2: 明细与病理
     const p = ST.pathology;
+    const drift = getActiveDrift();
+    const driftMsg = formatDriftBanner(drift, tr, showExit);
     const conc = C().findConcurrentTrades(tr, ST.trades);
     const adj = C().findAdjacentSameSymbol(tr, ST.trades);
     const anomalies = tr.anomalies || [];
@@ -1590,23 +1697,31 @@
         }).join('')
       : '<div class="trp-muted" style="font-size:11.5px">等待 K 线加载…</div>';
 
+    const ordTypeTag = t => t === 'MARKET' || t === 'M' ? '市' : t === 'LIMIT' || t === 'L' ? '限' : t === 'MIXED' ? '混' : '';
+    const legsHeaderTitle = tr.rawOrderCount > (tr.legs?.length || 0)
+      ? `逐腿执行明细 (${tr.legs.length} 波 / ${tr.rawOrderCount} 笔)`
+      : `逐腿执行明细 (${tr.legs?.length || 0} 条)`;
+
     body.innerHTML = `
       <div class="trp-card">
         <h4><span>成交基础档案</span><span class="trp-pill">${esc(tr.ex.toUpperCase())} · ${esc(tr.cat)}</span></h4>
         <div class="trp-kpis">
           <div class="trp-kpi"><span>开仓时间 (UTC+8)</span><b style="font-size:11px">${C().fmtBjt(tr.openSec, true)}</b></div>
           <div class="trp-kpi"><span>平仓时间 (UTC+8)</span><b style="font-size:11px">${showExit ? (tr.isOpen ? '持仓中' : C().fmtBjt(tr.closeSec, true)) : '盲看已隐藏'}</b></div>
-          <div class="trp-kpi"><span>开仓均价</span><b>${fmtPx(tr.openPx, ST.precision)}</b></div>
-          <div class="trp-kpi"><span>平仓均价</span><b>${showExit ? fmtPx(tr.closePx, ST.precision) : '—'}</b></div>
+          <div class="trp-kpi"><span>${drift?.isWeightedAvg ? '全仓开仓均价' : '开仓均价'}</span><b>${fmtPx(tr.openPx, ST.precision)}</b></div>
+          <div class="trp-kpi"><span>${drift?.firstLegPx != null ? '首开成交价' : '平仓均价'}</span><b>${drift?.firstLegPx != null ? fmtPx(drift.firstLegPx, ST.precision) : (showExit ? fmtPx(tr.closePx, ST.precision) : '—')}</b></div>
+          ${drift?.firstLegPx != null ? `<div class="trp-kpi"><span>平仓均价</span><b>${showExit ? fmtPx(tr.closePx, ST.precision) : '—'}</b></div>` : ''}
           <div class="trp-kpi"><span>杠杆 / 保证金</span><b>${tr.lev ? tr.lev + 'x' : '—'} / ${tr.margin != null ? fmtU(tr.margin, false) : '—'}</b></div>
-          <div class="trp-kpi"><span>已实现盈亏</span><b class="${showExit ? ((tr.pnl ?? 0) >= 0 ? 'trp-up' : 'trp-dn') : ''}">${showExit ? `${fmtU(tr.pnl)} (${fmtPct(tr.roi, true, 1)})` : '盲看已隐藏'}</b></div>
+          <div class="trp-kpi" style="${drift?.firstLegPx != null ? 'grid-column:1 / -1' : ''}"><span>已实现盈亏</span><b class="${showExit ? ((tr.pnl ?? 0) >= 0 ? 'trp-up' : 'trp-dn') : ''}">${showExit ? `${fmtU(tr.pnl)} (${fmtPct(tr.roi, true, 1)})` : '盲看已隐藏'}</b></div>
         </div>
+        ${driftMsg ? `<div class="trp-drift-box"><b>ℹ ${esc(showExit ? drift.label : '汇总均价说明')}：</b>${esc(driftMsg)}</div>` : ''}
         ${showExit && tr.exitReason ? `<div style="font-size:11.5px;background:rgba(59,130,246,.1);border:1px solid rgba(59,130,246,.28);border-radius:6px;padding:6px 8px"><b>官方平仓原因：</b>${esc(tr.exitReason)}${tr.exitCode ? ` <span class="trp-muted">(${esc(tr.exitCode)})</span>` : ''}</div>` : ''}
         ${Number.isFinite(tr.initStop) ? `<div style="font-size:11.5px" class="trp-muted">初始止损：<b>${fmtPx(tr.initStop, ST.precision)}</b>${showExit && Number.isFinite(tr.finalStop) ? ` → 最终止损：<b>${fmtPx(tr.finalStop, ST.precision)}</b>` : ''}</div>` : ''}
         ${tr.closeConf || tr.legComp || anomalies.length ? `
           <div class="trp-chips">
             ${tr.closeConf ? `<span class="trp-pill ${tr.closeConf === '精确' ? 'up' : 'warn'}">平仓时间:${esc(tr.closeConf)}</span>` : ''}
             ${tr.legComp ? `<span class="trp-pill ${tr.legComp === '完整' ? 'up' : 'warn'}">逐腿:${esc(tr.legComp)}</span>` : ''}
+            ${tr.rawOrderCount > 0 ? `<span class="trp-pill accent">共 ${tr.rawOrderCount} 笔委托</span>` : ''}
             ${anomalies.includes('inverted_time') ? `<span class="trp-pill warn">⚠ 原始平仓早于开仓</span>` : ''}
             ${anomalies.includes('zero_duration') ? `<span class="trp-pill">0分钟同分单</span>` : ''}
             ${tr.isOpen ? `<span class="trp-pill accent">未平仓估算</span>` : ''}
@@ -1647,15 +1762,53 @@
 
       ${tr.legs?.length ? `
         <div class="trp-card">
-          <h4><span>逐腿执行明细 (${tr.legs.length} 条)</span><span class="trp-muted" style="font-weight:400;font-size:10.5px">点击跳至该根</span></h4>
+          <h4><span>${legsHeaderTitle}</span><span class="trp-muted" style="font-weight:400;font-size:10.5px">点击跳至该根</span></h4>
           ${tr.legs.map(leg => {
             const hiddenLeg = !showExit && leg.act === 'close';
             const future = leg.sec > ST.cursorEndSec;
-            if (hiddenLeg) return `<div class="trp-leg-row is-future"><span>#${leg.no} 减/平仓腿</span><span class="trp-muted">盲看已隐藏</span></div>`;
-            return `<button type="button" class="trp-leg-row ${future ? 'is-future' : ''}" data-jump-sec="${leg.sec}">
-              <span><b>#${leg.no}</b> ${esc(leg.actLabel)} · ${C().fmtBjt(leg.sec).slice(5, 16)}</span>
-              <span><b>${fmtPx(leg.px, ST.precision)}</b>${leg.qty != null ? ` × ${leg.qty}` : ''}</span>
-            </button>`;
+            if (hiddenLeg) return `<div class="trp-leg-row is-future"><span>#${leg.no} 减/平仓波次${leg.n > 1 ? ` (${leg.n}笔)` : ''}</span><span class="trp-muted">盲看已隐藏</span></div>`;
+            const legKey = `${tr.id}#${leg.no}`;
+            const expanded = ST.expandedLegKeys.has(legKey);
+            const showFull = ST.expandedSubFull.has(legKey);
+            const tStart = C().fmtBjt(leg.sec).slice(5, 16);
+            const tRange = leg.endSec && leg.endSec > leg.sec
+              ? `${tStart}~${C().fmtBjt(leg.endSec).slice(11, 16)}`
+              : tStart;
+            const oTag = ordTypeTag(leg.ordType);
+            const pnlBadge = leg.pnl != null && showExit
+              ? `<span class="${leg.pnl >= 0 ? 'trp-up' : 'trp-dn'}">${fmtU(leg.pnl)}</span>`
+              : '';
+            const notionalTxt = leg.notional != null ? `<span class="trp-muted">${fmtU(leg.notional, false)}</span>` : '';
+            const subs = Array.isArray(leg.subs) && leg.subs.length ? leg.subs : null;
+            const visSubs = subs ? (showFull ? subs : subs.slice(0, 30)) : [];
+            return `<div class="trp-leg-wrap">
+              <button type="button" class="trp-leg-row ${future ? 'is-future' : ''}" data-jump-sec="${leg.sec}">
+                <div class="trp-leg-meta">
+                  <span><b>#${leg.no}</b> <span class="${leg.act === 'close' ? 'trp-warn-txt' : 'trp-up'}">${esc(leg.actLabel)}</span>${oTag ? ` <span class="trp-pill" style="padding:0 4px;font-size:10px">${oTag}</span>` : ''}${leg.n > 1 ? ` <span class="trp-pill accent" style="padding:0 4px;font-size:10px">${leg.n}笔</span>` : ''}</span>
+                  <span class="trp-muted" style="font-size:10.5px">${tRange}${leg.qty != null ? ` · 量 ${leg.qty}` : ''}</span>
+                </div>
+                <div class="trp-leg-vals">
+                  <b>${fmtPx(leg.px, ST.precision)}</b>
+                  <span style="font-size:10.5px">${pnlBadge || notionalTxt}</span>
+                </div>
+              </button>
+              ${subs ? `
+                <button type="button" class="trp-leg-subbtn" data-toggle-subs="${esc(legKey)}">${expanded ? '▾ 收起' : '▸ 展开'} ${subs.length} 笔原始拆单</button>
+                ${expanded ? `<div class="trp-subs-box">
+                  ${visSubs.map(s => {
+                    const [sSec, sType, sQty, sPx, sNot, sPnl] = s;
+                    const pStr = leg.act === 'close' && sPnl != null && showExit
+                      ? `<span class="${sPnl >= 0 ? 'trp-up' : 'trp-dn'}">${fmtU(sPnl)}</span>`
+                      : (sNot != null ? `<span class="trp-muted">${fmtU(sNot, false)}</span>` : '');
+                    return `<div class="trp-sub-row">
+                      <span>${C().fmtBjt(sSec, true).slice(5)} [${ordTypeTag(sType)}]</span>
+                      <span><b>${fmtPx(sPx, ST.precision)}</b> × ${sQty} ${pStr}</span>
+                    </div>`;
+                  }).join('')}
+                  ${subs.length > visSubs.length ? `<button type="button" class="trp-leg-subbtn" style="margin-top:3px" data-subs-full="${esc(legKey)}">展开剩余 ${subs.length - visSubs.length} 笔（共 ${subs.length} 笔）</button>` : ''}
+                </div>` : ''}
+              ` : ''}
+            </div>`;
           }).join('')}
         </div>
       ` : ''}
@@ -1927,6 +2080,7 @@
       ST.activeDs = btn.dataset.ds;
       ST.listLimit = LIST_PAGE_SIZE;
       ST.filters.cat = '';
+      ST.filters.legs = '';
       renderTopBar();
       renderLeftHead();
       renderTradeList();
@@ -1993,6 +2147,20 @@
 
     if (btn.dataset.jumpSec) {
       jumpToSec(Number(btn.dataset.jumpSec));
+      return;
+    }
+
+    if (btn.dataset.toggleSubs) {
+      const k = btn.dataset.toggleSubs;
+      if (ST.expandedLegKeys.has(k)) ST.expandedLegKeys.delete(k);
+      else ST.expandedLegKeys.add(k);
+      renderRightDrawer();
+      return;
+    }
+
+    if (btn.dataset.subsFull) {
+      ST.expandedSubFull.add(btn.dataset.subsFull);
+      renderRightDrawer();
       return;
     }
 

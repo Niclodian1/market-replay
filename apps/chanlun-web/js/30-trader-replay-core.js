@@ -144,14 +144,21 @@
           .map((l, idx) => ({
             no: toNum(l.no) ?? idx + 1,
             sec: toNum(l.sec) ?? parseTimeSec(l.time),
+            endSec: toNum(l.endSec),
             act: l.act === 'close' || String(l.actLabel || l.act || '').includes('平') || String(l.actLabel || '').includes('减') ? 'close' : 'open',
             actLabel: String(l.actLabel || (l.act === 'close' ? '平仓/减仓' : '开仓/加仓')),
+            ordType: l.ordType ? String(l.ordType) : null,
             qty: toNum(l.qty),
             px: toNum(l.px ?? l.price),
+            notional: toNum(l.notional),
+            pnl: toNum(l.pnl),
+            n: Math.max(1, Math.floor(toNum(l.n) || 1)),
+            subs: Array.isArray(l.subs) ? l.subs : null,
           }))
           .filter(l => Number.isFinite(l.sec))
           .sort((a, b) => a.sec - b.sec || a.no - b.no)
       : [];
+    const rawOrderCount = toNum(raw.rawOrderCount) ?? (legs.length ? legs.reduce((s, l) => s + (l.n || 1), 0) : 0);
     const anomalies = Array.isArray(raw.anomalies) ? [...raw.anomalies] : [];
     const isOpen = !!raw.isOpen;
     if (!isOpen && Number.isFinite(closeSec) && closeSec < openSec && !anomalies.includes('inverted_time')) {
@@ -189,6 +196,7 @@
       closeConf: raw.closeConf || null,
       legComp: raw.legComp || null,
       legs,
+      rawOrderCount,
       anomalies,
       concurrent: toNum(raw.concurrent) || 0,
       note: raw.note || null,
@@ -739,6 +747,136 @@
     return { bars: [], source: '', scale: 1, basisPct: null, absErrPct: null, okPrice: false, covered: false, tried };
   }
 
+  function fmtNumShort(px) {
+    const n = Number(px);
+    if (!Number.isFinite(n)) return '—';
+    const d = calcPrecision(n);
+    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+
+  function isSameExchangeSource(tradeEx, source) {
+    const src = String(source || '').toLowerCase();
+    if (!src || src.includes('本地csv')) return true;
+    if (tradeEx === 'binance') return src.includes('binance');
+    if (tradeEx === 'okx') return src.includes('okx');
+    return false;
+  }
+
+  function analyzeEntryPriceDrift(trade, bars, stepSec = M15_SEC, source = '') {
+    if (!trade || !Number.isFinite(trade.openPx) || trade.openPx <= 0 || !Array.isArray(bars) || !bars.length) {
+      return null;
+    }
+    const openSec = Math.min(trade.openSec, trade.closeSec);
+    const closeSec = Math.max(trade.openSec, trade.closeSec);
+    const openBucket = Math.floor(openSec / stepSec) * stepSec;
+    const closeBucket = Math.floor(closeSec / stepSec) * stepSec;
+
+    let openBar = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < bars.length; i++) {
+      const d = Math.abs(bars[i].time - openBucket);
+      if (d < bestDist) { bestDist = d; openBar = bars[i]; }
+      if (bars[i].time > openBucket + stepSec * 2) break;
+    }
+    if (!openBar || bestDist > stepSec) return null;
+
+    const sameExchange = isSameExchangeSource(trade.ex, source);
+    let holdMinLow = openBar.low;
+    let holdMaxHigh = openBar.high;
+    let holdBarCount = 0;
+    for (let i = 0; i < bars.length; i++) {
+      const b = bars[i];
+      if (b.time < openBucket) continue;
+      if (b.time > closeBucket) break;
+      if (b.low < holdMinLow) holdMinLow = b.low;
+      if (b.high > holdMaxHigh) holdMaxHigh = b.high;
+      holdBarCount++;
+    }
+
+    const openPx = trade.openPx;
+    const legs = Array.isArray(trade.legs) ? trade.legs : [];
+    const openLegs = legs.filter(l => l.act === 'open' && Number.isFinite(l.px));
+    const openLegsCount = openLegs.reduce((s, l) => s + (l.n || 1), 0);
+    const firstOpenLeg = openLegs.length && Math.abs(openLegs[0].sec - openSec) <= Math.max(300, stepSec)
+      ? openLegs[0]
+      : null;
+    const firstLegPx = firstOpenLeg ? firstOpenLeg.px : null;
+    const firstLegInFirstBar = firstLegPx != null
+      ? (firstLegPx >= openBar.low * 0.999 && firstLegPx <= openBar.high * 1.001)
+      : false;
+
+    const inFirstBar = openPx >= openBar.low * 0.9995 && openPx <= openBar.high * 1.0005;
+    if (inFirstBar) {
+      return {
+        kind: 'exact',
+        isDrifted: false,
+        isWeightedAvg: false,
+        sameExchange,
+        openBar: { time: openBar.time, low: openBar.low, high: openBar.high },
+        holdRange: { low: holdMinLow, high: holdMaxHigh, bars: holdBarCount },
+        gapPct: 0,
+        firstLegPx,
+        openLegsCount,
+        label: null,
+        summary: null,
+      };
+    }
+
+    const edgePx = openPx < openBar.low ? openBar.low : openBar.high;
+    const gapPct = +(((openPx - edgePx) / edgePx) * 100).toFixed(2);
+    const inHoldRange = holdBarCount >= 2 && openPx >= holdMinLow * 0.998 && openPx <= holdMaxHigh * 1.002;
+
+    if ((inHoldRange && sameExchange) || (firstLegInFirstBar && openLegsCount > 1)) {
+      const isLong = trade.side === 1;
+      const isDca = isLong ? (openPx < openBar.low) : (openPx > openBar.high);
+      const kind = isDca ? 'dca_down' : 'pyramid_up';
+      const dirWord = isDca
+        ? (isLong ? '浮亏补仓摊低均价' : '浮亏补仓拉高均价')
+        : (isLong ? '浮盈加仓/滚仓抬高均价' : '浮盈加仓/滚仓压低均价');
+      const label = firstLegPx != null
+        ? (isDca ? '多腿补仓均价' : '多腿滚仓均价')
+        : (isDca ? '汇总均价·浮亏补仓' : '汇总均价·浮盈加仓');
+      const cmpWord = gapPct > 0 ? `高于首柱上沿 +${gapPct}%` : `低于首柱下沿 ${Math.abs(gapPct)}%`;
+      const summary = firstLegPx != null
+        ? `首开成交价 ${fmtNumShort(firstLegPx)}（落于首根K线内），因盘中共 ${openLegsCount} 笔开/加仓，全仓加权均价移至 ${fmtNumShort(openPx)}（${dirWord}）；蓝线标注为全仓开仓均价`
+        : `首开柱区间 ${fmtNumShort(openBar.low)} ~ ${fmtNumShort(openBar.high)}，记录开仓均价 ${fmtNumShort(openPx)}（${cmpWord}），但完全落于持仓区间 [${fmtNumShort(holdMinLow)} ~ ${fmtNumShort(holdMaxHigh)}] 内 — 属交易所「首次开仓时间 + 全仓加权均价」口径，盘中大概率存在${dirWord}`;
+
+      return {
+        kind,
+        isDrifted: true,
+        isWeightedAvg: true,
+        sameExchange,
+        openBar: { time: openBar.time, low: openBar.low, high: openBar.high },
+        holdRange: { low: holdMinLow, high: holdMaxHigh, bars: holdBarCount },
+        gapPct,
+        firstLegPx,
+        openLegsCount,
+        label,
+        summary,
+      };
+    }
+
+    const kind = !sameExchange ? 'cross_exchange_basis' : 'out_of_hold_range';
+    const label = !sameExchange ? '异所替代源/基差' : '开仓价偏离持仓区间';
+    const summary = !sameExchange
+      ? `当前行情来自 ${source || '异所'}，记录开仓价 ${fmtNumShort(openPx)} 与首开柱存在 ${gapPct > 0 ? '+' : ''}${gapPct}% 价差（可能为异所替代源或现货/合约基差）`
+      : `记录开仓价 ${fmtNumShort(openPx)} 偏离持仓期间 K 线极值 [${fmtNumShort(holdMinLow)} ~ ${fmtNumShort(holdMaxHigh)}]（${gapPct > 0 ? '+' : ''}${gapPct}%），请核实合约换算或原始记录`;
+
+    return {
+      kind,
+      isDrifted: true,
+      isWeightedAvg: false,
+      sameExchange,
+      openBar: { time: openBar.time, low: openBar.low, high: openBar.high },
+      holdRange: { low: holdMinLow, high: holdMaxHigh, bars: holdBarCount },
+      gapPct,
+      firstLegPx,
+      openLegsCount,
+      label,
+      summary,
+    };
+  }
+
   async function fetchTradeTriTfKlines(trade, opts = {}) {
     const plan = computeTradeWindows(trade, opts);
     const routes = buildSymbolRoutes(trade);
@@ -758,6 +896,7 @@
     }
 
     const warnings = [];
+    const infos = [];
     if (plan.inverted) warnings.push('原始记录存在时间倒挂（平仓时间早于开仓时间），已按最早/最晚时间对齐窗口');
     if (plan.isOpen) warnings.push('当前持仓尚未平仓，平仓后 K 线截断至当前最新已收盘柱');
     if (plan.windows['15m'].postCapped) warnings.push(`平仓距当前较近，15m 平仓后仅可用 ${plan.windows['15m'].postAvailBars} 根`);
@@ -765,10 +904,15 @@
     if (!r1h.bars.length && r15m.bars.length) warnings.push('1H 原始流缺失，将由 15m 聚合补齐');
     if (!r4h.bars.length && (r1h.bars.length || r15m.bars.length)) warnings.push('4H 原始流缺失，将由小周期聚合补齐');
     const primaryRes = r15m.bars.length ? r15m : (r1h.bars.length ? r1h : r4h);
-    if (primaryRes.basisPct != null && Math.abs(primaryRes.basisPct) > 2) {
-      warnings.push(`开仓价与拉取行情存在 ${primaryRes.basisPct > 0 ? '+' : ''}${primaryRes.basisPct}% 价差（可能为异所替代源或合约基差）`);
+    const primaryStep = r15m.bars.length ? M15_SEC : (r1h.bars.length ? H1_SEC : H4_SEC);
+    const entryDrift = analyzeEntryPriceDrift(trade, primaryRes.bars, primaryStep, primaryRes.source);
+
+    if (entryDrift?.isWeightedAvg && entryDrift.summary) {
+      infos.push(entryDrift.summary);
+    } else if (primaryRes.basisPct != null && Math.abs(primaryRes.basisPct) > 2) {
+      warnings.push(entryDrift?.summary || `开仓价与拉取行情存在 ${primaryRes.basisPct > 0 ? '+' : ''}${primaryRes.basisPct}% 价差（可能为异所替代源或合约基差）`);
     }
-    if (!primaryRes.okPrice && primaryRes.absErrPct != null) {
+    if (!primaryRes.okPrice && primaryRes.absErrPct != null && !entryDrift?.isWeightedAvg) {
       warnings.push(`⚠ 行情价格与记录开仓价偏差较大 (${primaryRes.absErrPct}%)，请核实该币是否经历更名/缩股`);
     }
 
@@ -781,6 +925,8 @@
       bars4h: r4h.bars,
       sources: { '4H': r4h.source, '1H': r1h.source, '15m': r15m.source },
       basisPct: primaryRes.basisPct,
+      entryDrift,
+      infos,
       warnings,
       fetchedAt: Date.now(),
     };
@@ -1135,6 +1281,9 @@
       '4H': computePreContext(bundle.bars4h, openSec, openPx, H4_SEC),
     };
 
+    const primarySrc = bundle.sources?.['15m'] || bundle.sources?.['1H'] || bundle.sources?.['4H'] || '';
+    const entryDrift = analyzeEntryPriceDrift(trade, baseBars, stepSec, primarySrc);
+
     return {
       holdBarsCount: holdBars.length,
       openPx,
@@ -1154,6 +1303,7 @@
       postHorizons,
       postVerdict,
       preContext,
+      entryDrift,
     };
   }
 
@@ -1587,7 +1737,7 @@
     computeTradeWindows, parseSymbolParts, buildSymbolRoutes,
     mergeBars, parseOhlcvRows, parseCsvKlines, unzipAllEntries, unzipFirstText,
     scaleBars, alignBarsToRef, hasWindowCoverage,
-    fetchTradeTriTfKlines,
+    analyzeEntryPriceDrift, fetchTradeTriTfKlines,
     aggregateSubBars, buildTriTfFrame,
     computeSma, computeMacd, computeAtr, computeLiveState,
     computeTradePathology,

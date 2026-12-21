@@ -45,16 +45,30 @@ function aggExact(bars15m, bucketSec) {
   return out;
 }
 
-test('built-in trader dataset json has exact 4 datasets, 5035 trades, 43 legs, and anomaly tags', () => {
+test('built-in trader dataset json has exact 4 datasets, 5035 trades, 2351 熬鹰 orders + 41 老恶魔 legs, and anomaly tags', () => {
   const jsonPath = path.join(APP, 'data-traders/traders-2026-12-21.json');
   assert.ok(fs.existsSync(jsonPath), 'built-in dataset file should exist');
   const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  assert.equal(data.version, 2);
   assert.equal(data.datasets.length, 4);
   assert.equal(data.trades.length, 5035);
   const byDs = Object.fromEntries(data.datasets.map(d => [d.id, d.tradeCount]));
   assert.deepEqual(byDs, { aoying_2026: 122, laoemo_2026: 15, bll_2026: 91, bll_hist: 4807 });
-  const totalLegs = data.trades.reduce((s, t) => s + (t.legs?.length || 0), 0);
-  assert.equal(totalLegs, 43);
+
+  const aoying = data.trades.filter(t => t.ds === 'aoying_2026');
+  const aoyingWithLegs = aoying.filter(t => Array.isArray(t.legs) && t.legs.length > 0);
+  assert.equal(aoyingWithLegs.length, 56); // 55 closed + 1 open
+  const aoyingWaves = aoyingWithLegs.reduce((s, t) => s + t.legs.length, 0);
+  assert.equal(aoyingWaves, 216);
+  const aoyingRawOrders = aoyingWithLegs.reduce((s, t) => s + (t.rawOrderCount || 0), 0);
+  assert.equal(aoyingRawOrders, 2351);
+  // Every wave's sub-orders + single-order waves sum to exact 2,351
+  const aoyingSubSum = aoyingWithLegs.reduce((s, t) => s + t.legs.reduce((ls, l) => ls + (Array.isArray(l.subs) ? l.subs.length : 1), 0), 0);
+  assert.equal(aoyingSubSum, 2351);
+
+  const laoLegs = data.trades.filter(t => t.ds === 'laoemo_2026').reduce((s, t) => s + (t.legs?.length || 0), 0);
+  assert.equal(laoLegs, 41);
+
   const invCount = data.trades.filter(t => (t.anomalies || []).includes('inverted_time')).length;
   assert.equal(invCount, 7);
   const openPos = data.trades.filter(t => t.isOpen);
@@ -272,3 +286,63 @@ test('computeTraderLogicProfile, exportProfileMarkdown & concurrency helpers', (
   assert.match(md, /交易员逻辑拆解研报/);
   assert.match(md, /4H MA20 回踩放量/);
 });
+
+test('analyzeEntryPriceDrift: distinguishes weighted-avg DCA/pyramiding from cross-exchange basis', () => {
+  const start = Date.UTC(2026, 6, 31, 1, 0, 0) / 1000; // 2026-07-31 09:00 BJT
+  // Bar 0 (open bar): [64698.5, 65391.3]; Bar 1..4 dips to 62228.8 then rebounds to 66400
+  const bars = [
+    { time: start, open: 65200, high: 65391.3, low: 64698.5, close: 64900, volume: 100 },
+    { time: start + 900, open: 64900, high: 65000, low: 63500, close: 63600, volume: 120 },
+    { time: start + 1800, open: 63600, high: 63800, low: 62228.8, close: 62800, volume: 150 },
+    { time: start + 2700, open: 62800, high: 66400, low: 62700, close: 65900, volume: 180 },
+  ];
+
+  // 1) Exact inside first bar
+  const tExact = Core.normalizeTradeRecord({ id: 'd0', ex: 'binance', sym: 'BTCUSDT', side: 1, openSec: start + 180, closeSec: start + 2700, openPx: 64910 });
+  const rExact = Core.analyzeEntryPriceDrift(tExact, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT');
+  assert.equal(rExact.kind, 'exact');
+  assert.equal(rExact.isWeightedAvg, false);
+
+  // 2) Long DCA down (熬鹰 #1 BTCUSDT exact scenario)
+  const tDca = Core.normalizeTradeRecord({ id: 'd1', ex: 'binance', sym: 'BTCUSDT', side: 1, openSec: start + 180, closeSec: start + 2700, openPx: 63840.82 });
+  const rDca = Core.analyzeEntryPriceDrift(tDca, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT');
+  assert.equal(rDca.kind, 'dca_down');
+  assert.equal(rDca.isWeightedAvg, true);
+  assert.equal(rDca.sameExchange, true);
+  assert.ok(rDca.gapPct < -1);
+  assert.match(rDca.summary, /浮亏补仓摊低均价/);
+
+  // 3) Long pyramid up with multi-leg details
+  const tPyr = Core.normalizeTradeRecord({
+    id: 'd2', ex: 'binance', sym: 'BTCUSDT', side: 1,
+    openSec: start + 180, closeSec: start + 2700, openPx: 65950,
+    legs: [
+      { no: 1, sec: start + 180, act: 'open', actLabel: '首开多', px: 64900, qty: 1, n: 1 },
+      { no: 2, sec: start + 2700, act: 'open', actLabel: '加仓', px: 66200, qty: 4, n: 2 },
+    ],
+  });
+  const rPyr = Core.analyzeEntryPriceDrift(tPyr, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT');
+  assert.equal(rPyr.kind, 'pyramid_up');
+  assert.equal(rPyr.isWeightedAvg, true);
+  assert.equal(rPyr.firstLegPx, 64900);
+  assert.equal(rPyr.openLegsCount, 3);
+  assert.match(rPyr.summary, /浮盈加仓\/滚仓抬高均价/);
+
+  // 4) Short DCA up (openPx > first bar high) & Short pyramid down (openPx < first bar low)
+  const tShortDca = Core.normalizeTradeRecord({ id: 'd3', ex: 'binance', sym: 'BTCUSDT', side: -1, openSec: start + 180, closeSec: start + 2700, openPx: 65900 });
+  assert.equal(Core.analyzeEntryPriceDrift(tShortDca, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT').kind, 'dca_down');
+  const tShortPyr = Core.normalizeTradeRecord({ id: 'd4', ex: 'binance', sym: 'BTCUSDT', side: -1, openSec: start + 180, closeSec: start + 2700, openPx: 63500 });
+  assert.equal(Core.analyzeEntryPriceDrift(tShortPyr, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT').kind, 'pyramid_up');
+
+  // 5) Cross-exchange fallback -> NOT classified as weighted avg
+  const rCross = Core.analyzeEntryPriceDrift(tDca, bars, Core.M15_SEC, 'OKX BTC-USDT-SWAP');
+  assert.equal(rCross.kind, 'cross_exchange_basis');
+  assert.equal(rCross.isWeightedAvg, false);
+
+  // 6) Outside entire holding range -> out_of_hold_range
+  const tOut = Core.normalizeTradeRecord({ id: 'd5', ex: 'binance', sym: 'BTCUSDT', side: 1, openSec: start + 180, closeSec: start + 2700, openPx: 59000 });
+  const rOut = Core.analyzeEntryPriceDrift(tOut, bars, Core.M15_SEC, 'Binance UM归档 BTCUSDT');
+  assert.equal(rOut.kind, 'out_of_hold_range');
+  assert.equal(rOut.isWeightedAvg, false);
+});
+
