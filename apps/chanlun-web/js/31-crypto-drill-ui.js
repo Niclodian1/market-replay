@@ -650,7 +650,7 @@
         const pTs = d.timeline[prevIdx];
         const nTs = d.timeline[ST.cursorIdx];
         const passId = ST.freeCovPassId || (ST.freeCovPassId = root.CoverageCore?.makePassId?.('cp') || `cp-${Date.now()}`);
-        for (const s of d.symbols) {
+        for (const s of ST.symbols) {
           root.ReplayCoverage.onReplayStep(s, d.tf, pTs, nTs, 'crypto', passId);
         }
       }
@@ -971,18 +971,25 @@
 
   function mountCharts() {
     destroyCharts();
+    if (!root.LightweightCharts || !ST.drill) return;
+    const pal = chartPalette();
+    for (const sym of ST.drill.symbols) {
+      mountSingleChart(sym, pal);
+    }
+  }
+
+  function mountSingleChart(sym, palOverride) {
     const L = root.LightweightCharts;
     if (!L || !ST.drill) return;
-    const pal = chartPalette();
-
-    for (const sym of ST.drill.symbols) {
-      const host = document.getElementById(`cdChart_${sym}`);
-      const hud = document.getElementById(`cdHud_${sym}`);
-      const distEl = document.getElementById(`cdDist_${sym}`);
-      if (!host) continue;
-      const samplePx = ST.drill.aligned[sym]?.[ST.drill.startIdx]?.close || 100;
-      const prec = C().calcPrecision(samplePx);
-      const minMove = Math.pow(10, -prec);
+    if (ST.charts[sym]?.chart) return;
+    const pal = palOverride || chartPalette();
+    const host = document.getElementById(`cdChart_${sym}`);
+    const hud = document.getElementById(`cdHud_${sym}`);
+    const distEl = document.getElementById(`cdDist_${sym}`);
+    if (!host) return;
+    const samplePx = ST.drill.aligned[sym]?.[ST.drill.startIdx]?.close || 100;
+    const prec = C().calcPrecision(samplePx);
+    const minMove = Math.pow(10, -prec);
 
       const chart = L.createChart(host, {
         autoSize: true,
@@ -1285,7 +1292,6 @@
           }
         }
       });
-    }
   }
 
   function renderPaneHud(sym) {
@@ -2013,8 +2019,17 @@
       const wasHidden = el.hidden;
       const nextHidden = !visSet.has(s);
       el.hidden = nextHidden;
+      if (nextHidden && ST.charts[s]) {
+        hidePaneDistTag(ST.charts[s]);
+      }
       if (wasHidden && !nextHidden && ST.charts[s]) {
         ST.charts[s].needsRangeSync = true;
+      }
+      const activeIdx = ST.symbols.indexOf(s);
+      const kbdEl = el.querySelector('.cd-idx-kbd');
+      if (kbdEl && activeIdx >= 0) {
+        kbdEl.textContent = String(activeIdx + 1);
+        kbdEl.title = `按 ${activeIdx + 1} 聚焦此品种`;
       }
       el.classList.toggle('is-focus', s === ST.focusSym);
       el.classList.toggle('is-main-slot', !lay.isCompact && n === 3 && ST.layout3 === 'focus' && s === ST.focusSym);
@@ -2025,65 +2040,205 @@
     });
   }
 
+  function buildPaneHtml(sym, idx) {
+    const meta = C().SYMBOLS[sym];
+    return `
+      <section class="cd-pane${sym === ST.focusSym ? ' is-focus' : ''}" data-sym="${sym}">
+        <div class="cd-pane-head" data-pane-head="${sym}">
+          <div class="cd-ph-left">
+            <span class="cd-idx-kbd" title="按 ${idx + 1} 聚焦此品种">${idx + 1}</span>
+            <span class="cd-sym-dot" style="background:${meta.color}"></span>
+            <b class="cd-sym-name" id="cdSymName_${sym}">${esc(displaySymLabel(sym))}</b>
+            <span class="cd-ph-px tnum" id="cdPx_${sym}">—</span>
+            <span class="cd-ph-chg tnum" id="cdChg_${sym}"></span>
+            <span class="cd-ph-rs tnum" id="cdRs_${sym}"></span>
+            <span class="cd-ph-1d" id="cd1d_${sym}"></span>
+          </div>
+          <div class="cd-ph-right">
+            <span class="cd-ph-pos" id="cdPos_${sym}"></span>
+            <button type="button" class="cd-mini-btn cd-swap-btn" data-swap="${sym}" title="切换此窗格对比品种" hidden>⇄</button>
+            <button type="button" class="cd-mini-btn cd-zoom-btn" data-zoom="${sym}" title="放大单图 / 恢复多图 (快捷键 F 或双击标题)">⛶</button>
+          </div>
+        </div>
+        <div class="cd-chart-wrap">
+          <div class="cd-chart-hud tnum" id="cdHud_${sym}"></div>
+          <div class="cd-stop-drag-badge tnum" id="cdStopDragBadge_${sym}" hidden></div>
+          <div class="dist-tag cd-dist-tag" id="cdDist_${sym}" aria-hidden="true"></div>
+          <div class="cd-chart-host" id="cdChart_${sym}"></div>
+        </div>
+      </section>`;
+  }
+
+  function bindPaneElement(el) {
+    if (!el || el._cdBound) return;
+    el._cdBound = true;
+    el.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      setFocusSym(el.dataset.sym);
+    });
+    const head = el.querySelector('[data-pane-head]');
+    if (head) {
+      head.addEventListener('dblclick', e => {
+        if (e.target.closest('button')) return;
+        toggleZoomSym(head.dataset.paneHead);
+      });
+    }
+    const swapBtn = el.querySelector('[data-swap]');
+    if (swapBtn) {
+      swapBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        swapDualPane(swapBtn.dataset.swap);
+      });
+    }
+    const zoomBtn = el.querySelector('[data-zoom]');
+    if (zoomBtn) {
+      zoomBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        toggleZoomSym(zoomBtn.dataset.zoom);
+      });
+    }
+  }
+
+  function ensurePaneMounted(sym) {
+    const stage = document.getElementById('cdStage');
+    if (!stage) return null;
+    const existing = stage.querySelector(`.cd-pane[data-sym="${sym}"]`);
+    if (existing) return existing;
+    const order = C().SYMBOL_ORDER || ['BTC', 'ETH', 'SOL'];
+    const targetRank = order.indexOf(sym);
+    const tpl = document.createElement('template');
+    tpl.innerHTML = buildPaneHtml(sym, Math.max(0, ST.symbols.indexOf(sym))).trim();
+    const node = tpl.content.firstElementChild;
+    if (!node) return null;
+    let insertBeforeEl = null;
+    for (const child of stage.querySelectorAll('.cd-pane')) {
+      const rank = order.indexOf(child.dataset.sym);
+      if (rank > targetRank) { insertBeforeEl = child; break; }
+    }
+    stage.insertBefore(node, insertBeforeEl);
+    bindPaneElement(node);
+    return node;
+  }
+
   function renderStageLayout() {
     const stage = document.getElementById('cdStage');
     if (!stage) return;
     const syms = ST.drill ? ST.drill.symbols : ST.symbols;
-    stage.innerHTML = syms.map((sym, idx) => {
-      const meta = C().SYMBOLS[sym];
-      return `
-        <section class="cd-pane${sym === ST.focusSym ? ' is-focus' : ''}" data-sym="${sym}">
-          <div class="cd-pane-head" data-pane-head="${sym}">
-            <div class="cd-ph-left">
-              <span class="cd-idx-kbd" title="按 ${idx + 1} 聚焦此品种">${idx + 1}</span>
-              <span class="cd-sym-dot" style="background:${meta.color}"></span>
-              <b class="cd-sym-name" id="cdSymName_${sym}">${esc(displaySymLabel(sym))}</b>
-              <span class="cd-ph-px tnum" id="cdPx_${sym}">—</span>
-              <span class="cd-ph-chg tnum" id="cdChg_${sym}"></span>
-              <span class="cd-ph-rs tnum" id="cdRs_${sym}"></span>
-              <span class="cd-ph-1d" id="cd1d_${sym}"></span>
-            </div>
-            <div class="cd-ph-right">
-              <span class="cd-ph-pos" id="cdPos_${sym}"></span>
-              <button type="button" class="cd-mini-btn cd-swap-btn" data-swap="${sym}" title="切换此窗格对比品种" hidden>⇄</button>
-              <button type="button" class="cd-mini-btn cd-zoom-btn" data-zoom="${sym}" title="放大单图 / 恢复多图 (快捷键 F 或双击标题)">⛶</button>
-            </div>
-          </div>
-          <div class="cd-chart-wrap">
-            <div class="cd-chart-hud tnum" id="cdHud_${sym}"></div>
-            <div class="cd-stop-drag-badge tnum" id="cdStopDragBadge_${sym}" hidden></div>
-            <div class="dist-tag cd-dist-tag" id="cdDist_${sym}" aria-hidden="true"></div>
-            <div class="cd-chart-host" id="cdChart_${sym}"></div>
-          </div>
-        </section>`;
-    }).join('');
-
-    stage.querySelectorAll('.cd-pane').forEach(el => {
-      el.addEventListener('pointerdown', e => {
-        if (e.target.closest('button')) return;
-        setFocusSym(el.dataset.sym);
-      });
-    });
-    stage.querySelectorAll('[data-pane-head]').forEach(el => {
-      el.addEventListener('dblclick', e => {
-        if (e.target.closest('button')) return;
-        toggleZoomSym(el.dataset.paneHead);
-      });
-    });
-    stage.querySelectorAll('[data-swap]').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        swapDualPane(btn.dataset.swap);
-      });
-    });
-    stage.querySelectorAll('[data-zoom]').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        toggleZoomSym(btn.dataset.zoom);
-      });
-    });
-
+    stage.innerHTML = syms.map((sym, idx) => buildPaneHtml(sym, idx)).join('');
+    stage.querySelectorAll('.cd-pane').forEach(bindPaneElement);
     applyStageGridClasses();
+  }
+
+  const _attachingSyms = new Set();
+
+  // 局中无感增删品种：已加载品种仅做收回/展开（0 网络请求、不丢步数与持仓）；未预载品种按当前时间轴单独补拉并叠加
+  async function toggleDrillSymbol(sym) {
+    const has = ST.symbols.includes(sym);
+    if (has && ST.symbols.length <= 1) {
+      root.showToast?.('至少需要保留 1 个交易品种', 'info', 1600);
+      return;
+    }
+
+    const next = has
+      ? ST.symbols.filter(x => x !== sym)
+      : C().normalizeSelectedSymbols([...ST.symbols, sym]);
+
+    // 尚未出题时仅更新偏好与顶栏状态
+    if (!ST.drill) {
+      ST.symbols = next;
+      if (!next.includes(ST.focusSym)) ST.focusSym = next[0];
+      if (ST.compareSym && (!next.includes(ST.compareSym) || ST.compareSym === ST.focusSym)) ST.compareSym = null;
+      if (ST.zoomSym && !next.includes(ST.zoomSym)) ST.zoomSym = null;
+      savePrefs();
+      renderHeader();
+      return;
+    }
+
+    const alreadyLoaded = !!ST.drill.aligned?.[sym];
+    if (has || alreadyLoaded) {
+      captureVisibleRange();
+      const prevFocus = ST.focusSym;
+      ST.symbols = next;
+      if (!next.includes(ST.focusSym)) ST.focusSym = next[0];
+      if (ST.compareSym && (!next.includes(ST.compareSym) || ST.compareSym === ST.focusSym)) ST.compareSym = null;
+      if (ST.zoomSym && !next.includes(ST.zoomSym)) ST.zoomSym = null;
+      if (next.length <= 1) ST.mobileLayout = 'single';
+      else if (next.length === 2 && ST.mobileLayout === 'all') ST.mobileLayout = 'dual';
+
+      if (!has && !ST.charts[sym]) {
+        ensurePaneMounted(sym);
+        mountSingleChart(sym, chartPalette());
+      }
+      savePrefs();
+      applyStageGridClasses();
+      if (ST.lastFrame) {
+        const anchorSym = ST.symbols.includes(ST.lastFrame.anchorSym) ? ST.lastFrame.anchorSym : ST.symbols[0];
+        for (const s of ST.symbols) {
+          const fs = ST.lastFrame.perSym?.[s];
+          if (fs) renderPaneHeader(s, fs, anchorSym);
+        }
+      }
+      if (ST.focusSym !== prevFocus) syncQuickOrderSym(ST.focusSym);
+      renderHeader();
+      renderTransport();
+      resizeVisibleCharts({ syncRange: true });
+      return;
+    }
+
+    // 展开一个本局尚未拉取过的品种：按当前局时间轴单独拉取并叠加，不中断/重置当前复盘
+    if (_attachingSyms.has(sym)) return;
+    const drillRef = ST.drill;
+    const tl = drillRef.timeline || [];
+    if (!tl.length) return;
+
+    const minAvail = C().effectiveInceptionSec([sym]);
+    if (tl[0] < minAvail - 2 * C().DAY_SEC) {
+      root.showToast?.(`当前局日期早于 ${sym} 上线时间，无法叠加 ${sym} 图表`, 'info', 2600);
+      return;
+    }
+
+    _attachingSyms.add(sym);
+    root.showToast?.(`正在为当前局加载 ${sym} 对齐 K 线…`, 'info', 2200);
+    try {
+      const tfSec = drillRef.tfSec || C().TF_SEC[drillRef.tf] || C().H1_SEC;
+      const chunkStart = tl[0] - 4 * tfSec;
+      const chunkEnd = tl[tl.length - 1] + 4 * tfSec;
+      const [dailyMap, chunkRes] = await Promise.all([
+        ensureDailyForSymbols([sym]),
+        fetchChunkCached(sym, drillRef.tf, chunkStart, chunkEnd),
+      ]);
+      // 若等待期间用户已切换或新开了一局，直接放弃写入
+      if (ST.drill !== drillRef) return;
+
+      const alignedRes = C().alignSymbolOntoTimeline(chunkRes?.bars, tl);
+      if (!alignedRes.ok) {
+        root.showToast?.(`⚠ ${sym} ${alignedRes.reason || '数据不足，无法与当前局对齐'}`, 'warn', 2600);
+        return;
+      }
+
+      drillRef.aligned[sym] = alignedRes.bars;
+      if (dailyMap?.[sym]) {
+        if (!drillRef.dailyBySym) drillRef.dailyBySym = {};
+        drillRef.dailyBySym[sym] = dailyMap[sym];
+      }
+      drillRef.symbols = C().normalizeSelectedSymbols([...drillRef.symbols, sym]);
+
+      captureVisibleRange();
+      ST.symbols = C().normalizeSelectedSymbols([...ST.symbols, sym]);
+      if (ST.symbols.length === 2 && ST.mobileLayout === 'all') ST.mobileLayout = 'dual';
+      ensurePaneMounted(sym);
+      mountSingleChart(sym, chartPalette());
+      savePrefs();
+      applyStageGridClasses();
+      renderFrame({ fitMode: 'none' });
+      renderHeader();
+      resizeVisibleCharts({ syncRange: true });
+      root.showToast?.(`✓ 已叠加 ${sym} 图表（当前步数与持仓已保留）`, 'ok', 2000);
+    } catch (err) {
+      root.showToast?.(`⚠ 加载 ${sym} 失败：${err?.message || err}`, 'warn', 2600);
+    } finally {
+      _attachingSyms.delete(sym);
+    }
   }
 
   function renderPaneHeader(sym, fs, anchorSym) {
@@ -2165,13 +2320,14 @@
   }
 
   function buildMultiSparkSvg(frame) {
-    if (!frame || frame.symbols.length < 2) return '';
+    const syms = (frame?.symbols || []).filter(s => ST.symbols.includes(s));
+    if (!frame || syms.length < 2) return '';
     const W = 132;
     const H = 24;
     let mn = -0.5;
     let mx = 0.5;
     let maxLen = 1;
-    for (const s of frame.symbols) {
+    for (const s of syms) {
       const arr = frame.perSym[s]?.sparkPct || [];
       if (arr.length > maxLen) maxLen = arr.length;
       for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; }
@@ -2180,7 +2336,7 @@
     const span = Math.max(0.5, mx - mn);
     const yOf = v => +(H - 2 - ((v - mn) / span) * (H - 4)).toFixed(1);
     const y0 = yOf(0);
-    const paths = frame.symbols.map(s => {
+    const paths = syms.map(s => {
       const arr = frame.perSym[s]?.sparkPct || [];
       const pts = arr.map((v, i) => `${+((i / Math.max(1, maxLen - 1)) * (W - 4) + 2).toFixed(1)},${yOf(v)}`).join(' ');
       return `<polyline fill="none" stroke="${C().SYMBOLS[s].color}" stroke-width="1.5" points="${pts}" />`;
@@ -2222,7 +2378,15 @@
 
     rootEl.querySelectorAll('[data-cd-mode]').forEach(b => b.classList.toggle('is-active', b.dataset.cdMode === ST.mode));
     rootEl.querySelectorAll('[data-cd-tf]').forEach(b => b.classList.toggle('is-active', b.dataset.cdTf === ST.tf));
-    rootEl.querySelectorAll('[data-cd-sym]').forEach(b => b.classList.toggle('is-active', ST.symbols.includes(b.dataset.cdSym)));
+    rootEl.querySelectorAll('[data-cd-sym]').forEach(b => {
+      const s = b.dataset.cdSym;
+      const active = ST.symbols.includes(s);
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+      b.title = active
+        ? `点击收回 ${s} 图表（保留当前进度，不重拉数据）`
+        : `点击展开 ${s} 图表`;
+    });
 
     const blindWrap = document.getElementById('cdBlindOpts');
     const freeWrap = document.getElementById('cdFreeOpts');
@@ -4597,29 +4761,9 @@
       startNewDrill({ tf });
     }));
 
-    // 1~3 个品种多选切换（至少保留 1 个）
+    // 1~3 个品种多选切换（至少保留 1 个；点击直接收回/展开对应图表，不重拉数据、不重置当前进度）
     el.querySelectorAll('[data-cd-sym]').forEach(btn => btn.addEventListener('click', () => {
-      const sym = btn.dataset.cdSym;
-      const has = ST.symbols.includes(sym);
-      if (has && ST.symbols.length <= 1) {
-        root.showToast?.('至少需要保留 1 个交易品种', 'info', 1600);
-        return;
-      }
-      const next = has ? ST.symbols.filter(x => x !== sym) : C().normalizeSelectedSymbols([...ST.symbols, sym]);
-      ST.symbols = next;
-      if (!next.includes(ST.focusSym)) ST.focusSym = next[0];
-      if (ST.compareSym && (!next.includes(ST.compareSym) || ST.compareSym === ST.focusSym)) ST.compareSym = null;
-      if (ST.zoomSym && !next.includes(ST.zoomSym)) ST.zoomSym = null;
-      if (next.length <= 1) ST.mobileLayout = 'single';
-      else if (next.length === 2 && ST.mobileLayout === 'all') ST.mobileLayout = 'dual';
-      savePrefs();
-      renderHeader();
-      // 若当前局已载入，保持原起点日期重新载入对应品种组合（无缝增减屏幕品种！）
-      if (ST.drill && ST.mode === 'free') {
-        startNewDrill({ symbols: next, targetStartSec: ST.drill.timeline[ST.drill.startIdx] });
-      } else {
-        startNewDrill({ symbols: next });
-      }
+      toggleDrillSymbol(btn.dataset.cdSym);
     }));
 
     document.getElementById('cdEraSel')?.addEventListener('change', e => {

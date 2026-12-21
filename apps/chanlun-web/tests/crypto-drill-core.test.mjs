@@ -489,3 +489,32 @@ test('14. calcCursorDist: 光标相对最新收盘价的波幅%、价差与回�
   assert.equal(Core.calcCursorDist(100, 0, 1, 10), null);
   assert.equal(Core.calcCursorDist(NaN, 100, 1, 10), null);
 });
+
+test('15. alignSymbolOntoTimeline: 局中无感叠加品种的对齐、单缺口前向补齐与上线前拒绝', () => {
+  const tl = Array.from({ length: 20 }, (_, i) => 1700000000 + i * 3600);
+  const fullBars = tl.map((time, i) => ({
+    time, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 10,
+  }));
+
+  // 1) 完整对齐
+  const ok1 = Core.alignSymbolOntoTimeline(fullBars, tl);
+  assert.equal(ok1.ok, true);
+  assert.equal(ok1.bars.length, tl.length);
+  assert.equal(ok1.matchedRatio, 1);
+
+  // 2) 缺失单根 (19/20 = 95% >= 90%) -> 用前一根收盘价平滑补齐
+  const missingOne = fullBars.filter((_, idx) => idx !== 5);
+  const ok2 = Core.alignSymbolOntoTimeline(missingOne, tl);
+  assert.equal(ok2.ok, true);
+  assert.equal(ok2.bars.length, tl.length);
+  assert.equal(ok2.bars[5].time, tl[5]);
+  assert.equal(ok2.bars[5].close, fullBars[4].close);
+  assert.equal(ok2.bars[5].volume, 0);
+
+  // 3) 覆盖率不足 (仅 5 根 / 20 根 = 25% < 90%) -> 拒绝叠加，保护当前局不被破坏
+  const tooSparse = fullBars.slice(15);
+  const bad = Core.alignSymbolOntoTimeline(tooSparse, tl);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.matchedRatio < 0.9);
+});
+

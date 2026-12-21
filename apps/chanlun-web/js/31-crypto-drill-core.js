@@ -391,6 +391,52 @@
     return { symbols: syms, timeline, aligned, gaps };
   }
 
+  /**
+   * 将单个新增品种的 K 线严格对齐到当前局已有 timeline 上（用于局中无感叠加未预载品种，不重置当前局进度）。
+   * 若匹配率低于 90%（如当前局早于该品种上线时间）则返回 { ok: false }。
+   */
+  function alignSymbolOntoTimeline(rawBars, timeline) {
+    if (!Array.isArray(timeline) || !timeline.length) {
+      return { ok: false, reason: '当前局时间轴为空', bars: [], matchedRatio: 0 };
+    }
+    const map = new Map();
+    for (const bar of (Array.isArray(rawBars) ? rawBars : [])) {
+      if (bar && Number.isFinite(bar.time)) map.set(bar.time, bar);
+    }
+    let matched = 0;
+    let firstValid = null;
+    for (const t of timeline) {
+      const hit = map.get(t);
+      if (hit) {
+        matched++;
+        if (!firstValid) firstValid = hit;
+      }
+    }
+    const matchedRatio = matched / timeline.length;
+    if (!firstValid || matchedRatio < 0.9) {
+      return { ok: false, reason: '该时段历史 K 线覆盖不足，无法与当前局对齐', bars: [], matchedRatio };
+    }
+    const out = [];
+    let last = firstValid;
+    for (const t of timeline) {
+      const hit = map.get(t);
+      if (hit) {
+        out.push(hit);
+        last = hit;
+      } else {
+        out.push({
+          time: t,
+          open: last.close,
+          high: last.close,
+          low: last.close,
+          close: last.close,
+          volume: 0,
+        });
+      }
+    }
+    return { ok: true, bars: out, matchedRatio };
+  }
+
   // ==================== 3. 两阶段智能出题器 ====================
 
   function computeEraBounds(eraId, symbols, tf, nowSec, opts = {}) {
@@ -1791,7 +1837,7 @@
     calcPrecision, fmtBjt, fmtBjtAxis, fmtRelativeStep,
     normalizeSelectedSymbols, effectiveInceptionSec, parseMaPeriods,
     mergeBars, parseOhlcvRows, fetchBinanceRange, fetchOkxRange, fetchSymbolRange, fetchDailySeries,
-    countGaps, alignMultiSymbolSeries,
+    countGaps, alignMultiSymbolSeries, alignSymbolOntoTimeline,
     computeEraBounds, pickDailyAnchors, scoreCandidateWindow, pickDrillStartIndex,
     computeCausalSMA, computeCausalMACD, computeCausalATR, computeCausalSwing,
     buildCausalDailyContext, buildCausalFrame,
