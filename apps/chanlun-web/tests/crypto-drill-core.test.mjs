@@ -317,4 +317,64 @@ test('computeThreeTierStops respects 5-bar causal fractals (zero-lookahead) and 
   assert.ok(Math.abs(actualRisk + 1500) < 1);
 });
 
+test('resolveCompactLayout defaults to single-chart on mobile, supports multi-chart toggle & landscape side-by-side, preserves desktop', () => {
+  const syms3 = ['BTC', 'ETH', 'SOL'];
+  const syms2 = ['BTC', 'ETH'];
+
+  // 1) 手机竖屏 390×844：默认单图聚焦当前品种
+  const mobSingle = Core.resolveCompactLayout({ width: 390, height: 844, symbols: syms3, focusSym: 'ETH', mobileMulti: false });
+  assert.equal(mobSingle.isCompact, true);
+  assert.equal(mobSingle.isLandscape, false);
+  assert.equal(mobSingle.singlePane, true);
+  assert.equal(mobSingle.gridClass, 'cd-grid-1');
+  assert.deepEqual(mobSingle.visibleSymbols, ['ETH']);
+  assert.equal(mobSingle.scrollable, false);
+
+  // 2) 手机竖屏 390×844 开启多图：3 品种可滚动堆叠；2 品种上下平分
+  const mobMulti3 = Core.resolveCompactLayout({ width: 390, height: 844, symbols: syms3, focusSym: 'BTC', mobileMulti: true });
+  assert.equal(mobMulti3.singlePane, false);
+  assert.equal(mobMulti3.gridClass, 'cd-grid-mob-stack');
+  assert.deepEqual(mobMulti3.visibleSymbols, syms3);
+  assert.equal(mobMulti3.scrollable, true);
+
+  const mobMulti2 = Core.resolveCompactLayout({ width: 390, height: 844, symbols: syms2, focusSym: 'BTC', mobileMulti: true });
+  assert.equal(mobMulti2.singlePane, false);
+  assert.equal(mobMulti2.gridClass, 'cd-grid-2-row');
+  assert.deepEqual(mobMulti2.visibleSymbols, syms2);
+  assert.equal(mobMulti2.scrollable, false);
+
+  // 3) 手机横屏 844×390：默认单图；开启多图后左右并排，不纵向挤扁
+  const landSingle = Core.resolveCompactLayout({ width: 844, height: 390, symbols: syms3, focusSym: 'SOL', mobileMulti: false });
+  assert.equal(landSingle.isCompact, true);
+  assert.equal(landSingle.isLandscape, true);
+  assert.equal(landSingle.singlePane, true);
+  assert.deepEqual(landSingle.visibleSymbols, ['SOL']);
+
+  const landMulti3 = Core.resolveCompactLayout({ width: 844, height: 390, symbols: syms3, focusSym: 'BTC', mobileMulti: true });
+  assert.equal(landMulti3.isCompact, true);
+  assert.equal(landMulti3.isLandscape, true);
+  assert.equal(landMulti3.singlePane, false);
+  assert.equal(landMulti3.gridClass, 'cd-grid-3-col');
+  assert.deepEqual(landMulti3.visibleSymbols, syms3);
+  assert.equal(landMulti3.scrollable, false);
+
+  // 4) 平板 820×1180：非紧凑模式，3 品种保持可滚动堆叠
+  const tablet = Core.resolveCompactLayout({ width: 820, height: 1180, symbols: syms3, focusSym: 'BTC', layout3: 'col' });
+  assert.equal(tablet.isCompact, false);
+  assert.equal(tablet.isTablet, true);
+  assert.equal(tablet.scrollable, true);
+
+  // 5) 桌面 1280×800：完全保留桌面排布与 zoomSym
+  const desk = Core.resolveCompactLayout({ width: 1280, height: 800, symbols: syms3, focusSym: 'BTC', layout3: 'focus' });
+  assert.equal(desk.isCompact, false);
+  assert.equal(desk.singlePane, false);
+  assert.equal(desk.gridClass, 'cd-grid-3-focus');
+  assert.deepEqual(desk.visibleSymbols, syms3);
+
+  const deskZoom = Core.resolveCompactLayout({ width: 1280, height: 800, symbols: syms3, focusSym: 'BTC', zoomSym: 'SOL' });
+  assert.equal(deskZoom.singlePane, true);
+  assert.equal(deskZoom.gridClass, 'cd-grid-zoom');
+  assert.deepEqual(deskZoom.visibleSymbols, ['SOL']);
+});
+
 

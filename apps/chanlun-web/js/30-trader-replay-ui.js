@@ -268,10 +268,10 @@
     const st = document.createElement('style');
     st.id = 'traderReplayStyles';
     st.textContent = `
-      #traderReplayRoot{position:fixed;inset:0;z-index:1090;background:#0b0e14;color:#e2e8f0;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;font-family:var(--font-sans,system-ui,-apple-system,sans-serif)}
+      #traderReplayRoot{--trp-sat:env(safe-area-inset-top,0px);--trp-sab:env(safe-area-inset-bottom,0px);--trp-sal:env(safe-area-inset-left,0px);--trp-sar:env(safe-area-inset-right,0px);position:fixed;inset:0;height:100dvh;z-index:1090;background:#0b0e14;color:#e2e8f0;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;overscroll-behavior:contain;font-family:var(--font-sans,system-ui,-apple-system,sans-serif)}
       #traderReplayRoot[hidden],#traderReplayRoot [hidden]{display:none !important}
       #traderReplayRoot *{box-sizing:border-box}
-      .trp-top{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid #1f2736;background:#10151f;flex:0 0 auto;flex-wrap:wrap}
+      .trp-top{display:flex;align-items:center;gap:8px;padding:calc(7px + var(--trp-sat)) calc(12px + var(--trp-sar)) 7px calc(12px + var(--trp-sal));border-bottom:1px solid #1f2736;background:#10151f;flex:0 0 auto;flex-wrap:wrap}
       .trp-brand{display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;white-space:nowrap}
       .trp-logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#2563eb,#0891b2);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800}
       .trp-ds-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
@@ -355,7 +355,7 @@
       .trp-spinner{width:24px;height:24px;border-radius:50%;border:2.5px solid #283650;border-top-color:#3b82f6;animation:trpSpin .8s linear infinite}
       @keyframes trpSpin{to{transform:rotate(360deg)}}
 
-      .trp-transport{flex:0 0 auto;border-top:1px solid #1d2636;background:#10151f;padding:7px 12px;display:flex;flex-direction:column;gap:6px}
+      .trp-transport{flex:0 0 auto;border-top:1px solid #1d2636;background:#10151f;padding:7px calc(12px + var(--trp-sar)) calc(7px + var(--trp-sab)) calc(12px + var(--trp-sal));display:flex;flex-direction:column;gap:6px}
       .trp-tr-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
       .trp-seg{display:inline-flex;border:1px solid #263248;border-radius:6px;overflow:hidden}
       .trp-seg button{border:0;border-right:1px solid #263248;background:#141b28;color:#94a3b8;padding:3px 8px;font-size:11.5px;cursor:pointer;font-family:inherit}
@@ -449,7 +449,7 @@
       }
       @media (max-width: 899px) {
         .trp-mob-tabs{display:flex}
-        .trp-left,.trp-right{position:fixed;top:48px;bottom:0;z-index:35;box-shadow:0 12px 36px rgba(0,0,0,.45)}
+        .trp-left,.trp-right{position:fixed;top:calc(48px + var(--trp-sat));bottom:0;z-index:35;box-shadow:0 12px 36px rgba(0,0,0,.45);padding-bottom:var(--trp-sab)}
         .trp-left{left:0;width:84vw;max-width:320px}
         .trp-right{right:0;width:86vw;max-width:340px}
         .trp-arena{grid-template-columns:1fr !important;grid-template-rows:1fr !important}

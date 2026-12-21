@@ -1582,6 +1582,100 @@
     };
   }
 
+  /**
+   * 计算加密货币复盘工坊的自适应视口排布（纯函数）。
+   * - 窄屏 (<=768px) 或矮横屏 (height<=500 且横屏) 进入紧凑极简模式；
+   * - 紧凑模式下默认单图聚焦，显式开启 mobileMulti 时支持多图同屏（竖屏 2 图上下平分 / 3 图可滚动堆叠；横屏左右并排）；
+   * - 桌面端 (>768px 且非矮横屏) 完全保留原有 layout2/layout3 与 zoomSym 行为。
+   */
+  function resolveCompactLayout(opts = {}) {
+    const width = Number(opts.width) || 0;
+    const height = Number(opts.height) || 0;
+    const coarsePointer = !!opts.coarsePointer;
+    const symbols = Array.isArray(opts.symbols) && opts.symbols.length
+      ? opts.symbols.slice()
+      : ['BTC'];
+    const n = symbols.length;
+    const focusSym = symbols.includes(opts.focusSym) ? opts.focusSym : symbols[0];
+    const zoomSym = opts.zoomSym && symbols.includes(opts.zoomSym) ? opts.zoomSym : null;
+    const mobileMulti = !!opts.mobileMulti;
+    const layout2 = opts.layout2 === 'row' ? 'row' : 'col';
+    const layout3 = opts.layout3 === 'focus' ? 'focus' : 'col';
+
+    const isLandscape = height > 0 && height <= 500 && width > height && (width <= 960 || coarsePointer);
+    const isCompact = (width > 0 && width <= 768) || isLandscape;
+    const isTablet = !isCompact && width > 0 && width <= 960;
+
+    if (!isCompact) {
+      if (zoomSym) {
+        return {
+          isCompact: false, isLandscape: false, isTablet,
+          singlePane: true, gridClass: 'cd-grid-zoom',
+          visibleSymbols: [zoomSym], focusSym, scrollable: false,
+        };
+      }
+      if (n <= 1) {
+        return {
+          isCompact: false, isLandscape: false, isTablet,
+          singlePane: true, gridClass: 'cd-grid-1',
+          visibleSymbols: symbols, focusSym, scrollable: false,
+        };
+      }
+      const gridClass = n === 2
+        ? (layout2 === 'row' ? 'cd-grid-2-row' : 'cd-grid-2-col')
+        : (layout3 === 'focus' ? 'cd-grid-3-focus' : 'cd-grid-3-col');
+      const scrollable = isTablet && gridClass !== 'cd-grid-2-row';
+      return {
+        isCompact: false, isLandscape: false, isTablet,
+        singlePane: false, gridClass,
+        visibleSymbols: symbols, focusSym, scrollable,
+      };
+    }
+
+    if (n <= 1) {
+      return {
+        isCompact: true, isLandscape, isTablet: false,
+        singlePane: true, gridClass: 'cd-grid-1',
+        visibleSymbols: symbols, focusSym, scrollable: false,
+      };
+    }
+    if (zoomSym) {
+      return {
+        isCompact: true, isLandscape, isTablet: false,
+        singlePane: true, gridClass: 'cd-grid-zoom',
+        visibleSymbols: [zoomSym], focusSym: zoomSym, scrollable: false,
+      };
+    }
+    if (!mobileMulti) {
+      return {
+        isCompact: true, isLandscape, isTablet: false,
+        singlePane: true, gridClass: 'cd-grid-1',
+        visibleSymbols: [focusSym], focusSym, scrollable: false,
+      };
+    }
+
+    if (isLandscape) {
+      return {
+        isCompact: true, isLandscape: true, isTablet: false,
+        singlePane: false,
+        gridClass: n === 2 ? 'cd-grid-2-col' : 'cd-grid-3-col',
+        visibleSymbols: symbols, focusSym, scrollable: false,
+      };
+    }
+    if (n === 2) {
+      return {
+        isCompact: true, isLandscape: false, isTablet: false,
+        singlePane: false, gridClass: 'cd-grid-2-row',
+        visibleSymbols: symbols, focusSym, scrollable: false,
+      };
+    }
+    return {
+      isCompact: true, isLandscape: false, isTablet: false,
+      singlePane: false, gridClass: 'cd-grid-mob-stack',
+      visibleSymbols: symbols, focusSym, scrollable: true,
+    };
+  }
+
   return {
     M15_SEC, H1_SEC, H4_SEC, DAY_SEC,
     DEFAULT_WARMUP, DEFAULT_LOOKBACK, DEFAULT_FORWARD, DEFAULT_TAIL,
@@ -1598,5 +1692,6 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,
+    resolveCompactLayout,
   };
 });

@@ -450,6 +450,7 @@
       <div class="mms-grid">
         ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
         ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
+        ${tile('crypto-drill', '🪙', '加密复盘', !!window.isCryptoDrillOpen?.())}
         ${tile('coverage', '◷', covLbl, false)}
         ${tile('logic-studio', '🧭', '逻辑工坊', false)}
         ${tile('tag-studio', '🏷', (() => { const b = document.getElementById('tagStudioBadge')?.textContent?.trim(); return b ? `标签管理 (${b})` : '标签管理'; })(), false)}
@@ -546,6 +547,9 @@
         document.getElementById(isReplayActiveMode() ? 'replayExit' : 'replayBtn')?.click();
       } else if (act === 'trainer') {
         document.getElementById('trainerBtn')?.click();
+      } else if (act === 'crypto-drill') {
+        await window.LazyFeatures?.ensure('cryptoDrill');
+        window.openCryptoDrill?.();
       } else if (act === 'coverage') {
         window.CoverageUI?.openAtlas?.({ tab: 'market' });
       } else if (act === 'logic-studio') {

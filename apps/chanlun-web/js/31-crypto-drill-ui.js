@@ -187,6 +187,12 @@
 
     focusSym: 'BTC',
     zoomSym: null,          // null | 'BTC' | 'ETH' | 'SOL'
+    isCompact: false,
+    isLandscape: false,
+    isSinglePane: false,
+    mobileMulti: false,     // 移动端默认纯图单图，支持一键切换多图展示
+    mobSheet: null,         // null | 'setup' | 'more'
+    pushedHistory: false,
     drawerOpen: false,
     drawerTab: 'positions', // 'positions' | 'history'
     historyTfFilter: 'ALL',
@@ -590,6 +596,7 @@
     if (ST.playTimer) { clearInterval(ST.playTimer); ST.playTimer = null; }
     const btn = document.getElementById('cdPlayBtn');
     if (btn) { btn.textContent = '▶ 自动'; btn.classList.remove('is-active'); }
+    renderMobChrome();
   }
 
   function togglePlay() {
@@ -602,6 +609,7 @@
     }, ms);
     const btn = document.getElementById('cdPlayBtn');
     if (btn) { btn.textContent = '⏸ 暂停'; btn.classList.add('is-active'); }
+    renderMobChrome();
   }
 
   function cycleSpeed() {
@@ -611,6 +619,7 @@
     const btn = document.getElementById('cdSpeedBtn');
     if (btn) btn.textContent = `${ST.playSpeed}x`;
     if (ST.playTimer) { stopPlay(); togglePlay(); }
+    renderMobChrome();
   }
 
   // ==================== 同步逐根步进 & 揭示结算 ====================
@@ -942,6 +951,7 @@
       const inst = {
         sym, prec, chart, candle, vol, maSeries, macd, markersApi,
         priceLines: [], trendSeries: [], bars: [], hoverBar: null, host, hud,
+        hasSized: host.clientWidth > 0 && host.clientHeight > 0,
       };
       ST.charts[sym] = inst;
 
@@ -1175,10 +1185,20 @@
   function renderPaneHud(sym) {
     const inst = ST.charts[sym];
     if (!inst?.hud) return;
+    const isHover = !!inst.hoverBar;
+    inst.hud.classList.toggle('is-hover', isHover);
     const b = inst.hoverBar || (inst.bars.length ? inst.bars[inst.bars.length - 1] : null);
     if (!b) { inst.hud.innerHTML = ''; return; }
     const chg = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
     const tLabel = formatChartTime(b.time, false);
+    if (ST.isCompact) {
+      inst.hud.innerHTML =
+        `<span class="cd-hud-t">${esc(tLabel)}</span>` +
+        `<span>H<b>${fmtPx(b.high, inst.prec)}</b></span>` +
+        `<span>L<b>${fmtPx(b.low, inst.prec)}</b></span>` +
+        `<span>C<b class="${chg >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPx(b.close, inst.prec)}</b> (${fmtPct(chg)})</span>`;
+      return;
+    }
     inst.hud.innerHTML =
       `<span class="cd-hud-t">${esc(tLabel)}</span>` +
       `<span>O <b>${fmtPx(b.open, inst.prec)}</b></span>` +
@@ -1445,18 +1465,329 @@
     if (ST.drill) renderFrame({ fitMode: 'none' });
   }
 
+  // ==================== 移动端极简纯图模式与视口自适应 ====================
+
+  function computeViewportLayout() {
+    const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const h = window.innerHeight || document.documentElement.clientHeight || 800;
+    const coarse = !!window.matchMedia?.('(pointer: coarse)')?.matches;
+    return C().resolveCompactLayout({
+      width: w,
+      height: h,
+      coarsePointer: coarse,
+      symbols: ST.symbols,
+      focusSym: ST.focusSym,
+      zoomSym: ST.zoomSym,
+      mobileMulti: ST.mobileMulti,
+      layout2: ST.layout2,
+      layout3: ST.layout3,
+    });
+  }
+
+  function resizeVisibleCharts() {
+    if (typeof requestAnimationFrame === 'undefined') return;
+    requestAnimationFrame(() => {
+      let refRange = null;
+      const focusInst = ST.charts[ST.focusSym];
+      if (focusInst?.hasSized && focusInst.host?.clientWidth > 0) {
+        try { refRange = focusInst.chart.timeScale().getVisibleLogicalRange(); } catch {}
+      }
+      for (const sym of Object.keys(ST.charts)) {
+        const inst = ST.charts[sym];
+        if (!inst?.chart || !inst.host) continue;
+        const w = inst.host.clientWidth;
+        const h = inst.host.clientHeight;
+        if (w > 0 && h > 0) {
+          const firstShow = !inst.hasSized;
+          inst.hasSized = true;
+          try { inst.chart.resize(w, h); } catch {}
+          if (firstShow && inst.bars?.length > 0) {
+            const len = inst.bars.length;
+            const span = ST.isCompact ? 68 : 95;
+            const range = (ST.syncZoom && refRange && Number.isFinite(refRange.from) && Number.isFinite(refRange.to))
+              ? refRange
+              : { from: Math.max(0, len - span), to: len + 6 };
+            ST.syncingRange = true;
+            try { inst.chart.timeScale().setVisibleLogicalRange(range); } catch {} finally { ST.syncingRange = false; }
+          }
+        }
+      }
+    });
+  }
+
+  function mountSetupControls(toMobileSheet) {
+    const groups = [
+      { id: 'cdGrpMode', mob: 'cdMobSecMode' },
+      { id: 'cdGrpTf', mob: 'cdMobSecMode' },
+      { id: 'cdGrpSym', mob: 'cdMobSecSym' },
+      { id: 'cdBlindOpts', mob: 'cdMobSecDrill' },
+      { id: 'cdFreeOpts', mob: 'cdMobSecDrill' },
+      { id: 'cdGrpTools', mob: 'cdMobSecTools' },
+      { id: 'cdCovPill', mob: 'cdMobSecStats' },
+      { id: 'cdHistBtn', mob: 'cdMobSecStats' },
+    ];
+    if (toMobileSheet) {
+      for (const g of groups) {
+        const node = document.getElementById(g.id);
+        const host = document.getElementById(g.mob);
+        if (node && host && node.parentElement !== host) host.appendChild(node);
+      }
+      return;
+    }
+    const row1 = document.getElementById('cdTopRow1');
+    const spacer = document.getElementById('cdTopRow1Spacer');
+    const closeBtn = document.getElementById('cdCloseBtn');
+    if (!row1) return;
+    for (const id of ['cdGrpMode', 'cdGrpTf', 'cdGrpSym', 'cdBlindOpts', 'cdFreeOpts']) {
+      const n = document.getElementById(id);
+      if (n && spacer) row1.insertBefore(n, spacer);
+    }
+    for (const id of ['cdGrpTools', 'cdCovPill', 'cdHistBtn']) {
+      const n = document.getElementById(id);
+      if (n && closeBtn) row1.insertBefore(n, closeBtn);
+    }
+  }
+
+  function syncMobBackdrop() {
+    const bd = document.getElementById('cdMobBackdrop');
+    if (!bd) return;
+    bd.hidden = !(ST.isCompact && (ST.mobSheet || ST.drawerOpen));
+  }
+
+  function closeMobSheets() {
+    ST.mobSheet = null;
+    const setupEl = document.getElementById('cdMobSetupSheet');
+    const moreEl = document.getElementById('cdMobMoreSheet');
+    if (setupEl) setupEl.hidden = true;
+    if (moreEl) moreEl.hidden = true;
+    document.getElementById('cdMobCfgBtn')?.classList.remove('is-active');
+    document.getElementById('cdMobMoreBtn')?.classList.remove('is-active');
+    syncMobBackdrop();
+  }
+
+  function openMobSheet(kind) {
+    if (!ST.isCompact) return;
+    if (ST.mobSheet === kind) { closeMobSheets(); return; }
+    if (ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); }
+    if (ST.qo.open) qoClose();
+    ST.mobSheet = kind;
+    const setupEl = document.getElementById('cdMobSetupSheet');
+    const moreEl = document.getElementById('cdMobMoreSheet');
+    if (setupEl) setupEl.hidden = kind !== 'setup';
+    if (moreEl) moreEl.hidden = kind !== 'more';
+    document.getElementById('cdMobCfgBtn')?.classList.toggle('is-active', kind === 'setup');
+    document.getElementById('cdMobMoreBtn')?.classList.toggle('is-active', kind === 'more');
+    if (kind === 'more') renderMobMoreSheet();
+    else renderMobChrome();
+    syncMobBackdrop();
+  }
+
+  function renderMobMoreSheet() {
+    const sheet = document.getElementById('cdMobMoreSheet');
+    if (!sheet) return;
+    const d = ST.drill;
+    const f = ST.lastFrame;
+    const inRun = !!d && !(ST.mode === 'blind' && ST.revealed);
+    const openPos = ST.portfolio?.positions || [];
+    const posCnt = openPos.length;
+    const trCnt = ST.portfolio?.closedTrades?.length || 0;
+    const prices = {};
+    if (f) for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+    const eqInfo = ST.portfolio && f ? ST.portfolio.equityAt(prices) : null;
+    const eqPct = eqInfo ? ((eqInfo.eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100 : 0;
+    const canBeList = openPos.filter(p => C().posBeState(p, prices[p.sym]).canBe);
+    const readyList = openPos.filter(p => C().posBeState(p, prices[p.sym]).ready);
+    const curT = d ? d.timeline[ST.cursorIdx] : null;
+    const curMark = curT != null ? ST.marks.find(m => m.sym === ST.focusSym && m.time === curT) : null;
+    const playing = !!ST.playTimer;
+
+    const tile = (act, ico, lbl, opts = {}) =>
+      `<button type="button" class="cd-m-tile${opts.on ? ' is-on' : ''}${opts.ready ? ' is-ready' : ''}${opts.danger ? ' is-danger' : ''}" data-cd-mact="${act}"${opts.disabled ? ' disabled' : ''}><span class="cd-m-ico">${ico}</span><span>${esc(lbl)}</span></button>`;
+
+    const subText = eqInfo
+      ? `净值 ${Math.round(eqInfo.eq).toLocaleString('en-US')}U (${fmtPct(eqPct)})`
+      : '复盘工具';
+
+    sheet.innerHTML = `
+      <div class="cd-sheet-handle" data-cd-sheet-close><span></span></div>
+      <div class="cd-sheet-head">
+        <b>快捷操作</b>
+        <span class="cd-sheet-eq tnum">${esc(subText)}</span>
+        <button type="button" class="cd-mini-btn cd-sheet-x" data-cd-sheet-close>完成</button>
+      </div>
+      <div class="cd-m-grid">
+        ${tile('play', playing ? '⏸' : '▶', playing ? '暂停播放' : '自动播放', { on: playing, disabled: !inRun })}
+        ${tile('speed', '⏩', `倍速 ${ST.playSpeed}x`, { disabled: !inRun })}
+        ${tile('positions', '💼', `持仓 (${posCnt}/${trCnt})`, { on: posCnt > 0 })}
+        ${posCnt > 0 && inRun ? tile('be', '🛡', canBeList.length > 1 ? `推保本 (${canBeList.length})` : '一键推保本', { ready: readyList.length > 0, disabled: canBeList.length === 0 }) : ''}
+        ${tile('signal', '⚡', '标记信号K', { on: curMark?.kind === 'signal', disabled: !d })}
+        ${tile('watch', '👁', '标记观察', { on: curMark?.kind === 'watch', disabled: !d })}
+        ${tile('hline', '―', '画水平线', { on: ST.drawTool === 'hline', disabled: !d })}
+        ${tile('trend', '╱', '画趋势线', { on: ST.drawTool === 'trend', disabled: !d })}
+        ${ST.drawings.length > 0 ? tile('cleardraw', '🗑', `清线 (${ST.drawings.length})`, { danger: true }) : ''}
+        ${ST.mode === 'free' && d ? tile('extend', '➕', '续载+200根') : ''}
+        ${tile('history', '📊', `战绩 (${getCryptoHistory().length})`)}
+        ${tile('coverage', '◷', '历史覆盖')}
+        ${ST.mode === 'blind' && d && !ST.revealed ? tile('reveal', '👁', '提前揭示') : ''}
+        ${ST.mode === 'blind' && d && !ST.revealed ? tile('quit', '🏳', '放弃换题', { danger: true }) : ''}
+        ${ST.mode === 'blind' && d && ST.revealed ? tile('again', '🔄', '下一题', { on: true }) : ''}
+      </div>`;
+  }
+
+  function renderMobChrome() {
+    if (!ST.isCompact) return;
+    const d = ST.drill;
+    const f = ST.lastFrame;
+    const inRun = !!d && !(ST.mode === 'blind' && ST.revealed);
+    const openPos = ST.portfolio?.positions || [];
+    const posSyms = new Set(openPos.map(p => p.sym));
+
+    // 1) 顶部极简品种切换 + 进度状态 + 多图/设置按钮
+    const symsHost = document.getElementById('cdMobSyms');
+    if (symsHost) {
+      if (ST.symbols.length <= 1) {
+        const s = ST.symbols[0];
+        const col = C().SYMBOLS[s]?.color || '#3b82f6';
+        symsHost.innerHTML = `<span class="cd-ms-one"><i class="cd-sym-dot" style="background:${col}"></i><b>${esc(displaySymLabel(s))}</b>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</span>`;
+      } else {
+        symsHost.innerHTML = ST.symbols.map(s => {
+          const col = C().SYMBOLS[s]?.color || '#3b82f6';
+          const active = s === ST.focusSym;
+          return `<button type="button" class="cd-ms-tab${active ? ' is-active' : ''}${posSyms.has(s) ? ' has-pos' : ''}" data-mob-sym="${s}"><i class="cd-sym-dot" style="background:${col}"></i><span>${esc(displaySymLabel(s))}</span>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</button>`;
+        }).join('');
+      }
+    }
+
+    const statusEl = document.getElementById('cdMobStatus');
+    if (statusEl) {
+      const step = d ? Math.max(0, ST.cursorIdx - d.startIdx) : 0;
+      const maxS = d ? d.forward : ST.forward;
+      let extra = '';
+      if (ST.portfolio && f) {
+        const prices = {};
+        for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+        const { eq } = ST.portfolio.equityAt(prices);
+        const pct = ((eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100;
+        if (Math.abs(pct) >= 0.05) {
+          extra = ` <b class="${pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(pct, true, 1)}</b>`;
+        } else if (openPos.length > 0) {
+          extra = ` <b class="cd-ms-cnt">仓${openPos.length}</b>`;
+        }
+      }
+      statusEl.innerHTML = `${esc(ST.tf)}·T+${step}/${maxS}${extra}`;
+    }
+
+    const multiBtn = document.getElementById('cdMobMultiBtn');
+    if (multiBtn) {
+      multiBtn.hidden = ST.symbols.length <= 1;
+      multiBtn.classList.toggle('is-active', !!ST.mobileMulti);
+      multiBtn.textContent = ST.mobileMulti ? '▢' : '⊞';
+      multiBtn.title = ST.mobileMulti ? '切回单图专注' : '切换多图同屏';
+      multiBtn.setAttribute('aria-pressed', ST.mobileMulti ? 'true' : 'false');
+    }
+
+    // 2) 设置抽屉内账户净值摘要
+    const setupEq = document.getElementById('cdMobSetupEq');
+    if (setupEq && ST.portfolio && f) {
+      const prices = {};
+      for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+      const { eq } = ST.portfolio.equityAt(prices);
+      const pct = ((eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100;
+      setupEq.innerHTML = `${Math.round(eq).toLocaleString('en-US')}U <b class="${pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(pct, true, 1)}</b>`;
+    }
+
+    // 3) 画线中提示条
+    const drawBar = document.getElementById('cdMobDrawBar');
+    if (drawBar) {
+      drawBar.hidden = !ST.drawTool;
+      if (ST.drawTool) {
+        const lbl = document.getElementById('cdMobDrawLbl');
+        if (lbl) lbl.textContent = ST.drawTool === 'hline' ? '― 点击图表放水平线' : '╱ 在图表依次点两点画趋势线';
+        const clr = document.getElementById('cdMobDrawClear');
+        if (clr) clr.hidden = ST.drawings.length === 0;
+      }
+    }
+
+    // 4) 底部拇指栏按钮状态
+    const isRevealedBlind = ST.mode === 'blind' && !!d && ST.revealed;
+    const longB = document.getElementById('cdMobLong');
+    const shortB = document.getElementById('cdMobShort');
+    const nextB = document.getElementById('cdMobNext');
+    const next5B = document.getElementById('cdMobNext5');
+    const revHistB = document.getElementById('cdMobRevHist');
+    const revAgainB = document.getElementById('cdMobRevAgain');
+    const moreB = document.getElementById('cdMobMoreBtn');
+
+    if (longB) { longB.hidden = isRevealedBlind; longB.disabled = !inRun; }
+    if (shortB) { shortB.hidden = isRevealedBlind; shortB.disabled = !inRun; }
+    if (nextB) {
+      nextB.hidden = isRevealedBlind;
+      nextB.disabled = !inRun;
+      nextB.textContent = ST.playTimer ? '⏸ 暂停' : '▶ 下一根';
+      nextB.classList.toggle('is-playing', !!ST.playTimer);
+    }
+    if (next5B) { next5B.hidden = isRevealedBlind; next5B.disabled = !inRun; }
+    if (revHistB) revHistB.hidden = !isRevealedBlind;
+    if (revAgainB) revAgainB.hidden = !isRevealedBlind;
+    if (moreB) {
+      const hasDot = !!ST.playTimer || !!ST.drawTool || openPos.length > 0;
+      moreB.classList.toggle('has-dot', hasDot);
+    }
+
+    if (ST.mobSheet === 'more') renderMobMoreSheet();
+  }
+
+  function syncViewportMode(force = false) {
+    const modal = document.getElementById('cryptoDrillModal');
+    if (!modal) return;
+    const lay = computeViewportLayout();
+    const changed = force || lay.isCompact !== ST.isCompact || lay.isLandscape !== ST.isLandscape;
+    ST.isCompact = lay.isCompact;
+    ST.isLandscape = lay.isLandscape;
+    ST.isSinglePane = lay.singlePane;
+    modal.classList.toggle('is-compact', lay.isCompact);
+    modal.classList.toggle('is-landscape', lay.isLandscape);
+    modal.classList.toggle('is-single', lay.singlePane);
+    const mobBar = document.getElementById('cdMobBar');
+    if (mobBar) mobBar.hidden = !lay.isCompact;
+    const mobThumb = document.getElementById('cdMobThumb');
+    if (mobThumb) mobThumb.hidden = !lay.isCompact;
+
+    if (changed) {
+      mountSetupControls(lay.isCompact);
+      if (!lay.isCompact && ST.mobSheet) closeMobSheets();
+      applyStageGridClasses();
+      renderHeader();
+      renderTransport();
+      for (const s of Object.keys(ST.charts)) renderPaneHud(s);
+      if (ST.qo.open) qoRender();
+      if (ST.drawerOpen) renderDrawer();
+      syncMobBackdrop();
+      resizeVisibleCharts();
+    } else {
+      applyStageGridClasses();
+    }
+  }
+
   // ==================== 局部 UI 渲染 ====================
 
   function setFocusSym(sym) {
-    if (!ST.symbols.includes(sym) || ST.focusSym === sym) return;
+    if (!ST.symbols.includes(sym)) return;
+    const changed = ST.focusSym !== sym;
     ST.focusSym = sym;
     document.querySelectorAll('#cdStage .cd-pane').forEach(el => {
       el.classList.toggle('is-focus', el.dataset.sym === sym);
     });
-    if (ST.symbols.length === 3 && ST.layout3 === 'focus') {
+    if (ST.isCompact || (ST.symbols.length === 3 && ST.layout3 === 'focus')) {
       applyStageGridClasses();
+      if (ST.isCompact) {
+        resizeVisibleCharts();
+        if (ST.mobileMulti && changed) {
+          document.querySelector(`#cdStage .cd-pane[data-sym="${sym}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
     }
-    if (ST.qo.open && ST.qo.sym !== sym) {
+    if (changed && ST.qo.open && ST.qo.sym !== sym) {
       ST.qo.sym = sym;
       ST.qo.entry = null;
       ST.qo.tp = null;
@@ -1470,6 +1801,21 @@
   }
 
   function toggleZoomSym(sym) {
+    if (ST.isCompact) {
+      if (ST.mobileMulti) {
+        ST.focusSym = sym;
+        ST.mobileMulti = false;
+        ST.zoomSym = null;
+      } else if (ST.symbols.length > 1) {
+        ST.mobileMulti = true;
+        ST.zoomSym = null;
+      }
+      applyStageGridClasses();
+      renderHeader();
+      renderTransport();
+      resizeVisibleCharts();
+      return;
+    }
     ST.zoomSym = ST.zoomSym === sym ? null : sym;
     if (ST.zoomSym) ST.focusSym = ST.zoomSym;
     applyStageGridClasses();
@@ -1479,25 +1825,23 @@
   function applyStageGridClasses() {
     const stage = document.getElementById('cdStage');
     if (!stage) return;
+    const lay = computeViewportLayout();
+    ST.isSinglePane = lay.singlePane;
+    const modal = document.getElementById('cryptoDrillModal');
+    if (modal) modal.classList.toggle('is-single', lay.singlePane);
+
+    stage.classList.remove('cd-grid-1', 'cd-grid-2-col', 'cd-grid-2-row', 'cd-grid-3-col', 'cd-grid-3-focus', 'cd-grid-zoom', 'cd-grid-mob-stack');
+    stage.classList.add(lay.gridClass);
+
+    const visSet = new Set(lay.visibleSymbols);
     const n = ST.symbols.length;
-    stage.classList.remove('cd-grid-1', 'cd-grid-2-col', 'cd-grid-2-row', 'cd-grid-3-col', 'cd-grid-3-focus', 'cd-grid-zoom');
-    if (ST.zoomSym && ST.symbols.includes(ST.zoomSym)) {
-      stage.classList.add('cd-grid-zoom');
-    } else if (n === 1) {
-      stage.classList.add('cd-grid-1');
-    } else if (n === 2) {
-      stage.classList.add(ST.layout2 === 'row' ? 'cd-grid-2-row' : 'cd-grid-2-col');
-    } else {
-      stage.classList.add(ST.layout3 === 'focus' ? 'cd-grid-3-focus' : 'cd-grid-3-col');
-    }
     stage.querySelectorAll('.cd-pane').forEach(el => {
       const s = el.dataset.sym;
-      const isZoomed = !!ST.zoomSym;
-      el.hidden = isZoomed && s !== ST.zoomSym;
+      el.hidden = !visSet.has(s);
       el.classList.toggle('is-focus', s === ST.focusSym);
-      el.classList.toggle('is-main-slot', n === 3 && ST.layout3 === 'focus' && s === ST.focusSym);
+      el.classList.toggle('is-main-slot', !lay.isCompact && n === 3 && ST.layout3 === 'focus' && s === ST.focusSym);
       const zBtn = el.querySelector('.cd-zoom-btn');
-      if (zBtn) zBtn.textContent = ST.zoomSym === s ? '↩ 还原' : '⛶';
+      if (zBtn) zBtn.textContent = (!lay.isCompact && ST.zoomSym === s) ? '↩ 还原' : '⛶';
     });
   }
 
@@ -1597,6 +1941,8 @@
     const posEl = document.getElementById(`cdPos_${sym}`);
     if (posEl) {
       const openPos = (ST.portfolio?.positions || []).filter(p => p.sym === sym);
+      const paneHead = posEl.closest('.cd-pane-head');
+      if (paneHead) paneHead.classList.toggle('has-pos', openPos.length > 0);
       if (!openPos.length) {
         posEl.innerHTML = '';
       } else {
@@ -1738,11 +2084,13 @@
         blindMasked: isBlindMasked(),
       });
     }
+    renderMobChrome();
   }
 
   function syncDrawButtons() {
     document.getElementById('cdHlineBtn')?.classList.toggle('is-active', ST.drawTool === 'hline');
     document.getElementById('cdTrendBtn')?.classList.toggle('is-active', ST.drawTool === 'trend');
+    renderMobChrome();
   }
 
   function renderTransport() {
@@ -1847,6 +2195,7 @@
 
     const clearDrawBtn = document.getElementById('cdClearDrawBtn');
     if (clearDrawBtn) clearDrawBtn.hidden = ST.drawings.length === 0;
+    renderMobChrome();
   }
 
   function renderRevealBanner(reason = '') {
@@ -2218,6 +2567,8 @@
       ST.qo.stopMethod = 'bar';
       ST.qo.stopPicked = true;
     }
+    if (ST.mobSheet) closeMobSheets();
+    if (ST.isCompact && ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); }
     ST.qo.side = targetSide;
     ST.qo.barTime = curT;
     ST.qo.err = '';
@@ -2232,6 +2583,8 @@
     qoClearLines();
     const el = document.getElementById('cdQuickOrder');
     if (el) el.hidden = true;
+    document.getElementById('cryptoDrillModal')?.classList.remove('is-qo-open');
+    resizeVisibleCharts();
   }
 
   function qoSelectStopMethod(m) {
@@ -2366,14 +2719,20 @@
   function qoRender() {
     const el = document.getElementById('cdQuickOrder');
     if (!el) return;
+    const modal = document.getElementById('cryptoDrillModal');
     if (!ST.qo.open || !ST.drill || !ST.lastFrame || !ST.portfolio) {
       el.hidden = true;
+      modal?.classList.remove('is-qo-open');
       qoClearLines();
       return;
     }
     const sym = ST.qo.sym;
     const fs = ST.lastFrame.perSym[sym];
-    if (!fs) { el.hidden = true; return; }
+    if (!fs) {
+      el.hidden = true;
+      modal?.classList.remove('is-qo-open');
+      return;
+    }
 
     const entry = qoEntryPx();
     const prec = C().calcPrecision(entry || fs.curBar.close);
@@ -2405,7 +2764,33 @@
     el.classList.toggle('is-short', !isLong);
     el.classList.toggle('is-min', !!ST.qo.min);
 
-    if (ST.qo.min) {
+    if (ST.qo.min && ST.isCompact) {
+      el.innerHTML = `
+        <div class="cd-qo-row cd-qo-mob-r1">
+          <div class="cd-qo-seg cd-qo-side">
+            <button type="button" data-cdqo-side="多" class="${isLong ? 'is-active is-long' : ''}">做多</button>
+            <button type="button" data-cdqo-side="空" class="${!isLong ? 'is-active is-short' : ''}">做空</button>
+          </div>
+          ${qoStopBtnsHtml(true, entry)}
+          <button type="button" class="cd-btn cd-qo-mob-ico" data-cdqo-act="toggle-min" title="展开全部参数与信号" aria-label="展开更多">⚙</button>
+          <button type="button" class="cd-btn cd-qo-mob-ico" data-cdqo-act="close" title="取消" aria-label="关闭">✕</button>
+        </div>
+        <div class="cd-qo-row cd-qo-mob-r2">
+          ${qoLevBtnsHtml(lev)}
+          <button type="button" class="cd-btn cd-qo-risk-btn" data-cdqo-act="size-risk" data-rp="1.5" title="按 1.5% 风险以损定仓">🎯1.5%</button>
+          <span class="cd-qo-mob-stat tnum">
+            <span>损 <b>${ST.qo.stop != null ? fmtPx(ST.qo.stop, prec) : '—'}</b></span>
+            <span class="cd-qo-risk">${riskTxt}</span>
+          </span>
+        </div>
+        <div class="cd-qo-row cd-qo-mob-r3">
+          ${ST.symbols.length > 1 && !ST.isSinglePane
+            ? symPills
+            : `<span class="cd-qo-mob-sym tnum"><i class="cd-sym-dot" style="background:${C().SYMBOLS[sym].color}"></i><b>${esc(displaySymLabel(sym))}</b> ${fmtPx(entry, prec)} · ${margin >= 1000 ? `${(margin / 1000).toFixed(1)}k` : margin}U</span>`}
+          <button type="button" class="cd-btn cd-qo-go ${isLong ? 'is-long-cta' : 'is-short-cta'}" data-cdqo-act="submit">确认${isLong ? '开多' : '开空'} · ${lev}x</button>
+        </div>
+        <div class="cd-qo-err" role="status">${esc(ST.qo.err)}</div>`;
+    } else if (ST.qo.min) {
       el.innerHTML = `
         <div class="cd-qo-row cd-qo-dock-bar">
           ${symPills}
@@ -2481,7 +2866,9 @@
     }
 
     el.hidden = false;
+    modal?.classList.add('is-qo-open');
     qoDrawLines();
+    resizeVisibleCharts();
   }
 
   function qoBindDockEvents(el) {
@@ -2737,10 +3124,13 @@
   function renderDrawer() {
     const el = document.getElementById('cdDrawer');
     if (!el) return;
+    if (ST.drawerOpen && ST.mobSheet) closeMobSheets();
     el.hidden = !ST.drawerOpen;
+    syncMobBackdrop();
     if (!ST.drawerOpen) return;
 
     const headHtml = `
+      ${ST.isCompact && !ST.isLandscape ? '<div class="cd-sheet-handle" id="cdDrawerHandle"><span></span></div>' : ''}
       <div class="cd-dr-head">
         <div class="cd-dr-tabs">
           <button type="button" class="cd-tab${ST.drawerTab === 'positions' ? ' is-active' : ''}" data-dr-tab="positions">持仓与成交</button>
@@ -2883,6 +3273,7 @@
     el.innerHTML = `${headHtml}<div class="cd-dr-body">${bodyHtml}</div>`;
 
     document.getElementById('cdDrawerClose')?.addEventListener('click', () => { ST.drawerOpen = false; renderDrawer(); });
+    document.getElementById('cdDrawerHandle')?.addEventListener('click', () => { ST.drawerOpen = false; renderDrawer(); });
     el.querySelectorAll('[data-dr-tab]').forEach(b => b.addEventListener('click', () => {
       ST.drawerTab = b.dataset.drTab;
       renderDrawer();
@@ -2969,6 +3360,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       if (ST.drawTool) { ST.drawTool = null; ST.trendDraft = null; syncDrawButtons(); return; }
+      if (ST.mobSheet) { closeMobSheets(); return; }
       if (ST.zoomSym) { toggleZoomSym(ST.zoomSym); return; }
       if (ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); return; }
       closeStudio();
@@ -3030,11 +3422,18 @@
     st.textContent = `
       #cryptoDrillModal[hidden], #cryptoDrillModal [hidden] { display: none !important; }
       #cryptoDrillModal {
+        --cd-sat: env(safe-area-inset-top, 0px);
+        --cd-sab: env(safe-area-inset-bottom, 0px);
+        --cd-sal: env(safe-area-inset-left, 0px);
+        --cd-sar: env(safe-area-inset-right, 0px);
         position: fixed; inset: 0; z-index: 960;
+        height: 100dvh;
         display: flex; flex-direction: column;
         background: var(--bg, #090c10); color: var(--ink, #e2e8f0);
         font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
         font-size: 12.5px;
+        overscroll-behavior: contain;
+        -webkit-tap-highlight-color: transparent;
       }
       html[data-theme="light"] #cryptoDrillModal {
         background: #f1f5f9; color: #0f172a;
@@ -3047,12 +3446,14 @@
 
       .cd-top {
         display: flex; flex-direction: column; gap: 5px;
-        padding: 5px 10px;
+        padding: calc(5px + var(--cd-sat)) calc(10px + var(--cd-sar)) 5px calc(10px + var(--cd-sal));
         background: var(--surface, #111620);
         border-bottom: 1px solid var(--border, #1f2736);
         flex-shrink: 0;
       }
       html[data-theme="light"] .cd-top { background: #ffffff; border-color: #e2e8f0; }
+      .cd-desk-top { display: flex; flex-direction: column; gap: 5px; }
+      .cd-grp-tools { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
       .cd-row {
         display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
@@ -3170,16 +3571,7 @@
       .cd-grid-3-col { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 1fr; }
       .cd-grid-3-focus { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
       .cd-grid-3-focus .cd-pane.is-main-slot { grid-column: 1; grid-row: 1 / span 2; }
-
-      @media (max-width: 960px) {
-        .cd-grid-2-col, .cd-grid-3-col, .cd-grid-3-focus {
-          grid-template-columns: 1fr;
-          grid-template-rows: auto;
-          overflow-y: auto;
-        }
-        .cd-grid-3-focus .cd-pane.is-main-slot { grid-column: auto; grid-row: auto; }
-        .cd-pane { min-height: 300px; }
-      }
+      .cd-grid-mob-stack { grid-template-columns: 1fr; grid-auto-rows: minmax(215px, 1fr); overflow-y: auto; -webkit-overflow-scrolling: touch; }
 
       .cd-pane {
         display: flex; flex-direction: column; min-width: 0; min-height: 0;
@@ -3337,8 +3729,9 @@
       }
 
       .cd-qo {
-        position: relative; flex: 0 0 auto; width: 100%; max-height: 44vh; overflow-y: auto;
-        z-index: 30; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px;
+        position: relative; flex: 0 0 auto; width: 100%; max-height: 44dvh; overflow-y: auto;
+        z-index: 30; display: flex; flex-direction: column; gap: 6px;
+        padding: 8px calc(12px + var(--cd-sar)) calc(8px + var(--cd-sab)) calc(12px + var(--cd-sal));
         background: var(--surface, #111620);
         border-top: 2px solid #3b82f6;
         box-shadow: 0 -6px 20px rgba(0,0,0,.28);
@@ -3347,7 +3740,7 @@
       html[data-theme="light"] .cd-qo { background: #ffffff; box-shadow: 0 -4px 16px rgba(15,23,42,.10); }
       .cd-qo.is-long { border-top-color: #0d9f86; }
       .cd-qo.is-short { border-top-color: #ef4452; }
-      .cd-qo.is-min { padding: 7px 12px; gap: 4px; }
+      .cd-qo.is-min { padding: 7px calc(12px + var(--cd-sar)) calc(7px + var(--cd-sab)) calc(12px + var(--cd-sal)); gap: 4px; }
 
       .cd-qo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; }
       .cd-qo-top { padding-bottom: 6px; border-bottom: 1px solid var(--border, #1f2736); }
@@ -3473,6 +3866,317 @@
         animation: cdSpin .75s linear infinite;
       }
       @keyframes cdSpin { to { transform: rotate(360deg); } }
+
+      .cd-blind-opts, .cd-free-opts { display: inline-flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+
+      /* 平板中等宽度 (769px~960px 且非紧凑模式)：堆叠可滚动且保持单图最小高度（位于 .cd-pane 之后防止被覆盖） */
+      @media (max-width: 960px) {
+        #cryptoDrillModal:not(.is-compact) .cd-grid-2-col,
+        #cryptoDrillModal:not(.is-compact) .cd-grid-3-col,
+        #cryptoDrillModal:not(.is-compact) .cd-grid-3-focus {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto;
+          overflow-y: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        #cryptoDrillModal:not(.is-compact) .cd-grid-3-focus .cd-pane.is-main-slot { grid-column: auto; grid-row: auto; }
+        #cryptoDrillModal:not(.is-compact) .cd-pane { min-height: 300px; }
+      }
+
+      /* ==================== 移动端极简纯图模式 (.is-compact) ==================== */
+      .cd-mob-bar, .cd-mob-thumb, .cd-mob-drawbar, .cd-mob-backdrop, .cd-mob-sheet { display: none; }
+
+      #cryptoDrillModal.is-compact .cd-top {
+        padding: calc(3px + var(--cd-sat)) calc(6px + var(--cd-sar)) 3px calc(6px + var(--cd-sal));
+        gap: 0;
+      }
+      #cryptoDrillModal.is-compact .cd-desk-top { display: none !important; }
+      #cryptoDrillModal.is-compact #cdLayoutBtn { display: none !important; }
+      #cryptoDrillModal.is-compact kbd { display: none !important; }
+      #cryptoDrillModal.is-compact button { touch-action: manipulation; }
+
+      #cryptoDrillModal.is-compact .cd-mob-bar {
+        display: flex; align-items: center; gap: 6px; min-height: 38px; width: 100%;
+      }
+      .cd-mob-syms {
+        display: inline-flex; align-items: center; gap: 2px;
+        background: rgba(148,163,184,.08); border: 1px solid var(--border, #1f2736);
+        border-radius: 8px; padding: 2px; flex: 0 0 auto;
+      }
+      html[data-theme="light"] .cd-mob-syms { background: #f1f5f9; border-color: #cbd5e1; }
+      .cd-ms-one {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 4px 8px; font-size: 12.5px; white-space: nowrap;
+      }
+      .cd-ms-tab {
+        position: relative; border: 0; background: transparent; color: inherit;
+        border-radius: 6px; padding: 4px 7px; min-height: 30px;
+        font-size: 11.5px; font-weight: 600; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; opacity: .72;
+      }
+      .cd-ms-tab.is-active { background: #2563eb; color: #fff; opacity: 1; }
+      .cd-ms-posdot {
+        width: 5px; height: 5px; border-radius: 50%; background: #10b981;
+        display: inline-block; flex-shrink: 0;
+      }
+      .cd-ms-tab.is-active .cd-ms-posdot { background: #fde047; }
+
+      .cd-mob-status {
+        flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: inherit;
+        font-size: 11px; opacity: .82; text-align: center; cursor: pointer;
+        padding: 4px 2px; min-height: 32px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .cd-ms-cnt { color: #60a5fa; }
+      .cd-mob-acts { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+      .cd-mob-ico {
+        min-width: 36px; min-height: 36px; padding: 0; border-radius: 8px;
+        border: 1px solid var(--border, #283246);
+        background: rgba(148,163,184,.09); color: inherit;
+        font-size: 15px; line-height: 1; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .cd-mob-ico.is-active { background: rgba(59,130,246,.22); border-color: #3b82f6; color: #60a5fa; }
+      html[data-theme="light"] .cd-mob-ico.is-active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
+
+      /* 纯图单图模式：零冗余边距、零冗余标题栏、空闲隐藏 OHLC 浮层 */
+      #cryptoDrillModal.is-compact.is-single .cd-stage { padding: 0; gap: 0; }
+      #cryptoDrillModal.is-compact.is-single .cd-pane { border: 0; border-radius: 0; box-shadow: none; }
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head:not(.has-pos) { display: none; }
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos {
+        height: 32px; min-height: 32px; padding: 2px 8px; justify-content: center;
+      }
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-ph-left,
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-zoom-btn { display: none; }
+
+      /* 移动端多图模式：精简每窗顶栏，隐藏截断字段 */
+      #cryptoDrillModal.is-compact:not(.is-single) .cd-stage { padding: 4px; gap: 4px; }
+      #cryptoDrillModal.is-compact:not(.is-single) .cd-pane-head {
+        height: 26px; min-height: 26px; padding: 2px 6px;
+      }
+      #cryptoDrillModal.is-compact:not(.is-single) .cd-idx-kbd,
+      #cryptoDrillModal.is-compact:not(.is-single) .cd-ph-rs,
+      #cryptoDrillModal.is-compact:not(.is-single) .cd-ph-1d { display: none !important; }
+      #cryptoDrillModal.is-compact .cd-pos-chip .cd-chip-act { min-width: 26px; min-height: 24px; padding: 1px 6px; font-size: 11px; }
+
+      /* 空闲隐藏 OHLC HUD，十字光标拖动时单行浮现 */
+      #cryptoDrillModal.is-compact .cd-chart-hud:not(.is-hover) { display: none; }
+      #cryptoDrillModal.is-compact .cd-chart-hud.is-hover {
+        flex-wrap: nowrap; overflow: hidden; max-width: calc(100% - 72px);
+        font-size: 10.5px; gap: 5px; padding: 2px 6px; white-space: nowrap;
+      }
+
+      /* 揭晓横幅在紧凑模式下收紧 */
+      #cryptoDrillModal.is-compact .cd-reveal-banner {
+        padding: 6px 10px; max-height: 32dvh; overflow-y: auto; font-size: 11.5px; gap: 4px;
+      }
+
+      /* 画线提示条 + 底部单手拇指操控坞 */
+      #cryptoDrillModal.is-compact .cd-mob-drawbar {
+        display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+        padding: 5px calc(10px + var(--cd-sar)) 5px calc(10px + var(--cd-sal));
+        background: rgba(37,99,235,.16); border-top: 1px solid rgba(59,130,246,.4);
+        font-size: 12px; z-index: 27;
+      }
+      .cd-mob-drawbar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      #cryptoDrillModal.is-compact .cd-mob-thumb {
+        display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+        padding: 6px calc(8px + var(--cd-sar)) calc(6px + var(--cd-sab)) calc(8px + var(--cd-sal));
+        background: var(--surface, #111620);
+        border-top: 1px solid var(--border, #1f2736);
+        z-index: 28;
+      }
+      html[data-theme="light"] #cryptoDrillModal.is-compact .cd-mob-thumb { background: #ffffff; border-color: #e2e8f0; }
+      #cryptoDrillModal.is-qo-open .cd-mob-thumb,
+      #cryptoDrillModal.is-qo-open .cd-mob-drawbar { display: none !important; }
+
+      .cd-mt-btn {
+        min-height: 44px; padding: 0 10px; border-radius: 10px;
+        border: 1px solid var(--border, #283246);
+        background: rgba(148,163,184,.10); color: inherit;
+        font-size: 13px; font-weight: 650; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+        white-space: nowrap; flex: 0 0 auto;
+      }
+      .cd-mt-btn.is-long { background: #0d9f86; border-color: #0d9f86; color: #fff; flex: 0.95 1 0; }
+      .cd-mt-btn.is-short { background: #e11d48; border-color: #e11d48; color: #fff; flex: 0.95 1 0; }
+      .cd-mt-btn.is-next { background: #2563eb; border-color: #2563eb; color: #fff; flex: 1.45 1 0; }
+      .cd-mt-btn.is-next.is-playing { background: #d97706; border-color: #d97706; }
+      .cd-mt-btn.is-n5 { flex: 0 0 48px; padding: 0 6px; font-variant-numeric: tabular-nums; }
+      .cd-mt-btn.is-more { position: relative; flex: 0 0 44px; padding: 0; font-size: 18px; letter-spacing: 1px; }
+      .cd-mt-btn.is-more.has-dot::after {
+        content: ''; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px;
+        border-radius: 50%; background: #3b82f6;
+      }
+      .cd-mt-btn.is-rev-hist { flex: 1 1 0; }
+      .cd-mt-btn.is-rev-again { flex: 1.4 1 0; }
+      .cd-mt-btn:disabled { opacity: .42; cursor: not-allowed; }
+
+      /* 移动端遮罩、设置抽屉、更多操作面板、持仓/战绩底部浮层（绝不挤压图表） */
+      #cryptoDrillModal.is-compact .cd-mob-backdrop {
+        display: block; position: fixed; inset: 0; z-index: 962;
+        background: rgba(4, 8, 14, .56); backdrop-filter: blur(2px);
+      }
+      #cryptoDrillModal.is-compact .cd-mob-sheet {
+        display: flex; flex-direction: column;
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 966;
+        max-height: min(82dvh, 620px);
+        background: var(--surface, #111620);
+        border-top: 1px solid var(--border, #283246);
+        border-radius: 16px 16px 0 0;
+        box-shadow: 0 -14px 40px rgba(0, 0, 0, .48);
+        padding-bottom: calc(10px + var(--cd-sab));
+        overflow: hidden;
+      }
+      html[data-theme="light"] #cryptoDrillModal.is-compact .cd-mob-sheet { background: #ffffff; border-color: #cbd5e1; }
+
+      .cd-sheet-handle {
+        display: flex; justify-content: center; padding: 8px 0 4px; cursor: pointer; flex-shrink: 0;
+      }
+      .cd-sheet-handle span { width: 38px; height: 4px; border-radius: 99px; background: rgba(148,163,184,.38); }
+      .cd-sheet-head {
+        display: flex; align-items: center; gap: 8px;
+        padding: 4px 14px 10px; border-bottom: 1px solid var(--border, #1f2736); flex-shrink: 0;
+      }
+      .cd-sheet-head b { font-size: 14px; }
+      .cd-sheet-eq { margin-left: auto; font-size: 11.5px; opacity: .82; white-space: nowrap; }
+      .cd-sheet-x { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+      .cd-sheet-body {
+        flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+        padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 12px;
+      }
+      .cd-sheet-sec { display: flex; flex-direction: column; gap: 6px; }
+      .cd-sheet-lbl { font-size: 11px; opacity: .68; font-weight: 600; }
+      .cd-sheet-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+      /* 移动端设置抽屉内：彻底消除横向溢出，兼容 16px 防缩放下拉框 */
+      .cd-mob-sheet .cd-blind-opts,
+      .cd-mob-sheet .cd-free-opts {
+        display: flex; flex-wrap: wrap; gap: 6px; width: 100%;
+      }
+      .cd-mob-sheet .cd-sel,
+      .cd-mob-sheet .cd-inp {
+        min-height: 36px; height: 36px; padding: 4px 8px;
+        flex: 1 1 112px; min-width: 0; max-width: 100%;
+      }
+      .cd-mob-sheet .cd-seg button,
+      .cd-mob-sheet .cd-btn { min-height: 36px; padding: 5px 10px; font-size: 12.5px; }
+      .cd-mob-sheet #cdNewDrillBtn,
+      .cd-mob-sheet #cdFreeGoBtn { flex: 1 1 100px; justify-content: center; }
+      .cd-mob-sheet #cdCovPill { min-height: 36px; padding: 0 10px 0 6px; }
+
+      /* 快捷操作网格 */
+      .cd-m-grid {
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+        padding: 12px 14px 8px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      }
+      .cd-m-tile {
+        min-height: 52px; padding: 7px 6px; border-radius: 10px;
+        border: 1px solid var(--border, #283246);
+        background: rgba(148,163,184,.08); color: inherit;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+        font-size: 11.5px; font-weight: 500; cursor: pointer; text-align: center;
+      }
+      .cd-m-tile .cd-m-ico { font-size: 16px; line-height: 1.1; }
+      .cd-m-tile.is-on { background: rgba(59,130,246,.2); border-color: #3b82f6; color: #60a5fa; font-weight: 600; }
+      .cd-m-tile.is-ready { background: rgba(16,185,129,.2); border-color: #10b981; color: #10b981; font-weight: 600; }
+      .cd-m-tile.is-danger { border-color: rgba(244,63,94,.45); color: #f43f5e; }
+      .cd-m-tile:disabled { opacity: .38; cursor: not-allowed; }
+
+      /* 紧凑模式下：持仓/战绩抽屉改为视口底部浮层，覆盖拇指栏且绝不挤图表 */
+      #cryptoDrillModal.is-compact .cd-drawer {
+        position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+        width: 100%; max-width: 100%; height: min(76dvh, 600px);
+        z-index: 965; border-left: 0; border-top: 1px solid var(--border, #283246);
+        border-radius: 16px 16px 0 0;
+        box-shadow: 0 -14px 40px rgba(0, 0, 0, .48);
+        padding-bottom: var(--cd-sab);
+      }
+
+      /* 移动端精简 3 行开仓卡 */
+      #cryptoDrillModal.is-compact .cd-qo {
+        padding: 7px calc(10px + var(--cd-sar)) calc(8px + var(--cd-sab)) calc(10px + var(--cd-sal));
+        max-height: min(54dvh, 420px); gap: 6px;
+      }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r1,
+      #cryptoDrillModal.is-compact .cd-qo-mob-r2,
+      #cryptoDrillModal.is-compact .cd-qo-mob-r3 { flex-wrap: nowrap; gap: 5px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r1 .cd-qo-stopm { flex: 1 1 auto; min-width: 0; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r1 .cd-qo-stopm button {
+        flex: 1 1 0; min-width: 0; justify-content: center; padding: 4px 3px; font-size: 11.5px; gap: 4px; min-height: 34px;
+      }
+      #cryptoDrillModal.is-compact:not(.is-landscape) .cd-qo-mob-r1 .cd-qo-spct { display: none; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r1 .cd-qo-side button { padding: 4px 8px; min-height: 34px; font-size: 12px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-ico { min-width: 34px; min-height: 34px; padding: 0; justify-content: center; flex: 0 0 34px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r2 .cd-qo-levs button { padding: 4px 6px; min-height: 32px; font-size: 11.5px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r2 .cd-qo-risk-btn { min-height: 32px; padding: 3px 7px; font-size: 11.5px; }
+      .cd-qo-mob-stat {
+        margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+        font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .cd-qo-mob-sym {
+        display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+      }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r3 .cd-qo-go {
+        min-height: 40px; flex: 1 1 auto; justify-content: center; font-size: 13.5px; border-radius: 9px;
+      }
+      #cryptoDrillModal.is-compact .cd-qo-inp { min-height: 34px; height: 34px; width: 96px; }
+      #cryptoDrillModal.is-compact .cd-qo-lev { width: 58px; }
+      #cryptoDrillModal.is-compact .cd-qo-margin { width: 92px; }
+
+      /* 移动端横屏沉浸模式（高 <= 500px）：压扁顶底，多图并排，开仓卡与抽屉改为右侧浮层不压扁 K 线 */
+      #cryptoDrillModal.is-compact.is-landscape .cd-top {
+        padding: calc(2px + var(--cd-sat)) calc(8px + var(--cd-sar)) 2px calc(8px + var(--cd-sal));
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mob-bar { min-height: 32px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mob-ico { min-width: 32px; min-height: 30px; font-size: 14px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-ms-tab { min-height: 26px; padding: 2px 7px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-stage {
+        padding-left: calc(4px + var(--cd-sal)); padding-right: calc(4px + var(--cd-sar));
+      }
+      #cryptoDrillModal.is-compact.is-landscape.is-single .cd-stage {
+        padding-left: var(--cd-sal); padding-right: var(--cd-sar);
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mob-thumb {
+        padding: 3px calc(10px + var(--cd-sar)) calc(4px + var(--cd-sab)) calc(10px + var(--cd-sal));
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mt-btn { min-height: 34px; font-size: 12px; border-radius: 8px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-drawer {
+        top: calc(36px + var(--cd-sat)); bottom: 0; left: auto; right: 0;
+        width: min(360px, 76vw); height: auto;
+        border-radius: 0; border-top: 0; border-left: 1px solid var(--border, #283246);
+        padding-right: var(--cd-sar);
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo {
+        position: fixed; top: calc(37px + var(--cd-sat)); right: 0; bottom: 0; left: auto;
+        width: min(340px, 48vw); max-height: none;
+        border-top: 0; border-left: 2px solid #3b82f6; z-index: 964;
+        padding: 8px calc(10px + var(--cd-sar)) calc(8px + var(--cd-sab)) 10px;
+        gap: 8px;
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r1,
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r2,
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r3 { flex-wrap: wrap; gap: 6px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r1 .cd-qo-side { margin-right: auto; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r1 .cd-qo-stopm { flex: 1 0 100%; order: 3; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r2 .cd-qo-mob-stat {
+        flex: 1 0 100%; margin-left: 0; justify-content: space-between; font-size: 11.5px;
+      }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r3 .cd-qo-syms { flex: 1 0 100%; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo-mob-r3 .cd-qo-syms button { flex: 1 1 0; justify-content: center; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo.is-long { border-left-color: #0d9f86; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-qo.is-short { border-left-color: #ef4452; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mob-sheet {
+        left: auto; width: min(440px, 86vw); max-height: 92dvh;
+        border-radius: 14px 0 0 0; padding-right: var(--cd-sar);
+      }
+
+      @media (pointer: coarse) {
+        #cryptoDrillModal kbd { display: none !important; }
+        #cryptoDrillModal button { touch-action: manipulation; }
+      }
     `;
     document.head.appendChild(st);
   }
@@ -3489,86 +4193,100 @@
 
     el.innerHTML = `
       <header class="cd-top">
-        <div class="cd-row">
-          <span class="cd-brand">🪙 加密复盘</span>
+        <div class="cd-desk-top" id="cdDeskTop">
+          <div class="cd-row" id="cdTopRow1">
+            <span class="cd-brand">🪙 加密复盘</span>
 
-          <div class="cd-seg" title="切换盲测随机练习或自由指定日期复盘">
-            <button type="button" data-cd-mode="blind">盲测</button>
-            <button type="button" data-cd-mode="free">自由</button>
+            <div class="cd-seg" id="cdGrpMode" title="切换盲测随机练习或自由指定日期复盘">
+              <button type="button" data-cd-mode="blind">盲测</button>
+              <button type="button" data-cd-mode="free">自由</button>
+            </div>
+
+            <div class="cd-seg" id="cdGrpTf" title="选择练习周期">
+              ${C().TF_LIST.map(tf => `<button type="button" data-cd-tf="${tf}">${tf}</button>`).join('')}
+            </div>
+
+            <div class="cd-seg" id="cdGrpSym" title="自由勾选 1~3 个品种同屏同步回放">
+              ${C().SYMBOL_ORDER.map(s => `<button type="button" data-cd-sym="${s}"><i class="cd-sym-dot" style="background:${C().SYMBOLS[s].color}"></i>${s}</button>`).join('')}
+            </div>
+
+            <span id="cdBlindOpts" class="cd-blind-opts">
+              <select id="cdEraSel" class="cd-sel" title="行情年代范围">
+                ${C().ERAS.map(e => `<option value="${e.id}">${esc(e.label)}</option>`).join('')}
+              </select>
+              <select id="cdTopicSel" class="cd-sel" title="专项题型">
+                ${C().TOPICS.map(t => `<option value="${t.id}" title="${esc(t.desc)}">${esc(t.label)}</option>`).join('')}
+              </select>
+              <select id="cdFwdSel" class="cd-sel" title="每局向后推进步数">
+                <option value="100">100根</option>
+                <option value="200">200根</option>
+                <option value="300">300根</option>
+              </select>
+              <button type="button" class="cd-btn is-primary" id="cdNewDrillBtn">🎲 出题</button>
+            </span>
+
+            <span id="cdFreeOpts" class="cd-free-opts" hidden>
+              <input type="datetime-local" id="cdFreeDate" class="cd-inp" title="指定开始时间（本地时间）">
+              <button type="button" class="cd-btn is-primary" id="cdFreeGoBtn">📍 开播</button>
+            </span>
+
+            <div class="cd-spacer" id="cdTopRow1Spacer"></div>
+
+            <span class="cd-grp-tools" id="cdGrpTools">
+              <button type="button" class="cd-btn" id="cdLayoutBtn" title="切换多币屏幕排布"></button>
+              <button type="button" class="cd-btn" id="cdMaBtn" title="MA20/60/120 均线开关">MA</button>
+              <button type="button" class="cd-btn" id="cdVolBtn" title="内嵌成交量开关">量</button>
+              <button type="button" class="cd-btn" id="cdMacdBtn" title="MACD 副图开关">MACD</button>
+              <button type="button" class="cd-btn" id="cd1dBtn" title="严格因果 1D 大周期背景条开关">1D</button>
+              <button type="button" class="cd-btn" id="cdSyncZoomBtn" title="多图同步缩放/平移开关">同步</button>
+              <button type="button" class="cd-btn" id="cdAnonBtn" title="盲测时将 BTC/ETH/SOL 匿名为品种 A/B/C">匿名</button>
+            </span>
+            <button type="button" class="cov-pill is-zero" id="cdCovPill" title="加密小周期历史复盘覆盖率 · 点击打开时光图谱">0%</button>
+            <button type="button" class="cd-btn" id="cdHistBtn" title="查看加密小周期历史战绩与回看">📊 战绩</button>
+            <button type="button" class="cd-btn" id="cdCloseBtn" title="关闭工坊 (Esc)">✕</button>
           </div>
 
-          <div class="cd-seg" title="选择练习周期">
-            ${C().TF_LIST.map(tf => `<button type="button" data-cd-tf="${tf}">${tf}</button>`).join('')}
+          <div class="cd-row" id="cdTopRow2">
+            <span class="cd-prog tnum" id="cdProg">T+0 / 200</span>
+            <span class="cd-date-badge tnum" id="cdDateBadge">准备就绪</span>
+            <span class="cd-date-badge tnum" id="cdTimer">00:00</span>
+
+            <button type="button" class="cd-btn is-primary" id="cdNextBtn" title="同步推进下一根 K 线 (快捷键 → 或 Space)">▶ 下一根 <kbd>→</kbd></button>
+            <button type="button" class="cd-btn" id="cdNext5Btn" title="同步快进 5 根，遇止损/止盈立即停止 (Shift+→)">⏩+5</button>
+            <button type="button" class="cd-btn" id="cdPlayBtn" title="自动连续播放 (快捷键 P)">▶ 自动</button>
+            <button type="button" class="cd-btn tnum" id="cdSpeedBtn" title="切换自动播放倍速">1x</button>
+            <button type="button" class="cd-btn" id="cdExtendBtn" title="自由复盘模式下向后续载 200 根" hidden>+200根</button>
+
+            <span class="cd-sep"></span>
+
+            <button type="button" class="cd-btn is-long-cta" id="cdLongBtn" title="对当前聚焦品种市价做多 (B)">做多 <kbd>B</kbd></button>
+            <button type="button" class="cd-btn is-short-cta" id="cdShortBtn" title="对当前聚焦品种市价做空 (S)">做空 <kbd>S</kbd></button>
+            <button type="button" class="cd-btn" id="cdBeBtn" title="一键将浮盈持仓止损推至保本均价 (E)" hidden>🛡 保本 <kbd>E</kbd></button>
+            <button type="button" class="cd-btn" id="cdSigBtn" title="标记当前焦点品种信号 K (Q)">⚡信号</button>
+            <button type="button" class="cd-btn" id="cdWatBtn" title="标记当前焦点品种观察 (W)">👁观察</button>
+            <button type="button" class="cd-btn" id="cdHlineBtn" title="点击图表价位画水平支撑阻力线 (H)">―水平</button>
+            <button type="button" class="cd-btn" id="cdTrendBtn" title="点击两点画趋势参考线 (L)">╱趋势</button>
+            <button type="button" class="cd-btn" id="cdClearDrawBtn" title="清除本局全部参考线与趋势线" hidden>清线</button>
+
+            <div class="cd-spacer"></div>
+
+            <span id="cdMultiSpark" title="自 T0 起多币归一化涨跌幅对比"></span>
+            <div class="cd-eq-box" id="cdEqBox"></div>
+
+            <button type="button" class="cd-btn" id="cdRevealBtn" title="揭示真实日期并结算本局 (R)" hidden>👁 揭示</button>
+            <button type="button" class="cd-btn" id="cdQuitBtn" title="放弃本局" hidden>放弃</button>
+            <button type="button" class="cd-btn is-primary" id="cdAgainBtn" title="开启下一道盲测题 (N)" hidden>🔄 下一题</button>
           </div>
-
-          <div class="cd-seg" title="自由勾选 1~3 个品种同屏同步回放">
-            ${C().SYMBOL_ORDER.map(s => `<button type="button" data-cd-sym="${s}"><i class="cd-sym-dot" style="background:${C().SYMBOLS[s].color}"></i>${s}</button>`).join('')}
-          </div>
-
-          <span id="cdBlindOpts" style="display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap">
-            <select id="cdEraSel" class="cd-sel" title="行情年代范围">
-              ${C().ERAS.map(e => `<option value="${e.id}">${esc(e.label)}</option>`).join('')}
-            </select>
-            <select id="cdTopicSel" class="cd-sel" title="专项题型">
-              ${C().TOPICS.map(t => `<option value="${t.id}" title="${esc(t.desc)}">${esc(t.label)}</option>`).join('')}
-            </select>
-            <select id="cdFwdSel" class="cd-sel" title="每局向后推进步数">
-              <option value="100">100根</option>
-              <option value="200">200根</option>
-              <option value="300">300根</option>
-            </select>
-            <button type="button" class="cd-btn is-primary" id="cdNewDrillBtn">🎲 出题</button>
-          </span>
-
-          <span id="cdFreeOpts" style="display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap" hidden>
-            <input type="datetime-local" id="cdFreeDate" class="cd-inp" title="指定开始时间（本地时间）">
-            <button type="button" class="cd-btn is-primary" id="cdFreeGoBtn">📍 开播</button>
-          </span>
-
-          <div class="cd-spacer"></div>
-
-          <button type="button" class="cd-btn" id="cdLayoutBtn" title="切换多币屏幕排布"></button>
-          <button type="button" class="cd-btn" id="cdMaBtn" title="MA20/60/120 均线开关">MA</button>
-          <button type="button" class="cd-btn" id="cdVolBtn" title="内嵌成交量开关">量</button>
-          <button type="button" class="cd-btn" id="cdMacdBtn" title="MACD 副图开关">MACD</button>
-          <button type="button" class="cd-btn" id="cd1dBtn" title="严格因果 1D 大周期背景条开关">1D</button>
-          <button type="button" class="cd-btn" id="cdSyncZoomBtn" title="多图同步缩放/平移开关">同步</button>
-          <button type="button" class="cd-btn" id="cdAnonBtn" title="盲测时将 BTC/ETH/SOL 匿名为品种 A/B/C">匿名</button>
-          <button type="button" class="cov-pill is-zero" id="cdCovPill" title="加密小周期历史复盘覆盖率 · 点击打开时光图谱">0%</button>
-          <button type="button" class="cd-btn" id="cdHistBtn" title="查看加密小周期历史战绩与回看">📊 战绩</button>
-          <button type="button" class="cd-btn" id="cdCloseBtn" title="关闭工坊 (Esc)">✕</button>
         </div>
 
-        <div class="cd-row">
-          <span class="cd-prog tnum" id="cdProg">T+0 / 200</span>
-          <span class="cd-date-badge tnum" id="cdDateBadge">准备就绪</span>
-          <span class="cd-date-badge tnum" id="cdTimer">00:00</span>
-
-          <button type="button" class="cd-btn is-primary" id="cdNextBtn" title="同步推进下一根 K 线 (快捷键 → 或 Space)">▶ 下一根 <kbd>→</kbd></button>
-          <button type="button" class="cd-btn" id="cdNext5Btn" title="同步快进 5 根，遇止损/止盈立即停止 (Shift+→)">⏩+5</button>
-          <button type="button" class="cd-btn" id="cdPlayBtn" title="自动连续播放 (快捷键 P)">▶ 自动</button>
-          <button type="button" class="cd-btn tnum" id="cdSpeedBtn" title="切换自动播放倍速">1x</button>
-          <button type="button" class="cd-btn" id="cdExtendBtn" title="自由复盘模式下向后续载 200 根" hidden>+200根</button>
-
-          <span class="cd-sep"></span>
-
-          <button type="button" class="cd-btn is-long-cta" id="cdLongBtn" title="对当前聚焦品种市价做多 (B)">做多 <kbd>B</kbd></button>
-          <button type="button" class="cd-btn is-short-cta" id="cdShortBtn" title="对当前聚焦品种市价做空 (S)">做空 <kbd>S</kbd></button>
-          <button type="button" class="cd-btn" id="cdBeBtn" title="一键将浮盈持仓止损推至保本均价 (E)" hidden>🛡 保本 <kbd>E</kbd></button>
-          <button type="button" class="cd-btn" id="cdSigBtn" title="标记当前焦点品种信号 K (Q)">⚡信号</button>
-          <button type="button" class="cd-btn" id="cdWatBtn" title="标记当前焦点品种观察 (W)">👁观察</button>
-          <button type="button" class="cd-btn" id="cdHlineBtn" title="点击图表价位画水平支撑阻力线 (H)">―水平</button>
-          <button type="button" class="cd-btn" id="cdTrendBtn" title="点击两点画趋势参考线 (L)">╱趋势</button>
-          <button type="button" class="cd-btn" id="cdClearDrawBtn" title="清除本局全部参考线与趋势线" hidden>清线</button>
-
-          <div class="cd-spacer"></div>
-
-          <span id="cdMultiSpark" title="自 T0 起多币归一化涨跌幅对比"></span>
-          <div class="cd-eq-box" id="cdEqBox"></div>
-
-          <button type="button" class="cd-btn" id="cdRevealBtn" title="揭示真实日期并结算本局 (R)" hidden>👁 揭示</button>
-          <button type="button" class="cd-btn" id="cdQuitBtn" title="放弃本局" hidden>放弃</button>
-          <button type="button" class="cd-btn is-primary" id="cdAgainBtn" title="开启下一道盲测题 (N)" hidden>🔄 下一题</button>
+        <div class="cd-mob-bar" id="cdMobBar" hidden>
+          <div class="cd-mob-syms" id="cdMobSyms"></div>
+          <button type="button" class="cd-mob-status tnum" id="cdMobStatus" title="查看持仓或打开设置">1H·T+0/200</button>
+          <div class="cd-mob-acts">
+            <button type="button" class="cd-mob-ico" id="cdMobMultiBtn" title="切换多图同屏" aria-label="切换单图或多图">⊞</button>
+            <button type="button" class="cd-mob-ico" id="cdMobCfgBtn" title="复盘设置与出题" aria-label="复盘设置">⚙</button>
+            <button type="button" class="cd-mob-ico" id="cdMobCloseBtn" title="退出加密复盘" aria-label="退出">✕</button>
+          </div>
         </div>
       </header>
 
@@ -3580,7 +4298,58 @@
         <div class="cd-overlay" id="cdOverlay" hidden></div>
       </div>
 
+      <div class="cd-mob-drawbar" id="cdMobDrawBar" hidden>
+        <span id="cdMobDrawLbl"></span>
+        <button type="button" class="cd-mini-btn is-danger" id="cdMobDrawClear" hidden>清线</button>
+        <button type="button" class="cd-mini-btn" id="cdMobDrawDone">完成</button>
+      </div>
+
+      <nav class="cd-mob-thumb" id="cdMobThumb" hidden aria-label="复盘单手操作栏">
+        <button type="button" class="cd-mt-btn is-long" id="cdMobLong">做多</button>
+        <button type="button" class="cd-mt-btn is-short" id="cdMobShort">做空</button>
+        <button type="button" class="cd-mt-btn is-next" id="cdMobNext">▶ 下一根</button>
+        <button type="button" class="cd-mt-btn is-n5" id="cdMobNext5">+5</button>
+        <button type="button" class="cd-mt-btn is-rev-hist" id="cdMobRevHist" hidden>📊 战绩</button>
+        <button type="button" class="cd-mt-btn is-next is-rev-again" id="cdMobRevAgain" hidden>🔄 下一题</button>
+        <button type="button" class="cd-mt-btn is-more" id="cdMobMoreBtn" aria-label="更多工具">⋯</button>
+      </nav>
+
       <section class="cd-qo" id="cdQuickOrder" hidden aria-label="三档止损快速开仓"></section>
+
+      <div class="cd-mob-backdrop" id="cdMobBackdrop" hidden></div>
+
+      <section class="cd-mob-sheet" id="cdMobSetupSheet" hidden role="dialog" aria-label="加密复盘设置">
+        <div class="cd-sheet-handle" data-cd-sheet-close><span></span></div>
+        <div class="cd-sheet-head">
+          <b>🪙 复盘设置</b>
+          <span class="cd-sheet-eq tnum" id="cdMobSetupEq"></span>
+          <button type="button" class="cd-mini-btn cd-sheet-x" data-cd-sheet-close>完成</button>
+        </div>
+        <div class="cd-sheet-body">
+          <div class="cd-sheet-sec">
+            <div class="cd-sheet-lbl">模式与周期</div>
+            <div class="cd-sheet-row" id="cdMobSecMode"></div>
+          </div>
+          <div class="cd-sheet-sec">
+            <div class="cd-sheet-lbl">联动品种（多选后可在顶栏 ⊞ 切换多图）</div>
+            <div class="cd-sheet-row" id="cdMobSecSym"></div>
+          </div>
+          <div class="cd-sheet-sec">
+            <div class="cd-sheet-lbl">出题范围 / 起始时间</div>
+            <div class="cd-sheet-row" id="cdMobSecDrill"></div>
+          </div>
+          <div class="cd-sheet-sec">
+            <div class="cd-sheet-lbl">图表叠加与选项</div>
+            <div class="cd-sheet-row" id="cdMobSecTools"></div>
+          </div>
+          <div class="cd-sheet-sec">
+            <div class="cd-sheet-lbl">历史覆盖与战绩</div>
+            <div class="cd-sheet-row" id="cdMobSecStats"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="cd-mob-sheet" id="cdMobMoreSheet" hidden role="dialog" aria-label="快捷工具"></section>
     `;
     document.body.appendChild(el);
     qoBindDockEvents(document.getElementById('cdQuickOrder'));
@@ -3643,13 +4412,17 @@
       savePrefs();
       startNewDrill({ forward: ST.forward });
     });
-    document.getElementById('cdNewDrillBtn')?.addEventListener('click', () => startNewDrill());
+    document.getElementById('cdNewDrillBtn')?.addEventListener('click', () => {
+      if (ST.isCompact) closeMobSheets();
+      startNewDrill();
+    });
 
     document.getElementById('cdFreeDate')?.addEventListener('change', e => {
       ST.freeDateStr = e.target.value;
     });
     document.getElementById('cdFreeGoBtn')?.addEventListener('click', () => {
       ST.freeDateStr = document.getElementById('cdFreeDate')?.value || ST.freeDateStr;
+      if (ST.isCompact) closeMobSheets();
       startNewDrill({ mode: 'free' });
     });
 
@@ -3685,14 +4458,16 @@
       ST.anonSyms = !ST.anonSyms; savePrefs(); renderHeader(); renderFrame({ fitMode: 'none' });
     });
     document.getElementById('cdCovPill')?.addEventListener('click', () => {
+      if (ST.isCompact) closeMobSheets();
       root.CoverageUI?.openAtlas?.({ tab: 'crypto', cryptoTf: ST.tf });
     });
     document.getElementById('cdHistBtn')?.addEventListener('click', () => {
+      if (ST.isCompact) closeMobSheets();
       if (ST.drawerOpen && ST.drawerTab === 'history') ST.drawerOpen = false;
       else { ST.drawerTab = 'history'; ST.drawerOpen = true; }
       renderDrawer();
     });
-    document.getElementById('cdCloseBtn')?.addEventListener('click', closeStudio);
+    document.getElementById('cdCloseBtn')?.addEventListener('click', () => closeStudio());
 
     document.getElementById('cdNextBtn')?.addEventListener('click', () => stepForward(1));
     document.getElementById('cdNext5Btn')?.addEventListener('click', () => stepForward(5));
@@ -3731,6 +4506,105 @@
     });
     document.getElementById('cdQuitBtn')?.addEventListener('click', quitDrill);
     document.getElementById('cdAgainBtn')?.addEventListener('click', () => startNewDrill());
+
+    // ==================== 移动端极简纯图事件绑定 ====================
+    document.getElementById('cdMobSyms')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-mob-sym]');
+      if (!b) return;
+      setFocusSym(b.dataset.mobSym);
+    });
+    document.getElementById('cdMobStatus')?.addEventListener('click', () => {
+      const hasActivity = (ST.portfolio?.positions?.length || 0) > 0 || (ST.portfolio?.closedTrades?.length || 0) > 0;
+      if (hasActivity) {
+        ST.drawerTab = 'positions';
+        ST.drawerOpen = !ST.drawerOpen;
+        renderDrawer();
+      } else {
+        openMobSheet('setup');
+      }
+    });
+    document.getElementById('cdMobMultiBtn')?.addEventListener('click', () => {
+      if (ST.symbols.length <= 1) return;
+      ST.mobileMulti = !ST.mobileMulti;
+      ST.zoomSym = null;
+      applyStageGridClasses();
+      renderMobChrome();
+      resizeVisibleCharts();
+    });
+    document.getElementById('cdMobCfgBtn')?.addEventListener('click', () => openMobSheet('setup'));
+    document.getElementById('cdMobCloseBtn')?.addEventListener('click', () => closeStudio());
+
+    document.getElementById('cdMobLong')?.addEventListener('click', () => openOrderPopover('多'));
+    document.getElementById('cdMobShort')?.addEventListener('click', () => openOrderPopover('空'));
+    document.getElementById('cdMobNext')?.addEventListener('click', () => {
+      if (ST.playTimer) togglePlay();
+      else stepForward(1);
+    });
+    document.getElementById('cdMobNext5')?.addEventListener('click', () => stepForward(5));
+    document.getElementById('cdMobRevHist')?.addEventListener('click', () => {
+      ST.drawerTab = 'history';
+      ST.drawerOpen = true;
+      renderDrawer();
+    });
+    document.getElementById('cdMobRevAgain')?.addEventListener('click', () => startNewDrill());
+    document.getElementById('cdMobMoreBtn')?.addEventListener('click', () => openMobSheet('more'));
+
+    document.getElementById('cdMobDrawDone')?.addEventListener('click', () => {
+      ST.drawTool = null;
+      ST.trendDraft = null;
+      syncDrawButtons();
+    });
+    document.getElementById('cdMobDrawClear')?.addEventListener('click', () => {
+      ST.drawings = [];
+      ST.trendDraft = null;
+      renderPriceLinesAndDrawings();
+      renderTransport();
+      root.showToast?.('已清空本局参考线与趋势线', 'info', 1500);
+    });
+
+    document.getElementById('cdMobBackdrop')?.addEventListener('click', () => {
+      if (ST.mobSheet) closeMobSheets();
+      if (ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); }
+    });
+
+    document.getElementById('cdMobSetupSheet')?.addEventListener('click', e => {
+      if (e.target.closest('[data-cd-sheet-close]')) closeMobSheets();
+    });
+
+    document.getElementById('cdMobMoreSheet')?.addEventListener('click', e => {
+      if (e.target.closest('[data-cd-sheet-close]')) { closeMobSheets(); return; }
+      const btn = e.target.closest('[data-cd-mact]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.cdMact;
+      if (act === 'speed') { cycleSpeed(); return; }
+      closeMobSheets();
+      if (act === 'play') togglePlay();
+      else if (act === 'positions') { ST.drawerTab = 'positions'; ST.drawerOpen = true; renderDrawer(); }
+      else if (act === 'history') { ST.drawerTab = 'history'; ST.drawerOpen = true; renderDrawer(); }
+      else if (act === 'coverage') root.CoverageUI?.openAtlas?.({ tab: 'crypto', cryptoTf: ST.tf });
+      else if (act === 'be') quickBeAll();
+      else if (act === 'signal') toggleMark('signal');
+      else if (act === 'watch') toggleMark('watch');
+      else if (act === 'hline') {
+        ST.drawTool = ST.drawTool === 'hline' ? null : 'hline';
+        ST.trendDraft = null;
+        syncDrawButtons();
+      } else if (act === 'trend') {
+        ST.drawTool = ST.drawTool === 'trend' ? null : 'trend';
+        ST.trendDraft = null;
+        syncDrawButtons();
+      } else if (act === 'cleardraw') {
+        ST.drawings = [];
+        ST.trendDraft = null;
+        renderPriceLinesAndDrawings();
+        renderTransport();
+        root.showToast?.('已清空本局参考线与趋势线', 'info', 1500);
+      } else if (act === 'extend') extendFreeReplay();
+      else if (act === 'reveal') {
+        if (ST.drill && !ST.revealed && confirm('提前揭示答案？未平仓仓位将按当前收盘结算。')) revealDrill(false);
+      } else if (act === 'quit') quitDrill();
+      else if (act === 'again') startNewDrill();
+    });
   }
 
   // ==================== 打开 / 关闭 / 初始化 ====================
@@ -3742,24 +4616,49 @@
     ST.open = true;
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
-    renderHeader();
+    document.body.classList.add('cd-studio-open');
+    // P2-2: iOS 右滑返回手势直接退出工坊而不离开站点
+    try {
+      if (location.hash !== '#crypto-drill') {
+        history.pushState({ cryptoDrill: true }, '', '#crypto-drill');
+        ST.pushedHistory = true;
+      } else {
+        ST.pushedHistory = false;
+      }
+    } catch {}
+    syncViewportMode(true);
     const wantsFresh = !!(opts.fresh || opts.mode || opts.tf || opts.symbols || opts.freeDateStr);
     if (!ST.drill || wantsFresh) {
       startNewDrill(opts);
     } else {
       applyThemeToCharts();
+      resizeVisibleCharts();
     }
   }
 
-  function closeStudio() {
+  function closeStudio(opts = {}) {
     if (!ST.open) return;
     stopPlay();
     qoClose();
+    closeMobSheets();
     if (ST.abortCtrl) { try { ST.abortCtrl.abort(); } catch {} ST.abortCtrl = null; }
     ST.open = false;
     const modal = document.getElementById('cryptoDrillModal');
     if (modal) modal.hidden = true;
     document.body.style.overflow = '';
+    document.body.classList.remove('cd-studio-open');
+    if (!opts.fromPopState) {
+      try {
+        if (ST.pushedHistory) {
+          ST.pushedHistory = false;
+          history.back();
+        } else if (location.hash === '#crypto-drill') {
+          history.replaceState(null, '', location.pathname + location.search);
+        }
+      } catch {}
+    } else {
+      ST.pushedHistory = false;
+    }
   }
 
   function setupCryptoDrill() {
@@ -3769,6 +4668,31 @@
     ST.focusSym = ST.symbols[0];
     buildDom();
     document.addEventListener('keydown', onKeyDown, true);
+
+    // 监听视口尺寸与横竖屏旋转，实时切换桌面/移动端极简纯图布局
+    let vpTimer = null;
+    const onViewportChange = () => {
+      if (!ST.open) return;
+      if (vpTimer) clearTimeout(vpTimer);
+      vpTimer = setTimeout(() => {
+        vpTimer = null;
+        if (!ST.open) return;
+        syncViewportMode(false);
+        resizeVisibleCharts();
+      }, 60);
+    };
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(onViewportChange, 140), { passive: true });
+    window.visualViewport?.addEventListener('resize', onViewportChange, { passive: true });
+
+    // 监听浏览器返回手势 (P2-2)
+    window.addEventListener('popstate', () => {
+      if (ST.open && location.hash !== '#crypto-drill') {
+        closeStudio({ fromPopState: true });
+      } else if (!ST.open && location.hash === '#crypto-drill') {
+        openStudio();
+      }
+    });
 
     // 监听主站深/浅主题切换
     const mo = new MutationObserver(() => applyThemeToCharts());

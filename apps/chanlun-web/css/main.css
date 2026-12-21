@@ -4051,6 +4051,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
   #logicStudioBtn,
   #tagStudioBtn,
   #traderReplayBtn,
+  #cryptoDrillBtn,
   #replayToggle,
   #coveragePill,
   #practiceCount,
@@ -5092,6 +5093,10 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item {
     max-width: none !important;
     align-items: center !important;
   }
+  body.cd-studio-open .toast-host {
+    top: auto !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+  }
   .toast-item {
     max-width: 100%;
   }
@@ -6090,7 +6095,8 @@ html[data-theme="light"] .cov-rail-needle { background: #0f172a; box-shadow: 0 0
 /* 3. 历史复盘时光图谱浮层 (#coverageAtlasModal) */
 #coverageAtlasRoot {
   position: fixed; inset: 0; z-index: 1180;
-  display: flex; align-items: center; justify-content: center; padding: 16px;
+  display: flex; align-items: center; justify-content: center;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
 }
 #coverageAtlasRoot[hidden] { display: none; }
 .cov-backdrop {
@@ -6099,7 +6105,7 @@ html[data-theme="light"] .cov-rail-needle { background: #0f172a; box-shadow: 0 0
 }
 .cov-atlas {
   position: relative; z-index: 2;
-  width: min(980px, 96vw); max-height: 90vh;
+  width: min(980px, 96vw); max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 32px);
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--surface); color: var(--ink);
   border: 1px solid var(--border-strong); border-radius: 14px;
@@ -6446,7 +6452,8 @@ html[data-theme="light"] .cov-rail-needle { background: #0f172a; box-shadow: 0 0
   .cov-kpi.is-sub-kpi { padding: 8px 10px; gap: 3px; }
   .cov-kpi.is-sub-kpi .cov-kpi-val { font-size: 17px; }
   .cov-kpi-grid.is-crypto-grid { grid-template-columns: 1fr; }
-  .cov-atlas { width: 98vw; max-height: 92vh; }
+  #coverageAtlasRoot { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(6px + env(safe-area-inset-left, 0px)); }
+  .cov-atlas { width: 100%; max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 16px); }
   .cov-atlas-head { padding: 10px 12px; gap: 8px; }
   .cov-atlas-brand p { display: none; }
   .cov-atlas-body { padding: 10px 12px 14px; gap: 9px; }

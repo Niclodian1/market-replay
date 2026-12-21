@@ -578,8 +578,8 @@
       .qbs-tasks button:hover{border-color:#4a7ab0}.qbs-tasks small{font-size:10.5px;color:#97a8be}.qbs-tasks b{font-size:16px}
       .qbs-side-item{background:#0e1520;border:1px solid #223042;border-radius:8px;padding:8px 9px;display:flex;flex-direction:column;gap:5px}
 
-      .qb-backdrop{position:fixed;inset:0;background:rgba(4,8,14,.74);z-index:1200;display:flex;align-items:center;justify-content:center;padding:14px}
-      .qb-modal{background:#121923;color:#e3ebf5;border:1px solid #2b3a4d;border-radius:14px;width:min(880px,96vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.55)}
+      .qb-backdrop{position:fixed;inset:0;background:rgba(4,8,14,.74);z-index:1200;display:flex;align-items:center;justify-content:center;padding:calc(14px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-left,0px))}
+      .qb-modal{background:#121923;color:#e3ebf5;border:1px solid #2b3a4d;border-radius:14px;width:min(880px,96vw);max-height:88dvh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.55)}
       .qb-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid #223042;background:#0e1520}
       .qb-head h3{margin:0;font-size:15.5px;display:flex;align-items:center;gap:8px}
       .qb-body{padding:14px 16px;overflow:auto;display:flex;flex-direction:column;gap:11px}
@@ -587,9 +587,9 @@
       .qb-card{background:#16202e;border:1px solid #253345;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
       .qb-score{font-size:16px;font-weight:750;color:#88bbff}
 
-      #qbankStudioRoot{position:fixed;inset:0;z-index:1080;background:#0c1016;color:#e3ebf5;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden}
+      #qbankStudioRoot{--qbs-sat:env(safe-area-inset-top,0px);--qbs-sab:env(safe-area-inset-bottom,0px);--qbs-sal:env(safe-area-inset-left,0px);--qbs-sar:env(safe-area-inset-right,0px);position:fixed;inset:0;height:100dvh;z-index:1080;background:#0c1016;color:#e3ebf5;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;overscroll-behavior:contain}
       #qbankStudioRoot[hidden]{display:none}
-      .qbs-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 18px;border-bottom:1px solid #253140;background:#0f1621;flex-shrink:0}
+      .qbs-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:calc(9px + var(--qbs-sat)) calc(18px + var(--qbs-sar)) 9px calc(18px + var(--qbs-sal));border-bottom:1px solid #253140;background:#0f1621;flex-shrink:0}
       .qbs-nav{display:flex;gap:4px;background:#0b1018;border:1px solid #253140;border-radius:9px;padding:3px}
       .qbs-nav button{background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 12px;font-size:13px;color:#97a8be;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
       .qbs-nav button:hover{color:#e3ebf5;background:#172233}.qbs-nav button.active{background:#1b2e48;color:#d6e9ff;border-color:#3b6394;font-weight:600}
@@ -597,8 +597,8 @@
       .qbs-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:1px solid #1e2938;background:#0d131c;flex-shrink:0;flex-wrap:wrap}
       .qbs-main{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(0,1fr);overflow:hidden}
       .qbs-main.single{display:block;overflow:auto}
-      .qbs-aside{border-right:1px solid #223042;padding:12px 14px;display:flex;flex-direction:column;gap:9px;overflow:auto;background:#0e141e}
-      .qbs-work{padding:16px 22px 40px;overflow:auto;min-width:0}
+      .qbs-aside{border-right:1px solid #223042;padding:12px 14px calc(12px + var(--qbs-sab));display:flex;flex-direction:column;gap:9px;overflow:auto;background:#0e141e}
+      .qbs-work{padding:16px 22px calc(40px + var(--qbs-sab));overflow:auto;min-width:0}
       .qbs-main.single .qbs-work{max-width:1240px;margin:0 auto}
       .qbs-panel{background:#121923;border:1px solid #253140;border-radius:12px;padding:13px 16px;margin-bottom:13px}
       .qbs-panel h3{margin:0 0 8px;font-size:14.5px}
