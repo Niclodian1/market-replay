@@ -201,6 +201,41 @@ window.renderLegendBar = renderLegendBar;
 let _crossRaf = 0;
 let _pendingCross = null;
 let _lastDetailKey = null;
+function _renderMainDistTag(dist, pt, last, nb){
+  if (!dist || !last || !pt){
+    if (dist && dist.style.display !== 'none') dist.style.display = 'none';
+    return;
+  }
+  if (pt.x < 0 || pt.y < 0 || pt.y > _chartGeom.chHeight){
+    if (dist.style.display !== 'none') dist.style.display = 'none';
+    return;
+  }
+  const px = cursorPrice(pt.y);
+  if (px == null){
+    if (dist.style.display !== 'none') dist.style.display = 'none';
+    return;
+  }
+  const dp = px - last.close;
+  const pp = last.close ? dp / last.close * 100 : 0;
+  const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
+  const dn = _ensureDistNodes(dist);
+  dn.pp.textContent = (pp >= 0 ? '+' : '') + pp.toFixed(2) + '%';
+  dn.pp.style.color = col;
+  dn.dp.textContent = (dp >= 0 ? '+' : '') + fmt(dp);
+  dn.dp.style.color = col;
+  dn.nb.textContent = nb > 0 ? `${nb}根` : '';
+  dn.nb.style.display = nb > 0 ? '' : 'none';
+  const rw = _chartGeom.rightW;
+  const wStr = (rw - 2) + 'px';
+  if (dist.style.width !== wStr) dist.style.width = wStr;
+  const rawY = (_chartGeom.chTop - _chartGeom.boxTop) + pt.y;
+  const tagH = nb > 0 ? 44 : 32;
+  const top = (pt.y > _chartGeom.chHeight - tagH - 18)
+    ? Math.max(4, rawY - tagH - 13)
+    : (rawY + 13);
+  dist.style.top = Math.round(top) + 'px';
+  if (dist.style.display !== 'block') dist.style.display = 'block';
+}
 function _flushCrosshair(){
   _crossRaf = 0;
   const param = _pendingCross;
@@ -208,15 +243,18 @@ function _flushCrosshair(){
   if (!param) return;
   const dist = document.getElementById('distTag');
   const tip = document.getElementById('markerTip');
+  const cs = candlesFor(activeView);
+  const last = cs.length ? cs[cs.length - 1] : null;
   const d = param.seriesData && param.seriesData.get(candleSeries);
   if (!param.time || !d){
     syncT = null;
     if (_lastLegendTime !== null) renderLegendBar(null);
     if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
     if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render(null);
-    if (dist && dist.style.display !== 'none') dist.style.display = 'none';
     if (tip && tip.style.display !== 'none') tip.style.display = 'none';
     if (pointCardEl.style.display !== 'none'){ pointCardEl.style.display = 'none'; _lastDetailKey = null; }
+    // 光标位于最新 K 线右侧空白区时仍展示距最新价波幅%与价差；光标离开图表则隐藏
+    _renderMainDistTag(dist, param.point, last, 0);
     return;
   }
   syncT = param.time;
@@ -225,36 +263,9 @@ function _flushCrosshair(){
     if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(d.time);
     if (typeof window.ReplayHud?.render === 'function') window.ReplayHud.render(d.time);
   }
-  const cs = candlesFor(activeView), i = idxMap[d.time];
-  const last = cs.length ? cs[cs.length - 1] : null;
-  if (dist && last && param.point){
-    const px = cursorPrice(param.point.y);
-    if (px == null){
-      if (dist.style.display !== 'none') dist.style.display = 'none';
-    } else {
-      const dp = px - last.close;
-      const pp = last.close ? dp / last.close * 100 : 0;
-      const nb = i == null ? 0 : cs.length - 1 - i;
-      const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
-      const dn = _ensureDistNodes(dist);
-      dn.pp.textContent = (pp >= 0 ? '+' : '') + pp.toFixed(2) + '%';
-      dn.pp.style.color = col;
-      dn.dp.textContent = (dp >= 0 ? '+' : '') + fmt(dp);
-      dn.dp.style.color = col;
-      dn.nb.textContent = nb > 0 ? `${nb}根` : '';
-      dn.nb.style.display = nb > 0 ? '' : 'none';
-      const rw = _chartGeom.rightW;
-      const wStr = (rw - 2) + 'px';
-      if (dist.style.width !== wStr) dist.style.width = wStr;
-      const rawY = (_chartGeom.chTop - _chartGeom.boxTop) + param.point.y;
-      const tagH = nb > 0 ? 44 : 32;
-      const top = (param.point.y > _chartGeom.chHeight - tagH - 18)
-        ? Math.max(4, rawY - tagH - 13)
-        : (rawY + 13);
-      dist.style.top = Math.round(top) + 'px';
-      if (dist.style.display !== 'block') dist.style.display = 'block';
-    }
-  } else if (dist && dist.style.display !== 'none') dist.style.display = 'none';
+  const i = idxMap[d.time];
+  const nb = i == null ? 0 : Math.max(0, cs.length - 1 - i);
+  _renderMainDistTag(dist, param.point, last, nb);
 
   const ents = detailMap && detailMap[d.time];
   if (ents && ents.length && param.point){

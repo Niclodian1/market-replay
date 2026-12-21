@@ -886,6 +886,89 @@
     return bars[Math.max(0, Math.min(bars.length - 1, hi))];
   }
 
+  function findBarIndexByTime(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
+    let lo = 0;
+    let hi = bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time === ts) return mid;
+      if (bars[mid].time < ts) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return null;
+  }
+
+  function ensurePaneDistNodes(inst) {
+    if (inst.distNodes && inst.distNodes.host === inst.distEl) return inst.distNodes;
+    inst.distEl.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
+    inst.distNodes = {
+      host: inst.distEl,
+      pp: inst.distEl.querySelector('[data-pp]'),
+      dp: inst.distEl.querySelector('[data-dp]'),
+      nb: inst.distEl.querySelector('[data-nb]'),
+    };
+    return inst.distNodes;
+  }
+
+  function hidePaneDistTag(inst) {
+    if (inst?.distEl && inst.distEl.style.display !== 'none') {
+      inst.distEl.style.display = 'none';
+    }
+  }
+
+  function updatePaneDistTag(inst, param) {
+    if (!inst?.distEl || !inst.candle || !inst.bars.length) {
+      hidePaneDistTag(inst);
+      return;
+    }
+    const pt = param?.point;
+    if (!pt || inst.host?.classList?.contains('cd-stop-dragging')) {
+      hidePaneDistTag(inst);
+      return;
+    }
+    const hostH = inst.host?.clientHeight || 300;
+    let pane0H = hostH;
+    try {
+      const p0 = inst.chart?.panes?.()?.[0];
+      const h = p0?.getHeight?.();
+      if (Number.isFinite(h) && h > 40) pane0H = Math.min(hostH, h);
+    } catch {}
+    if (pt.x < 0 || pt.y < 0 || pt.y > pane0H || (param.paneIndex != null && param.paneIndex !== 0)) {
+      hidePaneDistTag(inst);
+      return;
+    }
+    const lastBar = inst.bars[inst.bars.length - 1];
+    const refPx = lastBar?.close;
+    const px = inst.candle.coordinateToPrice(pt.y);
+    const barIdx = param.time != null ? findBarIndexByTime(inst.bars, Number(param.time)) : null;
+    const info = C().calcCursorDist(px, refPx, barIdx, inst.bars.length);
+    if (!info) {
+      hidePaneDistTag(inst);
+      return;
+    }
+    const col = info.isUp ? 'var(--up)' : 'var(--down)';
+    const dn = ensurePaneDistNodes(inst);
+    dn.pp.textContent = (info.pct >= 0 ? '+' : '') + info.pct.toFixed(2) + '%';
+    dn.pp.style.color = col;
+    dn.dp.textContent = (info.dp >= 0 ? '+' : '-') + fmtPx(Math.abs(info.dp), inst.prec);
+    dn.dp.style.color = col;
+    dn.nb.textContent = info.barsBack > 0 ? `${info.barsBack}根` : '';
+    dn.nb.style.display = info.barsBack > 0 ? '' : 'none';
+
+    let rw = 62;
+    try {
+      const w = inst.chart?.priceScale?.('right')?.width?.();
+      if (Number.isFinite(w) && w > 30) rw = Math.max(54, Math.round(w));
+    } catch {}
+    const wStr = (rw - 2) + 'px';
+    if (inst.distEl.style.width !== wStr) inst.distEl.style.width = wStr;
+    const tagH = info.barsBack > 0 ? 44 : 32;
+    const top = (pt.y > pane0H - tagH - 18) ? Math.max(4, pt.y - tagH - 13) : (pt.y + 13);
+    inst.distEl.style.top = Math.round(top) + 'px';
+    if (inst.distEl.style.display !== 'block') inst.distEl.style.display = 'block';
+  }
+
   function mountCharts() {
     destroyCharts();
     const L = root.LightweightCharts;
@@ -895,6 +978,7 @@
     for (const sym of ST.drill.symbols) {
       const host = document.getElementById(`cdChart_${sym}`);
       const hud = document.getElementById(`cdHud_${sym}`);
+      const distEl = document.getElementById(`cdDist_${sym}`);
       if (!host) continue;
       const samplePx = ST.drill.aligned[sym]?.[ST.drill.startIdx]?.close || 100;
       const prec = C().calcPrecision(samplePx);
@@ -954,12 +1038,13 @@
       const inst = {
         sym, prec, chart, candle, vol, maSeries, macd, markersApi,
         priceLines: [], trendSeries: [], bars: [], hoverBar: null, host, hud,
+        distEl, distNodes: null,
         hasSized: host.clientWidth > 0 && host.clientHeight > 0,
         needsRangeSync: false,
       };
       ST.charts[sym] = inst;
 
-      // 1) 多品种同步十字光标 + 三档止损线悬浮手势
+      // 1) 多品种同步十字光标 + 三档止损线悬浮手势 + 右侧价格轴距最新价波幅浮标
       chart.subscribeCrosshairMove(param => {
         if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool && param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
           host.classList.toggle('cd-stop-hover', qoHitStopLine(sym, param.point.y) != null);
@@ -967,6 +1052,13 @@
           host.classList.remove('cd-stop-hover');
         }
         if (ST.syncingCross) return;
+
+        // 仅在主动悬停窗格显示距最新价波幅（含最新 K 线右侧空白区），其余同步窗格隐藏防遮挡
+        updatePaneDistTag(inst, param);
+        for (const os of ST.drill.symbols) {
+          if (os !== sym && ST.charts[os]) hidePaneDistTag(ST.charts[os]);
+        }
+
         if (!param || !param.time) {
           inst.hoverBar = null;
           renderPaneHud(sym);
@@ -1045,6 +1137,7 @@
           liveLine: liveObj?.line || null,
         };
         host.classList.add('cd-stop-dragging');
+        hidePaneDistTag(inst);
         try { chart.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
         try { host.setPointerCapture(e.pointerId); } catch {}
       }, true);
@@ -1959,6 +2052,7 @@
           <div class="cd-chart-wrap">
             <div class="cd-chart-hud tnum" id="cdHud_${sym}"></div>
             <div class="cd-stop-drag-badge tnum" id="cdStopDragBadge_${sym}" hidden></div>
+            <div class="dist-tag cd-dist-tag" id="cdDist_${sym}" aria-hidden="true"></div>
             <div class="cd-chart-host" id="cdChart_${sym}"></div>
           </div>
         </section>`;

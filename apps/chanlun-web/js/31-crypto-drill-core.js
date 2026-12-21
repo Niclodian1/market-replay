@@ -1756,6 +1756,32 @@
     };
   }
 
+  /**
+   * 计算图表十字光标相对最新收盘价的波动幅度、绝对价差与回溯根数。
+   * 当光标位于最新 K 线右侧空白区时，barIdx 为 null/undefined，barsBack 为 0。
+   */
+  function calcCursorDist(cursorPx, refPx, barIdx = null, totalBars = 0) {
+    const px = Number(cursorPx);
+    const ref = Number(refPx);
+    if (!Number.isFinite(px) || !Number.isFinite(ref) || ref <= 0) return null;
+    const dp = px - ref;
+    const pct = (dp / ref) * 100;
+    const n = Math.max(0, Math.floor(Number(totalBars) || 0));
+    let barsBack = 0;
+    if (barIdx != null && Number.isFinite(Number(barIdx)) && n > 0) {
+      const idx = Math.floor(Number(barIdx));
+      if (idx >= 0 && idx < n) barsBack = Math.max(0, n - 1 - idx);
+    }
+    return {
+      price: px,
+      refPrice: ref,
+      dp,
+      pct,
+      isUp: dp >= 0,
+      barsBack,
+    };
+  }
+
   return {
     M15_SEC, H1_SEC, H4_SEC, DAY_SEC,
     DEFAULT_WARMUP, DEFAULT_LOOKBACK, DEFAULT_FORWARD, DEFAULT_TAIL,
@@ -1773,6 +1799,6 @@
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,
     resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol,
-    resolveCompactLayout,
+    resolveCompactLayout, calcCursorDist,
   };
 });

@@ -1018,8 +1018,8 @@
     const de = Number(domainEnd);
     if (!(de > ds)) return [];
     const w = Math.max(120, Number(widthPx) || 720);
-    const labelW = Math.max(20, Number(opts.labelWidthPx) || 28);
-    const pad = Math.max(4, Number(opts.minGapPx) || 10);
+    const labelW = Math.max(20, Number(opts.labelWidthPx) || 36);
+    const pad = Math.max(4, Number(opts.minGapPx) || 14);
     const half = labelW / 2;
     const y0 = new Date(ds * 1000).getUTCFullYear();
     const y1 = new Date(de * 1000).getUTCFullYear();
@@ -1045,7 +1045,7 @@
       ticks.push({ year: y, pct: +(ratio * 100).toFixed(2), align: 'center' });
     }
 
-    if (w >= labelW * 2 + pad) {
+    if (w >= labelW * 2 + pad && w - labelW >= prevRight + pad - 0.5) {
       ticks.push({ year: y1, pct: 100, align: 'end' });
     }
     return ticks;

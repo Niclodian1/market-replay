@@ -287,4 +287,29 @@ test('11. checkBackfillSpanRatio flags oversized ranges (>20% of symbol history)
   assert.ok(hugeR > 0.95);
 });
 
-
+test('12. computeYearTicks maintains clean clearance across desktop and mobile widths for BTC 2017-08~2026-12', () => {
+  const ds = utc(2017, 8, 17);
+  const de = utc(2026, 12, 21);
+  for (const W of [310, 360, 640, 1100]) {
+    const labelW = 38;
+    const minGap = 14;
+    const ticks = CC.computeYearTicks(ds, de, W, { labelWidthPx: labelW, minGapPx: minGap });
+    assert.ok(ticks.length >= 2, `Expected at least start/end ticks at width ${W}`);
+    assert.equal(ticks[0].year, 2017);
+    assert.equal(ticks[ticks.length - 1].year, 2026);
+    const boxOf = t => {
+      const x = (t.pct / 100) * W;
+      if (t.align === 'start') return [0, labelW];
+      if (t.align === 'end') return [W - labelW, W];
+      return [x - labelW / 2, x + labelW / 2];
+    };
+    for (let i = 1; i < ticks.length; i++) {
+      const prev = boxOf(ticks[i - 1]);
+      const cur = boxOf(ticks[i]);
+      assert.ok(
+        cur[0] >= prev[1] + minGap - 1,
+        `Width ${W}: overlap between ${ticks[i - 1].year} (${prev[1].toFixed(1)}) and ${ticks[i].year} (${cur[0].toFixed(1)})`
+      );
+    }
+  }
+});

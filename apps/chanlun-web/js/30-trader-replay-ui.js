@@ -346,6 +346,7 @@
       .trp-tf-badge.tf-1H{background:rgba(59,130,246,.18);color:#60a5fa}
       .trp-tf-badge.tf-15m{background:rgba(13,159,134,.2);color:#2dd4bf}
       .trp-hud{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono,monospace);font-size:11px;color:#9aa8be}
+      .trp-chart-wrap{flex:1 1 0;min-height:0;position:relative;display:flex;flex-direction:column}
       .trp-chart-host{flex:1 1 0;min-height:0;position:relative}
       .trp-chart-host.picking-ref{cursor:crosshair}
 
@@ -665,6 +666,91 @@
     } catch {}
   }
 
+  function findBarIndexByTimeTrp(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
+    let lo = 0;
+    let hi = bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time === ts) return mid;
+      if (bars[mid].time < ts) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return null;
+  }
+
+  function ensureTrpDistNodes(inst) {
+    if (inst.distNodes && inst.distNodes.host === inst.distEl) return inst.distNodes;
+    inst.distEl.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
+    inst.distNodes = {
+      host: inst.distEl,
+      pp: inst.distEl.querySelector('[data-pp]'),
+      dp: inst.distEl.querySelector('[data-dp]'),
+      nb: inst.distEl.querySelector('[data-nb]'),
+    };
+    return inst.distNodes;
+  }
+
+  function hideTrpDistTag(inst) {
+    if (inst?.distEl && inst.distEl.style.display !== 'none') {
+      inst.distEl.style.display = 'none';
+    }
+  }
+
+  function updateTrpDistTag(inst, param) {
+    if (!inst?.distEl || !inst.candle || !inst.bars.length) {
+      hideTrpDistTag(inst);
+      return;
+    }
+    const pt = param?.point;
+    if (!pt) {
+      hideTrpDistTag(inst);
+      return;
+    }
+    const hostH = inst.host?.clientHeight || 300;
+    let pane0H = hostH;
+    try {
+      const p0 = inst.chart?.panes?.()?.[0];
+      const h = p0?.getHeight?.();
+      if (Number.isFinite(h) && h > 40) pane0H = Math.min(hostH, h);
+    } catch {}
+    if (pt.x < 0 || pt.y < 0 || pt.y > pane0H || (param.paneIndex != null && param.paneIndex !== 0)) {
+      hideTrpDistTag(inst);
+      return;
+    }
+    const lastBar = inst.bars[inst.bars.length - 1];
+    const refPx = lastBar?.close;
+    const px = inst.candle.coordinateToPrice(pt.y);
+    if (!Number.isFinite(px) || !(refPx > 0)) {
+      hideTrpDistTag(inst);
+      return;
+    }
+    const dp = px - refPx;
+    const pct = (dp / refPx) * 100;
+    const barIdx = param.time != null ? findBarIndexByTimeTrp(inst.bars, Number(param.time)) : null;
+    const nb = barIdx != null ? Math.max(0, inst.bars.length - 1 - barIdx) : 0;
+    const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
+    const dn = ensureTrpDistNodes(inst);
+    dn.pp.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+    dn.pp.style.color = col;
+    dn.dp.textContent = (dp >= 0 ? '+' : '-') + fmtPx(Math.abs(dp), ST.precision);
+    dn.dp.style.color = col;
+    dn.nb.textContent = nb > 0 ? `${nb}根` : '';
+    dn.nb.style.display = nb > 0 ? '' : 'none';
+
+    let rw = 62;
+    try {
+      const w = inst.chart?.priceScale?.('right')?.width?.();
+      if (Number.isFinite(w) && w > 30) rw = Math.max(54, Math.round(w));
+    } catch {}
+    const wStr = (rw - 2) + 'px';
+    if (inst.distEl.style.width !== wStr) inst.distEl.style.width = wStr;
+    const tagH = nb > 0 ? 44 : 32;
+    const top = (pt.y > pane0H - tagH - 18) ? Math.max(4, pt.y - tagH - 13) : (pt.y + 13);
+    inst.distEl.style.top = Math.round(top) + 'px';
+    if (inst.distEl.style.display !== 'block') inst.distEl.style.display = 'block';
+  }
+
   function mountAllCharts() {
     destroyAllCharts();
     const L = root.LightweightCharts;
@@ -675,6 +761,7 @@
     for (const tf of C().TF_LIST) {
       const host = document.getElementById(`trpChart_${tf}`);
       const hud = document.getElementById(`trpHud_${tf}`);
+      const distEl = document.getElementById(`trpDist_${tf}`);
       if (!host) continue;
       const chart = L.createChart(host, {
         autoSize: true,
@@ -727,12 +814,16 @@
       applyMacdLayout(chart, macd, ST.macdOn);
       const markersApi = typeof L.createSeriesMarkers === 'function' ? L.createSeriesMarkers(candle, []) : null;
 
-      const inst = { tf, chart, candle, vol, maSeries, macd, markersApi, priceLines: [], bars: [], hoverBar: null, host, hud };
+      const inst = { tf, chart, candle, vol, maSeries, macd, markersApi, priceLines: [], bars: [], hoverBar: null, host, hud, distEl, distNodes: null };
       ST.charts[tf] = inst;
 
-      // 双向三图十字光标同步
+      // 双向三图十字光标同步 + 右侧价格轴距最新价波幅浮标
       chart.subscribeCrosshairMove(param => {
         if (ST.syncingCross) return;
+        updateTrpDistTag(inst, param);
+        for (const otf of C().TF_LIST) {
+          if (otf !== tf && ST.charts[otf]) hideTrpDistTag(ST.charts[otf]);
+        }
         if (!param || !param.time) {
           inst.hoverBar = null;
           renderChartHud(tf);
@@ -1225,7 +1316,10 @@
                   <span class="trp-hud" id="trpHud_${tf}"></span>
                   <button type="button" class="trp-btn xs" data-focus-tf="${tf}" title="放大/还原该周期 (快捷键 ${tf === '4H' ? '1' : tf === '1H' ? '2' : '3'})">⤢</button>
                 </div>
-                <div class="trp-chart-host" id="trpChart_${tf}"></div>
+                <div class="trp-chart-wrap">
+                  <div class="dist-tag trp-dist-tag" id="trpDist_${tf}" aria-hidden="true"></div>
+                  <div class="trp-chart-host" id="trpChart_${tf}"></div>
+                </div>
               </div>
             `).join('')}
             <div class="trp-overlay" id="trpOverlay" hidden></div>

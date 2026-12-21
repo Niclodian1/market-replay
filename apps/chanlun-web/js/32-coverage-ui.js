@@ -69,12 +69,12 @@
   function toneColorForPct(pct) {
     const p = Number(pct) || 0;
     if (p <= 0) return 'var(--muted)';
-    if (p < 5) return '#38bdf8';
-    if (p < 15) return '#14b8a6';
-    if (p < 35) return '#10b981';
-    if (p < 60) return '#f59e0b';
-    if (p < 85) return '#a855f7';
-    return '#eab308';
+    if (p < 5) return '#60a5fa';
+    if (p < 15) return '#818cf8';
+    if (p < 35) return '#8b5cf6';
+    if (p < 60) return '#ec4899';
+    if (p < 85) return '#f97316';
+    return '#f59e0b';
   }
 
   function symbolDisplayName(sym) {
@@ -86,6 +86,14 @@
     }
     const map = { BTC: '比特币', ETH: '以太坊', SOL: 'Solana' };
     return map[sym] || sym;
+  }
+
+  function symbolCategoryLabel(sym) {
+    const groups = getMarketGroups();
+    for (const [mkt, syms] of Object.entries(groups)) {
+      if (Array.isArray(syms) && syms.includes(sym)) return mkt;
+    }
+    return '其他';
   }
 
   function sourceLabel(src) {
@@ -240,9 +248,12 @@
     railEnabled: true,
     atlasOpen: false,
     atlasTab: 'market',       // 'market' | 'crypto'
-    atlasRenderedTab: null,
+    atlasView: 'overview',    // 'overview' | 'detail'
+    atlasRenderedKey: null,   // `${atlasTab}:${atlasView}`
+    atlasOverviewScroll: 0,
     atlasTf: '1D',            // '1D' | '1W'
     atlasCryptoTf: '1H',      // '4H' | '1H' | '15m'
+    atlasCryptoSym: 'BTC',
     atlasSym: 'BTC',
     atlasSource: 'all',       // 'all' | 'trainer' | 'manual'
     atlasMarket: 'ALL',       // 'ALL' | 'CORE' | marketGroup
@@ -250,7 +261,6 @@
     atlasQuery: '',
     selectedTs: null,
     selectedRange: null,      // { startTs, endTs }
-    backfillOpen: false,
     bfDraft: Object.create(null), // key -> { startYmd, endYmd, count }
     pendingBfConfirm: null,   // { sym, tf, sVal, eVal, sTs, eTs, cnt, ratio }
     pendingClearKey: null,
@@ -550,28 +560,49 @@
   function estimateTrackWidthPx() {
     const existing = document.getElementById('covMainTrack') || document.querySelector('#coverageAtlasModal .cov-track-stage');
     if (existing && existing.clientWidth >= 140) return existing.clientWidth;
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-    const modalW = vw <= 820 ? vw * 0.96 : Math.min(980, vw * 0.96);
-    return Math.max(220, Math.floor(modalW - (vw <= 820 ? 64 : 84)));
+    const body = document.getElementById('covAtlasBody');
+    if (body && body.clientWidth >= 240) return Math.max(220, body.clientWidth - 84);
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1220;
+    const modalW = vw <= 820 ? vw : Math.min(1220, vw * 0.95);
+    return Math.max(220, Math.floor(modalW - (vw <= 820 ? 54 : 88)));
   }
 
   function renderYearTicksHtml(domainStart, domainEnd, widthPx) {
     if (!C() || !(domainEnd > domainStart)) return '';
     const w = widthPx || estimateTrackWidthPx();
-    const ticks = C().computeYearTicks(domainStart, domainEnd, w, { labelWidthPx: 28, minGapPx: 10 });
+    const ticks = C().computeYearTicks(domainStart, domainEnd, w, { labelWidthPx: 38, minGapPx: 14 });
     return ticks.map(t => `<span class="cov-yr-tick is-${t.align}" style="left:${t.pct}%">${t.year}</span>`).join('');
   }
 
+  function syncTrackYearTicksAfterLayout(trackEl, yearsEl, ds, de, usedW) {
+    if (!trackEl || !yearsEl || !(de > ds)) return;
+    requestAnimationFrame(() => {
+      if (!trackEl.isConnected || !yearsEl.isConnected) return;
+      const realW = trackEl.clientWidth;
+      if (realW >= 140 && Math.abs(realW - usedW) > 16) {
+        yearsEl.innerHTML = renderYearTicksHtml(ds, de, realW);
+      }
+    });
+  }
+
   function renderHeatLegendHtml(compact = false) {
-    return `<div class="cov-legend${compact ? ' is-compact' : ''}" title="柱高代表该时段覆盖比例，颜色深浅代表覆盖区间平均复盘次数 (1×~5×+)">`
-      + `<span class="cov-leg-lbl">均次深浅 · 柱高占比</span>`
-      + `<span class="cov-leg-end">少</span>`
+    const labels = ['0×', '1×', '2×', '3×', '4×', '5+×'];
+    return `<div class="cov-legend${compact ? ' is-compact' : ''}" title="柱高代表该时段覆盖比例，颜色代表覆盖区间平均复盘次数 (0× 未复盘 → 1× 靛蓝 → 2× 紫 → 3× 玫红 → 4× 炽橙 → 5+× 琥珀金)">`
+      + `<span class="cov-leg-lbl">均次色阶</span>`
+      + `<span class="cov-leg-steps">`
       + [0, 1, 2, 3, 4, 5].map(lv => {
         const tip = lv === 0 ? '未复盘 (0次)' : (lv === 5 ? '平均重刷 5 次及以上' : `平均已复盘 ${lv} 次`);
-        return `<i class="cov-leg-sw cov-h${lv}" title="${tip}"></i>`;
+        return `<span class="cov-leg-item" title="${tip}"><i class="cov-leg-sw cov-h${lv}"></i><span>${labels[lv]}</span></span>`;
       }).join('')
-      + `<span class="cov-leg-end">5+×</span>`
+      + `</span>`
       + `</div>`;
+  }
+
+  function renderDepthPillHtml(maxDepth) {
+    const d = Math.max(0, Math.floor(Number(maxDepth) || 0));
+    const lv = C() ? C().depthToHeatLevel(d) : Math.min(5, d);
+    if (d <= 0) return `<span class="cov-depth-pill lv-0">—</span>`;
+    return `<span class="cov-depth-pill lv-${lv}" title="最高重刷 ${d} 次">${d}×</span>`;
   }
 
   // ==================== 4. 顶栏微胶囊 & 含 36 槽热力 DNA 的悬停速览浮卡 ====================
@@ -960,7 +991,8 @@
       ST.openerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
     ST.atlasOpen = true;
-    ST.atlasRenderedTab = null;
+    ST.atlasRenderedKey = null;
+    ST.atlasOverviewScroll = 0;
     ST.deferredAtlasRefresh = false;
 
     if (opts.tab === 'crypto' || opts.tab === 'market') ST.atlasTab = opts.tab;
@@ -970,7 +1002,10 @@
     else ST.atlasTf = readCurrentTf();
 
     if (opts.cryptoTf && ['4H', '1H', '15m'].includes(opts.cryptoTf)) ST.atlasCryptoTf = opts.cryptoTf;
+    if (opts.cryptoSym && ['BTC', 'ETH', 'SOL'].includes(opts.cryptoSym)) ST.atlasCryptoSym = opts.cryptoSym;
     ST.atlasSym = opts.sym || readCurrentSym();
+    ST.atlasView = (opts.view === 'detail' && !(ST.atlasTab === 'market' && isBlindMasked())) ? 'detail' : 'overview';
+
     ST.selectedTs = null;
     ST.selectedRange = null;
     ST.pendingBfConfirm = null;
@@ -981,16 +1016,20 @@
     setBackgroundInert(true);
 
     requestAnimationFrame(() => {
-      const activeTab = document.querySelector('#coverageAtlasModal .cov-atlas-tabs [aria-selected="true"]');
+      const target = ST.atlasView === 'detail'
+        ? document.querySelector('#coverageAtlasModal [data-cov-act="back-overview"]')
+        : document.querySelector('#coverageAtlasModal .cov-atlas-tabs [aria-selected="true"]');
       const modal = document.getElementById('coverageAtlasModal');
-      (activeTab || modal)?.focus?.({ preventScroll: true });
+      (target || modal)?.focus?.({ preventScroll: true });
     });
   }
 
   function closeAtlas() {
     if (!ST.atlasOpen) return;
     ST.atlasOpen = false;
-    ST.atlasRenderedTab = null;
+    ST.atlasView = 'overview';
+    ST.atlasRenderedKey = null;
+    ST.atlasOverviewScroll = 0;
     ST.deferredAtlasRefresh = false;
     ST.pendingBfConfirm = null;
     ST.pendingClearKey = null;
@@ -1009,50 +1048,104 @@
     const host = ensureAtlasHost();
     host.hidden = false;
     if (host.querySelector('#coverageAtlasModal')) {
-      syncAtlasHeaderTabs();
+      renderAtlasHeader();
       return;
     }
     host.innerHTML = `
       <div class="cov-backdrop" data-cov-act="close"></div>
       <section class="cov-atlas" id="coverageAtlasModal" role="dialog" aria-modal="true" aria-labelledby="covAtlasTitle" tabindex="-1">
-        <header class="cov-atlas-head">
-          <div class="cov-atlas-brand">
-            <span class="cov-atlas-ico" aria-hidden="true">◷</span>
-            <div>
-              <h2 id="covAtlasTitle">历史复盘时光图谱</h2>
-              <p>区间严格并集去重 · 柱高代表覆盖比例 · 颜色越深代表平均打磨次数越多</p>
-            </div>
-          </div>
-          <div class="cov-atlas-tabs" role="tablist" aria-label="图谱市场切换">
-            <button type="button" role="tab" data-cov-tab="market" aria-selected="${ST.atlasTab === 'market'}" class="${ST.atlasTab === 'market' ? 'is-active' : ''}">全市场 1D / 1W</button>
-            <button type="button" role="tab" data-cov-tab="crypto" aria-selected="${ST.atlasTab === 'crypto'}" class="${ST.atlasTab === 'crypto' ? 'is-active' : ''}">加密 4H / 1H / 15m</button>
-          </div>
-          <button type="button" class="btn cov-close-btn" data-cov-act="close" aria-label="关闭 (Esc)">✕</button>
-        </header>
+        <header class="cov-atlas-head" id="covAtlasHead"></header>
         <div class="cov-atlas-body" id="covAtlasBody" role="tabpanel"></div>
       </section>
     `;
+    renderAtlasHeader();
   }
 
-  function syncAtlasHeaderTabs() {
-    document.querySelectorAll('#coverageAtlasModal [data-cov-tab]').forEach(btn => {
-      const active = btn.dataset.covTab === ST.atlasTab;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
+  function renderAtlasHeader() {
+    const head = document.getElementById('covAtlasHead');
+    if (!head) return;
+
+    if (ST.atlasView === 'detail') {
+      if (ST.atlasTab === 'crypto') {
+        const sym = ST.atlasCryptoSym || 'BTC';
+        const tf = ST.atlasCryptoTf || '1H';
+        const sc = ST.lastCrypto?.matrix?.[tf]?.bySymbol?.[sym];
+        const ms = sc?.milestone;
+        const dotColor = sym === 'BTC' ? '#f59e0b' : (sym === 'ETH' ? '#818cf8' : '#06b6d4');
+        head.innerHTML = `
+          <div class="cov-detail-nav">
+            <button type="button" class="cov-back-btn" data-cov-act="back-overview" aria-label="返回总览 (Esc)">← 返回总览</button>
+            <div class="cov-detail-heading">
+              <span class="cov-sym-dot" style="background:${dotColor}"></span>
+              <h2 id="covAtlasTitle">${esc(sym)}</h2>
+              <span class="cov-detail-name">${esc(symbolDisplayName(sym))}</span>
+              <span class="cov-tf-chip">加密 ${esc(tf)}</span>
+              ${ms ? `<span class="cov-badge tone-${ms.tone}">${ms.label}</span>` : ''}
+            </div>
+          </div>
+          <div class="cov-head-right">
+            <button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="open-crypto" data-sym="${esc(sym)}" data-tf="${esc(tf)}">▶ 去加密复盘</button>
+            <button type="button" class="btn cov-close-btn" data-cov-act="close" aria-label="关闭 (Esc)">✕</button>
+          </div>
+        `;
+        return;
+      }
+
+      const ctx = getAtlasMarketContext();
+      const sym = ctx?.sym || ST.atlasSym;
+      const cur = ctx?.cur;
+      const masked = !!ctx?.masked;
+      const ms = cur?.milestone;
+      head.innerHTML = `
+        <div class="cov-detail-nav">
+          <button type="button" class="cov-back-btn" data-cov-act="back-overview" aria-label="返回总览 (Esc)">← 返回总览</button>
+          <div class="cov-detail-heading">
+            <h2 id="covAtlasTitle">${masked ? '单品种时光详情' : esc(sym)}</h2>
+            ${!masked ? `<span class="cov-detail-name">${esc(symbolDisplayName(sym))}</span>` : ''}
+            <span class="cov-tf-chip">${esc(ST.atlasTf)}</span>
+            ${!masked && ms ? `<span class="cov-badge tone-${ms.tone}">${ms.label}</span>` : ''}
+          </div>
+        </div>
+        <div class="cov-head-right">
+          ${!masked ? `<button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="switch-sym" data-sym="${esc(sym)}">↗ 切换主图</button>` : ''}
+          <button type="button" class="btn cov-close-btn" data-cov-act="close" aria-label="关闭 (Esc)">✕</button>
+        </div>
+      `;
+      return;
+    }
+
+    head.innerHTML = `
+      <div class="cov-atlas-brand">
+        <span class="cov-atlas-ico" aria-hidden="true">◷</span>
+        <h2 id="covAtlasTitle">历史复盘时光图谱</h2>
+      </div>
+      <div class="cov-atlas-tabs" role="tablist" aria-label="图谱市场切换">
+        <button type="button" role="tab" data-cov-tab="market" aria-selected="${ST.atlasTab === 'market'}" class="${ST.atlasTab === 'market' ? 'is-active' : ''}">全市场 1D / 1W</button>
+        <button type="button" role="tab" data-cov-tab="crypto" aria-selected="${ST.atlasTab === 'crypto'}" class="${ST.atlasTab === 'crypto' ? 'is-active' : ''}">加密 4H / 1H / 15m</button>
+      </div>
+      <div class="cov-head-right">
+        <button type="button" class="btn cov-close-btn" data-cov-act="close" aria-label="关闭 (Esc)">✕</button>
+      </div>
+    `;
   }
 
-  function renderDepthHistChips(cov, sym, tf, gaps) {
+  function renderDepthHistChips(cov, sym, tf, gaps, isCrypto = false) {
     const h = cov?.depthHist || {};
     const items = [
       [1, '1次'], [2, '2次'], [3, '3次'], [4, '4次'], [5, '5+次'],
     ].filter(([k]) => (h[k] || 0) > 0);
     if (!items.length) {
+      if (isCrypto) {
+        return `<div class="cov-empty-row">`
+          + `<span class="cov-hist-empty">尚无 ${esc(sym)} (${esc(tf)}) 复盘记录 · 可点击下方时光轨任意时刻直接开练</span>`
+          + `<button type="button" class="btn btn-primary cov-empty-cta" data-cov-act="open-crypto" data-sym="${esc(sym)}" data-tf="${esc(tf)}">▶ 开启 ${esc(sym)} ${esc(tf)} 加密复盘 →</button>`
+          + `</div>`;
+      }
       const g0 = gaps?.[0];
       const minTs = g0 ? g0.startTs : cov.domainStart;
       const maxTs = g0 ? g0.endTs : cov.domainEnd;
       return `<div class="cov-empty-row">`
-        + `<span class="cov-hist-empty">尚无复盘记录 · 可拖拽下方空白轨或直接开启盲测</span>`
+        + `<span class="cov-hist-empty">尚无复盘记录 · 可拖拽下方空白轨补录或直接开启盲测</span>`
         + `<button type="button" class="btn btn-primary cov-empty-cta" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${minTs}" data-max="${maxTs}">🎲 从 ${esc(sym)} 空白区开第一局盲测 →</button>`
         + `</div>`;
     }
@@ -1061,17 +1154,28 @@
     ).join('');
   }
 
-  function ensureMarketSlots(body) {
-    if (body.querySelector('#covSlotMatrix')) return;
+  function getAtlasMarketContext() {
+    const port = ST.atlasPortfolio || computePortfolio(ST.atlasTf, ST.atlasSource);
+    ST.atlasPortfolio = port;
+    if (!port) return null;
+    const sym = port.bySymbol[ST.atlasSym] ? ST.atlasSym : (Object.keys(port.bySymbol)[0] || 'BTC');
+    ST.atlasSym = sym;
+    const mainSymRaw = readCurrentSym();
+    const mainSym = port.bySymbol[mainSymRaw] ? mainSymRaw : sym;
+    return { port, sym, cur: port.bySymbol[sym], mainSym, mainCur: port.bySymbol[mainSym], masked: isBlindMasked() };
+  }
+
+  // ---- 6A. 全市场总览（精简看板 + 清爽行情列表） ----
+  function ensureMarketOverviewSlots(body) {
+    if (body.querySelector('#covSlotList')) return;
     body.innerHTML = `
       <div id="covSlotCtrl"></div>
       <div id="covSlotKpi"></div>
-      <div id="covSlotTrack"></div>
-      <section class="cov-matrix-sec" id="covSlotMatrix">
-        <div class="cov-matrix-head">
+      <section class="cov-list-sec" id="covSlotList">
+        <div class="cov-list-toolbar">
           <div class="cov-mkt-tabs" id="covMktTabs" role="tablist" aria-label="市场分类"></div>
-          <div class="cov-matrix-tools">
-            <input type="search" id="covSearchInp" class="cov-search" value="${esc(ST.atlasQuery)}" placeholder="搜索品种…" aria-label="搜索品种">
+          <div class="cov-list-tools">
+            <input type="search" id="covSearchInp" class="cov-search" value="${esc(ST.atlasQuery)}" placeholder="搜索品种代号/名称…" aria-label="搜索品种">
             <select id="covSortSel" class="cov-sort" aria-label="排序方式">
               <option value="pct_desc" ${ST.atlasSort === 'pct_desc' ? 'selected' : ''}>覆盖率高→低</option>
               <option value="untouched" ${ST.atlasSort === 'untouched' ? 'selected' : ''}>未开荒优先</option>
@@ -1080,7 +1184,18 @@
             </select>
           </div>
         </div>
-        <div class="cov-matrix-grid" id="covMatrixGrid"></div>
+        <div id="covBlindBanner"></div>
+        <div class="cov-list-table">
+          <div class="cov-list-head" aria-hidden="true">
+            <span>品种</span>
+            <span>分类</span>
+            <span>历史覆盖分布（柱高=占比 · 色阶=均次）</span>
+            <span class="cov-lh-r">覆盖率</span>
+            <span class="cov-lh-r">峰值</span>
+            <span class="cov-lh-r">操作</span>
+          </div>
+          <div class="cov-list-rows" id="covListRows"></div>
+        </div>
       </section>
     `;
 
@@ -1088,7 +1203,7 @@
     if (searchInp) {
       searchInp.addEventListener('input', () => {
         ST.atlasQuery = searchInp.value;
-        renderMarketMatrixGrid();
+        renderMarketListRows();
       });
     }
     const sortSel = body.querySelector('#covSortSel');
@@ -1096,18 +1211,9 @@
       sortSel.addEventListener('change', () => {
         ST.atlasSort = sortSel.value;
         saveAtlasPrefs();
-        renderMarketMatrixGrid();
+        renderMarketListRows();
       });
     }
-  }
-
-  function getAtlasMarketContext() {
-    const port = ST.atlasPortfolio || computePortfolio(ST.atlasTf, ST.atlasSource);
-    ST.atlasPortfolio = port;
-    if (!port) return null;
-    const sym = port.bySymbol[ST.atlasSym] ? ST.atlasSym : (Object.keys(port.bySymbol)[0] || 'BTC');
-    ST.atlasSym = sym;
-    return { port, sym, cur: port.bySymbol[sym], masked: isBlindMasked() };
   }
 
   function renderMarketCtrl() {
@@ -1115,64 +1221,164 @@
     if (!el) return;
     el.innerHTML = `
       <div class="cov-ctrl-strip">
-        <div class="cov-seg" role="group" aria-label="周期">
-          <button type="button" data-cov-tf="1D" class="${ST.atlasTf === '1D' ? 'is-active' : ''}">1D 日线</button>
-          <button type="button" data-cov-tf="1W" class="${ST.atlasTf === '1W' ? 'is-active' : ''}">1W 周线</button>
+        <div class="cov-ctrl-left">
+          <div class="cov-seg" role="group" aria-label="周期">
+            <button type="button" data-cov-tf="1D" class="${ST.atlasTf === '1D' ? 'is-active' : ''}">1D 日线</button>
+            <button type="button" data-cov-tf="1W" class="${ST.atlasTf === '1W' ? 'is-active' : ''}">1W 周线</button>
+          </div>
+          <div class="cov-seg" role="group" aria-label="数据口径">
+            <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部口径</button>
+            <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
+            <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅手动/补录</button>
+          </div>
+          ${ST.atlasSource !== 'all' ? `<span class="cov-filter-chip">筛选：${esc(sourceLabel(ST.atlasSource))} <button type="button" data-cov-src="all" aria-label="恢复全部口径">✕</button></span>` : ''}
         </div>
-        <div class="cov-seg" role="group" aria-label="数据口径">
-          <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部口径</button>
-          <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
-          <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅手动/补录</button>
+        <div class="cov-ctrl-right">
+          ${renderHeatLegendHtml(true)}
+          <label class="cov-rail-chk" title="在主图底边显示一条超细热力时光轨，悬停展开详情、点击跳转复盘">
+            <input type="checkbox" id="covRailToggle" ${ST.railEnabled ? 'checked' : ''}> 底边时光轨
+          </label>
         </div>
-        ${ST.atlasSource !== 'all' ? `<span class="cov-filter-chip">筛选中：${esc(sourceLabel(ST.atlasSource))} <button type="button" data-cov-src="all" aria-label="恢复全部口径">✕</button></span>` : ''}
-        <label class="cov-rail-chk" title="在主图底边显示一条超细热力时光轨，悬停展开详情、点击跳转复盘">
-          <input type="checkbox" id="covRailToggle" ${ST.railEnabled ? 'checked' : ''}> 底边时光轨
-        </label>
       </div>
     `;
     const railChk = el.querySelector('#covRailToggle');
     if (railChk) railChk.addEventListener('change', () => setRailEnabled(railChk.checked));
   }
 
-  function renderMarketKpi() {
+  function renderMarketOverviewKpi() {
     const el = document.getElementById('covSlotKpi');
     const ctx = getAtlasMarketContext();
     if (!el || !ctx) return;
-    const { port, sym, cur, masked } = ctx;
+    const { port, mainSym, mainCur, masked } = ctx;
     const core = port.core;
     const all = port.all;
+    const heroCov = masked ? all : mainCur;
+    const heroMs = heroCov.milestone;
 
     el.innerHTML = `
       <div class="cov-kpi-grid">
-        <div class="cov-kpi is-hero">
-          <div class="cov-kpi-ring">${renderRingSvg(masked ? all.pct : cur.pct, 58, 5)}</div>
+        <div class="cov-kpi is-hero${!masked ? ' is-clickable' : ''}" ${!masked ? `role="button" tabindex="0" data-cov-open-detail="${esc(mainSym)}" title="点击进入 ${esc(mainSym)} 时光详情页"` : ''}>
+          <div class="cov-kpi-ring">${renderRingSvg(heroCov.pct, 58, 5)}</div>
           <div class="cov-kpi-meta">
             <div class="cov-kpi-lbl">
-              <span>${masked ? '盲测中 · 全市场总览' : `<b>${esc(sym)}</b> · ${esc(symbolDisplayName(sym))} (${esc(ST.atlasTf)})`}</span>
-              <span class="cov-badge tone-${(masked ? all.milestone : cur.milestone).tone}">${(masked ? all.milestone : cur.milestone).label}</span>
+              <span>${masked ? '盲测中 · 全市场总览' : `当前主图 · <b>${esc(mainSym)}</b> ${esc(symbolDisplayName(mainSym))}`}</span>
+              <span class="cov-badge tone-${heroMs.tone}">${heroMs.label}</span>
             </div>
-            <div class="cov-kpi-val">${fmtPct(masked ? all.pct : cur.pct, 2)}</div>
-            <div class="cov-kpi-sub">${masked ? `已刷 ${fmtNum(all.coveredBars)} / ${fmtNum(all.totalBars)} 根` : `已刷 ${fmtNum(cur.coveredBars)} / ${fmtNum(cur.totalBars)} 根 (≈ ${cur.yearsCovered}/${cur.yearsTotal} 年)`}</div>
+            <div class="cov-kpi-val-row">
+              <div class="cov-kpi-val">${fmtPct(heroCov.pct, 1)}</div>
+              ${!masked ? `<span class="cov-kpi-cta">时光详情 ›</span>` : ''}
+            </div>
+            <div class="cov-kpi-sub">${masked ? `已刷 ${fmtNum(all.coveredBars)} / ${fmtNum(all.totalBars)} 根` : `${fmtNum(mainCur.coveredBars)} / ${fmtNum(mainCur.totalBars)} 根 · ≈ ${mainCur.yearsCovered}/${mainCur.yearsTotal} 年`}</div>
           </div>
         </div>
 
         <div class="cov-kpi is-sub-kpi">
-          <div class="cov-kpi-lbl">S/A 核心主池 <span class="cov-kpi-tag">${core.touched}/${core.count}</span></div>
-          <div class="cov-kpi-val">${fmtPct(core.pct, 2)}</div>
+          <div class="cov-kpi-lbl">S/A 核心主池 <span class="cov-kpi-tag">${core.touched}/${core.count} 品种</span></div>
+          <div class="cov-kpi-val">${fmtPct(core.pct, 1)}</div>
           <div class="cov-kpi-bar"><i style="width:${Math.min(100, core.pct)}%;background:${toneColorForPct(core.pct)}"></i></div>
-          <div class="cov-kpi-sub">${fmtNum(core.coveredBars)} / ${fmtNum(core.totalBars)} 根</div>
+          <div class="cov-kpi-sub">已刷 ${fmtNum(core.coveredBars)} / ${fmtNum(core.totalBars)} 根</div>
         </div>
 
         <div class="cov-kpi is-sub-kpi">
-          <div class="cov-kpi-lbl">全市场总覆盖 <span class="cov-kpi-tag">${all.touched}/${all.count}</span></div>
-          <div class="cov-kpi-val">${fmtPct(all.pct, 2)}</div>
+          <div class="cov-kpi-lbl">全市场历史覆盖 <span class="cov-kpi-tag">${all.touched}/${all.count} 品种</span></div>
+          <div class="cov-kpi-val">${fmtPct(all.pct, 1)}</div>
           <div class="cov-kpi-bar"><i style="width:${Math.min(100, all.pct)}%;background:${toneColorForPct(all.pct)}"></i></div>
-          <div class="cov-kpi-sub">去重 ≈ ${all.yearsCovered} 年 · 重刷 ${all.repeatPct}%${all.maxDepth ? ` · ${all.maxDepth}×` : ''}</div>
+          <div class="cov-kpi-sub">去重 ≈ ${all.yearsCovered} 年 · 重刷 ${all.repeatPct}%${all.maxDepth ? ` · 峰 ${all.maxDepth}×` : ''}</div>
         </div>
       </div>
     `;
   }
 
+  function renderMarketListTabs() {
+    const el = document.getElementById('covMktTabs');
+    const ctx = getAtlasMarketContext();
+    if (!el || !ctx) return;
+    const { port } = ctx;
+    const mktGroups = getMarketGroups();
+    const mktTabs = [
+      { id: 'ALL', label: `全部 ${port.all.count}` },
+      { id: 'CORE', label: `S/A核心 ${port.core.count}` },
+      ...Object.keys(mktGroups).map(m => ({ id: m, label: `${m} ${port.byMarket[m]?.touched || 0}/${port.byMarket[m]?.count || 0}` })),
+    ];
+    el.innerHTML = mktTabs.map(t =>
+      `<button type="button" role="tab" aria-selected="${ST.atlasMarket === t.id}" data-cov-mkt="${esc(t.id)}" class="${ST.atlasMarket === t.id ? 'is-active' : ''}">${esc(t.label)}</button>`
+    ).join('');
+  }
+
+  function renderMarketListRows() {
+    const el = document.getElementById('covListRows');
+    const banner = document.getElementById('covBlindBanner');
+    const ctx = getAtlasMarketContext();
+    if (!el || !ctx) return;
+    const { port, mainSym, masked } = ctx;
+
+    if (banner) {
+      banner.innerHTML = masked
+        ? `<div class="cov-blind-note">当前正处于盲测未揭示状态，为防止泄露品种与年份，热力分布与单品种详情页已自动保护；揭示或结束后恢复。</div>`
+        : '';
+    }
+
+    const mktGroups = getMarketGroups();
+    const coreSet = new Set(getCoreSymbols());
+    const q = ST.atlasQuery.trim().toLowerCase();
+    let symList = Object.keys(port.bySymbol);
+    if (ST.atlasMarket === 'CORE') {
+      symList = symList.filter(s => coreSet.has(s));
+    } else if (ST.atlasMarket !== 'ALL' && mktGroups[ST.atlasMarket]) {
+      const set = new Set(mktGroups[ST.atlasMarket]);
+      symList = symList.filter(s => set.has(s));
+    }
+    if (q) {
+      symList = symList.filter(s => s.toLowerCase().includes(q) || symbolDisplayName(s).toLowerCase().includes(q));
+    }
+    if (ST.atlasSort === 'pct_desc') {
+      symList.sort((a, b) => (port.bySymbol[b].pct - port.bySymbol[a].pct) || (port.bySymbol[b].maxDepth - port.bySymbol[a].maxDepth));
+    } else if (ST.atlasSort === 'untouched') {
+      symList.sort((a, b) => (port.bySymbol[a].pct - port.bySymbol[b].pct) || (Number(coreSet.has(b)) - Number(coreSet.has(a))));
+    } else if (ST.atlasSort === 'core') {
+      symList.sort((a, b) => (Number(coreSet.has(b)) - Number(coreSet.has(a))) || (port.bySymbol[b].pct - port.bySymbol[a].pct));
+    }
+
+    if (!symList.length) {
+      el.innerHTML = `<div class="cov-list-empty">没有匹配「${esc(ST.atlasQuery)}」的品种</div>`;
+      return;
+    }
+
+    el.innerHTML = symList.map(s => {
+      const sc = port.bySymbol[s];
+      const isCur = !masked && s === mainSym;
+      const isCore = coreSet.has(s);
+      const cat = symbolCategoryLabel(s);
+      const dnaHtml = masked
+        ? `<div class="cov-r-masked-bar" aria-hidden="true"></div>`
+        : renderMiniDnaHtml(C().buildDnaBuckets(sc, 32), 'cov-row-dna', 28);
+      return `
+        <div role="button" tabindex="0" class="cov-row${isCur ? ' is-current' : ''}${sc.pct <= 0 ? ' is-zero' : ''}${masked ? ' is-masked' : ''}" data-cov-open-detail="${esc(s)}" aria-label="${esc(s)} ${esc(symbolDisplayName(s))}，覆盖率 ${fmtPct(sc.pct, 1)}，点击进入详情页">
+          <div class="cov-r-id">
+            <div class="cov-r-sym-line">
+              <span class="cov-r-sym">${esc(s)}</span>
+              ${isCore ? '<i class="cov-core-dot" title="S/A 核心主池"></i>' : ''}
+              ${isCur ? '<span class="cov-cur-tag">当前</span>' : ''}
+            </div>
+            <span class="cov-r-name">${esc(symbolDisplayName(s))}</span>
+          </div>
+          <span class="cov-r-cat">${esc(cat)}</span>
+          <div class="cov-r-dna-col">${dnaHtml}</div>
+          <div class="cov-r-pct-col">
+            <span class="cov-r-pct">${fmtPct(sc.pct, 1)}</span>
+            <span class="cov-r-bars">${fmtNum(sc.coveredBars)} / ${fmtNum(sc.totalBars)}</span>
+          </div>
+          <div class="cov-r-depth-col">${renderDepthPillHtml(sc.maxDepth)}</div>
+          <div class="cov-r-act-col">
+            ${!masked ? `<button type="button" class="cov-row-go" data-cov-act="switch-sym" data-sym="${esc(s)}" title="切换到主图查看 ${esc(s)}" aria-label="切换主图到 ${esc(s)}">↗</button>` : ''}
+            <span class="cov-row-enter">${masked ? '受保护' : '详情 ›'}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ---- 6B. 全市场单品种「时光详情页」 ----
   function getBackfillDefaults(sym, tf, cur) {
     const key = C().keyOf(sym, tf);
     if (ST.bfDraft[key]) return ST.bfDraft[key];
@@ -1217,7 +1423,7 @@
         <div class="cov-sel-bar">
           <span class="cov-sel-info"><i class="cov-dot cov-h3"></i>已框选 <b>${fmtYmd(startTs)} ~ ${fmtYmd(endTs)}</b>（约 ${fmtNum(estBars)} 根）</span>
           <div class="cov-sel-acts">
-            <button type="button" class="btn btn-primary" data-cov-act="fill-range-bf" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-s="${startTs}" data-e="${endTs}">＋ 补录此区间</button>
+            <button type="button" class="btn btn-primary" data-cov-act="fill-range-bf" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-s="${startTs}" data-e="${endTs}">＋ 填入补录</button>
             <button type="button" class="btn" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${startTs}" data-max="${endTs}">🎲 在此区间开盲测</button>
             <button type="button" class="btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ts="${startTs}">▶ 从起点复盘</button>
             <button type="button" class="btn btn-ghost" data-cov-act="clear-sel">取消</button>
@@ -1244,22 +1450,21 @@
     return '';
   }
 
-  function renderMarketTrack() {
-    const el = document.getElementById('covSlotTrack');
+  function renderMarketDetail(body) {
     const ctx = getAtlasMarketContext();
-    if (!el || !ctx) return;
+    if (!body || !ctx) return;
     const { sym, cur, masked } = ctx;
     const tf = ST.atlasTf;
 
     if (masked) {
-      el.innerHTML = `<div class="cov-blind-note">当前正处于盲测练习未揭示状态，为防止泄露品种与日期，单品种历史时光轨已折叠；揭示或结束本局后自动恢复。</div>`;
+      body.innerHTML = `<div class="cov-blind-note">当前正处于盲测练习未揭示状态，为防止泄露品种与日期，单品种历史时光详情已保护；揭示或结束本局后自动恢复。</div>`;
       return;
     }
 
     const trackW = estimateTrackWidthPx();
-    const nBuckets = C().computeAdaptiveBucketCount(trackW, { min: 36, max: 140, pxPerCell: 4.5 });
+    const nBuckets = C().computeAdaptiveBucketCount(trackW, { min: 44, max: 160, pxPerCell: 5 });
     const buckets = C().buildDnaBuckets(cur, nBuckets);
-    const gaps = C().findUncoveredGaps(cur, { limit: 3 });
+    const gaps = C().findUncoveredGaps(cur, { limit: 4 });
     const sparkSvg = renderSparklineSvg(sym, tf, cur.domainStart, cur.domainEnd);
     const yearTicks = renderYearTicksHtml(cur.domainStart, cur.domainEnd, trackW);
     const key = C().keyOf(sym, tf);
@@ -1270,93 +1475,151 @@
     const pendingBf = ST.pendingBfConfirm && ST.pendingBfConfirm.sym === sym && ST.pendingBfConfirm.tf === tf ? ST.pendingBfConfirm : null;
     const pendingClear = ST.pendingClearKey === key;
 
-    el.innerHTML = `
-      <section class="cov-track-card" id="covMainTrackCard">
-        <div class="cov-track-head">
-          <div class="cov-track-title">
-            <b>${esc(sym)} 历史时光热力轨</b>
-            <span class="cov-track-span">${minYmd} ~ ${maxYmd}</span>
-            ${cur.exactMode ? '<span class="cov-exact-tag" title="基于本地 KBIN 全部真实交易日精确索引统计">精确根数</span>' : '<span class="cov-est-tag" title="未加载全量 KBIN 时按 manifest 范围估算">≈ 估算</span>'}
-          </div>
-          ${renderHeatLegendHtml(false)}
-        </div>
-
-        <div class="cov-hist-bar">${renderDepthHistChips(cur, sym, tf, gaps)}</div>
-
-        <div class="cov-track-stage" id="covMainTrack" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ds="${cur.domainStart}" data-de="${cur.domainEnd}">
-          <div class="cov-track-cells">
-            ${buckets.map((b, i) => `<div class="cov-tcell${b.level > 0 ? ` has-cov cov-h${b.level}` : ''}" style="--cov-fill:${b.fillPct}%" data-bi="${i}"></div>`).join('')}
-          </div>
-          ${sparkSvg}
-          ${renderTrackOverlayHtml(cur)}
-          <div class="cov-track-cross" id="covTrackCross" hidden></div>
-        </div>
-        <div class="cov-track-years">${yearTicks}</div>
-        <div class="cov-track-hover" id="covTrackHover">悬停查看明细 · 单击选日 · <b>拖拽可框选区间直接补录或定向盲测</b></div>
-
-        ${renderSelectionBarHtml(sym, tf, cur)}
-
-        ${gaps.length ? `
-        <div class="cov-gaps">
-          <span class="cov-gaps-lbl">推荐补刷空白盲区</span>
-          <div class="cov-gaps-list">
-            ${gaps.map(g => `
-              <div class="cov-gap-chip">
-                <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}<em>约 ${fmtNum(g.estBars)} 根 (${g.pctShare}%)</em></span>
-                <button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ts="${g.startTs}" title="从 ${g.startYmd} 开始自由复盘">▶ 复盘</button>
-                <button type="button" class="cov-gap-btn is-blind" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${g.startTs}" data-max="${g.endTs}" title="锁定在 ${g.startYmd}~${g.endYmd} 空白段开一局盲测">🎲 盲测</button>
+    body.innerHTML = `
+      <div class="cov-detail-view">
+        <section class="cov-detail-hero">
+          <div class="cov-detail-hero-left">
+            <div class="cov-kpi-ring">${renderRingSvg(cur.pct, 68, 5.5)}</div>
+            <div class="cov-detail-stats">
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">历史覆盖率</span>
+                <span class="cov-dstat-v is-accent">${fmtPct(cur.pct, 2)}</span>
+                <span class="cov-dstat-sub">${cur.exactMode ? '精确索引统计' : '按 manifest 估算'}</span>
               </div>
-            `).join('')}
-          </div>
-        </div>` : `<div class="cov-gaps-done">🎉 ${esc(sym)} 在 ${esc(tf)} 上已基本覆盖全历史，无大段空白盲区！</div>`}
-
-        <div class="cov-bf-wrap">
-          <button type="button" class="cov-bf-toggle" data-cov-act="toggle-bf" aria-expanded="${ST.backfillOpen}">
-            <span>${ST.backfillOpen ? '▾' : '▸'} 手动补录过往复盘区间 / 管理本品种手动记录 (${manualPasses.length})</span>
-          </button>
-          ${ST.backfillOpen ? `
-          <div class="cov-bf-panel">
-            <div class="cov-bf-form">
-              <label>开始日期 <input type="date" id="covBfStart" min="${minYmd}" max="${maxYmd}" value="${esc(draft.startYmd)}"></label>
-              <label>结束日期 <input type="date" id="covBfEnd" min="${minYmd}" max="${maxYmd}" value="${esc(draft.endYmd)}"></label>
-              <label>复盘次数 <input type="number" id="covBfCount" min="1" max="20" value="${esc(draft.count)}" title="填写该区间累计复盘过的次数，次数越高颜色越深"></label>
-              <button type="button" class="btn btn-primary" data-cov-act="add-bf" data-sym="${esc(sym)}" data-tf="${esc(tf)}">＋ 添加补录</button>
-              ${manualPasses.length && !pendingClear ? `<button type="button" class="btn btn-ghost btn-danger" data-cov-act="ask-clear-sym" data-sym="${esc(sym)}" data-tf="${esc(tf)}">清空手动记录</button>` : ''}
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">已刷 / 总 K 线</span>
+                <span class="cov-dstat-v">${fmtNum(cur.coveredBars)}</span>
+                <span class="cov-dstat-sub">共 ${fmtNum(cur.totalBars)} 根</span>
+              </div>
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">已覆盖历史跨度</span>
+                <span class="cov-dstat-v">${cur.yearsCovered} 年</span>
+                <span class="cov-dstat-sub">全史 ${cur.yearsTotal} 年</span>
+              </div>
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">重刷率 · 最高深度</span>
+                <span class="cov-dstat-v">${cur.maxDepth ? `${cur.maxDepth}×` : '—'}</span>
+                <span class="cov-dstat-sub">重刷占比 ${cur.repeatPct}%</span>
+              </div>
             </div>
-            ${!draft.startYmd && !draft.endYmd ? `<div class="cov-bf-hint">提示：可直接在上方时光轨按住拖拽框选区间，日期会自动填入。</div>` : ''}
-            ${pendingBf ? `
-            <div class="cov-inline-warn" role="alert">
-              <span>⚠ 本次补录跨度（${pendingBf.sVal} ~ ${pendingBf.eVal}）占 ${esc(sym)} 全历史的 <b>${Math.round(pendingBf.ratio * 100)}%</b>，确认添加到覆盖统计吗？</span>
-              <div class="cov-inline-acts">
-                <button type="button" class="btn btn-primary" data-cov-act="confirm-add-bf">确认补录</button>
-                <button type="button" class="btn btn-ghost" data-cov-act="cancel-add-bf">取消</button>
-              </div>
-            </div>` : ''}
-            ${pendingClear ? `
-            <div class="cov-inline-warn is-danger" role="alert">
-              <span>⚠ 确认清空 <b>${esc(sym)} (${esc(tf)})</b> 的 ${manualPasses.length} 条手动/补录记录？（盲测练习战绩不受影响，清空后 10 秒内可撤销）</span>
-              <div class="cov-inline-acts">
-                <button type="button" class="btn btn-danger" data-cov-act="confirm-clear-sym" data-sym="${esc(sym)}" data-tf="${esc(tf)}">确认清空</button>
-                <button type="button" class="btn btn-ghost" data-cov-act="cancel-clear-sym">取消</button>
-              </div>
-            </div>` : ''}
-            ${manualPasses.length ? `
-            <div class="cov-bf-list">
-              ${manualPasses.slice(0, 20).map(p => `
-                <div class="cov-bf-row">
-                  <span class="cov-bf-rng"><i class="cov-dot cov-h${C().depthToHeatLevel(p.w)}"></i>${fmtYmd(p.s)} ~ ${fmtYmd(p.e)}</span>
-                  <span class="cov-bf-meta">${p.src === 'mark' ? '手动补录' : '自动步进'} · ${p.w} 次</span>
-                  <button type="button" class="cov-bf-del" data-cov-act="del-pass" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-pid="${esc(p.id)}" title="删除此条记录" aria-label="删除记录">×</button>
+          </div>
+          <div class="cov-ctrl-left">
+            <div class="cov-seg" role="group" aria-label="周期">
+              <button type="button" data-cov-tf="1D" class="${ST.atlasTf === '1D' ? 'is-active' : ''}">1D 日线</button>
+              <button type="button" data-cov-tf="1W" class="${ST.atlasTf === '1W' ? 'is-active' : ''}">1W 周线</button>
+            </div>
+            <div class="cov-seg" role="group" aria-label="数据口径">
+              <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部</button>
+              <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
+              <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅手动</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="cov-track-card" id="covMainTrackCard">
+          <div class="cov-track-head">
+            <div class="cov-track-title">
+              <b>${esc(sym)} 历史时光热力轨</b>
+              <span class="cov-track-span">${minYmd} ~ ${maxYmd}</span>
+              ${cur.exactMode ? '<span class="cov-exact-tag" title="基于本地 KBIN 全部真实交易日精确索引统计">精确根数</span>' : '<span class="cov-est-tag" title="未加载全量 KBIN 时按 manifest 范围估算">≈ 估算</span>'}
+            </div>
+            ${renderHeatLegendHtml(false)}
+          </div>
+
+          <div class="cov-hist-bar">${renderDepthHistChips(cur, sym, tf, gaps, false)}</div>
+
+          <div class="cov-track-stage" id="covMainTrack" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ds="${cur.domainStart}" data-de="${cur.domainEnd}">
+            <div class="cov-track-cells">
+              ${buckets.map((b, i) => `<div class="cov-tcell${b.level > 0 ? ` has-cov cov-h${b.level}` : ''}" style="--cov-fill:${b.fillPct}%" data-bi="${i}"></div>`).join('')}
+            </div>
+            ${sparkSvg}
+            ${renderTrackOverlayHtml(cur)}
+            <div class="cov-track-cross" id="covTrackCross" hidden></div>
+          </div>
+          <div class="cov-track-years" id="covMainTrackYears">${yearTicks}</div>
+          <div class="cov-track-hover" id="covTrackHover">悬停查看明细 · 单击选日 · <b>拖拽可框选区间直接补录或定向盲测</b></div>
+
+          ${renderSelectionBarHtml(sym, tf, cur)}
+        </section>
+
+        <div class="cov-detail-cols">
+          <section class="cov-detail-card">
+            <div class="cov-dcard-head">
+              <h3>推荐补刷空白盲区</h3>
+              <span class="cov-dcard-sub">${gaps.length ? `Top ${gaps.length} 最大未复盘区间` : '已全覆盖'}</span>
+            </div>
+            ${gaps.length ? `
+            <div class="cov-gaps-stack">
+              ${gaps.map(g => `
+                <div class="cov-gap-row">
+                  <div class="cov-gap-main">
+                    <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}</span>
+                    <span class="cov-gap-meta">约 ${fmtNum(g.estBars)} 根 · 占全史 ${g.pctShare}%</span>
+                  </div>
+                  <div class="cov-gap-acts">
+                    <button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ts="${g.startTs}" title="从 ${g.startYmd} 开始自由复盘">▶ 复盘</button>
+                    <button type="button" class="cov-gap-btn is-blind" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${g.startTs}" data-max="${g.endTs}" title="锁定在 ${g.startYmd}~${g.endYmd} 空白段开一局盲测">🎲 盲测</button>
+                  </div>
                 </div>
               `).join('')}
-            </div>` : `<div class="cov-bf-empty">暂无手动步进或补录记录（在主站手动复盘按下一根/播放会自动记录；盲测局由 PracticeStore 自动回溯统计）。</div>`}
-          </div>` : ''}
+            </div>` : `<div class="cov-gaps-done">🎉 ${esc(sym)} 在 ${esc(tf)} 上已基本覆盖全历史，无大段空白盲区！</div>`}
+          </section>
+
+          <section class="cov-detail-card">
+            <div class="cov-dcard-head">
+              <h3>手动补录与记录管理</h3>
+              <span class="cov-dcard-sub">手动/补录 ${manualPasses.length} 条</span>
+            </div>
+            <div class="cov-bf-panel">
+              <div class="cov-bf-form">
+                <label>开始日期 <input type="date" id="covBfStart" min="${minYmd}" max="${maxYmd}" value="${esc(draft.startYmd)}"></label>
+                <label>结束日期 <input type="date" id="covBfEnd" min="${minYmd}" max="${maxYmd}" value="${esc(draft.endYmd)}"></label>
+                <label>复盘次数 <input type="number" id="covBfCount" min="1" max="20" value="${esc(draft.count)}" title="填写该区间累计复盘过的次数，次数越高热力色阶越深"></label>
+                <button type="button" class="btn btn-primary" data-cov-act="add-bf" data-sym="${esc(sym)}" data-tf="${esc(tf)}">＋ 添加补录</button>
+                ${manualPasses.length && !pendingClear ? `<button type="button" class="btn btn-ghost btn-danger" data-cov-act="ask-clear-sym" data-sym="${esc(sym)}" data-tf="${esc(tf)}">清空</button>` : ''}
+              </div>
+              ${!draft.startYmd && !draft.endYmd ? `<div class="cov-bf-hint">提示：在上方时光轨按住拖拽框选区间，日期会自动填入下方。</div>` : ''}
+              ${pendingBf ? `
+              <div class="cov-inline-warn" role="alert">
+                <span>⚠ 本次补录跨度（${pendingBf.sVal} ~ ${pendingBf.eVal}）占 ${esc(sym)} 全历史的 <b>${Math.round(pendingBf.ratio * 100)}%</b>，确认添加到覆盖统计吗？</span>
+                <div class="cov-inline-acts">
+                  <button type="button" class="btn btn-primary" data-cov-act="confirm-add-bf">确认补录</button>
+                  <button type="button" class="btn btn-ghost" data-cov-act="cancel-add-bf">取消</button>
+                </div>
+              </div>` : ''}
+              ${pendingClear ? `
+              <div class="cov-inline-warn is-danger" role="alert">
+                <span>⚠ 确认清空 <b>${esc(sym)} (${esc(tf)})</b> 的 ${manualPasses.length} 条手动/补录记录？（盲测战绩不受影响，10 秒内可撤销）</span>
+                <div class="cov-inline-acts">
+                  <button type="button" class="btn btn-danger" data-cov-act="confirm-clear-sym" data-sym="${esc(sym)}" data-tf="${esc(tf)}">确认清空</button>
+                  <button type="button" class="btn btn-ghost" data-cov-act="cancel-clear-sym">取消</button>
+                </div>
+              </div>` : ''}
+              ${manualPasses.length ? `
+              <div class="cov-bf-list">
+                ${manualPasses.slice(0, 20).map(p => `
+                  <div class="cov-bf-row">
+                    <span class="cov-bf-rng"><i class="cov-dot cov-h${C().depthToHeatLevel(p.w)}"></i>${fmtYmd(p.s)} ~ ${fmtYmd(p.e)}</span>
+                    <span class="cov-bf-meta">${p.src === 'mark' ? '手动补录' : '自动步进'} · ${p.w} 次</span>
+                    <button type="button" class="cov-bf-del" data-cov-act="del-pass" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-pid="${esc(p.id)}" title="删除此条记录" aria-label="删除记录">×</button>
+                  </div>
+                `).join('')}
+              </div>` : `<div class="cov-bf-empty">暂无手动步进或补录记录（主站手动复盘步进会自动记录；盲测局由练习存档自动回溯）。</div>`}
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
     `;
 
-    bindMainTrackEvents(el, cur, buckets);
-    bindBackfillDraftInputs(el, sym, tf);
+    bindMainTrackEvents(body, cur, buckets);
+    bindBackfillDraftInputs(body, sym, tf);
+    syncTrackYearTicksAfterLayout(
+      body.querySelector('#covMainTrack'),
+      body.querySelector('#covMainTrackYears'),
+      cur.domainStart,
+      cur.domainEnd,
+      trackW
+    );
   }
 
   function bindBackfillDraftInputs(container, sym, tf) {
@@ -1468,13 +1731,13 @@
         ST.selectedTs = Math.round(ds + r1 * (de - ds));
         ST.selectedRange = null;
       }
-      withPreservedAtlasScroll(() => renderMarketTrack());
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
     };
 
     track.addEventListener('pointerup', finishDrag);
     track.addEventListener('pointercancel', () => {
       drag = null;
-      withPreservedAtlasScroll(() => renderMarketTrack());
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
     });
 
     track.addEventListener('pointerleave', () => {
@@ -1484,102 +1747,30 @@
     });
   }
 
-  function renderMarketMatrixTabs() {
-    const el = document.getElementById('covMktTabs');
-    const ctx = getAtlasMarketContext();
-    if (!el || !ctx) return;
-    const { port } = ctx;
-    const mktGroups = getMarketGroups();
-    const mktTabs = [
-      { id: 'ALL', label: `全部 ${port.all.count}` },
-      { id: 'CORE', label: `S/A核心 ${port.core.count}` },
-      ...Object.keys(mktGroups).map(m => ({ id: m, label: `${m} ${port.byMarket[m]?.touched || 0}/${port.byMarket[m]?.count || 0}` })),
-    ];
-    el.innerHTML = mktTabs.map(t =>
-      `<button type="button" role="tab" aria-selected="${ST.atlasMarket === t.id}" data-cov-mkt="${esc(t.id)}" class="${ST.atlasMarket === t.id ? 'is-active' : ''}">${esc(t.label)}</button>`
-    ).join('');
-  }
-
-  function renderMarketMatrixGrid() {
-    const el = document.getElementById('covMatrixGrid');
-    const ctx = getAtlasMarketContext();
-    if (!el || !ctx) return;
-    const { port, sym, masked } = ctx;
-
-    const mktGroups = getMarketGroups();
-    const coreSet = new Set(getCoreSymbols());
-    const q = ST.atlasQuery.trim().toLowerCase();
-    let symList = Object.keys(port.bySymbol);
-    if (ST.atlasMarket === 'CORE') {
-      symList = symList.filter(s => coreSet.has(s));
-    } else if (ST.atlasMarket !== 'ALL' && mktGroups[ST.atlasMarket]) {
-      const set = new Set(mktGroups[ST.atlasMarket]);
-      symList = symList.filter(s => set.has(s));
-    }
-    if (q) {
-      symList = symList.filter(s => s.toLowerCase().includes(q) || symbolDisplayName(s).toLowerCase().includes(q));
-    }
-    if (ST.atlasSort === 'pct_desc') {
-      symList.sort((a, b) => (port.bySymbol[b].pct - port.bySymbol[a].pct) || (port.bySymbol[b].maxDepth - port.bySymbol[a].maxDepth));
-    } else if (ST.atlasSort === 'untouched') {
-      symList.sort((a, b) => (port.bySymbol[a].pct - port.bySymbol[b].pct) || (Number(coreSet.has(b)) - Number(coreSet.has(a))));
-    } else if (ST.atlasSort === 'core') {
-      symList.sort((a, b) => (Number(coreSet.has(b)) - Number(coreSet.has(a))) || (port.bySymbol[b].pct - port.bySymbol[a].pct));
-    }
-
-    if (!symList.length) {
-      el.innerHTML = `<div class="cov-matrix-empty">没有匹配「${esc(ST.atlasQuery)}」的品种</div>`;
-      return;
-    }
-
-    el.innerHTML = symList.map(s => {
-      const sc = port.bySymbol[s];
-      // 盲测未揭示期间不标亮当前品种、隐藏品种热力条防泄题
-      const isSel = !masked && s === sym;
-      const isCore = coreSet.has(s);
-      const dnaHtml = masked ? '' : renderMiniDnaHtml(C().buildDnaBuckets(sc, 14), 'cov-mc-dna', 30);
-      return `
-        <div role="button" tabindex="0" class="cov-mcard${isSel ? ' is-selected' : ''}${sc.pct <= 0 ? ' is-zero' : ''}${masked ? ' is-masked' : ''}" data-cov-pick-sym="${esc(s)}" aria-pressed="${isSel}">
-          <div class="cov-mc-top">
-            <span class="cov-mc-sym">${esc(s)}${isCore ? '<i class="cov-core-dot" title="S/A 核心主池"></i>' : ''}</span>
-            <span class="cov-mc-right">
-              <span class="cov-mc-pct">${fmtPct(sc.pct, 1)}</span>
-              ${!masked ? `<button type="button" class="cov-mc-go" data-cov-act="switch-sym" data-sym="${esc(s)}" title="切换到主图查看 ${esc(s)}" aria-label="切换主图到 ${esc(s)}">↗</button>` : ''}
-            </span>
-          </div>
-          <div class="cov-mc-name">${esc(symbolDisplayName(s))}${sc.maxDepth >= 2 ? `<em class="cov-mc-max">${sc.maxDepth}×</em>` : ''}</div>
-          ${dnaHtml}
-        </div>
-      `;
-    }).join('');
-  }
-
-  function renderCryptoTabBody(body) {
+  // ---- 6C. 加密多周期总览 & 单币详情页 ----
+  function renderCryptoOverview(body) {
     const cry = computeCrypto(ST.atlasSource);
     ST.lastCrypto = cry;
     if (!cry) { body.innerHTML = ''; return; }
     const tf = ST.atlasCryptoTf;
     const grp = cry.matrix[tf];
-    const trackW = estimateTrackWidthPx();
-    const nBuckets = C().computeAdaptiveBucketCount(trackW, { min: 36, max: 120, pxPerCell: 5 });
-
-    const bucketsBySym = {};
-    for (const s of ['BTC', 'ETH', 'SOL']) {
-      bucketsBySym[s] = C().buildDnaBuckets(grp.bySymbol[s], nBuckets);
-    }
 
     body.innerHTML = `
       <div class="cov-ctrl-strip">
-        <div class="cov-seg" role="group" aria-label="加密周期">
-          ${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t} (${fmtPct(cry.matrix[t].pct, 1)})</button>`).join('')}
+        <div class="cov-ctrl-left">
+          <div class="cov-seg" role="group" aria-label="加密周期">
+            ${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t} (${fmtPct(cry.matrix[t].pct, 1)})</button>`).join('')}
+          </div>
+          <div class="cov-seg" role="group" aria-label="数据口径">
+            <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部口径</button>
+            <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
+            <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅自由复盘</button>
+          </div>
+          ${ST.atlasSource !== 'all' ? `<span class="cov-filter-chip">筛选：${esc(sourceLabel(ST.atlasSource))} <button type="button" data-cov-src="all" aria-label="恢复全部口径">✕</button></span>` : ''}
         </div>
-        <div class="cov-seg" role="group" aria-label="数据口径">
-          <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部口径</button>
-          <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
-          <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅自由复盘</button>
+        <div class="cov-ctrl-right">
+          ${renderHeatLegendHtml(true)}
         </div>
-        ${ST.atlasSource !== 'all' ? `<span class="cov-filter-chip">筛选中：${esc(sourceLabel(ST.atlasSource))} <button type="button" data-cov-src="all" aria-label="恢复全部口径">✕</button></span>` : ''}
-        ${renderHeatLegendHtml(true)}
       </div>
 
       <div class="cov-kpi-grid is-crypto-grid">
@@ -1587,71 +1778,171 @@
           const m = cry.matrix[t];
           return `
             <div class="cov-kpi is-crypto-kpi${t === tf ? ' is-hero' : ''}" role="button" tabindex="0" data-cov-ctf="${t}">
-              <div class="cov-kpi-ring">${renderRingSvg(m.pct, 46, 4.2)}</div>
+              <div class="cov-kpi-ring">${renderRingSvg(m.pct, 50, 4.5)}</div>
               <div class="cov-kpi-meta">
                 <div class="cov-kpi-lbl"><span>加密 <b>${t}</b> 三币覆盖</span><span class="cov-badge tone-${m.milestone.tone}">${m.milestone.label}</span></div>
                 <div class="cov-kpi-val">${fmtPct(m.pct, 2)}</div>
-                <div class="cov-kpi-sub">已刷 ${fmtNum(m.coveredBars)} / ${fmtNum(m.totalBars)} 根${m.maxDepth ? ` · ${m.maxDepth}×` : ''}</div>
+                <div class="cov-kpi-sub">${fmtNum(m.coveredBars)} / ${fmtNum(m.totalBars)} 根${m.maxDepth ? ` · 峰 ${m.maxDepth}×` : ''}</div>
               </div>
             </div>
           `;
         }).join('')}
       </div>
 
-      <div class="cov-crypto-list">
-        ${['BTC', 'ETH', 'SOL'].map(sym => {
-          const sc = grp.bySymbol[sym];
-          const bList = bucketsBySym[sym];
-          const gaps = C().findUncoveredGaps(sc, { limit: 2 });
-          const color = sym === 'BTC' ? '#f59e0b' : (sym === 'ETH' ? '#6366f1' : '#14b8a6');
-          return `
-            <section class="cov-track-card cov-crypto-card">
-              <div class="cov-track-head">
-                <div class="cov-track-title">
-                  <span class="cov-sym-dot" style="background:${color}"></span>
-                  <b>${sym} · ${tf}</b>
-                  <span class="cov-track-span">${fmtYmd(sc.domainStart)} ~ ${fmtYmd(sc.domainEnd)}</span>
-                  <span class="cov-mc-pct">${fmtPct(sc.pct, 2)}</span>
-                  <span class="cov-kpi-sub">(${fmtNum(sc.coveredBars)} / ${fmtNum(sc.totalBars)} 根${sc.maxDepth ? ` · 最高 ${sc.maxDepth}×` : ''})</span>
-                </div>
-                <button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="open-crypto" data-sym="${sym}" data-tf="${tf}">▶ 去加密复盘</button>
-              </div>
-              <div class="cov-track-stage is-compact is-interactive" data-cov-ctrack="${sym}" data-ds="${sc.domainStart}" data-de="${sc.domainEnd}" data-tf="${tf}">
-                <div class="cov-track-cells">
-                  ${bList.map((b, i) => `<div class="cov-tcell${b.level > 0 ? ` has-cov cov-h${b.level}` : ''}" style="--cov-fill:${b.fillPct}%" data-bi="${i}"></div>`).join('')}
-                </div>
-                <div class="cov-track-cross" hidden></div>
-              </div>
-              <div class="cov-track-years">${renderYearTicksHtml(sc.domainStart, sc.domainEnd, trackW)}</div>
-              <div class="cov-track-hover is-compact" data-cov-chover="${sym}">悬停查看任意时刻复盘次数 · 点击轨道直达该时刻自由复盘</div>
-              ${gaps.length ? `
-              <div class="cov-gaps is-tight">
-                <span class="cov-gaps-lbl">空白段</span>
-                <div class="cov-gaps-list">
-                  ${gaps.map(g => `
-                    <div class="cov-gap-chip">
-                      <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}<em>约 ${fmtNum(g.estBars)} 根</em></span>
-                      <button type="button" class="cov-gap-btn" data-cov-act="open-crypto-date" data-sym="${sym}" data-tf="${tf}" data-ymd="${g.startYmd}">▶ 自由复盘</button>
+      <section class="cov-list-sec">
+        <div class="cov-list-table is-crypto">
+          <div class="cov-list-head" aria-hidden="true">
+            <span>币种 · ${esc(tf)}</span>
+            <span>历史覆盖分布（点击行进入交互时光详情页）</span>
+            <span class="cov-lh-r">覆盖率</span>
+            <span class="cov-lh-r">峰值</span>
+            <span class="cov-lh-r">操作</span>
+          </div>
+          <div class="cov-list-rows">
+            ${['BTC', 'ETH', 'SOL'].map(sym => {
+              const sc = grp.bySymbol[sym];
+              const dotColor = sym === 'BTC' ? '#f59e0b' : (sym === 'ETH' ? '#818cf8' : '#06b6d4');
+              const dnaHtml = renderMiniDnaHtml(C().buildDnaBuckets(sc, 48), 'cov-row-dna', 28);
+              return `
+                <div role="button" tabindex="0" class="cov-row${sc.pct <= 0 ? ' is-zero' : ''}" data-cov-open-crypto-detail="${sym}" aria-label="${sym} ${tf} 覆盖率 ${fmtPct(sc.pct, 2)}，点击进入详情页">
+                  <div class="cov-r-id">
+                    <div class="cov-r-sym-line">
+                      <span class="cov-sym-dot" style="background:${dotColor}"></span>
+                      <span class="cov-r-sym">${sym}</span>
+                      <span class="cov-r-name">${esc(symbolDisplayName(sym))}</span>
                     </div>
-                  `).join('')}
+                    <span class="cov-r-name">${fmtYmd(sc.domainStart)} ~ ${fmtYmd(sc.domainEnd)}</span>
+                  </div>
+                  <div class="cov-r-dna-col">${dnaHtml}</div>
+                  <div class="cov-r-pct-col">
+                    <span class="cov-r-pct">${fmtPct(sc.pct, 2)}</span>
+                    <span class="cov-r-bars">${fmtNum(sc.coveredBars)} / ${fmtNum(sc.totalBars)}</span>
+                  </div>
+                  <div class="cov-r-depth-col">${renderDepthPillHtml(sc.maxDepth)}</div>
+                  <div class="cov-r-act-col">
+                    <button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="open-crypto" data-sym="${sym}" data-tf="${tf}">▶ 复盘</button>
+                    <span class="cov-row-enter">详情 ›</span>
+                  </div>
                 </div>
-              </div>` : ''}
-            </section>
-          `;
-        }).join('')}
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderCryptoDetail(body) {
+    const cry = computeCrypto(ST.atlasSource);
+    ST.lastCrypto = cry;
+    if (!cry) { body.innerHTML = ''; return; }
+    const tf = ST.atlasCryptoTf;
+    const sym = ST.atlasCryptoSym || 'BTC';
+    const sc = cry.matrix?.[tf]?.bySymbol?.[sym];
+    if (!sc) { body.innerHTML = ''; return; }
+
+    const trackW = estimateTrackWidthPx();
+    const nBuckets = C().computeAdaptiveBucketCount(trackW, { min: 44, max: 160, pxPerCell: 5 });
+    const bList = C().buildDnaBuckets(sc, nBuckets);
+    const gaps = C().findUncoveredGaps(sc, { limit: 4 });
+    const yearTicks = renderYearTicksHtml(sc.domainStart, sc.domainEnd, trackW);
+
+    body.innerHTML = `
+      <div class="cov-detail-view">
+        <section class="cov-detail-hero">
+          <div class="cov-detail-hero-left">
+            <div class="cov-kpi-ring">${renderRingSvg(sc.pct, 68, 5.5)}</div>
+            <div class="cov-detail-stats">
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">历史覆盖率</span>
+                <span class="cov-dstat-v is-accent">${fmtPct(sc.pct, 2)}</span>
+                <span class="cov-dstat-sub">${sym} · ${tf}</span>
+              </div>
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">已刷 / 总 K 线</span>
+                <span class="cov-dstat-v">${fmtNum(sc.coveredBars)}</span>
+                <span class="cov-dstat-sub">共 ${fmtNum(sc.totalBars)} 根</span>
+              </div>
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">时间跨度</span>
+                <span class="cov-dstat-v">${sc.yearsCovered} 年</span>
+                <span class="cov-dstat-sub">全史 ${sc.yearsTotal} 年</span>
+              </div>
+              <div class="cov-dstat">
+                <span class="cov-dstat-k">重刷率 · 最高深度</span>
+                <span class="cov-dstat-v">${sc.maxDepth ? `${sc.maxDepth}×` : '—'}</span>
+                <span class="cov-dstat-sub">重刷占比 ${sc.repeatPct}%</span>
+              </div>
+            </div>
+          </div>
+          <div class="cov-ctrl-left">
+            <div class="cov-seg" role="group" aria-label="加密周期">
+              ${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t}</button>`).join('')}
+            </div>
+            <div class="cov-seg" role="group" aria-label="数据口径">
+              <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部</button>
+              <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
+              <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅自由</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="cov-track-card">
+          <div class="cov-track-head">
+            <div class="cov-track-title">
+              <b>${sym} · ${tf} 历史时光热力轨</b>
+              <span class="cov-track-span">${fmtYmd(sc.domainStart)} ~ ${fmtYmd(sc.domainEnd)}</span>
+            </div>
+            ${renderHeatLegendHtml(false)}
+          </div>
+
+          <div class="cov-hist-bar">${renderDepthHistChips(sc, sym, tf, gaps, true)}</div>
+
+          <div class="cov-track-stage is-crypto-detail is-interactive" id="covCryptoTrack" data-cov-ctrack="${sym}" data-ds="${sc.domainStart}" data-de="${sc.domainEnd}" data-tf="${tf}">
+            <div class="cov-track-cells">
+              ${bList.map((b, i) => `<div class="cov-tcell${b.level > 0 ? ` has-cov cov-h${b.level}` : ''}" style="--cov-fill:${b.fillPct}%" data-bi="${i}"></div>`).join('')}
+            </div>
+            <div class="cov-track-cross" hidden></div>
+          </div>
+          <div class="cov-track-years" id="covCryptoTrackYears">${yearTicks}</div>
+          <div class="cov-track-hover" data-cov-chover="${sym}">悬停查看任意时刻复盘次数 · <b>点击轨道直达该时刻自由复盘</b></div>
+        </section>
+
+        <div class="cov-detail-cols is-single">
+          <section class="cov-detail-card">
+            <div class="cov-dcard-head">
+              <h3>推荐补刷空白盲区</h3>
+              <span class="cov-dcard-sub">${gaps.length ? `Top ${gaps.length} 最大未复盘空白段` : '已全覆盖'}</span>
+            </div>
+            ${gaps.length ? `
+            <div class="cov-gaps-stack">
+              ${gaps.map(g => `
+                <div class="cov-gap-row">
+                  <div class="cov-gap-main">
+                    <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}</span>
+                    <span class="cov-gap-meta">约 ${fmtNum(g.estBars)} 根 · 占全史 ${g.pctShare}%</span>
+                  </div>
+                  <div class="cov-gap-acts">
+                    <button type="button" class="cov-gap-btn" data-cov-act="open-crypto-date" data-sym="${sym}" data-tf="${tf}" data-ymd="${g.startYmd}">▶ 自由复盘</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>` : `<div class="cov-gaps-done">🎉 ${sym} 在 ${tf} 上已基本覆盖全历史，无大段空白盲区！</div>`}
+          </section>
+        </div>
       </div>
     `;
 
-    // 绑定加密互动轨：十字线 + 精确/段悬停提示 + 点击直达该时刻自由复盘
-    body.querySelectorAll('[data-cov-ctrack]').forEach(track => {
-      const sym = track.dataset.covCtrack;
+    const track = body.querySelector('#covCryptoTrack');
+    const yearsEl = body.querySelector('#covCryptoTrackYears');
+    syncTrackYearTicksAfterLayout(track, yearsEl, sc.domainStart, sc.domainEnd, trackW);
+
+    if (track) {
       const ds = Number(track.dataset.ds);
       const de = Number(track.dataset.de);
-      const sc = grp.bySymbol[sym];
-      const bList = bucketsBySym[sym];
       const cross = track.querySelector('.cov-track-cross');
       const hoverBar = body.querySelector(`[data-cov-chover="${sym}"]`);
-      const defaultTxt = '悬停查看任意时刻复盘次数 · 点击轨道直达该时刻自由复盘';
+      const defaultHtml = '悬停查看任意时刻复盘次数 · <b>点击轨道直达该时刻自由复盘</b>';
 
       const onMove = e => {
         if (!sc || !(de > ds)) return;
@@ -1678,7 +1969,7 @@
 
       const onLeave = () => {
         if (cross) cross.hidden = true;
-        if (hoverBar) hoverBar.textContent = defaultTxt;
+        if (hoverBar) hoverBar.innerHTML = defaultHtml;
       };
 
       track.addEventListener('pointermove', onMove);
@@ -1693,33 +1984,88 @@
         const ts = Math.round(ds + ratio * (de - ds));
         openCryptoStudioTarget(sym, tf, fmtYmdHmUtc(ts));
       });
-    });
+    }
   }
 
   function renderAtlasTabContent(resetScroll = false) {
     if (!ST.atlasOpen || !C()) return;
     const body = document.getElementById('covAtlasBody');
     if (!body) return;
-    syncAtlasHeaderTabs();
 
     const prevScroll = resetScroll ? 0 : body.scrollTop;
-    const switchingTab = ST.atlasRenderedTab !== ST.atlasTab;
-    ST.atlasRenderedTab = ST.atlasTab;
+    const nextKey = `${ST.atlasTab}:${ST.atlasView}`;
+    const switchingView = ST.atlasRenderedKey !== nextKey;
+    ST.atlasRenderedKey = nextKey;
 
     if (ST.atlasTab === 'crypto') {
-      renderCryptoTabBody(body);
+      if (ST.atlasView === 'detail') renderCryptoDetail(body);
+      else renderCryptoOverview(body);
+      renderAtlasHeader();
     } else {
       ST.atlasPortfolio = computePortfolio(ST.atlasTf, ST.atlasSource);
-      if (switchingTab) body.innerHTML = '';
-      ensureMarketSlots(body);
-      renderMarketCtrl();
-      renderMarketKpi();
-      renderMarketTrack();
-      renderMarketMatrixTabs();
-      renderMarketMatrixGrid();
+      renderAtlasHeader();
+      if (ST.atlasView === 'detail') {
+        renderMarketDetail(body);
+      } else {
+        if (switchingView) body.innerHTML = '';
+        ensureMarketOverviewSlots(body);
+        renderMarketCtrl();
+        renderMarketOverviewKpi();
+        renderMarketListTabs();
+        renderMarketListRows();
+      }
     }
 
-    body.scrollTop = switchingTab || resetScroll ? 0 : prevScroll;
+    body.scrollTop = switchingView || resetScroll ? 0 : prevScroll;
+  }
+
+  function openDetailView(sym) {
+    if (isBlindMasked()) {
+      root.showToast?.('盲测未揭示期间暂不可查看单品种时光详情', 'info', 2000);
+      return;
+    }
+    const body = document.getElementById('covAtlasBody');
+    if (body && ST.atlasView === 'overview') ST.atlasOverviewScroll = body.scrollTop;
+    ST.atlasSym = sym;
+    ST.atlasView = 'detail';
+    ST.selectedTs = null;
+    ST.selectedRange = null;
+    ST.pendingBfConfirm = null;
+    ST.pendingClearKey = null;
+    renderAtlasTabContent(true);
+    requestAnimationFrame(() => {
+      document.querySelector('#coverageAtlasModal [data-cov-act="back-overview"]')?.focus?.({ preventScroll: true });
+    });
+  }
+
+  function openCryptoDetailView(sym) {
+    const body = document.getElementById('covAtlasBody');
+    if (body && ST.atlasView === 'overview') ST.atlasOverviewScroll = body.scrollTop;
+    ST.atlasCryptoSym = sym;
+    ST.atlasView = 'detail';
+    renderAtlasTabContent(true);
+    requestAnimationFrame(() => {
+      document.querySelector('#coverageAtlasModal [data-cov-act="back-overview"]')?.focus?.({ preventScroll: true });
+    });
+  }
+
+  function backToOverview() {
+    if (ST.atlasView !== 'detail') return;
+    ST.atlasView = 'overview';
+    ST.selectedTs = null;
+    ST.selectedRange = null;
+    ST.pendingBfConfirm = null;
+    ST.pendingClearKey = null;
+    renderAtlasTabContent(true);
+    const body = document.getElementById('covAtlasBody');
+    if (body && ST.atlasOverviewScroll > 0) body.scrollTop = ST.atlasOverviewScroll;
+    requestAnimationFrame(() => {
+      const sel = ST.atlasTab === 'crypto'
+        ? `[data-cov-open-crypto-detail="${CSS.escape ? CSS.escape(ST.atlasCryptoSym) : ST.atlasCryptoSym}"]`
+        : `#covListRows [data-cov-open-detail="${CSS.escape ? CSS.escape(ST.atlasSym) : ST.atlasSym}"]`;
+      const row = document.querySelector(sel);
+      (row || document.querySelector('#coverageAtlasModal .cov-atlas-tabs [aria-selected="true"]'))?.focus?.({ preventScroll: true });
+    });
   }
 
   async function openCryptoStudioTarget(sym, tf, freeDateStr) {
@@ -1757,46 +2103,7 @@
       });
     }
     if (ST.atlasOpen) {
-      withPreservedAtlasScroll(() => {
-        ST.atlasPortfolio = computePortfolio(ST.atlasTf, ST.atlasSource);
-        renderMarketKpi();
-        renderMarketTrack();
-        renderMarketMatrixGrid();
-      });
-    }
-  }
-
-  function pickAtlasSymbol(sym, scrollToTrack = true) {
-    if (isBlindMasked()) {
-      root.showToast?.('盲测未揭示期间暂不可查看单品种时光轨', 'info', 2000);
-      return;
-    }
-    ST.atlasSym = sym;
-    ST.selectedTs = null;
-    ST.selectedRange = null;
-    ST.pendingBfConfirm = null;
-    ST.pendingClearKey = null;
-
-    document.querySelectorAll('#covMatrixGrid .cov-mcard').forEach(card => {
-      const sel = card.dataset.covPickSym === sym;
-      card.classList.toggle('is-selected', sel);
-      card.setAttribute('aria-pressed', String(sel));
-    });
-
-    renderMarketKpi();
-    renderMarketTrack();
-
-    if (scrollToTrack) {
-      const card = document.getElementById('covMainTrackCard');
-      if (card) {
-        card.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-        if (!prefersReducedMotion()) {
-          card.classList.remove('is-flash');
-          void card.offsetWidth;
-          card.classList.add('is-flash');
-          setTimeout(() => card.classList.remove('is-flash'), 760);
-        }
-      }
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
     }
   }
 
@@ -1811,25 +2118,19 @@
   }
 
   async function handleAtlasClick(e) {
-    // 优先处理嵌套按钮（如品种卡上的「切主图」↗）
+    // 优先处理嵌套按钮（如返回总览、列表行上的「切主图」↗ 等）
     const actB = e.target.closest('[data-cov-act]');
     if (actB) {
       e.stopPropagation();
       const act = actB.dataset.covAct;
 
       if (act === 'close') { closeAtlas(); return; }
+      if (act === 'back-overview') { backToOverview(); return; }
       if (act === 'clear-sel') {
         ST.selectedTs = null;
         ST.selectedRange = null;
         ST.pendingBfConfirm = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
-        return;
-      }
-      if (act === 'toggle-bf') {
-        ST.backfillOpen = !ST.backfillOpen;
-        ST.pendingBfConfirm = null;
-        ST.pendingClearKey = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'fill-range-bf') {
@@ -1838,9 +2139,8 @@
         const sTs = Number(actB.dataset.s);
         const eTs = Number(actB.dataset.e);
         ST.bfDraft[C().keyOf(sym, tf)] = { startYmd: fmtYmd(sTs), endYmd: fmtYmd(eTs), count: 1 };
-        ST.backfillOpen = true;
         ST.pendingBfConfirm = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         requestAnimationFrame(() => document.getElementById('covBfCount')?.focus());
         return;
       }
@@ -1860,7 +2160,7 @@
         const ratio = cur ? C().checkBackfillSpanRatio(sTs, eTs, cur.domainStart, cur.domainEnd) : 0;
         if (ratio > 0.2) {
           ST.pendingBfConfirm = { sym, tf, sVal, eVal, sTs, eTs, cnt, ratio };
-          withPreservedAtlasScroll(() => renderMarketTrack());
+          withPreservedAtlasScroll(() => renderAtlasTabContent(false));
           return;
         }
         commitBackfill({ sym, tf, sVal, eVal, sTs, eTs, cnt });
@@ -1872,28 +2172,23 @@
       }
       if (act === 'cancel-add-bf') {
         ST.pendingBfConfirm = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'del-pass') {
         ReplayCoverage.removePass(actB.dataset.sym, actB.dataset.tf || '1D', actB.dataset.pid);
-        withPreservedAtlasScroll(() => {
-          ST.atlasPortfolio = computePortfolio(ST.atlasTf, ST.atlasSource);
-          renderMarketKpi();
-          renderMarketTrack();
-          renderMarketMatrixGrid();
-        });
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'ask-clear-sym') {
         ST.pendingClearKey = C().keyOf(actB.dataset.sym, actB.dataset.tf || '1D');
         ST.pendingBfConfirm = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'cancel-clear-sym') {
         ST.pendingClearKey = null;
-        withPreservedAtlasScroll(() => renderMarketTrack());
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'confirm-clear-sym') {
@@ -1915,12 +2210,7 @@
             },
           });
         }
-        withPreservedAtlasScroll(() => {
-          ST.atlasPortfolio = computePortfolio(ST.atlasTf, ST.atlasSource);
-          renderMarketKpi();
-          renderMarketTrack();
-          renderMarketMatrixGrid();
-        });
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         return;
       }
       if (act === 'switch-sym') {
@@ -1965,8 +2255,10 @@
 
     const tabB = e.target.closest('[data-cov-tab]');
     if (tabB) {
-      if (ST.atlasTab === tabB.dataset.covTab) return;
+      if (ST.atlasTab === tabB.dataset.covTab && ST.atlasView === 'overview') return;
       ST.atlasTab = tabB.dataset.covTab;
+      ST.atlasView = 'overview';
+      ST.atlasOverviewScroll = 0;
       ST.selectedTs = null;
       ST.selectedRange = null;
       ST.pendingBfConfirm = null;
@@ -2008,25 +2300,30 @@
     if (mktB) {
       ST.atlasMarket = mktB.dataset.covMkt;
       saveAtlasPrefs();
-      // 仅局部更新分类标签与网格，严格保持滚动位置！
       withPreservedAtlasScroll(() => {
-        renderMarketMatrixTabs();
-        renderMarketMatrixGrid();
+        renderMarketListTabs();
+        renderMarketListRows();
       });
       return;
     }
 
-    const pickB = e.target.closest('[data-cov-pick-sym]');
-    if (pickB) {
-      pickAtlasSymbol(pickB.dataset.covPickSym, true);
+    const openCryptoDet = e.target.closest('[data-cov-open-crypto-detail]');
+    if (openCryptoDet) {
+      openCryptoDetailView(openCryptoDet.dataset.covOpenCryptoDetail);
+      return;
+    }
+
+    const openDet = e.target.closest('[data-cov-open-detail]');
+    if (openDet) {
+      openDetailView(openDet.dataset.covOpenDetail);
     }
   }
 
   function handleAtlasDblClick(e) {
     if (isBlindMasked()) return;
-    const pickB = e.target.closest('[data-cov-pick-sym]');
-    if (pickB && !e.target.closest('button')) {
-      switchMainSymbolAndClose(pickB.dataset.covPickSym);
+    const row = e.target.closest('[data-cov-open-detail]');
+    if (row && !e.target.closest('button')) {
+      openDetailView(row.dataset.covOpenDetail);
     }
   }
 
@@ -2038,7 +2335,8 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      closeAtlas();
+      if (ST.atlasView === 'detail') backToOverview();
+      else closeAtlas();
       return;
     }
 
@@ -2077,7 +2375,7 @@
       return;
     }
 
-    if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches?.('[data-cov-pick-sym], [data-cov-ctf]')) {
+    if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches?.('[data-cov-open-detail], [data-cov-open-crypto-detail], [data-cov-ctf]')) {
       e.preventDefault();
       document.activeElement.click();
     }
@@ -2228,11 +2526,8 @@
       clearTimeout(ST.resizeTimer);
       ST.resizeTimer = setTimeout(() => {
         renderBottomRail();
-        if (ST.atlasOpen) {
-          withPreservedAtlasScroll(() => {
-            if (ST.atlasTab === 'crypto') renderAtlasTabContent(false);
-            else renderMarketTrack();
-          });
+        if (ST.atlasOpen && ST.atlasView === 'detail' && !isAtlasInputFocused()) {
+          withPreservedAtlasScroll(() => renderAtlasTabContent(false));
         }
       }, 150);
     });

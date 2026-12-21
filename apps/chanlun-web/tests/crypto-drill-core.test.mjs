@@ -463,4 +463,29 @@ test('resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol &
   assert.deepEqual(twoAll.visibleSymbols, syms2);
 });
 
+test('14. calcCursorDist: 光标相对最新收盘价的波幅%、价差与回溯根数（含右侧空白区）', () => {
+  // 上方光标 + 历史第 90 根 (总 100 根 -> 距最新 9 根)
+  const up = Core.calcCursorDist(105000, 100000, 90, 100);
+  assert.ok(up);
+  assert.equal(up.dp, 5000);
+  assert.equal(up.pct, 5);
+  assert.equal(up.isUp, true);
+  assert.equal(up.barsBack, 9);
 
+  // 下方光标 + 最新 K 线右侧空白区 (barIdx = null -> barsBack = 0)
+  const dnBlank = Core.calcCursorDist(97500, 100000, null, 100);
+  assert.ok(dnBlank);
+  assert.equal(dnBlank.dp, -2500);
+  assert.equal(dnBlank.pct, -2.5);
+  assert.equal(dnBlank.isUp, false);
+  assert.equal(dnBlank.barsBack, 0);
+
+  // 最新一根 K 线 (idx = 99 -> barsBack = 0)
+  const onLast = Core.calcCursorDist(100000, 100000, 99, 100);
+  assert.equal(onLast.barsBack, 0);
+  assert.equal(onLast.isUp, true);
+
+  // 非法基准价返回 null
+  assert.equal(Core.calcCursorDist(100, 0, 1, 10), null);
+  assert.equal(Core.calcCursorDist(NaN, 100, 1, 10), null);
+});
