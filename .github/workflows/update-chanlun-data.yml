@@ -169,6 +169,7 @@ jobs:
           cp -r apps/chanlun-web/js _site/js
           rm -f _site/js/13-ma20-reference.js
           if [ -d apps/chanlun-web/docs ]; then cp -r apps/chanlun-web/docs _site/docs; fi
+          if [ -d apps/chanlun-web/data-traders ]; then cp -r apps/chanlun-web/data-traders _site/data-traders; fi
           if [ -f apps/chanlun-web/bi-compare.html ]; then cp apps/chanlun-web/bi-compare.html _site/; fi
           du -sh _site _site/dist _site/data-bin
 

@@ -71,6 +71,10 @@ const BUNDLES = {
     'js/07-main.js',
     'js/26-mobile-ux.js',
   ],
+  'feat-trader.bundle.js': [
+    'js/30-trader-replay-core.js',
+    'js/30-trader-replay-ui.js',
+  ],
   'feat-tags.bundle.js': [
     'js/28-tag-studio.js',
   ],
@@ -147,6 +151,17 @@ for (const [name, files] of Object.entries(BUNDLES)) {
   console.log(`  ${name.padEnd(28)}  raw=${(st.raw/1024).toFixed(1).padStart(6)}KB | gz=${(st.gz/1024).toFixed(1).padStart(5)}KB | br=${(st.br/1024).toFixed(1).padStart(5)}KB`);
 }
 
+// 3b. Precompress optional trader-replay JSON assets (lazy-loaded, 0 KB first paint)
+const tradersDir = path.join(HERE, 'data-traders');
+if (fs.existsSync(tradersDir)) {
+  for (const f of fs.readdirSync(tradersDir)) {
+    if (!f.endsWith('.json')) continue;
+    const p = path.join(tradersDir, f);
+    const st = writeCompressed(p, fs.readFileSync(p));
+    console.log(`  data-traders/${f.padEnd(15)}  raw=${(st.raw/1024).toFixed(1).padStart(6)}KB | gz=${(st.gz/1024).toFixed(1).padStart(5)}KB | br=${(st.br/1024).toFixed(1).padStart(5)}KB`);
+  }
+}
+
 // 4. Precompress index.html
 const htmlPath = path.join(HERE, 'index.html');
 const htmlStat = writeCompressed(htmlPath, fs.readFileSync(htmlPath));
@@ -178,6 +193,12 @@ if (expIdx >= 0 && process.argv[expIdx + 1]) {
   for (const rel of ['holding.html','css/holding.css','js/holding-core.js','js/qbank-core.js','js/holding.js','js/06-quick-core.js','js/06-practice-store.js','js/28-qbank-rag.js','tools/holding_cases.py']) {
     fs.mkdirSync(path.dirname(path.join(outDir, rel)), { recursive: true });
     fs.copyFileSync(path.join(HERE, rel), path.join(outDir, rel));
+  }
+  if (fs.existsSync(tradersDir)) {
+    fs.mkdirSync(path.join(outDir, 'data-traders'), { recursive: true });
+    for (const f of fs.readdirSync(tradersDir)) {
+      fs.copyFileSync(path.join(tradersDir, f), path.join(outDir, 'data-traders', f));
+    }
   }
   for (const f of fs.readdirSync(DIST)) {
     fs.copyFileSync(path.join(DIST, f), path.join(outDir, 'dist', f));

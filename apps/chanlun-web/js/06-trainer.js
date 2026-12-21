@@ -829,7 +829,7 @@ async function enterTrainer(opts = {}){
 
 function trainerStep(){
   if (!trLocked()) return;
-  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()) return;
+  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
   if(prDraft){
     const hint=prPick?prEl('practicePickHint'):prEl('prDecisionError');
     hint.textContent='请先完成选点并保存判断，或关闭判断面板。';
@@ -1738,7 +1738,7 @@ function setupTrainer(){
       return;
     }
     if (!trLocked()||prDraft) return;
-    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()) return;
+    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }

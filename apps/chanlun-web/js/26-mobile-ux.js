@@ -474,6 +474,7 @@
         ${tile('theme', isDark ? '☀️' : '🌙', isDark ? '切换浅色' : '切换深色', false)}
         ${tile('snapshot', '📷', '图表快照', false)}
         ${tile('struct-tab', '📐', '结构标注', false)}
+        ${tile('trader-replay', '👥', '交易员回放', false)}
       </div>
       ${rpOn ? `<div class="mms-ma-row">
         <button type="button" class="btn" style="flex:1" data-mms="rp-save-qb">⭐ 典型入题库</button>
@@ -549,6 +550,9 @@
       } else if (act === 'tag-studio') {
         await window.LazyFeatures?.ensure('tags');
         window.openTagStudio?.({ tab: 'stats' });
+      } else if (act === 'trader-replay') {
+        await window.LazyFeatures?.ensure('traderReplay');
+        window.openTraderReplay?.();
       } else if (act === 'indicators') {
         await window.LazyFeatures?.ensure('indicators');
         setTimeout(() => document.getElementById('indicatorPopBtn')?.click(), 30);
@@ -619,7 +623,7 @@
 
     document.getElementById('mobBackdrop')?.addEventListener('click', closeAllSheets);
     window.addEventListener('keydown', e => {
-      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.()) return;
+      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
       if (e.key === 'Escape' && (state.sheetOpen || state.moreOpen)) closeAllSheets();
     });
 

@@ -5,10 +5,20 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261220t2';
+  const BUNDLE_V = '20261220t3';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
+    traderReplay: {
+      bundle: `dist/feat-trader.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/30-trader-replay-core.js', 'js/30-trader-replay-ui.js'],
+      onReady() {
+        if (typeof window.setupTraderReplay === 'function' && !window._traderReplayBooted) {
+          window._traderReplayBooted = true;
+          try { window.setupTraderReplay(); } catch (e) { console.warn('[lazy:traderReplay]', e); }
+        }
+      },
+    },
     drill: {
       bundle: `dist/feat-drill.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['js/06-drill-core.js', 'js/29-drill-entry.js'],
@@ -251,6 +261,27 @@
       await ensure('qbank');
       window.QBankUI?.openStudio({ tab: 'stats' });
     });
+
+    // 5c. 交易员实盘三周期逐根回放工坊按钮与深链接 (#trader-replay / ?view=trader-replay)
+    const trpBtn = document.getElementById('traderReplayBtn');
+    if (trpBtn) {
+      trpBtn.addEventListener('pointerenter', () => { ensure('traderReplay').catch(() => {}); }, { once: true, passive: true });
+      trpBtn.addEventListener('click', async () => {
+        try {
+          await ensure('traderReplay');
+          window.openTraderReplay?.();
+        } catch (e) {
+          console.warn('[lazy:traderReplay]', e);
+          window.showToast?.('⚠ 交易员回放模块加载失败，请刷新重试', 'warn', 2600);
+        }
+      });
+    }
+    try {
+      const wantTrp = location.hash === '#trader-replay' || new URLSearchParams(location.search).get('view') === 'trader-replay';
+      if (wantTrp) {
+        ensure('traderReplay').then(() => window.openTraderReplay?.()).catch(() => {});
+      }
+    } catch {}
 
     // 6. 首屏出图后的空闲预热: 仅加载用户已激活或默认可见的侧栏模块, 绝不阻塞 FCP
     const idle = root.requestIdleCallback || (fn => setTimeout(fn, 180));

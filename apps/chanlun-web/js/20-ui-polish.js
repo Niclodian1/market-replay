@@ -868,6 +868,9 @@
         if (tagOpen) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
         }
+        if (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen()) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.closeTraderReplay?.(); return;
+        }
         if (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen()) {
           e.preventDefault(); e.stopImmediatePropagation(); window.requestCloseDrillEntry?.(); return;
         }
@@ -904,6 +907,7 @@
       const tagModalOpen = (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
         || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
         || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+        || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
         || !!document.getElementById('qbankModalBackdrop');
       if (e.key === '?') {
         if (tagModalOpen) return;

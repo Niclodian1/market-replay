@@ -1342,7 +1342,7 @@ function setupJournal(){
     if (document.getElementById('symPalette') && !document.getElementById('symPalette').hidden) return;
     const lsRoot = document.getElementById('logicStudioRoot');
     if (lsRoot && !lsRoot.hidden) return;
-    if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.()) return;
+    if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
     e.preventDefault();

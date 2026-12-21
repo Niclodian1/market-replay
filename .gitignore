@@ -79,6 +79,8 @@ apps/chanlun-web/data-bin/
 apps/chanlun-web/dist/
 apps/chanlun-web/*.br
 apps/chanlun-web/*.gz
+apps/chanlun-web/data-traders/*.br
+apps/chanlun-web/data-traders/*.gz
 apps/chanlun-web/intraday/
 
 # 个人买点标注 / 私密参考快照（保留本地副本，绝不入公开库）

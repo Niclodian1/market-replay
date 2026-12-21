@@ -2214,10 +2214,26 @@
   }
   window.addEventListener('chanlun:theme-changed', syncStudioThemeBtn);
 
+  async function importExternalCase(payload) {
+    await ensureLoaded();
+    const H = Hc();
+    const item = H.normalize(payload, { allowNoBars: !(payload?.bars?.length || payload?.minutes?.length) });
+    await dbPut([item]).catch(() => {});
+    cases.set(item.id, item);
+    invalidateCaches();
+    progress.curation[item.id] = 'approved';
+    saveProgress();
+    ensureAutoQuestions();
+    refreshQuestionsFor(item);
+    updateGlobalBadges();
+    return item;
+  }
+
   root.QBankUI = {
     setup: () => { ensureStyles(); return renderSideTab(); },
     renderSideTab, openStudio, closeStudio, openRag, curateSession, openReplayCaptureModal,
     startBankDrill, startTraining, launchMainPractice, launchMainReplay,
     recordMainTrainerRun, gradeQuestion, hasNextInQueue, nextInQueue, syncStore,
+    importExternalCase,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
