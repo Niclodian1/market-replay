@@ -190,7 +190,9 @@
     isCompact: false,
     isLandscape: false,
     isSinglePane: false,
-    mobileMulti: false,     // 移动端默认纯图单图，支持一键切换多图展示
+    mobileLayout: 'single', // 'single' | 'dual' | 'all'，默认纯图单图，支持双图上下分屏与三图同屏
+    compareSym: null,       // 双图同屏时的对比品种
+    lastVisibleRange: null, // 切换视图前捕获的逻辑时间视野，保证隐藏图切出时严格对齐
     mobSheet: null,         // null | 'setup' | 'more'
     pushedHistory: false,
     drawerOpen: false,
@@ -495,6 +497,7 @@
       }
 
       ST.drill = builtDrill;
+      ST.lastVisibleRange = null;
       const reviewSteps = Number(opts.reviewSession?.steps);
       ST.cursorIdx = opts.startRevealed && Number.isFinite(reviewSteps)
         ? Math.min(builtDrill.timeline.length - 1, builtDrill.startIdx + Math.max(0, reviewSteps))
@@ -952,6 +955,7 @@
         sym, prec, chart, candle, vol, maSeries, macd, markersApi,
         priceLines: [], trendSeries: [], bars: [], hoverBar: null, host, hud,
         hasSized: host.clientWidth > 0 && host.clientHeight > 0,
+        needsRangeSync: false,
       };
       ST.charts[sym] = inst;
 
@@ -995,14 +999,23 @@
         } catch {} finally { ST.syncingCross = false; }
       });
 
-      // 2) 多品种可选同步逻辑视口缩放
+      // 2) 多品种可选同步逻辑视口缩放（忽略隐藏 0 宽容器触发的回响，防止切图时冲掉主图视野）
       chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
-        if (!ST.syncZoom || ST.syncingRange || !range) return;
+        if (ST.syncingRange || !range || !inst.host?.clientWidth) return;
+        if (Number.isFinite(range.from) && Number.isFinite(range.to)) {
+          ST.lastVisibleRange = range;
+        }
+        if (!ST.syncZoom) return;
         ST.syncingRange = true;
         try {
           for (const os of ST.drill.symbols) {
             if (os === sym || !ST.charts[os]) continue;
-            ST.charts[os].chart.timeScale().setVisibleLogicalRange(range);
+            const other = ST.charts[os];
+            if (!other.host?.clientWidth) {
+              other.needsRangeSync = true;
+              continue;
+            }
+            other.chart.timeScale().setVisibleLogicalRange(range);
           }
         } catch {} finally { ST.syncingRange = false; }
       });
@@ -1477,40 +1490,59 @@
       coarsePointer: coarse,
       symbols: ST.symbols,
       focusSym: ST.focusSym,
+      compareSym: ST.compareSym,
       zoomSym: ST.zoomSym,
-      mobileMulti: ST.mobileMulti,
+      mobileLayout: ST.mobileLayout,
       layout2: ST.layout2,
       layout3: ST.layout3,
     });
   }
 
-  function resizeVisibleCharts() {
+  function captureVisibleRange() {
+    const order = [ST.focusSym, ...ST.symbols.filter(s => s !== ST.focusSym)];
+    for (const s of order) {
+      const inst = ST.charts[s];
+      if (!inst?.chart || !inst.hasSized || !inst.host?.clientWidth) continue;
+      try {
+        const r = inst.chart.timeScale().getVisibleLogicalRange();
+        if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) {
+          ST.lastVisibleRange = r;
+          return r;
+        }
+      } catch {}
+    }
+    return ST.lastVisibleRange || null;
+  }
+
+  function resizeVisibleCharts({ syncRange = false } = {}) {
     if (typeof requestAnimationFrame === 'undefined') return;
     requestAnimationFrame(() => {
-      let refRange = null;
-      const focusInst = ST.charts[ST.focusSym];
-      if (focusInst?.hasSized && focusInst.host?.clientWidth > 0) {
-        try { refRange = focusInst.chart.timeScale().getVisibleLogicalRange(); } catch {}
-      }
-      for (const sym of Object.keys(ST.charts)) {
-        const inst = ST.charts[sym];
-        if (!inst?.chart || !inst.host) continue;
-        const w = inst.host.clientWidth;
-        const h = inst.host.clientHeight;
-        if (w > 0 && h > 0) {
-          const firstShow = !inst.hasSized;
-          inst.hasSized = true;
-          try { inst.chart.resize(w, h); } catch {}
-          if (firstShow && inst.bars?.length > 0) {
-            const len = inst.bars.length;
-            const span = ST.isCompact ? 68 : 95;
-            const range = (ST.syncZoom && refRange && Number.isFinite(refRange.from) && Number.isFinite(refRange.to))
-              ? refRange
-              : { from: Math.max(0, len - span), to: len + 6 };
-            ST.syncingRange = true;
-            try { inst.chart.timeScale().setVisibleLogicalRange(range); } catch {} finally { ST.syncingRange = false; }
+      const refRange = captureVisibleRange();
+      ST.syncingRange = true;
+      try {
+        for (const sym of Object.keys(ST.charts)) {
+          const inst = ST.charts[sym];
+          if (!inst?.chart || !inst.host) continue;
+          const w = inst.host.clientWidth;
+          const h = inst.host.clientHeight;
+          if (w > 0 && h > 0) {
+            const firstShow = !inst.hasSized;
+            const needSync = firstShow || !!inst.needsRangeSync || !!syncRange;
+            inst.hasSized = true;
+            inst.needsRangeSync = false;
+            try { inst.chart.resize(w, h); } catch {}
+            if (needSync && inst.bars?.length > 0) {
+              const len = inst.bars.length;
+              const span = ST.isCompact ? 68 : 95;
+              const range = (ST.syncZoom && refRange && Number.isFinite(refRange.from) && Number.isFinite(refRange.to))
+                ? refRange
+                : { from: Math.max(0, len - span), to: len + 6 };
+              try { inst.chart.timeScale().setVisibleLogicalRange(range); } catch {}
+            }
           }
         }
+      } finally {
+        ST.syncingRange = false;
       }
     });
   }
@@ -1641,8 +1673,11 @@
     const inRun = !!d && !(ST.mode === 'blind' && ST.revealed);
     const openPos = ST.portfolio?.positions || [];
     const posSyms = new Set(openPos.map(p => p.sym));
+    const lay = computeViewportLayout();
+    const effLay = lay.mobileLayout || 'single';
+    const visSet = new Set(lay.visibleSymbols || [ST.focusSym]);
 
-    // 1) 顶部极简品种切换 + 进度状态 + 多图/设置按钮
+    // 1) 顶部极简品种切换（双图模式下用蓝框区分在屏对比品种）+ 进度状态 + 1图/2图/3图切换
     const symsHost = document.getElementById('cdMobSyms');
     if (symsHost) {
       if (ST.symbols.length <= 1) {
@@ -1653,7 +1688,8 @@
         symsHost.innerHTML = ST.symbols.map(s => {
           const col = C().SYMBOLS[s]?.color || '#3b82f6';
           const active = s === ST.focusSym;
-          return `<button type="button" class="cd-ms-tab${active ? ' is-active' : ''}${posSyms.has(s) ? ' has-pos' : ''}" data-mob-sym="${s}"><i class="cd-sym-dot" style="background:${col}"></i><span>${esc(displaySymLabel(s))}</span>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</button>`;
+          const isCompare = effLay === 'dual' && visSet.has(s) && !active;
+          return `<button type="button" class="cd-ms-tab${active ? ' is-active' : ''}${isCompare ? ' is-compare' : ''}${posSyms.has(s) ? ' has-pos' : ''}" data-mob-sym="${s}"><i class="cd-sym-dot" style="background:${col}"></i><span>${esc(displaySymLabel(s))}</span>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</button>`;
         }).join('');
       }
     }
@@ -1680,10 +1716,11 @@
     const multiBtn = document.getElementById('cdMobMultiBtn');
     if (multiBtn) {
       multiBtn.hidden = ST.symbols.length <= 1;
-      multiBtn.classList.toggle('is-active', !!ST.mobileMulti);
-      multiBtn.textContent = ST.mobileMulti ? '▢' : '⊞';
-      multiBtn.title = ST.mobileMulti ? '切回单图专注' : '切换多图同屏';
-      multiBtn.setAttribute('aria-pressed', ST.mobileMulti ? 'true' : 'false');
+      multiBtn.classList.toggle('is-active', effLay !== 'single');
+      multiBtn.textContent = effLay === 'dual' ? '2图' : effLay === 'all' ? '3图' : '1图';
+      const nextLay = C().nextMobileLayout(effLay, ST.symbols.length);
+      multiBtn.title = nextLay === 'dual' ? '切换双图同屏对比' : nextLay === 'all' ? '切换三图同屏' : '切回单图专注';
+      multiBtn.setAttribute('aria-pressed', effLay !== 'single' ? 'true' : 'false');
     }
 
     // 2) 设置抽屉内账户净值摘要
@@ -1708,8 +1745,9 @@
       }
     }
 
-    // 4) 底部拇指栏按钮状态
+    // 4) 底部拇指栏：单手品种快切按钮 + 交易/步进状态
     const isRevealedBlind = ST.mode === 'blind' && !!d && ST.revealed;
+    const symB = document.getElementById('cdMobSymBtn');
     const longB = document.getElementById('cdMobLong');
     const shortB = document.getElementById('cdMobShort');
     const nextB = document.getElementById('cdMobNext');
@@ -1718,6 +1756,17 @@
     const revAgainB = document.getElementById('cdMobRevAgain');
     const moreB = document.getElementById('cdMobMoreBtn');
 
+    if (symB) {
+      symB.hidden = ST.symbols.length <= 1;
+      if (ST.symbols.length > 1) {
+        const col = C().SYMBOLS[ST.focusSym]?.color || '#3b82f6';
+        const lbl = displaySymLabel(ST.focusSym);
+        const hasOtherPos = openPos.some(p => p.sym !== ST.focusSym);
+        symB.innerHTML = `<i class="cd-sym-dot" style="background:${col}"></i><span class="cd-mt-sym-lbl">${esc(lbl)}</span><span class="cd-mt-swap" aria-hidden="true">⇄</span>`;
+        symB.classList.toggle('has-other-pos', hasOtherPos);
+        symB.title = `当前 ${lbl} · 单手点击轮切品种`;
+      }
+    }
     if (longB) { longB.hidden = isRevealedBlind; longB.disabled = !inRun; }
     if (shortB) { shortB.hidden = isRevealedBlind; shortB.disabled = !inRun; }
     if (nextB) {
@@ -1748,6 +1797,7 @@
     modal.classList.toggle('is-compact', lay.isCompact);
     modal.classList.toggle('is-landscape', lay.isLandscape);
     modal.classList.toggle('is-single', lay.singlePane);
+    modal.classList.toggle('is-dual', lay.isCompact && lay.mobileLayout === 'dual');
     const mobBar = document.getElementById('cdMobBar');
     if (mobBar) mobBar.hidden = !lay.isCompact;
     const mobThumb = document.getElementById('cdMobThumb');
@@ -1756,6 +1806,7 @@
     if (changed) {
       mountSetupControls(lay.isCompact);
       if (!lay.isCompact && ST.mobSheet) closeMobSheets();
+      captureVisibleRange();
       applyStageGridClasses();
       renderHeader();
       renderTransport();
@@ -1763,7 +1814,7 @@
       if (ST.qo.open) qoRender();
       if (ST.drawerOpen) renderDrawer();
       syncMobBackdrop();
-      resizeVisibleCharts();
+      resizeVisibleCharts({ syncRange: true });
     } else {
       applyStageGridClasses();
     }
@@ -1771,49 +1822,73 @@
 
   // ==================== 局部 UI 渲染 ====================
 
+  function syncQuickOrderSym(sym) {
+    if (!ST.qo.open || ST.qo.sym === sym) return;
+    ST.qo.sym = sym;
+    ST.qo.entry = null;
+    ST.qo.tp = null;
+    ST.qo.stopMethod = 'bar';
+    ST.qo.stopPicked = true;
+    ST.qo.err = '';
+    qoRecalc(true);
+    qoRender();
+  }
+
   function setFocusSym(sym) {
     if (!ST.symbols.includes(sym)) return;
-    const changed = ST.focusSym !== sym;
+    const prevFocus = ST.focusSym;
+    const changed = prevFocus !== sym;
+    if (ST.isCompact && ST.mobileLayout === 'dual' && changed && ST.symbols.length >= 2) {
+      // 双图模式下：若点击另一在屏图则保持原配对只切焦点；若点击隐藏的第3品种则保留原焦点作对比并拉入新图
+      ST.compareSym = prevFocus;
+    }
     ST.focusSym = sym;
     document.querySelectorAll('#cdStage .cd-pane').forEach(el => {
       el.classList.toggle('is-focus', el.dataset.sym === sym);
     });
     if (ST.isCompact || (ST.symbols.length === 3 && ST.layout3 === 'focus')) {
+      captureVisibleRange();
       applyStageGridClasses();
       if (ST.isCompact) {
-        resizeVisibleCharts();
-        if (ST.mobileMulti && changed) {
+        resizeVisibleCharts({ syncRange: true });
+        if (ST.mobileLayout === 'all' && changed) {
           document.querySelector(`#cdStage .cd-pane[data-sym="${sym}"]`)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
         }
       }
     }
-    if (changed && ST.qo.open && ST.qo.sym !== sym) {
-      ST.qo.sym = sym;
-      ST.qo.entry = null;
-      ST.qo.tp = null;
-      ST.qo.stopMethod = 'bar';
-      ST.qo.stopPicked = true;
-      ST.qo.err = '';
-      qoRecalc(true);
-      qoRender();
-    }
+    if (changed) syncQuickOrderSym(sym);
     renderTransport();
+  }
+
+  function swapDualPane(slotSym) {
+    if (!ST.isCompact || ST.mobileLayout !== 'dual' || ST.symbols.length < 3) return;
+    captureVisibleRange();
+    const next = C().swapDualPaneSymbol(ST.symbols, ST.focusSym, ST.compareSym, slotSym);
+    const focusChanged = next.focusSym !== ST.focusSym;
+    ST.focusSym = next.focusSym;
+    ST.compareSym = next.compareSym;
+    applyStageGridClasses();
+    if (focusChanged) syncQuickOrderSym(ST.focusSym);
+    renderHeader();
+    renderTransport();
+    resizeVisibleCharts({ syncRange: true });
   }
 
   function toggleZoomSym(sym) {
     if (ST.isCompact) {
-      if (ST.mobileMulti) {
+      captureVisibleRange();
+      if (ST.mobileLayout !== 'single') {
         ST.focusSym = sym;
-        ST.mobileMulti = false;
+        ST.mobileLayout = 'single';
         ST.zoomSym = null;
       } else if (ST.symbols.length > 1) {
-        ST.mobileMulti = true;
+        ST.mobileLayout = 'dual';
         ST.zoomSym = null;
       }
       applyStageGridClasses();
       renderHeader();
       renderTransport();
-      resizeVisibleCharts();
+      resizeVisibleCharts({ syncRange: true });
       return;
     }
     ST.zoomSym = ST.zoomSym === sym ? null : sym;
@@ -1827,19 +1902,31 @@
     if (!stage) return;
     const lay = computeViewportLayout();
     ST.isSinglePane = lay.singlePane;
+    if (lay.isCompact && lay.compareSym) ST.compareSym = lay.compareSym;
     const modal = document.getElementById('cryptoDrillModal');
-    if (modal) modal.classList.toggle('is-single', lay.singlePane);
+    if (modal) {
+      modal.classList.toggle('is-single', lay.singlePane);
+      modal.classList.toggle('is-dual', lay.isCompact && lay.mobileLayout === 'dual');
+    }
 
     stage.classList.remove('cd-grid-1', 'cd-grid-2-col', 'cd-grid-2-row', 'cd-grid-3-col', 'cd-grid-3-focus', 'cd-grid-zoom', 'cd-grid-mob-stack');
     stage.classList.add(lay.gridClass);
 
     const visSet = new Set(lay.visibleSymbols);
     const n = ST.symbols.length;
+    const showDualSwap = lay.isCompact && lay.mobileLayout === 'dual' && n >= 3;
     stage.querySelectorAll('.cd-pane').forEach(el => {
       const s = el.dataset.sym;
-      el.hidden = !visSet.has(s);
+      const wasHidden = el.hidden;
+      const nextHidden = !visSet.has(s);
+      el.hidden = nextHidden;
+      if (wasHidden && !nextHidden && ST.charts[s]) {
+        ST.charts[s].needsRangeSync = true;
+      }
       el.classList.toggle('is-focus', s === ST.focusSym);
       el.classList.toggle('is-main-slot', !lay.isCompact && n === 3 && ST.layout3 === 'focus' && s === ST.focusSym);
+      const swapBtn = el.querySelector('.cd-swap-btn');
+      if (swapBtn) swapBtn.hidden = !showDualSwap;
       const zBtn = el.querySelector('.cd-zoom-btn');
       if (zBtn) zBtn.textContent = (!lay.isCompact && ST.zoomSym === s) ? '↩ 还原' : '⛶';
     });
@@ -1865,6 +1952,7 @@
             </div>
             <div class="cd-ph-right">
               <span class="cd-ph-pos" id="cdPos_${sym}"></span>
+              <button type="button" class="cd-mini-btn cd-swap-btn" data-swap="${sym}" title="切换此窗格对比品种" hidden>⇄</button>
               <button type="button" class="cd-mini-btn cd-zoom-btn" data-zoom="${sym}" title="放大单图 / 恢复多图 (快捷键 F 或双击标题)">⛶</button>
             </div>
           </div>
@@ -1877,12 +1965,21 @@
     }).join('');
 
     stage.querySelectorAll('.cd-pane').forEach(el => {
-      el.addEventListener('pointerdown', () => setFocusSym(el.dataset.sym));
+      el.addEventListener('pointerdown', e => {
+        if (e.target.closest('button')) return;
+        setFocusSym(el.dataset.sym);
+      });
     });
     stage.querySelectorAll('[data-pane-head]').forEach(el => {
       el.addEventListener('dblclick', e => {
         if (e.target.closest('button')) return;
         toggleZoomSym(el.dataset.paneHead);
+      });
+    });
+    stage.querySelectorAll('[data-swap]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        swapDualPane(btn.dataset.swap);
       });
     });
     stage.querySelectorAll('[data-zoom]').forEach(btn => {
@@ -3915,6 +4012,14 @@
         display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; opacity: .72;
       }
       .cd-ms-tab.is-active { background: #2563eb; color: #fff; opacity: 1; }
+      .cd-ms-tab.is-compare {
+        background: rgba(59,130,246,.16);
+        box-shadow: inset 0 0 0 1px rgba(59,130,246,.58);
+        color: #93c5fd; opacity: .96;
+      }
+      html[data-theme="light"] .cd-ms-tab.is-compare {
+        background: #eff6ff; box-shadow: inset 0 0 0 1px #3b82f6; color: #1d4ed8;
+      }
       .cd-ms-posdot {
         width: 5px; height: 5px; border-radius: 50%; background: #10b981;
         display: inline-block; flex-shrink: 0;
@@ -3936,6 +4041,7 @@
         font-size: 15px; line-height: 1; cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center;
       }
+      #cdMobMultiBtn { min-width: 38px; padding: 0 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
       .cd-mob-ico.is-active { background: rgba(59,130,246,.22); border-color: #3b82f6; color: #60a5fa; }
       html[data-theme="light"] .cd-mob-ico.is-active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
 
@@ -3947,9 +4053,10 @@
         height: 32px; min-height: 32px; padding: 2px 8px; justify-content: center;
       }
       #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-ph-left,
-      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-zoom-btn { display: none; }
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-zoom-btn,
+      #cryptoDrillModal.is-compact.is-single .cd-pane-head.has-pos .cd-swap-btn { display: none; }
 
-      /* 移动端多图模式：精简每窗顶栏，隐藏截断字段 */
+      /* 移动端多图模式：精简每窗顶栏，隐藏截断字段；双图模式支持单窗 [⇄] 快速换币 */
       #cryptoDrillModal.is-compact:not(.is-single) .cd-stage { padding: 4px; gap: 4px; }
       #cryptoDrillModal.is-compact:not(.is-single) .cd-pane-head {
         height: 26px; min-height: 26px; padding: 2px 6px;
@@ -3957,6 +4064,9 @@
       #cryptoDrillModal.is-compact:not(.is-single) .cd-idx-kbd,
       #cryptoDrillModal.is-compact:not(.is-single) .cd-ph-rs,
       #cryptoDrillModal.is-compact:not(.is-single) .cd-ph-1d { display: none !important; }
+      #cryptoDrillModal.is-compact .cd-swap-btn {
+        min-width: 26px; min-height: 22px; padding: 0 5px; font-size: 12px; line-height: 1;
+      }
       #cryptoDrillModal.is-compact .cd-pos-chip .cd-chip-act { min-width: 26px; min-height: 24px; padding: 1px 6px; font-size: 11px; }
 
       /* 空闲隐藏 OHLC HUD，十字光标拖动时单行浮现 */
@@ -3981,8 +4091,8 @@
       .cd-mob-drawbar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
       #cryptoDrillModal.is-compact .cd-mob-thumb {
-        display: flex; align-items: center; gap: 6px; flex-shrink: 0;
-        padding: 6px calc(8px + var(--cd-sar)) calc(6px + var(--cd-sab)) calc(8px + var(--cd-sal));
+        display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+        padding: 6px calc(6px + var(--cd-sar)) calc(6px + var(--cd-sab)) calc(6px + var(--cd-sal));
         background: var(--surface, #111620);
         border-top: 1px solid var(--border, #1f2736);
         z-index: 28;
@@ -3992,19 +4102,30 @@
       #cryptoDrillModal.is-qo-open .cd-mob-drawbar { display: none !important; }
 
       .cd-mt-btn {
-        min-height: 44px; padding: 0 10px; border-radius: 10px;
+        min-height: 44px; padding: 0 8px; border-radius: 10px;
         border: 1px solid var(--border, #283246);
         background: rgba(148,163,184,.10); color: inherit;
-        font-size: 13px; font-weight: 650; cursor: pointer;
+        font-size: 12.5px; font-weight: 650; cursor: pointer;
         display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-        white-space: nowrap; flex: 0 0 auto;
+        white-space: nowrap; flex: 0 0 auto; min-width: 0;
       }
-      .cd-mt-btn.is-long { background: #0d9f86; border-color: #0d9f86; color: #fff; flex: 0.95 1 0; }
-      .cd-mt-btn.is-short { background: #e11d48; border-color: #e11d48; color: #fff; flex: 0.95 1 0; }
-      .cd-mt-btn.is-next { background: #2563eb; border-color: #2563eb; color: #fff; flex: 1.45 1 0; }
+      .cd-mt-btn.is-sym {
+        position: relative; flex: 0 0 auto; min-width: 62px; padding: 0 7px;
+        font-size: 12px; font-weight: 700; gap: 4px;
+        background: rgba(148,163,184,.15); border-color: rgba(148,163,184,.34);
+      }
+      html[data-theme="light"] .cd-mt-btn.is-sym { background: #f1f5f9; border-color: #cbd5e1; }
+      .cd-mt-btn.is-sym.has-other-pos::after {
+        content: ''; position: absolute; top: 6px; right: 6px; width: 6px; height: 6px;
+        border-radius: 50%; background: #10b981;
+      }
+      .cd-mt-swap { font-size: 11px; opacity: .72; line-height: 1; }
+      .cd-mt-btn.is-long { background: #0d9f86; border-color: #0d9f86; color: #fff; flex: 0.9 1 0; }
+      .cd-mt-btn.is-short { background: #e11d48; border-color: #e11d48; color: #fff; flex: 0.9 1 0; }
+      .cd-mt-btn.is-next { background: #2563eb; border-color: #2563eb; color: #fff; flex: 1.38 1 0; }
       .cd-mt-btn.is-next.is-playing { background: #d97706; border-color: #d97706; }
-      .cd-mt-btn.is-n5 { flex: 0 0 48px; padding: 0 6px; font-variant-numeric: tabular-nums; }
-      .cd-mt-btn.is-more { position: relative; flex: 0 0 44px; padding: 0; font-size: 18px; letter-spacing: 1px; }
+      .cd-mt-btn.is-n5 { flex: 0 0 42px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+      .cd-mt-btn.is-more { position: relative; flex: 0 0 42px; padding: 0; font-size: 18px; letter-spacing: 1px; }
       .cd-mt-btn.is-more.has-dot::after {
         content: ''; position: absolute; top: 8px; right: 8px; width: 7px; height: 7px;
         border-radius: 50%; background: #3b82f6;
@@ -4012,6 +4133,12 @@
       .cd-mt-btn.is-rev-hist { flex: 1 1 0; }
       .cd-mt-btn.is-rev-again { flex: 1.4 1 0; }
       .cd-mt-btn:disabled { opacity: .42; cursor: not-allowed; }
+      @media (max-width: 389px) {
+        #cryptoDrillModal.is-compact .cd-mob-thumb { gap: 4px; }
+        .cd-mt-btn { font-size: 12px; padding: 0 6px; }
+        .cd-mt-btn.is-sym { min-width: 58px; padding: 0 6px; gap: 3px; }
+        .cd-mt-btn.is-n5, .cd-mt-btn.is-more { flex: 0 0 38px; }
+      }
 
       /* 移动端遮罩、设置抽屉、更多操作面板、持仓/战绩底部浮层（绝不挤压图表） */
       #cryptoDrillModal.is-compact .cd-mob-backdrop {
@@ -4283,7 +4410,7 @@
           <div class="cd-mob-syms" id="cdMobSyms"></div>
           <button type="button" class="cd-mob-status tnum" id="cdMobStatus" title="查看持仓或打开设置">1H·T+0/200</button>
           <div class="cd-mob-acts">
-            <button type="button" class="cd-mob-ico" id="cdMobMultiBtn" title="切换多图同屏" aria-label="切换单图或多图">⊞</button>
+            <button type="button" class="cd-mob-ico" id="cdMobMultiBtn" title="切换双图同屏对比" aria-label="切换单图、双图或三图">1图</button>
             <button type="button" class="cd-mob-ico" id="cdMobCfgBtn" title="复盘设置与出题" aria-label="复盘设置">⚙</button>
             <button type="button" class="cd-mob-ico" id="cdMobCloseBtn" title="退出加密复盘" aria-label="退出">✕</button>
           </div>
@@ -4305,6 +4432,7 @@
       </div>
 
       <nav class="cd-mob-thumb" id="cdMobThumb" hidden aria-label="复盘单手操作栏">
+        <button type="button" class="cd-mt-btn is-sym" id="cdMobSymBtn" title="单手快速切换品种" aria-label="快速切换品种"><i class="cd-sym-dot" style="background:#f59e0b"></i><span class="cd-mt-sym-lbl">BTC</span><span class="cd-mt-swap" aria-hidden="true">⇄</span></button>
         <button type="button" class="cd-mt-btn is-long" id="cdMobLong">做多</button>
         <button type="button" class="cd-mt-btn is-short" id="cdMobShort">做空</button>
         <button type="button" class="cd-mt-btn is-next" id="cdMobNext">▶ 下一根</button>
@@ -4331,7 +4459,7 @@
             <div class="cd-sheet-row" id="cdMobSecMode"></div>
           </div>
           <div class="cd-sheet-sec">
-            <div class="cd-sheet-lbl">联动品种（多选后可在顶栏 ⊞ 切换多图）</div>
+            <div class="cd-sheet-lbl">联动品种（顶栏 1图/2图/3图 随时切换）</div>
             <div class="cd-sheet-row" id="cdMobSecSym"></div>
           </div>
           <div class="cd-sheet-sec">
@@ -4386,7 +4514,10 @@
       const next = has ? ST.symbols.filter(x => x !== sym) : C().normalizeSelectedSymbols([...ST.symbols, sym]);
       ST.symbols = next;
       if (!next.includes(ST.focusSym)) ST.focusSym = next[0];
+      if (ST.compareSym && (!next.includes(ST.compareSym) || ST.compareSym === ST.focusSym)) ST.compareSym = null;
       if (ST.zoomSym && !next.includes(ST.zoomSym)) ST.zoomSym = null;
+      if (next.length <= 1) ST.mobileLayout = 'single';
+      else if (next.length === 2 && ST.mobileLayout === 'all') ST.mobileLayout = 'dual';
       savePrefs();
       renderHeader();
       // 若当前局已载入，保持原起点日期重新载入对应品种组合（无缝增减屏幕品种！）
@@ -4525,15 +4656,28 @@
     });
     document.getElementById('cdMobMultiBtn')?.addEventListener('click', () => {
       if (ST.symbols.length <= 1) return;
-      ST.mobileMulti = !ST.mobileMulti;
+      captureVisibleRange();
+      ST.mobileLayout = C().nextMobileLayout(ST.mobileLayout, ST.symbols.length);
       ST.zoomSym = null;
       applyStageGridClasses();
       renderMobChrome();
-      resizeVisibleCharts();
+      resizeVisibleCharts({ syncRange: true });
     });
     document.getElementById('cdMobCfgBtn')?.addEventListener('click', () => openMobSheet('setup'));
     document.getElementById('cdMobCloseBtn')?.addEventListener('click', () => closeStudio());
 
+    document.getElementById('cdMobSymBtn')?.addEventListener('click', () => {
+      if (ST.symbols.length <= 1) return;
+      captureVisibleRange();
+      const next = C().cycleMobileSymbol(ST.symbols, ST.focusSym, ST.compareSym, ST.mobileLayout);
+      const changed = next.focusSym !== ST.focusSym;
+      ST.focusSym = next.focusSym;
+      ST.compareSym = next.compareSym;
+      applyStageGridClasses();
+      if (changed) syncQuickOrderSym(ST.focusSym);
+      renderTransport();
+      resizeVisibleCharts({ syncRange: true });
+    });
     document.getElementById('cdMobLong')?.addEventListener('click', () => openOrderPopover('多'));
     document.getElementById('cdMobShort')?.addEventListener('click', () => openOrderPopover('空'));
     document.getElementById('cdMobNext')?.addEventListener('click', () => {

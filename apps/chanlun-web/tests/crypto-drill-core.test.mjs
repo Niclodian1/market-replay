@@ -377,4 +377,90 @@ test('resolveCompactLayout defaults to single-chart on mobile, supports multi-ch
   assert.deepEqual(deskZoom.visibleSymbols, ['SOL']);
 });
 
+test('resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol & dual compact layout', () => {
+  const syms3 = ['BTC', 'ETH', 'SOL'];
+  const syms2 = ['BTC', 'ETH'];
+
+  // 1) resolveDualPair: 默认非 BTC 配 BTC、聚焦 BTC 配 ETH，且严格保持 symbols 稳定顺序
+  const pBtc = Core.resolveDualPair(syms3, 'BTC', null);
+  assert.deepEqual(pBtc.pair, ['BTC', 'ETH']);
+  assert.equal(pBtc.compareSym, 'ETH');
+
+  const pSol = Core.resolveDualPair(syms3, 'SOL', null);
+  assert.deepEqual(pSol.pair, ['BTC', 'SOL']);
+  assert.equal(pSol.compareSym, 'BTC');
+
+  const pEthSol = Core.resolveDualPair(syms3, 'SOL', 'ETH');
+  assert.deepEqual(pEthSol.pair, ['ETH', 'SOL']);
+  assert.equal(pEthSol.focusSym, 'SOL');
+  assert.equal(pEthSol.compareSym, 'ETH');
+
+  // 无效或等于 focus 的 compareSym 自动兜底
+  const pBadCmp = Core.resolveDualPair(syms3, 'ETH', 'ETH');
+  assert.deepEqual(pBadCmp.pair, ['BTC', 'ETH']);
+  assert.equal(pBadCmp.compareSym, 'BTC');
+
+  // 2) nextMobileLayout: 1/2/3 品种循环切换
+  assert.equal(Core.nextMobileLayout('single', 1), 'single');
+  assert.equal(Core.nextMobileLayout('single', 2), 'dual');
+  assert.equal(Core.nextMobileLayout('dual', 2), 'single');
+  assert.equal(Core.nextMobileLayout('single', 3), 'dual');
+  assert.equal(Core.nextMobileLayout('dual', 3), 'all');
+  assert.equal(Core.nextMobileLayout('all', 3), 'single');
+
+  // 3) cycleMobileSymbol: 单图顺滑轮切；双图保留上一焦点作对比图，连点覆盖所有两两组合
+  const c1 = Core.cycleMobileSymbol(syms3, 'BTC', 'ETH', 'single');
+  assert.equal(c1.focusSym, 'ETH');
+  const c2 = Core.cycleMobileSymbol(syms3, 'SOL', 'BTC', 'single');
+  assert.equal(c2.focusSym, 'BTC');
+
+  const d1 = Core.cycleMobileSymbol(syms3, 'BTC', 'ETH', 'dual');
+  assert.deepEqual([d1.focusSym, d1.compareSym], ['ETH', 'BTC']);
+  const d2 = Core.cycleMobileSymbol(syms3, d1.focusSym, d1.compareSym, 'dual');
+  assert.deepEqual([d2.focusSym, d2.compareSym], ['SOL', 'ETH']);
+  const d3 = Core.cycleMobileSymbol(syms3, d2.focusSym, d2.compareSym, 'dual');
+  assert.deepEqual([d3.focusSym, d3.compareSym], ['BTC', 'SOL']);
+
+  // 4) swapDualPaneSymbol: 锁定另一张图，原地替换为隐藏的第 3 品种
+  // 当前展示 BTC(focus) + ETH(compare)，点下方 ETH 的 [⇄] -> BTC(focus) + SOL(compare)
+  const swBottom = Core.swapDualPaneSymbol(syms3, 'BTC', 'ETH', 'ETH');
+  assert.deepEqual(swBottom.pair, ['BTC', 'SOL']);
+  assert.equal(swBottom.focusSym, 'BTC');
+  assert.equal(swBottom.compareSym, 'SOL');
+
+  // 点聚焦窗格 BTC 的 [⇄] -> SOL(focus) + ETH(compare)
+  const swTop = Core.swapDualPaneSymbol(syms3, 'BTC', 'ETH', 'BTC');
+  assert.deepEqual(swTop.pair, ['ETH', 'SOL']);
+  assert.equal(swTop.focusSym, 'SOL');
+  assert.equal(swTop.compareSym, 'ETH');
+
+  // 5) resolveCompactLayout: 竖屏 dual 返回上下 50/50 双图；横屏 dual 返回左右双图
+  const portDual = Core.resolveCompactLayout({
+    width: 390, height: 844, symbols: syms3, focusSym: 'BTC', compareSym: 'SOL', mobileLayout: 'dual',
+  });
+  assert.equal(portDual.isCompact, true);
+  assert.equal(portDual.mobileLayout, 'dual');
+  assert.equal(portDual.singlePane, false);
+  assert.equal(portDual.gridClass, 'cd-grid-2-row');
+  assert.deepEqual(portDual.visibleSymbols, ['BTC', 'SOL']);
+  assert.equal(portDual.scrollable, false);
+
+  const landDual = Core.resolveCompactLayout({
+    width: 844, height: 390, symbols: syms3, focusSym: 'ETH', compareSym: 'SOL', mobileLayout: 'dual',
+  });
+  assert.equal(landDual.isCompact, true);
+  assert.equal(landDual.isLandscape, true);
+  assert.equal(landDual.mobileLayout, 'dual');
+  assert.equal(landDual.gridClass, 'cd-grid-2-col');
+  assert.deepEqual(landDual.visibleSymbols, ['ETH', 'SOL']);
+
+  // 2 品种时即便请求 all 也自动归一为 dual
+  const twoAll = Core.resolveCompactLayout({
+    width: 390, height: 844, symbols: syms2, focusSym: 'BTC', mobileLayout: 'all',
+  });
+  assert.equal(twoAll.mobileLayout, 'dual');
+  assert.equal(twoAll.gridClass, 'cd-grid-2-row');
+  assert.deepEqual(twoAll.visibleSymbols, syms2);
+});
+
 

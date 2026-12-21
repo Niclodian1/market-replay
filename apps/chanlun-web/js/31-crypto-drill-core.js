@@ -1583,9 +1583,78 @@
   }
 
   /**
+   * 计算移动端双图同屏时的稳定品种对：
+   * - 聚焦非 BTC 且 BTC 在已选列表内时，默认以 BTC 作大饼参照；聚焦 BTC 时默认配对下一个品种（ETH）。
+   * - 返回的 pair 严格保持 symbols 原始顺序，切换聚焦品种时上下图不会跳动互换。
+   */
+  function resolveDualPair(symbols, focusSym, compareSym) {
+    const syms = Array.isArray(symbols) && symbols.length ? symbols.slice() : ['BTC'];
+    const focus = syms.includes(focusSym) ? focusSym : syms[0];
+    if (syms.length <= 1) return { pair: [focus], focusSym: focus, compareSym: null };
+    let cmp = (compareSym && syms.includes(compareSym) && compareSym !== focus) ? compareSym : null;
+    if (!cmp) {
+      cmp = (focus !== 'BTC' && syms.includes('BTC'))
+        ? 'BTC'
+        : (syms.find(s => s !== focus) || null);
+    }
+    const chosen = new Set([focus, cmp].filter(Boolean));
+    const pair = syms.filter(s => chosen.has(s));
+    return { pair, focusSym: focus, compareSym: cmp };
+  }
+
+  /**
+   * 移动端视图模式循环：1 品种固定 single；2 品种 single ↔ dual；3 品种 single → dual → all → single。
+   */
+  function nextMobileLayout(currentLayout, symbolCount) {
+    const n = Number(symbolCount) || 0;
+    if (n <= 1) return 'single';
+    if (n === 2) return currentLayout === 'dual' ? 'single' : 'dual';
+    if (currentLayout === 'single') return 'dual';
+    if (currentLayout === 'dual') return 'all';
+    return 'single';
+  }
+
+  /**
+   * 移动端底部单手品种快切：按 symbols 顺序轮切焦点；双图模式下保留原焦点为对比图，连点可顺滑遍历全组合。
+   */
+  function cycleMobileSymbol(symbols, focusSym, compareSym, mobileLayout = 'single') {
+    const syms = Array.isArray(symbols) && symbols.length ? symbols.slice() : ['BTC'];
+    const curFocus = syms.includes(focusSym) ? focusSym : syms[0];
+    if (syms.length <= 1) return { focusSym: curFocus, compareSym: null };
+    const idx = syms.indexOf(curFocus);
+    const nextFocus = syms[(idx + 1) % syms.length];
+    if (mobileLayout === 'dual') {
+      const nextCompare = curFocus !== nextFocus ? curFocus : (syms.find(s => s !== nextFocus) || null);
+      return { focusSym: nextFocus, compareSym: nextCompare };
+    }
+    const nextCompare = (compareSym && syms.includes(compareSym) && compareSym !== nextFocus)
+      ? compareSym
+      : resolveDualPair(syms, nextFocus, null).compareSym;
+    return { focusSym: nextFocus, compareSym: nextCompare };
+  }
+
+  /**
+   * 3 品种双图模式下，点击某窗格标题 [⇄] 将该窗格直接替换为未展示的第 3 品种，另一张对比图锁定不动。
+   */
+  function swapDualPaneSymbol(symbols, focusSym, compareSym, slotSym) {
+    const syms = Array.isArray(symbols) && symbols.length ? symbols.slice() : ['BTC'];
+    const base = resolveDualPair(syms, focusSym, compareSym);
+    if (syms.length < 3 || !base.pair.includes(slotSym)) {
+      return { focusSym: base.focusSym, compareSym: base.compareSym, pair: base.pair };
+    }
+    const hiddenSym = syms.find(s => !base.pair.includes(s));
+    if (!hiddenSym) return { focusSym: base.focusSym, compareSym: base.compareSym, pair: base.pair };
+    const otherVisible = base.pair.find(s => s !== slotSym);
+    const nextFocus = slotSym === base.focusSym ? hiddenSym : base.focusSym;
+    const nextCompare = slotSym === base.focusSym ? otherVisible : hiddenSym;
+    const next = resolveDualPair(syms, nextFocus, nextCompare);
+    return { focusSym: next.focusSym, compareSym: next.compareSym, pair: next.pair };
+  }
+
+  /**
    * 计算加密货币复盘工坊的自适应视口排布（纯函数）。
    * - 窄屏 (<=768px) 或矮横屏 (height<=500 且横屏) 进入紧凑极简模式；
-   * - 紧凑模式下默认单图聚焦，显式开启 mobileMulti 时支持多图同屏（竖屏 2 图上下平分 / 3 图可滚动堆叠；横屏左右并排）；
+   * - 紧凑模式支持 single（默认单图）/ dual（上下双图 50/50，横屏左右双图）/ all（三图）；向后兼容 mobileMulti；
    * - 桌面端 (>768px 且非矮横屏) 完全保留原有 layout2/layout3 与 zoomSym 行为。
    */
   function resolveCompactLayout(opts = {}) {
@@ -1598,7 +1667,10 @@
     const n = symbols.length;
     const focusSym = symbols.includes(opts.focusSym) ? opts.focusSym : symbols[0];
     const zoomSym = opts.zoomSym && symbols.includes(opts.zoomSym) ? opts.zoomSym : null;
-    const mobileMulti = !!opts.mobileMulti;
+    const rawLay = opts.mobileLayout;
+    const reqMobileLayout = (rawLay === 'single' || rawLay === 'dual' || rawLay === 'all')
+      ? rawLay
+      : (opts.mobileMulti ? 'all' : 'single');
     const layout2 = opts.layout2 === 'row' ? 'row' : 'col';
     const layout3 = opts.layout3 === 'focus' ? 'focus' : 'col';
 
@@ -1610,15 +1682,15 @@
       if (zoomSym) {
         return {
           isCompact: false, isLandscape: false, isTablet,
-          singlePane: true, gridClass: 'cd-grid-zoom',
-          visibleSymbols: [zoomSym], focusSym, scrollable: false,
+          mobileLayout: 'single', singlePane: true, gridClass: 'cd-grid-zoom',
+          visibleSymbols: [zoomSym], focusSym, compareSym: null, scrollable: false,
         };
       }
       if (n <= 1) {
         return {
           isCompact: false, isLandscape: false, isTablet,
-          singlePane: true, gridClass: 'cd-grid-1',
-          visibleSymbols: symbols, focusSym, scrollable: false,
+          mobileLayout: 'single', singlePane: true, gridClass: 'cd-grid-1',
+          visibleSymbols: symbols, focusSym, compareSym: null, scrollable: false,
         };
       }
       const gridClass = n === 2
@@ -1627,52 +1699,60 @@
       const scrollable = isTablet && gridClass !== 'cd-grid-2-row';
       return {
         isCompact: false, isLandscape: false, isTablet,
-        singlePane: false, gridClass,
-        visibleSymbols: symbols, focusSym, scrollable,
+        mobileLayout: 'all', singlePane: false, gridClass,
+        visibleSymbols: symbols, focusSym, compareSym: null, scrollable,
       };
     }
 
     if (n <= 1) {
       return {
         isCompact: true, isLandscape, isTablet: false,
-        singlePane: true, gridClass: 'cd-grid-1',
-        visibleSymbols: symbols, focusSym, scrollable: false,
+        mobileLayout: 'single', singlePane: true, gridClass: 'cd-grid-1',
+        visibleSymbols: symbols, focusSym, compareSym: null, scrollable: false,
       };
     }
     if (zoomSym) {
       return {
         isCompact: true, isLandscape, isTablet: false,
-        singlePane: true, gridClass: 'cd-grid-zoom',
-        visibleSymbols: [zoomSym], focusSym: zoomSym, scrollable: false,
-      };
-    }
-    if (!mobileMulti) {
-      return {
-        isCompact: true, isLandscape, isTablet: false,
-        singlePane: true, gridClass: 'cd-grid-1',
-        visibleSymbols: [focusSym], focusSym, scrollable: false,
+        mobileLayout: 'single', singlePane: true, gridClass: 'cd-grid-zoom',
+        visibleSymbols: [zoomSym], focusSym: zoomSym, compareSym: null, scrollable: false,
       };
     }
 
+    const dual = resolveDualPair(symbols, focusSym, opts.compareSym);
+    const effLayout = (reqMobileLayout === 'all' && n === 2) ? 'dual' : reqMobileLayout;
+
+    if (effLayout === 'single') {
+      return {
+        isCompact: true, isLandscape, isTablet: false,
+        mobileLayout: 'single', singlePane: true, gridClass: 'cd-grid-1',
+        visibleSymbols: [focusSym], focusSym, compareSym: dual.compareSym, scrollable: false,
+      };
+    }
+
+    if (effLayout === 'dual') {
+      return {
+        isCompact: true, isLandscape, isTablet: false,
+        mobileLayout: 'dual', singlePane: false,
+        gridClass: isLandscape ? 'cd-grid-2-col' : 'cd-grid-2-row',
+        visibleSymbols: dual.pair, focusSym: dual.focusSym, compareSym: dual.compareSym,
+        scrollable: false,
+      };
+    }
+
+    // effLayout === 'all' (n >= 3)
     if (isLandscape) {
       return {
         isCompact: true, isLandscape: true, isTablet: false,
-        singlePane: false,
-        gridClass: n === 2 ? 'cd-grid-2-col' : 'cd-grid-3-col',
-        visibleSymbols: symbols, focusSym, scrollable: false,
-      };
-    }
-    if (n === 2) {
-      return {
-        isCompact: true, isLandscape: false, isTablet: false,
-        singlePane: false, gridClass: 'cd-grid-2-row',
-        visibleSymbols: symbols, focusSym, scrollable: false,
+        mobileLayout: 'all', singlePane: false,
+        gridClass: 'cd-grid-3-col',
+        visibleSymbols: symbols, focusSym, compareSym: dual.compareSym, scrollable: false,
       };
     }
     return {
       isCompact: true, isLandscape: false, isTablet: false,
-      singlePane: false, gridClass: 'cd-grid-mob-stack',
-      visibleSymbols: symbols, focusSym, scrollable: true,
+      mobileLayout: 'all', singlePane: false, gridClass: 'cd-grid-mob-stack',
+      visibleSymbols: symbols, focusSym, compareSym: dual.compareSym, scrollable: true,
     };
   }
 
@@ -1692,6 +1772,7 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,
+    resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol,
     resolveCompactLayout,
   };
 });
