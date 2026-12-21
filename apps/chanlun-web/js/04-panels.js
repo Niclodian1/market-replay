@@ -787,6 +787,7 @@ function setReplayT(ts){
   refreshAll({ light: true, step: true });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
   window.updateReplayDrillUI?.();
   if (isManualReplayActive()) ReplayProgress.saveCurrent(!replayTimer);
+  window.CoverageUI?.syncReplayCursor?.(replayT);
 }
 // 模式徽标与重点色: 复盘=蓝 / 练习=橙; body class 统一由这里维护
 function updateModeBadge(){
@@ -806,6 +807,7 @@ function updateModeBadge(){
   el.className = 'mode-badge' + (cls ? ' ' + cls : '');
   window.updateReplayDrillUI?.();
   updateReplayResumeUI();
+  window.CoverageUI?.scheduleRefresh?.();
 }
 function resolveBarTime(ts){
   const times = allTimes();
@@ -831,6 +833,7 @@ function rebaseReplayCursor(){
 }
 function enterReplay(ts, opts = {}){
   stopPlay();
+  window.ReplayCoverage?.newPass?.();
   let target = ts;
   let resumed = null;
   if (target == null && !(typeof TR !== 'undefined' && TR.active) && !DATA?._isCaseDataset && !opts.ignoreSaved && typeof currentSym === 'string' && typeof activeTF === 'string'){
@@ -850,6 +853,7 @@ function enterReplay(ts, opts = {}){
   window.updateReplayDrillUI?.();
   if (isManualReplayActive()) ReplayProgress.saveCurrentNow();
   updateReplayResumeUI();
+  window.CoverageUI?.syncReplayCursor?.(replayT);
   if (typeof setSideTab === 'function') setSideTab('trade');
   if (resumed && !opts.silent){
     window.showToast?.(`↩ 已接续上次复盘断点：${_fmtBpDate(resumed.ts, activeTF)}`, 'info', 2200);
@@ -859,6 +863,7 @@ function exitReplay(opts = {}){
   const wasManual = isManualReplayActive();
   stopPlay();
   if (wasManual) ReplayProgress.saveCurrentNow();
+  window.ReplayCoverage?.newPass?.();
   window.closeToolbarPopovers?.();
   window.closeDrillEntry?.({ force: true });
   const openMine = (wasManual && typeof positions !== 'undefined' && Array.isArray(positions) && typeof posLayoutOk === 'function')
@@ -892,6 +897,9 @@ function stepReplay(dir){
   const i = replayPos(times, replayT);
   const ni = i + dir;
   if (ni < 0 || ni >= times.length) return;
+  if (dir > 0 && i >= 0 && isManualReplayActive()){
+    window.ReplayCoverage?.onReplayStep?.(currentSym, activeTF, times[i], times[ni], 'manual');
+  }
   setReplayT(barAvailTs(times[ni]));
   // 分钟级: 步进到窗口末尾时自动续载下一分片并补一步(普通复盘向右漫游用)
   if (chunkedActive() && dir > 0 && ni === times.length - 1 && !ChunkStore._extending){
@@ -907,11 +915,15 @@ function togglePlay(){
   const times = allTimes();
   if (!times.length) return;
   let i = replayPos(times, replayT);
-  if (i >= times.length - 1) i = -1;   // 到末尾则从头播放
+  if (i >= times.length - 1){ i = -1; window.ReplayCoverage?.newPass?.(); }   // 到末尾则从头播放并计为新一趟
   document.getElementById('replayPlay').textContent = '⏸ 暂停';
   const tick = () => {
+    const prevIdx = i;
     i++;
     if (i >= times.length){ stopPlay(); return; }
+    if (prevIdx >= 0 && isManualReplayActive()){
+      window.ReplayCoverage?.onReplayStep?.(currentSym, activeTF, times[prevIdx], times[i], 'manual');
+    }
     setReplayT(barAvailTs(times[i]));
   };
   replayTimer = setInterval(tick, replayStepMs());
@@ -921,6 +933,7 @@ function jumpReplayToInputValue(v){
   const d = String(v).trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
   if (!d) return false;
   stopPlay();
+  window.ReplayCoverage?.newPass?.();
   const targetTs = Date.UTC(+d[1], +d[2] - 1, +d[3], +(d[4] || 0), +(d[5] || 0)) / 1000;
   if (inReplay()) setReplayT(targetTs);
   else enterReplay(targetTs);

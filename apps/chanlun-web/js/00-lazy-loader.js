@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261220t6';
+  const BUNDLE_V = '20261220t11';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {

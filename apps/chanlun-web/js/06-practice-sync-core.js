@@ -205,6 +205,45 @@
       { updatedAt: remote?.tags?.updatedAt || 0, value: remote?.tags?.value || null },
       v => !!(v && typeof v === 'object' && Array.isArray(v.items) && v.items.length > 0),
     );
+    const covHasData = v => !!(v && typeof v === 'object' && ((v.passes && Object.keys(v.passes).length > 0) || (v.deleted && Object.keys(v.deleted).length > 0)));
+    const hasLocalCov = covHasData(local?.coverage?.value) || (local?.coverage?.updatedAt || 0) > 0;
+    const hasRemoteCov = covHasData(remote?.coverage?.value) || (remote?.coverage?.updatedAt || 0) > 0;
+    let mergedCov = null;
+    if (hasLocalCov || hasRemoteCov || remote?.manifest?.coverage) {
+      if (root.CoverageCore && typeof root.CoverageCore.mergeCoverageStores === 'function') {
+        mergedCov = root.CoverageCore.mergeCoverageStores(local?.coverage?.value, remote?.coverage?.value, now);
+      } else {
+        // 无 CoverageCore 时的同构兜底并集合并
+        const dl = {};
+        for (const srcD of [local?.coverage?.value?.deleted, remote?.coverage?.value?.deleted]) {
+          for (const [id, ts] of Object.entries(srcD || {})) {
+            if (Number.isFinite(ts) && ts > (dl[id] || 0)) dl[id] = ts;
+          }
+        }
+        const ps = {};
+        const lP = local?.coverage?.value?.passes || {};
+        const rP = remote?.coverage?.value?.passes || {};
+        let maxU = Math.max(local?.coverage?.value?.updatedAt || 0, remote?.coverage?.value?.updatedAt || 0);
+        for (const k of new Set([...Object.keys(lP), ...Object.keys(rP)])) {
+          const byId = new Map();
+          for (const arr of [lP[k] || [], rP[k] || []]) {
+            for (const p of arr) {
+              if (!p || !p.id || (dl[p.id] || 0) >= (p.u || 0)) continue;
+              const prev = byId.get(p.id);
+              byId.set(p.id, prev ? {
+                id: p.id, s: Math.min(prev.s, p.s), e: Math.max(prev.e, p.e),
+                src: (p.u || 0) >= (prev.u || 0) ? p.src : prev.src,
+                w: Math.max(prev.w || 1, p.w || 1), u: Math.max(prev.u || 0, p.u || 0),
+              } : { ...p });
+              if ((p.u || 0) > maxU) maxU = p.u || 0;
+            }
+          }
+          const sorted = [...byId.values()].sort((a, b) => a.s - b.s || a.e - b.e);
+          if (sorted.length) ps[k] = sorted;
+        }
+        mergedCov = { v: 1, updatedAt: maxU, passes: ps, deleted: dl };
+      }
+    }
 
     const localPrefsUpdates = {};
     if (JSON.stringify(recent.items) !== JSON.stringify(local?.recent?.items || [])) {
@@ -219,6 +258,9 @@
     if ((hasLocalTags || hasRemoteTags) && tagsRes.from === 'remote' && tagsRes.value
       && JSON.stringify(tagsRes.value) !== JSON.stringify(local?.tags?.value || null)) {
       localPrefsUpdates.tags = { updatedAt: tagsRes.updatedAt, value: tagsRes.value };
+    }
+    if (mergedCov && JSON.stringify(mergedCov) !== JSON.stringify(local?.coverage?.value || null)) {
+      localPrefsUpdates.coverage = { updatedAt: mergedCov.updatedAt || now, value: mergedCov };
     }
 
     const { meta: bucketMeta, files: bucketFiles } = buildBuckets(mergedSessions);
@@ -253,6 +295,9 @@
       ...((hasLocalTags || hasRemoteTags || remote?.manifest?.tags)
         ? { tags: { updatedAt: tagsRes.updatedAt, value: tagsRes.value } }
         : {}),
+      ...(mergedCov
+        ? { coverage: { updatedAt: mergedCov.updatedAt || 0, value: mergedCov } }
+        : {}),
     };
     const prevManifestCore = remote?.manifest ? {
       format: remote.manifest.format,
@@ -264,6 +309,9 @@
       sizing: remote.manifest.sizing || { updatedAt: 0, value: null },
       ...((hasLocalTags || hasRemoteTags || remote.manifest.tags)
         ? { tags: remote.manifest.tags || { updatedAt: 0, value: null } }
+        : {}),
+      ...(mergedCov
+        ? { coverage: remote.manifest.coverage || { updatedAt: 0, value: null } }
         : {}),
     } : null;
 

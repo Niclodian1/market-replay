@@ -35,6 +35,7 @@
             templates: Number(raw.prefsUpdatedAt?.templates) || 0,
             sizing: Number(raw.prefsUpdatedAt?.sizing) || 0,
             tags: Number(raw.prefsUpdatedAt?.tags) || 0,
+            coverage: Number(raw.prefsUpdatedAt?.coverage) || 0,
           },
         };
       }
@@ -42,7 +43,7 @@
     return {
       token: '', gistId: '', htmlUrl: '', lastSyncAt: 0, lastEtag: '',
       dirty: false, deviceId: genDeviceId(), tombstones: {},
-      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0 },
+      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0, coverage: 0 },
     };
   }
 
@@ -168,6 +169,7 @@
       templates: manifest?.templates || { updatedAt: 0, items: [] },
       sizing: manifest?.sizing || { updatedAt: 0, value: null },
       tags: manifest?.tags || { updatedAt: 0, value: null },
+      coverage: manifest?.coverage || { updatedAt: 0, value: null },
     };
   }
 
@@ -192,6 +194,7 @@
     const tplItems = readJsonLS(TPL_KEY, []);
     const sizingVal = readJsonLS(SIZE_KEY, null);
     const tagsVal = window.TagStore?.getStoredCatalogForSync?.() || null;
+    const covVal = window.ReplayCoverage?.getRawForSync?.() || null;
     return {
       allFull,
       deviceId: cfg.deviceId,
@@ -201,6 +204,7 @@
       templates: { updatedAt: cfg.prefsUpdatedAt.templates || 0, items: Array.isArray(tplItems) ? tplItems : [] },
       sizing: { updatedAt: cfg.prefsUpdatedAt.sizing || 0, value: sizingVal },
       tags: { updatedAt: cfg.prefsUpdatedAt.tags || (tagsVal?.updatedAt || 0), value: tagsVal },
+      coverage: { updatedAt: cfg.prefsUpdatedAt.coverage || (covVal?.updatedAt || 0), value: covVal },
     };
   }
 
@@ -248,10 +252,15 @@
       cfg.prefsUpdatedAt.tags = upd.tags.updatedAt || Date.now();
       window.TagStore?.applyRemoteCatalog?.(upd.tags.value);
     }
+    if (upd.coverage && upd.coverage.value) {
+      cfg.prefsUpdatedAt.coverage = upd.coverage.updatedAt || Date.now();
+      window.ReplayCoverage?.applyRemoteSync?.(upd.coverage.value);
+    }
     cfg.tombstones = res.tombstones || {};
     if (changedSessions) {
       window.refreshPracticeUI?.();
       window.TagStore?.refreshTagBadges?.();
+      window.CoverageUI?.refresh?.();
     }
   }
 

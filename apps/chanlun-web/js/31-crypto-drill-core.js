@@ -1527,6 +1527,7 @@
         symbols: syms,
         tf: meta.tf || '1H',
         startTs: meta.startTs || 0,
+        endTs: Number.isFinite(meta.endTs) ? meta.endTs : undefined,
         steps: meta.steps || 0,
         maxSteps: meta.maxSteps || DEFAULT_FORWARD,
         capital: capital0,

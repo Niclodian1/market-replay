@@ -435,6 +435,7 @@
     const indCount = document.getElementById('indicatorCount')?.textContent?.trim() || '';
     const drawCount = document.getElementById('drawCountBadge')?.textContent?.trim() || '';
     const pracCnt = document.querySelector('#practiceCount b')?.textContent?.trim() || '0';
+    const covLbl = window.CoverageUI?.getSummaryLabel?.() || '历史覆盖';
 
     const tile = (act, ico, lbl, on = false) =>
       `<button type="button" class="mms-tile${on ? ' active' : ''}" data-mms="${act}"><span class="mms-ico">${ico}</span><span>${esc(lbl)}</span></button>`;
@@ -449,6 +450,7 @@
       <div class="mms-grid">
         ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
         ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
+        ${tile('coverage', '◷', covLbl, false)}
         ${tile('logic-studio', '🧭', '逻辑工坊', false)}
         ${tile('tag-studio', '🏷', (() => { const b = document.getElementById('tagStudioBadge')?.textContent?.trim(); return b ? `标签管理 (${b})` : '标签管理'; })(), false)}
       </div>
@@ -544,6 +546,8 @@
         document.getElementById(isReplayActiveMode() ? 'replayExit' : 'replayBtn')?.click();
       } else if (act === 'trainer') {
         document.getElementById('trainerBtn')?.click();
+      } else if (act === 'coverage') {
+        window.CoverageUI?.openAtlas?.({ tab: 'market' });
       } else if (act === 'logic-studio') {
         await window.LazyFeatures?.ensure('logic');
         window.openLogicStudio?.();

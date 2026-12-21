@@ -628,8 +628,9 @@ function trainerFit(tf, nBars, userSteps){
 
 async function enterTrainer(opts = {}){
   const rep = opts.repeat || null;   // 错题重练: 固定品种/级别/起点/步数
-  const drill = rep ? '' : (document.getElementById('trDrillSel')?.value || '');
-  const avoid = !rep && !!document.getElementById('trAvoidRecent')?.checked;
+  const rangeHint = rep ? null : (opts.rangeHint || null);   // 历史时光图谱盲区补刷: 限定品种/周期/起止时间窗口
+  const drill = (rep || rangeHint) ? '' : (document.getElementById('trDrillSel')?.value || '');
+  const avoid = !rep && !rangeHint && !!document.getElementById('trAvoidRecent')?.checked;
   const capInput = +document.getElementById('trCapitalInput')?.value || INIT_CAPITAL;
   const cap0 = rep ? (+rep.capital0 || INIT_CAPITAL) : Math.min(1e9, Math.max(1000, capInput));
   if (rep && rep.steps) TR.maxStep = Math.min(500, Math.max(20, +rep.steps || TR.maxStep));
@@ -644,10 +645,10 @@ async function enterTrainer(opts = {}){
     const syms = [...document.querySelectorAll('#symSelect option')].map(o => o.value);
     const userSteps = rep && rep.steps
       ? Math.min(500, Math.max(20, +rep.steps || 200))
-      : Math.min(500, Math.max(20, +document.getElementById('trStepsInput')?.value || 200));
-    const symSel = rep ? rep.sym : (document.getElementById('trSymSel')?.value || '');
-    const mktSel = rep ? '' : (document.getElementById('trMktSel')?.value || '');
-    const tfSel = rep ? rep.tf : (document.getElementById('trTfSel')?.value || '');
+      : Math.min(500, Math.max(20, +(rangeHint?.steps) || +document.getElementById('trStepsInput')?.value || 200));
+    const symSel = rep ? rep.sym : (rangeHint?.sym || document.getElementById('trSymSel')?.value || '');
+    const mktSel = (rep || rangeHint) ? '' : (document.getElementById('trMktSel')?.value || '');
+    const tfSel = rep ? rep.tf : (rangeHint?.tf || document.getElementById('trTfSel')?.value || '');
     if (rep && (typeof RETIRED_TFS !== 'undefined' ? RETIRED_TFS.has(rep.tf) : !['1D', '1W'].includes(rep.tf))){
       notifyErr(`该练习记录是 ${rep.tf} 周期，系统已改为日线/周线，无法重练原局。记录仍保留，可导出。`);
       updateTrainerUI();
@@ -780,7 +781,25 @@ async function enterTrainer(opts = {}){
               drillClampMsg = `${reason}，本局步数已自动调为 ${TR.maxStep} 步${plan.usedMinBg ? '（小周期背景已缩减）' : ''}`;
             }
           }
-          startIdx = pickStartByDrill(cs, minLo, len - TR.maxStep - 2,
+          let maxHi = len - TR.maxStep - 2;
+          if (rangeHint && Number.isFinite(rangeHint.minTs)) {
+            let hiIdx = maxHi;
+            let loIdx = minLo;
+            for (let k = minLo; k <= maxHi; k++) {
+              if (cs[k].time >= rangeHint.minTs) { loIdx = k; break; }
+            }
+            if (Number.isFinite(rangeHint.maxTs)) {
+              let foundHi = loIdx;
+              for (let k = loIdx; k <= maxHi; k++) {
+                if (cs[k].time <= rangeHint.maxTs) foundHi = k;
+                else break;
+              }
+              hiIdx = Math.max(loIdx, foundHi);
+            }
+            minLo = loIdx;
+            maxHi = Math.max(loIdx, hiIdx);
+          }
+          startIdx = pickStartByDrill(cs, minLo, maxHi,
             TR.maxStep, drill, avoid ? trRecentLoad() : null);
         }
         TR.sym = sym; TR.tf = activeTF;
@@ -1252,8 +1271,10 @@ function currentPracticeStats(){
 function trSessionRow(cond){
   const cap0=TR.capital0||INIT_CAPITAL;
   const endCapital=cond==='进行中'?acctEquity():(TR.endCapital??acctBal());
+  const cb=typeof curBar==='function'?curBar():null;
+  const endTs=(cb&&Number.isFinite(cb.time)&&cb.time>=(TR.startTs||0))?cb.time:TR.startTs;
   return { id:TR.archiveId??Date.now(), ts:TR.startWallTs||Date.now(),
-    sym:TR.sym, tf:TR.tf, startTs:TR.startTs, steps:TR.step, maxSteps:TR.maxStep,
+    sym:TR.sym, tf:TR.tf, startTs:TR.startTs, endTs, steps:TR.step, maxSteps:TR.maxStep,
     capital:cap0, capital0:cap0, endCapital:+endCapital.toFixed(2), pnl:+(endCapital-cap0).toFixed(2),
     cond, endReason:TR.endReason, drill:TR.drill||'', desc:TR.desc||'', transition:TR.transition||'',
     durSec:TR.durSec||0, marks:(TR.marks||[]).slice(), curve:(TR.curve||[]).slice(),
@@ -1290,6 +1311,7 @@ function updatePracticeCount(){
   if (clrBtn) clrBtn.disabled = arr.length === 0;
   const expBtn = document.getElementById('prExport');
   if (expBtn) expBtn.disabled = arr.length === 0;
+  window.CoverageUI?.refresh?.();
 }
 let prHistoryLimit=40;
 function renderTrainerSessions(){

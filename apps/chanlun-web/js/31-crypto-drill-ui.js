@@ -353,6 +353,10 @@
     if (opts.mode) ST.mode = opts.mode;
     if (opts.era) ST.era = opts.era;
     if (opts.topic) ST.topic = opts.topic;
+    if (opts.freeDateStr) {
+      ST.freeDateStr = String(opts.freeDateStr).includes('T') ? String(opts.freeDateStr) : `${opts.freeDateStr}T08:00`;
+    }
+    ST.freeCovPassId = root.CoverageCore?.makePassId?.('cp') || `cp-${Date.now()}`;
     savePrefs();
 
     const tf = ST.tf;
@@ -627,8 +631,17 @@
     const allEvents = [];
 
     for (let k = 0; k < count && ST.cursorIdx < maxIdx; k++) {
+      const prevIdx = ST.cursorIdx;
       ST.cursorIdx++;
       moved++;
+      if (ST.mode === 'free' && !ST.replayReviewSession && root.ReplayCoverage?.onReplayStep) {
+        const pTs = d.timeline[prevIdx];
+        const nTs = d.timeline[ST.cursorIdx];
+        const passId = ST.freeCovPassId || (ST.freeCovPassId = root.CoverageCore?.makePassId?.('cp') || `cp-${Date.now()}`);
+        for (const s of d.symbols) {
+          root.ReplayCoverage.onReplayStep(s, d.tf, pTs, nTs, 'crypto', passId);
+        }
+      }
       const step = ST.cursorIdx - d.startIdx;
       const barBySym = {};
       for (const s of d.symbols) barBySym[s] = d.aligned[s][ST.cursorIdx];
@@ -650,6 +663,7 @@
 
     renderFrame({ fitMode: 'follow' });
     if (ST.qo.open) qoSyncBar();
+    if (ST.mode === 'free' && moved > 0) renderHeader();
 
     if (allEvents.length) {
       stopPlay();
@@ -702,6 +716,7 @@
         symbols: d.symbols,
         tf: d.tf,
         startTs: d.timeline[d.startIdx],
+        endTs: d.timeline[ST.cursorIdx],
         steps: step,
         maxSteps: d.forward,
         endCapital: settled.endCapital,
@@ -748,6 +763,7 @@
         symbols: d.symbols,
         tf: d.tf,
         startTs: d.timeline[d.startIdx],
+        endTs: d.timeline[ST.cursorIdx],
         steps: step,
         maxSteps: d.forward,
         endCapital: +(ST.portfolio.balance + openMargin).toFixed(2),
@@ -1710,10 +1726,18 @@
       anonBtn.classList.toggle('is-active', !!ST.anonSyms);
     }
 
-    // 统计历史加密局数
+    // 统计历史加密局数与覆盖率微胶囊
     const histCount = getCryptoHistory().length;
     const histBtn = document.getElementById('cdHistBtn');
     if (histBtn) histBtn.innerHTML = `📊 战绩${histCount ? ` <b>${histCount}</b>` : ''}`;
+    const covPill = document.getElementById('cdCovPill');
+    if (covPill && root.CoverageUI?.renderCryptoPill) {
+      root.CoverageUI.renderCryptoPill(covPill, {
+        tf: ST.tf,
+        symbols: ST.symbols,
+        blindMasked: isBlindMasked(),
+      });
+    }
   }
 
   function syncDrawButtons() {
@@ -2902,6 +2926,7 @@
 
   function onKeyDown(e) {
     if (!ST.open) return;
+    if (root.isCoverageAtlasOpen?.()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target?.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
@@ -3509,6 +3534,7 @@
           <button type="button" class="cd-btn" id="cd1dBtn" title="严格因果 1D 大周期背景条开关">1D</button>
           <button type="button" class="cd-btn" id="cdSyncZoomBtn" title="多图同步缩放/平移开关">同步</button>
           <button type="button" class="cd-btn" id="cdAnonBtn" title="盲测时将 BTC/ETH/SOL 匿名为品种 A/B/C">匿名</button>
+          <button type="button" class="cov-pill is-zero" id="cdCovPill" title="加密小周期历史复盘覆盖率 · 点击打开时光图谱">0%</button>
           <button type="button" class="cd-btn" id="cdHistBtn" title="查看加密小周期历史战绩与回看">📊 战绩</button>
           <button type="button" class="cd-btn" id="cdCloseBtn" title="关闭工坊 (Esc)">✕</button>
         </div>
@@ -3658,6 +3684,9 @@
     document.getElementById('cdAnonBtn')?.addEventListener('click', () => {
       ST.anonSyms = !ST.anonSyms; savePrefs(); renderHeader(); renderFrame({ fitMode: 'none' });
     });
+    document.getElementById('cdCovPill')?.addEventListener('click', () => {
+      root.CoverageUI?.openAtlas?.({ tab: 'crypto', cryptoTf: ST.tf });
+    });
     document.getElementById('cdHistBtn')?.addEventListener('click', () => {
       if (ST.drawerOpen && ST.drawerTab === 'history') ST.drawerOpen = false;
       else { ST.drawerTab = 'history'; ST.drawerOpen = true; }
@@ -3714,7 +3743,8 @@
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
     renderHeader();
-    if (!ST.drill || opts.fresh) {
+    const wantsFresh = !!(opts.fresh || opts.mode || opts.tf || opts.symbols || opts.freeDateStr);
+    if (!ST.drill || wantsFresh) {
       startNewDrill(opts);
     } else {
       applyThemeToCharts();

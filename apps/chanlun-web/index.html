@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261220t6">
+<link rel="stylesheet" href="dist/main.min.css?v=20261220t11">
 </head>
 <body>
 <div id="app">
@@ -188,6 +188,7 @@
         <div class="seg seg-mode" id="trainerToggle">
           <button id="trainerBtn" title="随机截取一段行情, 隐藏未来逐根练习">开始练习</button>
         </div>
+        <button type="button" class="cov-pill is-zero" id="coveragePill" title="已复盘历史覆盖率 · 点击查看历史时光图谱">0%</button>
         <button type="button" class="practice-count is-zero" id="practiceCount" title="点击查看练习战绩">已练 <b>0</b> 局</button>
       </div>
 
@@ -400,6 +401,7 @@
           </div>
         </div>
       </div>
+      <div id="coverageRail" class="cov-rail" hidden aria-label="当前品种历史复盘热力时光轨"></div>
     </section>
 
     <!-- 可拖拽调整宽度的侧栏分隔条 -->
@@ -578,10 +580,11 @@
 <div id="postTradeTagRoot" hidden></div>
 <div id="drillEntryRoot" hidden></div>
 <div id="traderReplayRoot" hidden></div>
+<div id="coverageAtlasRoot" hidden></div>
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261220t6"></script>
+<script src="dist/core.bundle.js?v=20261220t11"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

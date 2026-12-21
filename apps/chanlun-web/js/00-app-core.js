@@ -285,6 +285,8 @@ async function switchSymbol(sym, force, opts = {}){
       }
     }
     window.updateReplayResumeUI?.();
+    window.ReplayCoverage?.newPass?.();
+    window.CoverageUI?.refresh?.();
     if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
     if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
     const chartBox = document.querySelector('.chart-box');
