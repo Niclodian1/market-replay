@@ -5,10 +5,20 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261220t4';
+  const BUNDLE_V = '20261220t5';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
+    cryptoDrill: {
+      bundle: `dist/feat-crypto-drill.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/31-crypto-drill-core.js', 'js/31-crypto-drill-ui.js'],
+      onReady() {
+        if (typeof window.setupCryptoDrill === 'function' && !window._cryptoDrillBooted) {
+          window._cryptoDrillBooted = true;
+          try { window.setupCryptoDrill(); } catch (e) { console.warn('[lazy:cryptoDrill]', e); }
+        }
+      },
+    },
     traderReplay: {
       bundle: `dist/feat-trader.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['js/30-trader-replay-core.js', 'js/30-trader-replay-ui.js'],
@@ -280,6 +290,27 @@
       const wantTrp = location.hash === '#trader-replay' || new URLSearchParams(location.search).get('view') === 'trader-replay';
       if (wantTrp) {
         ensure('traderReplay').then(() => window.openTraderReplay?.()).catch(() => {});
+      }
+    } catch {}
+
+    // 5d. 加密货币专属复盘与多币联动练习工坊按钮与深链接 (#crypto-drill / ?view=crypto-drill)
+    const cdBtn = document.getElementById('cryptoDrillBtn');
+    if (cdBtn) {
+      cdBtn.addEventListener('pointerenter', () => { ensure('cryptoDrill').catch(() => {}); }, { once: true, passive: true });
+      cdBtn.addEventListener('click', async () => {
+        try {
+          await ensure('cryptoDrill');
+          window.openCryptoDrill?.();
+        } catch (e) {
+          console.warn('[lazy:cryptoDrill]', e);
+          window.showToast?.('⚠ 加密货币复盘模块加载失败，请刷新重试', 'warn', 2600);
+        }
+      });
+    }
+    try {
+      const wantCd = location.hash === '#crypto-drill' || new URLSearchParams(location.search).get('view') === 'crypto-drill';
+      if (wantCd) {
+        ensure('cryptoDrill').then(() => window.openCryptoDrill?.()).catch(() => {});
       }
     } catch {}
 

@@ -71,6 +71,10 @@ const BUNDLES = {
     'js/07-main.js',
     'js/26-mobile-ux.js',
   ],
+  'feat-crypto-drill.bundle.js': [
+    'js/31-crypto-drill-core.js',
+    'js/31-crypto-drill-ui.js',
+  ],
   'feat-trader.bundle.js': [
     'js/30-trader-replay-core.js',
     'js/30-trader-replay-ui.js',

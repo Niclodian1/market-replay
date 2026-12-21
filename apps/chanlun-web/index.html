@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261220t4">
+<link rel="stylesheet" href="dist/main.min.css?v=20261220t5">
 </head>
 <body>
 <div id="app">
@@ -170,6 +170,9 @@
         </button>
         <button type="button" class="btn" id="traderReplayBtn" title="交易员实盘三周期 (4H / 1H / 15m) 逐根回放与开单逻辑拆解工坊">
           <span>交易员回放</span>
+        </button>
+        <button type="button" class="btn" id="cryptoDrillBtn" title="加密货币 4H / 1H / 15m 专属复盘与 BTC/ETH/SOL 多品种联动练习">
+          <span>加密复盘</span>
         </button>
         <button type="button" class="btn btn-logic-studio" id="logicStudioBtn" title="打开开单与复盘逻辑工坊 (快捷键 G)">
           <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.8 5.2-1.6 4-4 1.6 1.6-4 4-1.6Z" fill="currentColor"/></svg>
@@ -578,7 +581,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script src="lightweight-charts-v5.standalone.production.js"></script>
-<script src="dist/core.bundle.js?v=20261220t4"></script>
+<script src="dist/core.bundle.js?v=20261220t5"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));
