@@ -499,11 +499,52 @@ function giveback(positions, price){
   return total;
 }
 
+function computeOpenRiskSummary(positions, equity){
+  let totalStopRiskU = 0;
+  let lockedProfitU = 0;
+  let unprotectedCount = 0;
+  let protectedCount = 0;
+  for (const p of (positions || [])){
+    if (!p || !Array.isArray(p.entries) || !p.entries.length) continue;
+    const stopPx = Number(p.stop);
+    if (!(stopPx > 0)){
+      unprotectedCount++;
+      continue;
+    }
+    const dir = p.side === '空' ? -1 : 1;
+    let stopPnl = 0;
+    for (const leg of p.entries){
+      const px = Number(leg?.price), cap = Number(leg?.capital), lev = Number(leg?.leverage) || 1;
+      if (!(px > 0) || !(cap > 0)) continue;
+      stopPnl += ((stopPx - px) / px) * dir * lev * cap;
+    }
+    if (stopPnl < -1e-6){
+      totalStopRiskU += Math.abs(stopPnl);
+    } else {
+      protectedCount++;
+      lockedProfitU += Math.max(0, stopPnl);
+    }
+  }
+  const eq = Number(equity) > 0 ? Number(equity) : 0;
+  const riskPct = eq > 0 ? +(totalStopRiskU / eq * 100).toFixed(2) : 0;
+  const level = unprotectedCount > 0 || riskPct >= 25
+    ? 'danger'
+    : (riskPct >= 15 ? 'warn' : (totalStopRiskU <= 1e-6 && protectedCount > 0 ? 'safe' : 'normal'));
+  return {
+    totalStopRiskU: +totalStopRiskU.toFixed(2),
+    lockedProfitU: +lockedProfitU.toFixed(2),
+    unprotectedCount,
+    protectedCount,
+    riskPct,
+    level,
+  };
+}
+
 const api = {
   VERSION, CFG, MA_PERIODS, MA_SINGLE_LEVELS, MA_MULTI_LEVELS,
   SIGNAL_CATALOG, SIGNAL_META,
   formatSignal, parseSignal, nextMaLevel,
-  market, detectSignals, signals, stop, stops, riskAt, atr14, capMargin, giveback,
+  market, detectSignals, signals, stop, stops, riskAt, atr14, capMargin, giveback, computeOpenRiskSummary,
 };
 root.QuickCore = api;
 if (typeof module !== 'undefined') module.exports = api;

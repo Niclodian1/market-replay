@@ -382,7 +382,29 @@ function renderJournal(){
     </div>
   </div>`;
   if (positions.length){
-    html += `<button type="button" class="btn btn-close-all" id="jCloseAll" title="按当前收盘价一键平掉当前布局全部持仓">⚡ 一键全平 (${positions.length})</button>`;
+    const mineOpen = positions.filter(p => posLayoutOk(p));
+    const rs = typeof QuickCore !== 'undefined' && QuickCore.computeOpenRiskSummary
+      ? QuickCore.computeOpenRiskSummary(mineOpen, eq)
+      : null;
+    const beEligible = mineOpen.filter(p => posBeState(p, bar).canBe).length;
+    if (rs && mineOpen.length){
+      const riskTxt = rs.totalStopRiskU > 0
+        ? `止损敞口 <b>-${rs.totalStopRiskU.toFixed(0)}U</b> <small>(${rs.riskPct.toFixed(1)}%)</small>`
+        : (rs.unprotectedCount === 0
+          ? `<b>✓ 零风险敞口</b>${rs.lockedProfitU > 0.5 ? ` <small>锁盈 +${rs.lockedProfitU.toFixed(0)}U</small>` : ' <small>已全保本</small>'}`
+          : '止损敞口 <b>未限定</b>');
+      const warnTag = rs.unprotectedCount > 0
+        ? `<span class="prb-warn">⚠ ${rs.unprotectedCount} 笔未设止损</span>`
+        : (rs.riskPct >= 25 ? '<span class="prb-warn">⚠ 总风险 ≥25%</span>' : '');
+      html += `<div class="pos-risk-bar is-${rs.level} tnum" id="jPosRiskBar" title="按当前全部止损价触发时的合计最大亏损（占账户净值比例）">
+        <span class="prb-main">${riskTxt}</span>
+        ${warnTag}
+      </div>`;
+    }
+    html += `<div class="pos-bulk-row">
+      <button type="button" class="btn btn-be-all${beEligible ? ' is-ready' : ''}" id="jBeAll" title="一键将所有浮盈持仓的止损推至保本均价 (快捷键 E)"${beEligible ? '' : ' disabled'}>🛡 浮盈全保本${beEligible ? ` (${beEligible})` : ''}</button>
+      <button type="button" class="btn btn-close-all" id="jCloseAll" title="按当前收盘价一键平掉当前布局全部持仓">⚡ 一键全平 (${positions.length})</button>
+    </div>`;
   }
   const biasSnap = positions.length ? biasSnapshot() : null;
   for (const pos of positions){
@@ -648,6 +670,27 @@ function updateLivePnl(){
   const mineNow = positions.filter(p => posLayoutOk(p));
   const eqNow = acctBal() + positions.reduce((a,p) => a + posMargin(p), 0) + mineNow.reduce((a,p) => a + pnlOf(p, bar.close), 0);
   showGiveback(bar, eqNow);
+  const riskBarEl = document.getElementById('jPosRiskBar');
+  if (riskBarEl && mineNow.length && typeof QuickCore !== 'undefined' && QuickCore.computeOpenRiskSummary){
+    const rs = QuickCore.computeOpenRiskSummary(mineNow, eqNow);
+    riskBarEl.className = `pos-risk-bar is-${rs.level} tnum`;
+    const riskTxt = rs.totalStopRiskU > 0
+      ? `止损敞口 <b>-${rs.totalStopRiskU.toFixed(0)}U</b> <small>(${rs.riskPct.toFixed(1)}%)</small>`
+      : (rs.unprotectedCount === 0
+        ? `<b>✓ 零风险敞口</b>${rs.lockedProfitU > 0.5 ? ` <small>锁盈 +${rs.lockedProfitU.toFixed(0)}U</small>` : ' <small>已全保本</small>'}`
+        : '止损敞口 <b>未限定</b>');
+    const warnTag = rs.unprotectedCount > 0
+      ? `<span class="prb-warn">⚠ ${rs.unprotectedCount} 笔未设止损</span>`
+      : (rs.riskPct >= 25 ? '<span class="prb-warn">⚠ 总风险 ≥25%</span>' : '');
+    riskBarEl.innerHTML = `<span class="prb-main">${riskTxt}</span>${warnTag}`;
+  }
+  const beAllBtn = document.getElementById('jBeAll');
+  if (beAllBtn){
+    const beCnt = mineNow.filter(p => posBeState(p, bar).canBe).length;
+    beAllBtn.disabled = beCnt === 0;
+    beAllBtn.classList.toggle('is-ready', beCnt > 0);
+    beAllBtn.textContent = `🛡 浮盈全保本${beCnt ? ` (${beCnt})` : ''}`;
+  }
   const biasSnap = positions.length ? biasSnapshot() : null;
   for (const pos of positions){
     if (!posLayoutOk(pos)){
@@ -1444,6 +1487,10 @@ function setupJournal(){
       return;
     }
 
+    if (e.target.id === 'jBeAll'){
+      pushAllBreakeven();
+      return;
+    }
     if (e.target.id === 'jCloseAll'){
       closeAllPositions();
       return;
