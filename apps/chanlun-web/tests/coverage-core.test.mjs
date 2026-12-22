@@ -313,3 +313,399 @@ test('12. computeYearTicks maintains clean clearance across desktop and mobile w
     }
   }
 });
+
+test('13. computeSymbolReplayAnalytics aggregates all TFs by default and supports single-TF filtering', () => {
+  const sessions = [
+    {
+      id: 101,
+      ts: 1735000000000,
+      sym: 'BTC',
+      tf: '1D',
+      cond: '完成',
+      startTs: utc(2023, 1, 1),
+      endTs: utc(2023, 4, 1),
+      steps: 90,
+      maxSteps: 100,
+      trades: [
+        {
+          trade_id: 'tr-1',
+          sym: 'BTC',
+          tf: '1D',
+          side: '多',
+          entry_ts: utc(2023, 1, 10),
+          exit_ts: utc(2023, 2, 1),
+          entry: 20000,
+          exit_price: 24000,
+          capital: 1000,
+          pnl_u: 200,
+          r0: 100,
+          r_final: 2.0,
+          max_r: 2.6,
+          hold_bars: 22,
+          exit_reason: '止盈',
+        },
+        {
+          trade_id: 'tr-2',
+          sym: 'BTC',
+          tf: '1D',
+          side: '空',
+          entry_ts: utc(2023, 2, 10),
+          exit_ts: utc(2023, 2, 20),
+          entry: 23000,
+          exit_price: 24150,
+          capital: 1000,
+          pnl_u: -100,
+          r0: 100,
+          r_final: -1.0,
+          max_r: 0.4,
+          hold_bars: 10,
+          exit_reason: '止损',
+        },
+      ],
+    },
+    {
+      id: 102,
+      ts: 1735100000000,
+      sym: 'BTC',
+      tf: '1H',
+      mode: 'crypto_intraday',
+      cond: '完成',
+      startTs: utc(2024, 3, 1),
+      steps: 120,
+      maxSteps: 200,
+      trades: [
+        {
+          trade_id: 'tr-3',
+          symbol: 'BTC/USD',
+          tf: '1H',
+          side: '多',
+          entry_ts: utc(2024, 3, 2),
+          exit_ts: utc(2024, 3, 4),
+          entry: 60000,
+          exit_price: 66000,
+          capital: 2000,
+          pnl_u: 300,
+          r0: 100,
+          r_final: 3.0,
+          max_r: 3.5,
+          hold_bars: 48,
+          reason: '手动平仓',
+        },
+      ],
+    },
+  ];
+  const journal = [
+    {
+      sym: 'BTC',
+      tf: '1W',
+      side: '空',
+      entry_ts: utc(2022, 5, 1),
+      exit_ts: utc(2022, 6, 1),
+      entry: 38000,
+      exit_price: 30400,
+      capital: 1000,
+      pnl_u: 200,
+      r0: 100,
+      r_final: 2.0,
+      hold_bars: 4,
+      exit_reason: '目标止盈',
+    },
+  ];
+
+  const allRes = CC.computeSymbolReplayAnalytics({ sym: 'BTC', sessions, journal });
+  assert.equal(allRes.tfFilter, 'ALL');
+  assert.deepEqual(allRes.availableTfs, ['1D', '1W', '1H']);
+  assert.equal(allRes.tfCounts['1D'].trades, 2);
+  assert.equal(allRes.tfCounts['1W'].trades, 1);
+  assert.equal(allRes.tfCounts['1H'].trades, 1);
+
+  const s = allRes.summary;
+  assert.equal(s.sessionCount, 2);
+  assert.equal(s.tradeCount, 4);
+  assert.equal(s.wins, 3);
+  assert.equal(s.losses, 1);
+  assert.equal(s.winRate, 75);
+  assert.equal(s.longCount, 2);
+  assert.equal(s.longWinRate, 100);
+  assert.equal(s.shortCount, 2);
+  assert.equal(s.shortWinRate, 50);
+  assert.equal(s.totalPnl, 600);
+  assert.equal(s.avgPnl, 150);
+  assert.equal(s.avgWin, 233.33);
+  assert.equal(s.avgLoss, 100);
+  assert.equal(s.payoffRatio, 2.33);
+  assert.equal(s.profitFactor, 7);
+  assert.equal(s.avgR, 1.5);
+  assert.equal(s.avgHoldBars, 21);
+  // Equity curve ordered chronologically: 2022 (+200) -> 2023-02-01 (+400) -> 2023-02-20 (+300) -> 2024-03-04 (+600)
+  assert.deepEqual(s.equityCurve.map(p => p.cumPnl), [0, 200, 400, 300, 600]);
+  // Trades sorted newest exit first
+  assert.equal(allRes.trades[0].tf, '1H');
+  assert.equal(allRes.trades[3].tf, '1W');
+
+  const only1D = CC.computeSymbolReplayAnalytics({ sym: 'BTC', sessions, journal, tfFilter: '1D' });
+  assert.equal(only1D.summary.tradeCount, 2);
+  assert.equal(only1D.summary.winRate, 50);
+  assert.equal(only1D.summary.totalPnl, 100);
+  assert.equal(only1D.sessions.length, 1);
+});
+
+test('14. computeSymbolReplayAnalytics merges partial-close legs into one complete position', () => {
+  const sessions = [
+    {
+      id: 201,
+      ts: 1735200000000,
+      sym: 'NVDA',
+      tf: '1D',
+      cond: '完成',
+      startTs: utc(2024, 1, 1),
+      steps: 60,
+      trades: [
+        {
+          pos_id: 'p-nvda-1',
+          sym: 'NVDA',
+          tf: '1D',
+          side: '多',
+          entry_ts: utc(2024, 1, 5),
+          exit_ts: utc(2024, 1, 15),
+          entry: 100,
+          exit_price: 110,
+          capital: 500,
+          ratio: 0.5,
+          partial: true,
+          pnl_u: 50,
+          r0: 100,
+          max_r: 1.2,
+          hold_bars: 10,
+          exit_reason: '部分止盈 50%',
+          tags: ['三买'],
+        },
+        {
+          pos_id: 'p-nvda-1',
+          sym: 'NVDA',
+          tf: '1D',
+          side: '多',
+          entry_ts: utc(2024, 1, 5),
+          exit_ts: utc(2024, 1, 25),
+          entry: 100,
+          exit_price: 130,
+          capital: 500,
+          ratio: 1,
+          partial: false,
+          pnl_u: 150,
+          r0: 100,
+          max_r: 3.1,
+          hold_bars: 20,
+          exit_reason: '背驰终平',
+          review: {
+            entry_tags: ['三买', '强势放量'],
+            exit_tags: ['一卖背驰'],
+            note: '分批锁定利润效果很好',
+            updatedAt: 1735200001000,
+          },
+        },
+      ],
+    },
+  ];
+
+  const res = CC.computeSymbolReplayAnalytics({ sym: 'NVDA', sessions });
+  assert.equal(res.summary.tradeCount, 1);
+  assert.equal(res.summary.wins, 1);
+  assert.equal(res.summary.winRate, 100);
+  assert.equal(res.summary.totalPnl, 200);
+  const tr = res.trades[0];
+  assert.equal(tr.exits.length, 2);
+  assert.equal(tr.exits[0].partial, true);
+  assert.equal(tr.exits[1].partial, false);
+  assert.equal(tr.exitAvg, 120);
+  assert.equal(tr.rFinal, 2);
+  assert.equal(tr.maxR, 3.1);
+  assert.equal(tr.holdBars, 20);
+  assert.deepEqual(tr.entryTags, ['三买', '强势放量']);
+  assert.deepEqual(tr.exitTags, ['一卖背驰']);
+  assert.equal(tr.reviewNote, '分批锁定利润效果很好');
+});
+
+test('15. computeSymbolReplayAnalytics deduplicates journal records and blocks abandoned session leakage', () => {
+  const sharedTrade = {
+    trade_id: 'dup-1',
+    sym: 'PLTR',
+    tf: '1D',
+    side: '多',
+    entry_ts: utc(2024, 4, 1),
+    exit_ts: utc(2024, 4, 10),
+    entry: 22,
+    exit_price: 26,
+    capital: 1000,
+    pnl_u: 180,
+    r0: 60,
+  };
+  const abortedTrade = {
+    trade_id: 'abort-1',
+    sym: 'PLTR',
+    tf: '1D',
+    side: '空',
+    entry_ts: utc(2024, 5, 1),
+    exit_ts: utc(2024, 5, 5),
+    entry: 25,
+    exit_price: 27,
+    capital: 1000,
+    pnl_u: -80,
+  };
+  const sessions = [
+    { id: 301, ts: 1735300000000, sym: 'PLTR', tf: '1D', cond: '完成', startTs: utc(2024, 3, 15), steps: 40, trades: [sharedTrade] },
+    { id: 302, ts: 1735300010000, sym: 'PLTR', tf: '1D', cond: '放弃', startTs: utc(2024, 4, 20), steps: 15, trades: [abortedTrade] },
+    { id: 303, ts: 1735300020000, sym: 'PLTR', tf: '1D', cond: '进行中', startTs: utc(2024, 6, 1), steps: 5, trades: [{ sym: 'PLTR', tf: '1D', side: '多', entry_ts: utc(2024, 6, 2), exit_ts: utc(2024, 6, 3), entry: 20, exit_price: 21, capital: 1000, pnl_u: 50 }] },
+  ];
+  // Both sharedTrade and abortedTrade also exist in journal, plus a unique manual trade
+  const journal = [
+    { ...sharedTrade },
+    { ...abortedTrade },
+    {
+      sym: 'PLTR',
+      tf: '1D',
+      side: '多',
+      entry_ts: utc(2024, 7, 1),
+      exit_ts: utc(2024, 7, 12),
+      entry: 26,
+      exit_price: 29,
+      capital: 1000,
+      pnl_u: 120,
+      r0: 60,
+    },
+  ];
+
+  const res = CC.computeSymbolReplayAnalytics({ sym: 'PLTR', sessions, journal });
+  assert.equal(res.summary.sessionCount, 1);
+  assert.equal(res.summary.abortedSessionCount, 1);
+  assert.equal(res.summary.tradeCount, 2); // sharedTrade (once) + manual trade; aborted & in-progress excluded
+  assert.equal(res.summary.totalPnl, 300);
+  // Session list includes completed + aborted (so user sees history), excludes in-progress
+  assert.equal(res.sessions.length, 2);
+});
+
+test('16. computeSymbolReplayAnalytics isolates single-symbol trades and PnL inside multi-symbol crypto sessions', () => {
+  const sessions = [
+    {
+      id: 401,
+      ts: 1735400000000,
+      sym: 'BTC+ETH+SOL',
+      symbols: ['BTC', 'ETH', 'SOL'],
+      tf: '1H',
+      mode: 'crypto_intraday',
+      cond: '完成',
+      startTs: utc(2025, 1, 1),
+      steps: 100,
+      pnl: 350, // combined 3-symbol PnL
+      trades: [
+        { trade_id: 'c-btc', sym: 'BTC', tf: '1H', side: '多', entry_ts: utc(2025, 1, 2), exit_ts: utc(2025, 1, 3), entry: 95000, exit_price: 99000, capital: 1000, pnl_u: 400, r0: 100 },
+        { trade_id: 'c-eth', sym: 'ETH', tf: '1H', side: '空', entry_ts: utc(2025, 1, 2), exit_ts: utc(2025, 1, 3), entry: 3300, exit_price: 3400, capital: 1000, pnl_u: -50, r0: 100 },
+      ],
+    },
+  ];
+
+  const btc = CC.computeSymbolReplayAnalytics({ sym: 'BTC', sessions });
+  assert.equal(btc.summary.tradeCount, 1);
+  assert.equal(btc.summary.totalPnl, 400);
+  assert.equal(btc.sessions[0].isMultiSym, true);
+  assert.equal(btc.sessions[0].symLabel, 'BTC+ETH+SOL');
+  assert.equal(btc.sessions[0].pnl, 400); // BTC only, NOT 350
+
+  const eth = CC.computeSymbolReplayAnalytics({ sym: 'ETH', sessions });
+  assert.equal(eth.summary.tradeCount, 1);
+  assert.equal(eth.summary.totalPnl, -50);
+  assert.equal(eth.sessions[0].pnl, -50);
+
+  const sol = CC.computeSymbolReplayAnalytics({ sym: 'SOL', sessions });
+  assert.equal(sol.summary.tradeCount, 0);
+  assert.equal(sol.sessions.length, 1);
+  assert.equal(sol.sessions[0].pnl, 0);
+});
+
+test('17. computeSymbolReplayAnalytics respects sourceFilter and returns clean empty state', () => {
+  const sessions = [
+    {
+      id: 501,
+      ts: 1735500000000,
+      sym: 'AAPL',
+      tf: '1D',
+      cond: '完成',
+      startTs: utc(2024, 1, 1),
+      steps: 50,
+      trades: [
+        { trade_id: 'a-1', sym: 'AAPL', tf: '1D', side: '多', entry_ts: utc(2024, 1, 5), exit_ts: utc(2024, 1, 15), entry: 180, exit_price: 190, capital: 1000, pnl_u: 100 },
+      ],
+    },
+  ];
+  const journal = [
+    { sym: 'AAPL', tf: '1D', side: '空', entry_ts: utc(2024, 2, 1), exit_ts: utc(2024, 2, 10), entry: 190, exit_price: 195, capital: 1000, pnl_u: -50 },
+  ];
+
+  const onlyTrainer = CC.computeSymbolReplayAnalytics({ sym: 'AAPL', sessions, journal, sourceFilter: 'trainer' });
+  assert.equal(onlyTrainer.summary.tradeCount, 1);
+  assert.equal(onlyTrainer.summary.totalPnl, 100);
+  assert.equal(onlyTrainer.sessions.length, 1);
+
+  const onlyManual = CC.computeSymbolReplayAnalytics({ sym: 'AAPL', sessions, journal, sourceFilter: 'manual' });
+  assert.equal(onlyManual.summary.tradeCount, 1);
+  assert.equal(onlyManual.summary.totalPnl, -50);
+  assert.equal(onlyManual.sessions.length, 0);
+
+  const empty = CC.computeSymbolReplayAnalytics({ sym: 'TSLA', sessions, journal });
+  assert.equal(empty.summary.tradeCount, 0);
+  assert.equal(empty.summary.winRate, null);
+  assert.equal(empty.summary.totalPnl, 0);
+  assert.equal(empty.summary.equityCurve.length, 1);
+  assert.deepEqual(empty.availableTfs, []);
+});
+
+test('18. Legacy overshot endTs clamping and null hold_bars derivation prevent inflated coverage and 0-bar display', () => {
+  const start = utc(2022, 10, 28);
+  const overshotEnd = utc(2026, 12, 21); // 4+ years later on a 16-step 1D session
+  const sessions = [
+    {
+      id: 601,
+      ts: 1766000000000,
+      sym: 'BTC',
+      tf: '1D',
+      cond: '完成',
+      startTs: start,
+      endTs: overshotEnd,
+      steps: 16,
+      maxSteps: 30,
+      trades: [
+        {
+          trade_id: 'hb-1',
+          sym: 'BTC',
+          tf: '1D',
+          side: '多',
+          entry_ts: utc(2022, 10, 28),
+          exit_ts: utc(2022, 11, 8),
+          entry: 20500,
+          exit_price: 21500,
+          capital: 1000,
+          pnl_u: 100,
+          hold_bars: null,
+          max_r: null,
+          r_final: null,
+        },
+      ],
+    },
+  ];
+
+  // Interval extraction must clamp overshot endTs rather than marking 4+ years covered
+  const intervals = CC.extractIntervalsFromSessions(sessions);
+  const iv = intervals['BTC|1D']?.[0];
+  assert.ok(iv, 'expected BTC|1D interval');
+  assert.ok(iv.endTs - iv.startTs < 35 * CC.DAY_SEC, `Expected clamped interval (<35d), got ${(iv.endTs - iv.startTs) / CC.DAY_SEC}d`);
+
+  // Analytics must clamp session endTs, derive holdBars = 11 from entry->exit span, and keep null maxR/rFinal as null (not 0)
+  const res = CC.computeSymbolReplayAnalytics({ sym: 'BTC', sessions });
+  assert.equal(res.trades[0].holdBars, 11);
+  assert.equal(res.trades[0].maxR, null);
+  assert.equal(res.trades[0].rFinal, null);
+  assert.equal(res.summary.avgHoldBars, 11);
+  assert.ok(res.sessions[0].endTs - res.sessions[0].startTs < 30 * CC.DAY_SEC);
+});
+
+

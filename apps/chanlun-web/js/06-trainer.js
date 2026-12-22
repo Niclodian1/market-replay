@@ -661,7 +661,7 @@ async function enterTrainer(opts = {}){
       return;
     }
     // 清除上一局残留的定位状态(否则边界修正会用旧 startIdx 算出非法视口 → 库断言崩溃)
-    TR.startIdx = 0; TR.startTs = null; TR.endReason = '';
+    TR.startIdx = 0; TR.startTs = null; TR.endTs = null; TR.endReason = '';
     // 品种指定优先(与市场互斥); 未指定品种时按市场过滤; 都不选且勾「仅核心主池」= S+A 30 个高流动核心池
     const coreOnly = !rep && !!document.getElementById('trCoreOnly')?.checked;
     const drillOnly = !rep && !!document.getElementById('trDrillOnly')?.checked;
@@ -897,6 +897,8 @@ function revealTrainer(auto, note){
   TR.endReason = (note && String(note).includes('爆仓')) ? '账户爆仓'
     : (auto ? '步数走满' : '手动揭示');
   TR.revealed = true;
+  const _cbReveal = typeof curBar === 'function' ? curBar() : null;
+  TR.endTs = (_cbReveal && Number.isFinite(_cbReveal.time) && _cbReveal.time >= (TR.startTs || 0)) ? _cbReveal.time : TR.startTs;
   finishSessionMeta();   // 用时 + 题目描述/趋势转换(replayT 清空前结算)
   stopPlay();
   // 展开完整数据(笔/段/中枢/买卖点随 before() 自动补全未来段), 但保持练习会话直到再来一局/退出
@@ -935,7 +937,7 @@ function endTrainer(){
   const wasCaseDataset = !!DATA?._isCaseDataset;
   prCloseDecision();
   PracticeStore.active(null);
-  TR.active = false; TR.revealed = false; TR.session = []; TR.startTs = null; TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
+  TR.active = false; TR.revealed = false; TR.session = []; TR.startTs = null; TR.endTs = null; TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
   hideQbankPrompt();
   stopTrainerTimer();
   TR.marks = [];   // 清掉信号K/观察标记, 避免结束后残留到复盘图表
@@ -1272,7 +1274,8 @@ function trSessionRow(cond){
   const cap0=TR.capital0||INIT_CAPITAL;
   const endCapital=cond==='进行中'?acctEquity():(TR.endCapital??acctBal());
   const cb=typeof curBar==='function'?curBar():null;
-  const endTs=(cb&&Number.isFinite(cb.time)&&cb.time>=(TR.startTs||0))?cb.time:TR.startTs;
+  const liveEnd=(cb&&Number.isFinite(cb.time)&&cb.time>=(TR.startTs||0))?cb.time:TR.startTs;
+  const endTs=(cond!=='进行中'&&Number.isFinite(TR.endTs)&&TR.endTs>=(TR.startTs||0))?TR.endTs:liveEnd;
   return { id:TR.archiveId??Date.now(), ts:TR.startWallTs||Date.now(),
     sym:TR.sym, tf:TR.tf, startTs:TR.startTs, endTs, steps:TR.step, maxSteps:TR.maxStep,
     capital:cap0, capital0:cap0, endCapital:+endCapital.toFixed(2), pnl:+(endCapital-cap0).toFixed(2),

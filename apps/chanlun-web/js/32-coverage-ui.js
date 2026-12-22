@@ -102,6 +102,77 @@
     return '全部口径';
   }
 
+  function readJournalRecords() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('chan_journal_v1') || '[]');
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function fmtPxSmart(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    if (n >= 1000) return n.toFixed(1).replace(/\.0$/, '');
+    if (n >= 1) return n.toFixed(2);
+    if (n >= 0.01) return n.toFixed(4);
+    return n.toFixed(6);
+  }
+
+  function fmtSignedU(v) {
+    const n = Number(v) || 0;
+    const abs = Math.abs(n);
+    const digits = abs >= 1000 ? 1 : 2;
+    const sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+    return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} U`;
+  }
+
+  function fmtCompactU(v) {
+    const n = Number(v) || 0;
+    const abs = Math.abs(n);
+    const sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+    if (abs >= 1000000) return `${sign}${(abs / 1000000).toFixed(2).replace(/\.?0+$/, '')}M`;
+    if (abs >= 10000) return `${sign}${(abs / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    if (abs >= 1000) return `${sign}${Math.round(abs).toLocaleString('en-US')}`;
+    return `${sign}${abs.toFixed(abs >= 100 ? 0 : 1).replace(/\.0$/, '')}`;
+  }
+
+  function fmtSignedR(v) {
+    if (!Number.isFinite(v)) return '—';
+    return `${v > 0 ? '+' : ''}${v.toFixed(2)}R`;
+  }
+
+  function fmtTradeTimeShort(str, ts, tf) {
+    const intraday = tf === '4H' || tf === '1H' || tf === '15m';
+    if (Number.isFinite(ts)) {
+      const d = new Date(ts * 1000);
+      const p2 = n => (n < 10 ? '0' + n : '' + n);
+      const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+      if (intraday) return `${ymd.slice(2)} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+      return ymd;
+    }
+    const raw = String(str || '').trim();
+    if (!raw) return '—';
+    return intraday ? raw.replace(/^20/, '').slice(0, 14) : raw.slice(0, 10);
+  }
+
+  function fmtDurBrief(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (!s) return '';
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m > 0 ? `${m}分${r ? `${r}秒` : ''}` : `${r}秒`;
+  }
+
+  function fmtSessionPracticeTime(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
+    const p2 = x => (x < 10 ? '0' + x : '' + x);
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }
+
   // ==================== 1. 手动复盘连续步进持久化仓库 ====================
   const ReplayCoverage = (() => {
     let _store = null;
@@ -264,6 +335,13 @@
     bfDraft: Object.create(null), // key -> { startYmd, endYmd, count }
     pendingBfConfirm: null,   // { sym, tf, sVal, eVal, sTs, eTs, cnt, ratio }
     pendingClearKey: null,
+    detailRecTab: 'trades',          // 'trades' | 'sessions'
+    detailRecTf: 'ALL',              // 'ALL' | '1D' | '1W' | '4H' | '1H' | '15m'
+    detailTradeFilter: 'all',        // 'all' | 'win' | 'loss' | 'long' | 'short'
+    detailTradeLimit: 25,
+    detailSessLimit: 20,
+    detailExpandedTrades: new Set(),
+    detailExpandedSids: new Set(),
     rafId: 0,
     topPortfolio: null,       // 顶栏微胶囊 / 悬停浮卡 / 底边时光轨专用（恒为当前 tf + 全部口径）
     atlasPortfolio: null,     // 时光图谱专用（跟随 atlasTf / atlasSource）
@@ -280,6 +358,16 @@
     resizeTimer: 0,
     initialized: false,
   };
+
+  function resetDetailRecordState() {
+    ST.detailRecTab = 'trades';
+    ST.detailRecTf = 'ALL';
+    ST.detailTradeFilter = 'all';
+    ST.detailTradeLimit = 25;
+    ST.detailSessLimit = 20;
+    ST.detailExpandedTrades = new Set();
+    ST.detailExpandedSids = new Set();
+  }
 
   try {
     const savedRail = localStorage.getItem(RAIL_PREF_KEY);
@@ -1010,6 +1098,7 @@
     ST.selectedRange = null;
     ST.pendingBfConfirm = null;
     ST.pendingClearKey = null;
+    resetDetailRecordState();
 
     renderAtlasShell();
     renderAtlasTabContent(true);
@@ -1450,6 +1539,373 @@
     return '';
   }
 
+  function renderEquityCurveSvg(curve, sym) {
+    if (!Array.isArray(curve) || curve.length <= 1) {
+      return `
+        <svg class="cov-eq-svg" viewBox="0 0 220 42" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="4" y1="21" x2="216" y2="21" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3" />
+        </svg>`;
+    }
+    const W = 220;
+    const H = 42;
+    const padX = 4;
+    const padY = 5;
+    const vals = curve.map(p => Number(p.cumPnl) || 0);
+    const minV = Math.min(0, ...vals);
+    const maxV = Math.max(0, ...vals);
+    const span = (maxV - minV) || 1;
+    const toX = idx => padX + (idx / Math.max(1, curve.length - 1)) * (W - padX * 2);
+    const toY = v => padY + (1 - (v - minV) / span) * (H - padY * 2);
+    const zeroY = toY(0);
+    const pts = vals.map((v, i) => [toX(i), toY(v)]);
+    const polyPts = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const lastPt = pts[pts.length - 1];
+    const lastV = vals[vals.length - 1];
+    const color = lastV > 0 ? 'var(--up)' : (lastV < 0 ? 'var(--down)' : 'var(--muted)');
+    const gradId = `covEqG_${String(sym || 'S').replace(/[^A-Za-z0-9]/g, '')}`;
+    const areaPath = `M${pts[0][0].toFixed(1)},${zeroY.toFixed(1)} `
+      + pts.map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+      + ` L${lastPt[0].toFixed(1)},${zeroY.toFixed(1)} Z`;
+
+    return `
+      <svg class="cov-eq-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="${color}" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${W - padX}" y2="${zeroY.toFixed(1)}" stroke="var(--border-strong)" stroke-width="1" stroke-dasharray="3 3" />
+        <path d="${areaPath}" fill="url(#${gradId})" />
+        <polyline points="${polyPts}" fill="none" stroke="${color}" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" />
+        <circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="2.6" fill="${color}" />
+      </svg>`;
+  }
+
+  function renderTradeItemHtml(t, { compact = false } = {}) {
+    const isShort = t.side === '空';
+    const pnlCls = t.pnlU > 0 ? 'is-up' : (t.pnlU < 0 ? 'is-dn' : '');
+    const rCls = Number.isFinite(t.rFinal) ? (t.rFinal > 0 ? 'is-up' : (t.rFinal < 0 ? 'is-dn' : '')) : '';
+    const hasDetails = (Array.isArray(t.exits) && t.exits.length > 1) || !!t.reviewNote;
+    const isExp = hasDetails && ST.detailExpandedTrades.has(t.uid);
+    const entryTags = (t.entryTags || []).slice(0, 3);
+    const exitTags = (t.exitTags || []).slice(0, 2);
+    const showReason = t.exitReason && !exitTags.includes(t.exitReason);
+    const tagChips = [
+      ...entryTags.map(tag => `<span class="cov-tag-chip" title="开仓：${esc(tag)}">${esc(tag)}</span>`),
+      ...exitTags.map(tag => `<span class="cov-tag-chip is-exit" title="平仓：${esc(tag)}">${esc(tag)}</span>`),
+      ...(showReason ? [`<span class="cov-tr-reason">${esc(t.exitReason)}</span>`] : []),
+      ...(t.reviewNote ? [`<span class="cov-mini-chip" title="${esc(t.reviewNote)}">📝 笔记</span>`] : []),
+    ].join('');
+    const rowAttrs = hasDetails
+      ? ` role="button" tabindex="0" data-cov-act="toggle-tr-legs" data-uid="${esc(t.uid)}" aria-expanded="${isExp}"`
+      : '';
+    const locateBtn = Number.isFinite(t.entryTs)
+      ? `<button type="button" class="cov-gap-btn" data-cov-act="locate-trade" data-sym="${esc(t.sym)}" data-tf="${esc(t.tf)}" data-ts="${t.entryTs}" title="跳转到此笔开仓时刻复盘查看">▶ 定位</button>`
+      : '';
+
+    return `
+      <div class="cov-tr-item">
+        <div class="cov-tr-row${hasDetails ? ' is-expandable' : ''}"${rowAttrs}>
+          <div class="cov-tr-side">
+            <span class="cov-side-pill ${isShort ? 'is-short' : 'is-long'}">${isShort ? '空' : '多'}${t.leverage > 1 ? ` ${t.leverage}x` : ''}</span>
+            <span class="cov-mini-chip">${esc(t.tf)}</span>
+            ${t.adds > 0 ? `<span class="cov-mini-chip is-add">加×${t.adds}</span>` : ''}
+            ${t.exits.length > 1 ? `<span class="cov-mini-chip">${isExp ? '▾' : '▸'}分批${t.exits.length}</span>` : ''}
+            ${!compact && t.source === 'manual' ? `<span class="cov-mini-chip is-src">自由</span>` : ''}
+          </div>
+          <div class="cov-tr-time">
+            <span>${esc(fmtTradeTimeShort(t.entryTime, t.entryTs, t.tf))} → ${esc(fmtTradeTimeShort(t.exitTime, t.exitTs, t.tf))}</span>
+            <span class="cov-tr-sub">${t.holdBars != null ? `持仓 ${t.holdBars} 根` : (t.sessionId != null ? `局 #${t.sessionId}` : '自由复盘')}</span>
+          </div>
+          <div class="cov-tr-px">${fmtPxSmart(t.entryAvg)} → ${fmtPxSmart(t.exitAvg)}</div>
+          <div class="cov-tr-pnl ${pnlCls}">
+            <span>${fmtSignedU(t.pnlU)}</span>
+            <span class="cov-tr-sub">${t.pnlPct > 0 ? '+' : ''}${t.pnlPct.toFixed(1)}%</span>
+          </div>
+          <div class="cov-tr-r ${rCls}">
+            <div>${fmtSignedR(t.rFinal)}</div>
+            ${t.maxR != null ? `<div class="cov-tr-sub">峰 ${fmtSignedR(t.maxR)}</div>` : ''}
+          </div>
+          <div class="cov-tr-tags">${tagChips || '<span class="cov-tr-reason">—</span>'}</div>
+          <div class="cov-tr-act">${locateBtn}</div>
+        </div>
+        ${isExp ? `
+        <div class="cov-tr-legs">
+          ${t.exits.length > 1 ? t.exits.map((leg, idx) => `
+            <div class="cov-tr-leg">
+              <span>第 ${idx + 1} 批${leg.partial ? '部分平仓' : '终平'}</span>
+              <span>${esc(fmtTradeTimeShort(leg.exitTime, leg.exitTs, t.tf))}</span>
+              <span>价 ${fmtPxSmart(leg.exitPrice)}</span>
+              <span>比例 ${Math.round((Number(leg.ratio) || 1) * 100)}%</span>
+              <span class="${leg.pnlU > 0 ? 'is-up' : (leg.pnlU < 0 ? 'is-dn' : '')}" style="color:${leg.pnlU > 0 ? 'var(--up)' : (leg.pnlU < 0 ? 'var(--down)' : 'inherit')}">${fmtSignedU(leg.pnlU)}</span>
+              ${leg.reason ? `<span>${esc(leg.reason)}</span>` : ''}
+            </div>
+          `).join('') : ''}
+          ${t.reviewNote ? `<div class="cov-tr-leg"><span>📝 复盘笔记：${esc(t.reviewNote)}</span></div>` : ''}
+        </div>` : ''}
+      </div>`;
+  }
+
+  function renderSessionItemHtml(s, sym) {
+    const sKey = s.id != null ? String(s.id) : `${s.ts}:${s.tf}:${s.startTs ?? ''}`;
+    const isExp = ST.detailExpandedSids.has(sKey);
+    const condCls = s.cond === '完成' ? 'is-done' : (s.cond === '爆仓' ? 'is-liq' : 'is-abort');
+    const pnlCls = s.pnl > 0 ? 'is-up' : (s.pnl < 0 ? 'is-dn' : '');
+    const rngText = Number.isFinite(s.startTs)
+      ? `${fmtYmd(s.startTs)} ~ ${fmtYmd(Number.isFinite(s.endTs) ? s.endTs : s.startTs)}`
+      : '区间未记录';
+    const metaParts = [
+      fmtSessionPracticeTime(s.ts),
+      `步进 ${s.steps}/${s.maxSteps || s.steps} 根`,
+      fmtDurBrief(s.durSec),
+      s.drill || '',
+      s.desc || '',
+    ].filter(Boolean);
+
+    let actHtml = '';
+    if (s.mode === 'crypto_intraday') {
+      if (s.id != null && Number.isFinite(s.startTs)) {
+        actHtml = `<button type="button" class="cov-gap-btn" data-cov-act="review-crypto-session" data-sid="${esc(s.id)}" title="在加密工坊中回看本局 K 线、标注与成交">📼 回看本局</button>`;
+      }
+    } else if (s.id != null && Number.isFinite(s.startTs)) {
+      actHtml = `<button type="button" class="cov-gap-btn" data-cov-act="retry-session" data-sid="${esc(s.id)}" title="以相同历史区间重新开一局盲测">🔄 同区间重练</button>`
+        + `<button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(s.tf)}" data-ts="${s.startTs}" title="在主图从本局起点自由复盘">▶ 复盘</button>`;
+    }
+
+    return `
+      <div class="cov-sess-item">
+        <div class="cov-sess-head" role="button" tabindex="0" data-cov-act="toggle-sess" data-sid="${esc(sKey)}" aria-expanded="${isExp}">
+          <div class="cov-sess-left">
+            <div class="cov-sess-line1">
+              <span aria-hidden="true">${isExp ? '▾' : '▸'}</span>
+              <span class="cov-mini-chip">${esc(s.tf)}</span>
+              <span class="cov-cond-pill ${condCls}">${esc(s.cond)}</span>
+              ${s.isMultiSym ? `<span class="cov-mini-chip">联练 ${esc(s.symLabel)}</span>` : ''}
+              <span class="cov-sess-rng">${esc(rngText)}</span>
+            </div>
+            <div class="cov-sess-line2">${metaParts.map(p => `<span>${esc(p)}</span>`).join('<span>·</span>')}</div>
+          </div>
+          <div class="cov-sess-right">
+            <div class="cov-sess-stat">
+              <span class="cov-sess-pnl ${pnlCls}">${fmtSignedU(s.pnl)}</span>
+              <span class="cov-sess-meta">${s.tradeCount > 0 ? `${s.tradeCount}笔 · 胜率 ${s.winRate}%${s.avgR != null ? ` · ${fmtSignedR(s.avgR)}` : ''}` : '本局0笔平仓'}${s.isMultiSym ? ` (${esc(sym)}单币)` : ''}</span>
+            </div>
+            ${actHtml ? `<div class="cov-sess-acts">${actHtml}</div>` : ''}
+          </div>
+        </div>
+        ${isExp ? `
+        <div class="cov-sess-body">
+          ${s.trades.length ? `
+          <div class="cov-tr-table">
+            <div class="cov-tr-head" aria-hidden="true">
+              <span>方向 · 周期</span>
+              <span>开仓 → 平仓时间</span>
+              <span>开/平仓均价</span>
+              <span style="text-align:right">净盈亏</span>
+              <span style="text-align:right">R 倍数</span>
+              <span>理由与标签</span>
+              <span style="text-align:right">操作</span>
+            </div>
+            ${s.trades.map(t => renderTradeItemHtml(t, { compact: true })).join('')}
+          </div>` : `<div class="cov-sess-empty-tr">本局在 ${esc(sym)} 上无已完成平仓交易。</div>`}
+        </div>` : ''}
+      </div>`;
+  }
+
+  function renderSymbolPerformanceSection(sym, { isCrypto = false, defaultTf = '1D', cur = null } = {}) {
+    if (!C() || typeof C().computeSymbolReplayAnalytics !== 'function') return '';
+    const sessions = getPracticeStore()?.list?.() || [];
+    const journal = readJournalRecords();
+
+    const baseAll = C().computeSymbolReplayAnalytics({
+      sym,
+      sessions,
+      journal,
+      tfFilter: 'ALL',
+      sourceFilter: ST.atlasSource,
+    });
+
+    if (ST.detailRecTf !== 'ALL' && !baseAll.availableTfs.includes(ST.detailRecTf)) {
+      ST.detailRecTf = 'ALL';
+    }
+    const activeTf = ST.detailRecTf;
+    const analytics = activeTf === 'ALL'
+      ? baseAll
+      : C().computeSymbolReplayAnalytics({
+        sym,
+        sessions,
+        journal,
+        tfFilter: activeTf,
+        sourceFilter: ST.atlasSource,
+      });
+
+    const sum = analytics.summary;
+    const totalAllTrades = baseAll.summary.tradeCount;
+    const totalAllSessions = baseAll.sessions.length;
+    const hasAny = totalAllTrades > 0 || totalAllSessions > 0;
+
+    const tfPillsHtml = baseAll.availableTfs.length ? `
+      <div class="cov-perf-tfs" role="group" aria-label="战绩周期筛选">
+        <button type="button" data-cov-rec-tf="ALL" class="${activeTf === 'ALL' ? 'is-active' : ''}">全部周期 (${totalAllTrades > 0 ? `${totalAllTrades}笔` : `${totalAllSessions}局`})</button>
+        ${baseAll.availableTfs.map(t => {
+          const c = baseAll.tfCounts[t] || { trades: 0, sessions: 0 };
+          const cntLbl = c.trades > 0 ? `${c.trades}笔` : `${c.sessions}局`;
+          return `<button type="button" data-cov-rec-tf="${esc(t)}" class="${activeTf === t ? 'is-active' : ''}">${esc(t)} (${cntLbl})</button>`;
+        }).join('')}
+      </div>` : '';
+
+    if (!hasAny) {
+      let ctaHtml = '';
+      if (ST.atlasSource !== 'all') {
+        ctaHtml = `<button type="button" class="btn cov-xs-btn" data-cov-src="all">查看全部口径</button>`;
+      } else if (isCrypto) {
+        ctaHtml = `<button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="open-crypto" data-sym="${esc(sym)}" data-tf="${esc(defaultTf)}">▶ 开启 ${esc(sym)} ${esc(defaultTf)} 复盘</button>`;
+      } else {
+        const minTs = cur?.domainStart ?? '';
+        const maxTs = cur?.domainEnd ?? '';
+        ctaHtml = `<button type="button" class="btn btn-primary cov-xs-btn" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(defaultTf)}" data-min="${minTs}" data-max="${maxTs}">🎲 开启 ${esc(sym)} 盲测</button>`;
+      }
+      return `
+        <section class="cov-perf-card" id="covPerfCard">
+          <div class="cov-perf-head">
+            <div class="cov-perf-title">
+              <h3>${esc(sym)} 复盘战绩与开平仓记录</h3>
+              <span class="cov-perf-sub">全周期汇总 · ${esc(sourceLabel(ST.atlasSource))}</span>
+            </div>
+          </div>
+          <div class="cov-perf-empty">
+            <span>暂无 ${esc(sym)} 在「${esc(sourceLabel(ST.atlasSource))}」下的复盘交易记录；在盲测训练、自由复盘或加密多周期中平仓后会自动汇总胜率、盈亏与每笔明细。</span>
+            ${ctaHtml}
+          </div>
+        </section>`;
+    }
+
+    const winRateCls = sum.winRate == null ? '' : (sum.winRate >= 50 ? 'is-up' : 'is-dn');
+    const pnlCls = sum.totalPnl > 0 ? 'is-up' : (sum.totalPnl < 0 ? 'is-dn' : '');
+    const payoffText = sum.payoffRatio != null ? `${sum.payoffRatio}:1` : (sum.wins > 0 && sum.losses === 0 ? '∞' : '—');
+    const pfText = sum.profitFactor != null ? String(sum.profitFactor) : (sum.grossWin > 0 && sum.grossLoss === 0 ? '∞' : '—');
+    const recTab = ST.detailRecTab === 'sessions' ? 'sessions' : 'trades';
+
+    let bodyHtml = '';
+    let filterBarHtml = '';
+    if (recTab === 'trades') {
+      const f = ST.detailTradeFilter || 'all';
+      const fTrades = analytics.trades.filter(t => {
+        if (f === 'win') return t.pnlU > 0;
+        if (f === 'loss') return t.pnlU < 0;
+        if (f === 'long') return t.side === '多';
+        if (f === 'short') return t.side === '空';
+        return true;
+      });
+      const shown = fTrades.slice(0, ST.detailTradeLimit);
+      const remain = fTrades.length - shown.length;
+
+      filterBarHtml = analytics.trades.length ? `
+        <div class="cov-perf-filters" role="group" aria-label="交易筛选">
+          ${[
+            ['all', `全部 ${analytics.trades.length}`],
+            ['win', `盈利 ${sum.wins}`],
+            ['loss', `亏损 ${sum.losses}`],
+            ['long', `做多 ${sum.longCount}`],
+            ['short', `做空 ${sum.shortCount}`],
+          ].map(([k, lbl]) => `<button type="button" data-cov-tr-filter="${k}" class="${f === k ? 'is-active' : ''}">${lbl}</button>`).join('')}
+        </div>` : '';
+
+      if (shown.length) {
+        bodyHtml = `
+          <div class="cov-tr-table">
+            <div class="cov-tr-head" aria-hidden="true">
+              <span>方向 · 周期</span>
+              <span>开仓 → 平仓时间</span>
+              <span>开/平仓均价</span>
+              <span style="text-align:right">净盈亏</span>
+              <span style="text-align:right">R 倍数</span>
+              <span>理由与复盘标签</span>
+              <span style="text-align:right">操作</span>
+            </div>
+            ${shown.map(t => renderTradeItemHtml(t)).join('')}
+          </div>
+          ${remain > 0 ? `<div class="cov-perf-more"><button type="button" class="btn cov-xs-btn" data-cov-act="more-trades">展开更多开平仓记录（剩余 ${remain} 笔）</button></div>` : ''}`;
+      } else {
+        bodyHtml = `
+          <div class="cov-perf-empty">
+            <span>${analytics.trades.length ? '当前筛选条件下无匹配开平仓记录。' : `当前周期下尚无已完成平仓交易（共 ${analytics.sessions.length} 局复盘记录）。`}</span>
+            ${analytics.trades.length
+              ? `<button type="button" class="btn cov-xs-btn" data-cov-tr-filter="all">查看全部交易</button>`
+              : (analytics.sessions.length ? `<button type="button" class="btn cov-xs-btn" data-cov-rec-tab="sessions">查看复盘局记录</button>` : '')}
+          </div>`;
+      }
+    } else {
+      const shownS = analytics.sessions.slice(0, ST.detailSessLimit);
+      const remainS = analytics.sessions.length - shownS.length;
+      if (shownS.length) {
+        bodyHtml = `
+          <div class="cov-sess-list">
+            ${shownS.map(s => renderSessionItemHtml(s, sym)).join('')}
+          </div>
+          ${remainS > 0 ? `<div class="cov-perf-more"><button type="button" class="btn cov-xs-btn" data-cov-act="more-sessions">展开更多复盘局（剩余 ${remainS} 局）</button></div>` : ''}`;
+      } else {
+        bodyHtml = `
+          <div class="cov-perf-empty">
+            <span>当前筛选条件下暂无归档复盘局记录（自由复盘手动平仓记录请查看「开平仓明细」）。</span>
+            ${analytics.trades.length ? `<button type="button" class="btn cov-xs-btn" data-cov-rec-tab="trades">查看开平仓明细</button>` : ''}
+          </div>`;
+      }
+    }
+
+    return `
+      <section class="cov-perf-card" id="covPerfCard">
+        <div class="cov-perf-head">
+          <div class="cov-perf-title">
+            <h3>${esc(sym)} 复盘战绩与开平仓记录</h3>
+            <span class="cov-perf-sub">${activeTf === 'ALL' ? '全周期汇总' : `仅 ${esc(activeTf)}`} · ${esc(sourceLabel(ST.atlasSource))}${sum.abortedSessionCount > 0 ? ` · 已排除 ${sum.abortedSessionCount} 局中断` : ''}</span>
+          </div>
+          <div class="cov-perf-controls">${tfPillsHtml}</div>
+        </div>
+
+        <div class="cov-perf-kpis">
+          <div class="cov-pkpi">
+            <span class="cov-pkpi-k">胜率</span>
+            <span class="cov-pkpi-v ${winRateCls}">${sum.winRate != null ? `${sum.winRate}%` : '—'}</span>
+            <span class="cov-pkpi-sub">${sum.tradeCount > 0 ? `${sum.wins}胜 ${sum.losses}负${sum.flats ? ` ${sum.flats}平` : ''} · 共 ${sum.tradeCount} 笔` : '尚无平仓交易'}</span>
+          </div>
+          <div class="cov-pkpi">
+            <span class="cov-pkpi-k">累计盈亏</span>
+            <span class="cov-pkpi-v ${pnlCls}">${sum.tradeCount > 0 ? fmtSignedU(sum.totalPnl) : '—'}</span>
+            <span class="cov-pkpi-sub">${sum.tradeCount > 0 ? `均 ${fmtCompactU(sum.avgPnl)} · ${sum.sessionCount}局` : `共 ${sum.sessionCount} 局`}</span>
+          </div>
+          <div class="cov-pkpi">
+            <span class="cov-pkpi-k">盈亏比 · PF</span>
+            <span class="cov-pkpi-v">${payoffText}</span>
+            <span class="cov-pkpi-sub">PF ${pfText}${sum.avgR != null ? ` · 均 ${fmtSignedR(sum.avgR)}` : ''}</span>
+          </div>
+          <div class="cov-pkpi">
+            <span class="cov-pkpi-k">多 / 空 胜率</span>
+            <span class="cov-pkpi-v">${sum.longCount}多 / ${sum.shortCount}空</span>
+            <span class="cov-pkpi-sub">多 ${sum.longWinRate != null ? `${sum.longWinRate}%` : '—'} · 空 ${sum.shortWinRate != null ? `${sum.shortWinRate}%` : '—'}${sum.avgHoldBars != null ? `<span class="cov-pkpi-hold"> · 均持 ${sum.avgHoldBars}根</span>` : ''}</span>
+          </div>
+          <div class="cov-pkpi is-eq">
+            <div class="cov-eq-head">
+              <span class="cov-pkpi-k">累计盈亏曲线</span>
+              <span class="cov-pkpi-sub">${sum.maxWin != null || sum.maxLoss != null ? `高 ${sum.maxWin != null ? fmtCompactU(sum.maxWin) : '—'} / 低 ${sum.maxLoss != null ? fmtCompactU(sum.maxLoss) : '—'}` : `${sum.tradeCount} 笔`}</span>
+            </div>
+            ${renderEquityCurveSvg(sum.equityCurve, sym)}
+          </div>
+        </div>
+
+        <div class="cov-perf-bar">
+          <div class="cov-seg" role="tablist" aria-label="复盘记录视图">
+            <button type="button" role="tab" aria-selected="${recTab === 'trades'}" data-cov-rec-tab="trades" class="${recTab === 'trades' ? 'is-active' : ''}">开平仓明细 (${analytics.trades.length})</button>
+            <button type="button" role="tab" aria-selected="${recTab === 'sessions'}" data-cov-rec-tab="sessions" class="${recTab === 'sessions' ? 'is-active' : ''}">复盘局记录 (${analytics.sessions.length})</button>
+          </div>
+          ${filterBarHtml}
+        </div>
+
+        ${bodyHtml}
+      </section>`;
+  }
+
   function renderMarketDetail(body) {
     const ctx = getAtlasMarketContext();
     if (!body || !ctx) return;
@@ -1541,6 +1997,8 @@
 
           ${renderSelectionBarHtml(sym, tf, cur)}
         </section>
+
+        ${renderSymbolPerformanceSection(sym, { isCrypto: false, defaultTf: tf, cur })}
 
         <div class="cov-detail-cols">
           <section class="cov-detail-card">
@@ -1908,6 +2366,8 @@
           <div class="cov-track-hover" data-cov-chover="${sym}">悬停查看任意时刻复盘次数 · <b>点击轨道直达该时刻自由复盘</b></div>
         </section>
 
+        ${renderSymbolPerformanceSection(sym, { isCrypto: true, defaultTf: tf })}
+
         <div class="cov-detail-cols is-single">
           <section class="cov-detail-card">
             <div class="cov-dcard-head">
@@ -2032,6 +2492,7 @@
     ST.selectedRange = null;
     ST.pendingBfConfirm = null;
     ST.pendingClearKey = null;
+    resetDetailRecordState();
     renderAtlasTabContent(true);
     requestAnimationFrame(() => {
       document.querySelector('#coverageAtlasModal [data-cov-act="back-overview"]')?.focus?.({ preventScroll: true });
@@ -2043,6 +2504,7 @@
     if (body && ST.atlasView === 'overview') ST.atlasOverviewScroll = body.scrollTop;
     ST.atlasCryptoSym = sym;
     ST.atlasView = 'detail';
+    resetDetailRecordState();
     renderAtlasTabContent(true);
     requestAnimationFrame(() => {
       document.querySelector('#coverageAtlasModal [data-cov-act="back-overview"]')?.focus?.({ preventScroll: true });
@@ -2056,6 +2518,7 @@
     ST.selectedRange = null;
     ST.pendingBfConfirm = null;
     ST.pendingClearKey = null;
+    resetDetailRecordState();
     renderAtlasTabContent(true);
     const body = document.getElementById('covAtlasBody');
     if (body && ST.atlasOverviewScroll > 0) body.scrollTop = ST.atlasOverviewScroll;
@@ -2118,7 +2581,7 @@
   }
 
   async function handleAtlasClick(e) {
-    // 优先处理嵌套按钮（如返回总览、列表行上的「切主图」↗ 等）
+    // 优先处理嵌套按钮（如返回总览、列表行上的「切主图」↗、交易定位等）
     const actB = e.target.closest('[data-cov-act]');
     if (actB) {
       e.stopPropagation();
@@ -2230,6 +2693,115 @@
         }
         return;
       }
+      if (act === 'locate-trade') {
+        const sym = actB.dataset.sym;
+        const tf = actB.dataset.tf || '1D';
+        const ts = Number(actB.dataset.ts);
+        if (!sym || !Number.isFinite(ts)) return;
+        if (tf === '4H' || tf === '1H' || tf === '15m') {
+          await openCryptoStudioTarget(sym, tf, fmtYmdHmUtc(ts));
+          return;
+        }
+        closeAtlas();
+        if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        if (typeof root.jumpToReplayTarget === 'function') {
+          await root.jumpToReplayTarget(sym, tf, ts);
+        } else if (typeof enterReplay === 'function') {
+          enterReplay(ts, { ignoreSaved: true });
+        }
+        return;
+      }
+      if (act === 'retry-session') {
+        const sid = actB.dataset.sid;
+        const s = (getPracticeStore()?.list?.() || []).find(x => String(x?.id) === String(sid));
+        if (!s || !Number.isFinite(Number(s.startTs))) return;
+        if (typeof TR !== 'undefined' && TR.active) {
+          root.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn', 2400);
+          return;
+        }
+        if (typeof positions !== 'undefined' && Array.isArray(positions) && positions.length) {
+          root.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn', 2400);
+          return;
+        }
+        closeAtlas();
+        if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        const steps = s.maxSteps || s.steps;
+        if (typeof TR !== 'undefined') TR.maxStep = Math.min(500, Math.max(20, Number(steps) || 200));
+        if (typeof enterTrainer === 'function') {
+          await enterTrainer({
+            repeat: {
+              sym: s.sym,
+              tf: s.tf,
+              startTs: s.startTs,
+              steps,
+              capital0: s.capital0 || s.capital,
+              id: s.id,
+              mode: s.research?.mode,
+              rule: s.research?.rule,
+            },
+          });
+        }
+        return;
+      }
+      if (act === 'review-crypto-session') {
+        const sid = actB.dataset.sid;
+        const ps = getPracticeStore();
+        const baseRow = (ps?.list?.() || []).find(x => String(x?.id) === String(sid));
+        if (!baseRow) return;
+        let fullRow = baseRow;
+        if (typeof ps?.getFull === 'function') {
+          try { fullRow = (await ps.getFull(baseRow.id)) || baseRow; } catch {}
+        }
+        if (!Number.isFinite(Number(fullRow.startTs))) return;
+        closeAtlas();
+        try {
+          if (!root.CryptoDrillUI && root.LazyFeatures?.ensure) {
+            await root.LazyFeatures.ensure('cryptoDrill');
+          }
+          const syms = Array.isArray(fullRow.symbols) && fullRow.symbols.length
+            ? fullRow.symbols
+            : String(fullRow.sym || 'BTC').split('+').filter(Boolean);
+          root.CryptoDrillUI?.open?.({
+            fresh: true,
+            symbols: syms.length ? syms : ['BTC'],
+            tf: fullRow.tf || '1H',
+            mode: 'blind',
+            forward: fullRow.maxSteps || 200,
+            targetStartSec: fullRow.startTs,
+            startRevealed: true,
+            reviewSession: fullRow,
+          });
+        } catch (err) {
+          root.showToast?.('⚠ 无法打开加密历史回看：' + (err?.message || err), 'warn', 2400);
+        }
+        return;
+      }
+      if (act === 'toggle-tr-legs') {
+        const uid = actB.dataset.uid;
+        if (!uid) return;
+        if (ST.detailExpandedTrades.has(uid)) ST.detailExpandedTrades.delete(uid);
+        else ST.detailExpandedTrades.add(uid);
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+        return;
+      }
+      if (act === 'toggle-sess') {
+        const sid = actB.dataset.sid;
+        if (!sid) return;
+        if (ST.detailExpandedSids.has(sid)) ST.detailExpandedSids.delete(sid);
+        else ST.detailExpandedSids.add(sid);
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+        return;
+      }
+      if (act === 'more-trades') {
+        ST.detailTradeLimit += 25;
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+        return;
+      }
+      if (act === 'more-sessions') {
+        ST.detailSessLimit += 20;
+        withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+        return;
+      }
       if (act === 'start-blind') {
         const sym = actB.dataset.sym;
         const tf = actB.dataset.tf || '1D';
@@ -2253,6 +2825,36 @@
       return;
     }
 
+    const recTfB = e.target.closest('[data-cov-rec-tf]');
+    if (recTfB) {
+      const nextTf = recTfB.dataset.covRecTf || 'ALL';
+      if (ST.detailRecTf === nextTf) return;
+      ST.detailRecTf = nextTf;
+      ST.detailTradeLimit = 25;
+      ST.detailSessLimit = 20;
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+      return;
+    }
+
+    const recTabB = e.target.closest('[data-cov-rec-tab]');
+    if (recTabB) {
+      const nextTab = recTabB.dataset.covRecTab === 'sessions' ? 'sessions' : 'trades';
+      if (ST.detailRecTab === nextTab) return;
+      ST.detailRecTab = nextTab;
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+      return;
+    }
+
+    const trFilterB = e.target.closest('[data-cov-tr-filter]');
+    if (trFilterB) {
+      const nextF = trFilterB.dataset.covTrFilter || 'all';
+      if (ST.detailTradeFilter === nextF) return;
+      ST.detailTradeFilter = nextF;
+      ST.detailTradeLimit = 25;
+      withPreservedAtlasScroll(() => renderAtlasTabContent(false));
+      return;
+    }
+
     const tabB = e.target.closest('[data-cov-tab]');
     if (tabB) {
       if (ST.atlasTab === tabB.dataset.covTab && ST.atlasView === 'overview') return;
@@ -2263,6 +2865,7 @@
       ST.selectedRange = null;
       ST.pendingBfConfirm = null;
       ST.pendingClearKey = null;
+      resetDetailRecordState();
       renderAtlasTabContent(true);
       return;
     }
@@ -2375,7 +2978,7 @@
       return;
     }
 
-    if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches?.('[data-cov-open-detail], [data-cov-open-crypto-detail], [data-cov-ctf]')) {
+    if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches?.('[data-cov-open-detail], [data-cov-open-crypto-detail], [data-cov-ctf], [data-cov-act="toggle-tr-legs"], [data-cov-act="toggle-sess"]')) {
       e.preventDefault();
       document.activeElement.click();
     }
@@ -2537,6 +3140,13 @@
       ps.ready?.then?.(() => scheduleRefresh());
       ps.onChange?.(() => scheduleRefresh());
     }
+
+    window.addEventListener('chanlun:tags-changed', () => {
+      if (ST.atlasOpen && ST.atlasView === 'detail') scheduleRefresh();
+    });
+    window.addEventListener('storage', e => {
+      if (e.key === 'chan_journal_v1' && ST.atlasOpen && ST.atlasView === 'detail') scheduleRefresh();
+    });
 
     ensureManifest();
     scheduleRefresh();

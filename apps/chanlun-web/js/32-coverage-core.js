@@ -538,6 +538,12 @@
       if (!sym || (tf !== '1D' && tf !== '1W')) continue;
 
       let endTs = Number.isFinite(s.endTs) && s.endTs >= startTs ? Number(s.endTs) : null;
+      const maxReasonableSpan = tf === '1W'
+        ? (Math.max(steps, 1) * 10 * DAY_SEC + 28 * DAY_SEC)
+        : (Math.max(steps, 1) * 2.3 * DAY_SEC + 21 * DAY_SEC);
+      if (endTs != null && steps > 0 && (endTs - startTs) > maxReasonableSpan) {
+        endTs = null;
+      }
       const k = keyOf(sym, tf);
       const exactTimes = timesByKey[k];
       if (endTs == null && exactTimes && exactTimes.length) {
@@ -1064,6 +1070,559 @@
     return Math.min(1, +((b - a) / (de - ds)).toFixed(4));
   }
 
+  // ---- 9. 单品种复盘战绩与开平仓明细聚合引擎（全周期默认汇总 · 跨库去重 · 分批平仓合并 · 多币隔离） ----
+  const ANALYTICS_TF_ORDER = ['1D', '1W', '4H', '1H', '15m'];
+
+  function normalizeTickerSym(rawSym, rawSymbol) {
+    const a = String(rawSym || '').trim();
+    if (a && !a.includes('+')) return a.toUpperCase();
+    const b = String(rawSymbol || '').trim();
+    if (!b) return '';
+    if (b.includes('/')) return b.split('/')[0].trim().toUpperCase();
+    return b.toUpperCase();
+  }
+
+  function sessionSymbolsOf(s) {
+    if (!s || typeof s !== 'object') return [];
+    if (s.mode === 'crypto_intraday') {
+      if (Array.isArray(s.symbols) && s.symbols.length) {
+        return [...new Set(s.symbols.map(x => String(x || '').trim().toUpperCase()).filter(Boolean))];
+      }
+      return [...new Set(String(s.sym || '').split('+').map(x => x.trim().toUpperCase()).filter(Boolean))];
+    }
+    const sym = normalizeTickerSym(s.sym, s.symbol);
+    return sym ? [sym] : [];
+  }
+
+  function tradeRecKeyOf(r, fallbackSym) {
+    if (!r || typeof r !== 'object') return '';
+    const sym = normalizeTickerSym(r.sym, r.symbol) || fallbackSym || '';
+    return [
+      sym,
+      r.tf || '',
+      r.pid ?? r.pos_id ?? '',
+      r.side ?? '',
+      r.entry_ts ?? r.entry_time ?? '',
+      r.exit_ts ?? r.exit_time ?? '',
+      r.ratio ?? 1,
+      Number(r.pnl_u) || 0,
+    ].join('|');
+  }
+
+  function tradePosKeyOf(r, fallbackSym) {
+    const sym = normalizeTickerSym(r.sym, r.symbol) || fallbackSym || '';
+    const explicitKey = r.pos_key || r.pos_id;
+    if (explicitKey) return `${sym}|${explicitKey}`;
+    if (r.pid == null) return `u:${tradeRecKeyOf(r, sym)}`;
+    return [sym, r.pid, r.tf || '', r.entry_ts ?? r.entry_time ?? '', r.side || '多'].join('|');
+  }
+
+  function isFinalCloseLeg(r) {
+    if (!r) return false;
+    if (r.partial === true) return false;
+    const ratio = Number(r.ratio);
+    if (Number.isFinite(ratio) && ratio > 0 && ratio < 0.999) return false;
+    return true;
+  }
+
+  function collectUniqueStrings(arr) {
+    const out = [];
+    const seen = new Set();
+    for (const v of (arr || [])) {
+      const s = String(v ?? '').trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function extractTradeEntryTags(r) {
+    if (!r || typeof r !== 'object') return [];
+    const list = [];
+    if (Array.isArray(r.review?.entryTags)) list.push(...r.review.entryTags);
+    if (Array.isArray(r.review?.entry_tags)) list.push(...r.review.entry_tags);
+    const t = r.tags;
+    if (Array.isArray(t)) {
+      list.push(...t);
+    } else if (t && typeof t === 'object') {
+      for (const k of ['entry', 'ma', 'kline', 'struct', 'mom', 'custom', 'pattern']) {
+        if (Array.isArray(t[k])) list.push(...t[k]);
+      }
+    }
+    return collectUniqueStrings(list);
+  }
+
+  function extractTradeExitTags(r) {
+    if (!r || typeof r !== 'object') return [];
+    const list = [];
+    if (Array.isArray(r.review?.exitTags)) list.push(...r.review.exitTags);
+    if (Array.isArray(r.review?.exit_tags)) list.push(...r.review.exit_tags);
+    if (Array.isArray(r.tags?.exit)) list.push(...r.tags.exit);
+    return collectUniqueStrings(list);
+  }
+
+  function finiteNumOrNull(v) {
+    if (v == null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function mergePositionLegs(legs, meta) {
+    if (!Array.isArray(legs) || !legs.length) return null;
+    const sorted = legs.slice().sort((a, b) => (Number(a.exit_ts) || 0) - (Number(b.exit_ts) || 0));
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    let pnlU = 0;
+    let capital = 0;
+    let addPnl = 0;
+    let exitW = 0;
+    let exitDen = 0;
+    let r0 = null;
+    let maxR = null;
+    let holdBars = null;
+    let closed = false;
+    let reviewNote = '';
+    let bestRevTs = -1;
+    let bestTagLeg = null;
+
+    for (const r of sorted) {
+      const pnl = Number(r.pnl_u) || 0;
+      const cap = Number(r.capital) || 0;
+      pnlU += pnl;
+      capital += cap;
+      addPnl += Number(r.add_pnl) || 0;
+      const epx = finiteNumOrNull(r.exit_price);
+      const w = cap > 0 ? cap : (Number(r.ratio) > 0 ? Number(r.ratio) : 1);
+      if (epx != null && epx > 0) { exitW += epx * w; exitDen += w; }
+      const r0Val = finiteNumOrNull(r.r0);
+      if (r0 == null && r0Val != null && r0Val > 0) r0 = r0Val;
+      const mrVal = finiteNumOrNull(r.max_r);
+      if (mrVal != null) maxR = maxR == null ? mrVal : Math.max(maxR, mrVal);
+      const hbVal = finiteNumOrNull(r.hold_bars);
+      if (hbVal != null && hbVal > 0) holdBars = holdBars == null ? hbVal : Math.max(holdBars, hbVal);
+      if (isFinalCloseLeg(r)) closed = true;
+      const revTs = Number(r.review?.updatedAt) || 0;
+      if (revTs > 0 && revTs >= bestRevTs) {
+        bestRevTs = revTs;
+        bestTagLeg = r;
+        if (r.review?.note) reviewNote = String(r.review.note).trim().slice(0, 240);
+      } else {
+        if (r.review?.note && !reviewNote) reviewNote = String(r.review.note).trim().slice(0, 240);
+        if (!bestTagLeg && isFinalCloseLeg(r)) bestTagLeg = r;
+      }
+    }
+
+    const refLeg = bestTagLeg || last;
+    let entryTags = extractTradeEntryTags(refLeg);
+    if (!entryTags.length) {
+      for (const r of sorted) {
+        const et = extractTradeEntryTags(r);
+        if (et.length) { entryTags = et; break; }
+      }
+    }
+    let exitTags = extractTradeExitTags(refLeg);
+    if (!exitTags.length) {
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const xt = extractTradeExitTags(sorted[i]);
+        if (xt.length) { exitTags = xt; break; }
+      }
+    }
+
+    const lastRFinal = finiteNumOrNull(last.r_final);
+    const rFinal = r0
+      ? +(pnlU / r0).toFixed(2)
+      : (lastRFinal != null ? +lastRFinal.toFixed(2) : null);
+    const entryAvg = Number(first.entry) || 0;
+    const exitAvg = exitDen > 0 ? +(exitW / exitDen).toPrecision(8) : (Number(last.exit_price) || 0);
+    const entryTs = finiteNumOrNull(first.entry_ts);
+    const exitTs = finiteNumOrNull(last.exit_ts);
+    const entries = Array.isArray(first.entries) && first.entries.length ? first.entries : [];
+    const adds = Math.max(0, Number(last.adds ?? first.adds) || Math.max(0, entries.length - 1));
+    const tf = String(first.tf || meta.tf || '1D').trim();
+    const sym = normalizeTickerSym(first.sym, first.symbol) || meta.sym || '';
+    if (holdBars == null && entryTs != null && exitTs != null && exitTs > entryTs) {
+      const stepSec = TF_SEC[tf] || DAY_SEC;
+      holdBars = Math.max(1, Math.round((exitTs - entryTs) / stepSec));
+    }
+
+    return {
+      uid: meta.sessionId != null ? `s:${meta.sessionId}:${tradePosKeyOf(first, sym)}` : `j:${tradePosKeyOf(first, sym)}`,
+      sym,
+      tf,
+      source: meta.source, // 'trainer' | 'manual'
+      mode: meta.mode || (['4H', '1H', '15m'].includes(tf) ? 'crypto_intraday' : 'trainer'),
+      sessionId: meta.sessionId ?? null,
+      sessionCond: meta.sessionCond || null,
+      side: first.side === '空' ? '空' : '多',
+      leverage: Math.max(1, Number(first.leverage) || 1),
+      adds,
+      closed,
+      entryTs,
+      exitTs,
+      entryTime: String(first.entry_time || (entryTs ? fmtYmdUtc(entryTs) : '—')),
+      exitTime: String(last.exit_time || (exitTs ? fmtYmdUtc(exitTs) : '—')),
+      holdBars,
+      entryAvg,
+      exitAvg,
+      capital: +capital.toFixed(2),
+      pnlU: +pnlU.toFixed(2),
+      pnlPct: capital > 0 ? +((pnlU / capital) * 100).toFixed(2) : 0,
+      addPnl: +addPnl.toFixed(2),
+      rFinal,
+      maxR: maxR != null ? +maxR.toFixed(2) : null,
+      exitReason: String(last.exit_reason || last.reason || '').trim(),
+      entryTags,
+      exitTags,
+      reviewNote,
+      exits: sorted.map(r => {
+        const legExitTs = finiteNumOrNull(r.exit_ts);
+        const legRFinal = finiteNumOrNull(r.r_final);
+        return {
+          exitTime: String(r.exit_time || (legExitTs != null ? fmtYmdUtc(legExitTs) : '—')),
+          exitTs: legExitTs,
+          exitPrice: Number(r.exit_price) || 0,
+          ratio: Number(r.ratio) || 1,
+          partial: !isFinalCloseLeg(r),
+          capital: +(Number(r.capital) || 0).toFixed(2),
+          pnlU: +(Number(r.pnl_u) || 0).toFixed(2),
+          rFinal: legRFinal != null ? +legRFinal.toFixed(2) : null,
+          reason: String(r.exit_reason || r.reason || '').trim(),
+        };
+      }),
+    };
+  }
+
+  function computeMetricsForTrades(closedTrades, sessionCount, abortedSessionCount) {
+    const chrono = (closedTrades || []).slice().sort((a, b) => (a.exitTs || 0) - (b.exitTs || 0) || (a.entryTs || 0) - (b.entryTs || 0));
+    const tradeCount = chrono.length;
+    let wins = 0;
+    let losses = 0;
+    let flats = 0;
+    let longCount = 0;
+    let longWins = 0;
+    let shortCount = 0;
+    let shortWins = 0;
+    let totalPnl = 0;
+    let grossWin = 0;
+    let grossLoss = 0;
+    let totalAddPnl = 0;
+    let rSum = 0;
+    let rCnt = 0;
+    let maxRSum = 0;
+    let maxRCnt = 0;
+    let holdSum = 0;
+    let holdCnt = 0;
+    let maxWin = null;
+    let maxLoss = null;
+    const equityCurve = [{ i: 0, exitTs: null, pnlU: 0, cumPnl: 0 }];
+    let cum = 0;
+
+    for (let idx = 0; idx < chrono.length; idx++) {
+      const p = chrono[idx];
+      const pnl = Number(p.pnlU) || 0;
+      totalPnl += pnl;
+      totalAddPnl += Number(p.addPnl) || 0;
+      cum += pnl;
+      equityCurve.push({ i: idx + 1, exitTs: p.exitTs, pnlU: +pnl.toFixed(2), cumPnl: +cum.toFixed(2) });
+
+      if (p.side === '空') {
+        shortCount++;
+        if (pnl > 0) shortWins++;
+      } else {
+        longCount++;
+        if (pnl > 0) longWins++;
+      }
+
+      if (pnl > 0) {
+        wins++;
+        grossWin += pnl;
+        maxWin = maxWin == null ? pnl : Math.max(maxWin, pnl);
+      } else if (pnl < 0) {
+        losses++;
+        grossLoss += pnl;
+        maxLoss = maxLoss == null ? pnl : Math.min(maxLoss, pnl);
+      } else {
+        flats++;
+      }
+      if (Number.isFinite(p.rFinal)) { rSum += p.rFinal; rCnt++; }
+      if (Number.isFinite(p.maxR)) { maxRSum += p.maxR; maxRCnt++; }
+      if (Number.isFinite(p.holdBars)) { holdSum += p.holdBars; holdCnt++; }
+    }
+
+    const winRate = tradeCount > 0 ? +((wins / tradeCount) * 100).toFixed(1) : null;
+    const longWinRate = longCount > 0 ? +((longWins / longCount) * 100).toFixed(1) : null;
+    const shortWinRate = shortCount > 0 ? +((shortWins / shortCount) * 100).toFixed(1) : null;
+    const avgPnl = tradeCount > 0 ? +(totalPnl / tradeCount).toFixed(2) : null;
+    const avgWin = wins > 0 ? +(grossWin / wins).toFixed(2) : null;
+    const avgLoss = losses > 0 ? +(Math.abs(grossLoss) / losses).toFixed(2) : null;
+    const payoffRatio = (avgWin != null && avgLoss != null && avgLoss > 0) ? +(avgWin / avgLoss).toFixed(2) : null;
+    const profitFactor = grossLoss < 0 ? +(grossWin / Math.abs(grossLoss)).toFixed(2) : null;
+
+    return {
+      sessionCount,
+      abortedSessionCount,
+      tradeCount,
+      wins,
+      losses,
+      flats,
+      winRate,
+      longCount,
+      longWins,
+      longWinRate,
+      shortCount,
+      shortWins,
+      shortWinRate,
+      totalPnl: +totalPnl.toFixed(2),
+      grossWin: +grossWin.toFixed(2),
+      grossLoss: +grossLoss.toFixed(2),
+      totalAddPnl: +totalAddPnl.toFixed(2),
+      avgPnl,
+      avgWin,
+      avgLoss,
+      payoffRatio,
+      profitFactor,
+      maxWin: maxWin != null ? +maxWin.toFixed(2) : null,
+      maxLoss: maxLoss != null ? +maxLoss.toFixed(2) : null,
+      avgR: rCnt > 0 ? +(rSum / rCnt).toFixed(2) : null,
+      avgMaxR: maxRCnt > 0 ? +(maxRSum / maxRCnt).toFixed(2) : null,
+      avgHoldBars: holdCnt > 0 ? +(holdSum / holdCnt).toFixed(1) : null,
+      equityCurve,
+    };
+  }
+
+  /**
+   * 汇总指定品种的复盘局记录、去重合并后的开平仓仓位与胜率/盈亏/R 倍数统计。
+   * - 默认 tfFilter = 'ALL'（直接汇总该品种全周期全部复盘战绩）；
+   * - 加密多币联练局严格只归集该单品种的交易与盈亏，不混算其他币种；
+   * - 跳过「进行中/放弃/中断」局中的交易，且登记去重防经由 journal 回流。
+   */
+  function computeSymbolReplayAnalytics({
+    sym,
+    sessions = [],
+    journal = [],
+    tfFilter = 'ALL',
+    sourceFilter = 'all',
+  } = {}) {
+    const targetSym = String(sym || '').trim().toUpperCase();
+    const normTfFilter = (tfFilter && tfFilter !== 'ALL' && TF_SEC[tfFilter]) ? tfFilter : 'ALL';
+    const normSrcFilter = (sourceFilter === 'trainer' || sourceFilter === 'manual') ? sourceFilter : 'all';
+
+    if (!targetSym) {
+      return {
+        sym: '',
+        tfFilter: normTfFilter,
+        sourceFilter: normSrcFilter,
+        tfCounts: {},
+        availableTfs: [],
+        summary: computeMetricsForTrades([], 0, 0),
+        trades: [],
+        sessions: [],
+      };
+    }
+
+    const seenTradeIds = new Set();
+    const seenRecKeys = new Set();
+    const markSeen = (r, fbSym) => {
+      if (r?.trade_id) seenTradeIds.add(String(r.trade_id));
+      const rk = tradeRecKeyOf(r, fbSym);
+      if (rk) seenRecKeys.add(rk);
+    };
+    const isSeen = (r, fbSym) => (r?.trade_id && seenTradeIds.has(String(r.trade_id))) || seenRecKeys.has(tradeRecKeyOf(r, fbSym));
+
+    const allCompletedPositions = [];
+    const allSessionRows = [];
+
+    // 1) 遍历 PracticeStore 全部历史局（跳过进行中）
+    for (const s of (sessions || [])) {
+      if (!s || typeof s !== 'object') continue;
+      const cond = String(s.cond || '完成');
+      if (cond === '进行中') continue;
+
+      const symsInSession = sessionSymbolsOf(s);
+      if (!symsInSession.includes(targetSym)) continue;
+
+      const isValidForStats = cond === '完成' || cond === '爆仓';
+      const sTf = String(s.tf || (s.mode === 'crypto_intraday' ? '1H' : '1D')).trim();
+      const sMode = s.mode === 'crypto_intraday' ? 'crypto_intraday' : 'trainer';
+      const sGroups = new Map();
+
+      for (const r of (Array.isArray(s.trades) ? s.trades : [])) {
+        if (!r || typeof r !== 'object') continue;
+        const rSym = normalizeTickerSym(r.sym, r.symbol) || (symsInSession.length === 1 ? symsInSession[0] : '');
+        if (rSym !== targetSym) continue;
+        if (!isValidForStats) {
+          markSeen(r, targetSym);
+          continue;
+        }
+        if (isSeen(r, targetSym)) continue;
+        markSeen(r, targetSym);
+        const pk = tradePosKeyOf(r, targetSym);
+        if (!sGroups.has(pk)) sGroups.set(pk, []);
+        sGroups.get(pk).push(r);
+      }
+
+      const sessionClosedTrades = [];
+      for (const legs of sGroups.values()) {
+        const pos = mergePositionLegs(legs, {
+          sessionId: s.id ?? null,
+          source: 'trainer',
+          mode: sMode,
+          sessionCond: cond,
+          sym: targetSym,
+          tf: sTf,
+        });
+        if (pos && pos.closed) {
+          sessionClosedTrades.push(pos);
+          allCompletedPositions.push(pos);
+        }
+      }
+      sessionClosedTrades.sort((a, b) => (b.exitTs || 0) - (a.exitTs || 0));
+
+      // 单品种局内盈亏：优先按该品种已完成仓位之和，避免多币联练局混入其他币种盈亏
+      const isMultiSym = symsInSession.length > 1;
+      let symPnl = 0;
+      const sPnlNum = finiteNumOrNull(s.pnl);
+      if (sessionClosedTrades.length > 0) {
+        symPnl = +sessionClosedTrades.reduce((acc, t) => acc + t.pnlU, 0).toFixed(2);
+      } else if (!isMultiSym && sPnlNum != null) {
+        symPnl = +sPnlNum.toFixed(2);
+      } else if (isMultiSym && Array.isArray(s.perSymbol)) {
+        const ps = s.perSymbol.find(x => String(x?.sym || '').toUpperCase() === targetSym);
+        const psPnl = finiteNumOrNull(ps?.pnl);
+        if (psPnl != null) symPnl = +psPnl.toFixed(2);
+      }
+
+      const sWins = sessionClosedTrades.filter(t => t.pnlU > 0).length;
+      const sCount = sessionClosedTrades.length;
+      const rVals = sessionClosedTrades.map(t => t.rFinal).filter(Number.isFinite);
+      const stepSec = TF_SEC[sTf] || DAY_SEC;
+      const stepsCnt = Math.max(0, Math.floor(Number(s.steps) || 0));
+      const startTs = finiteNumOrNull(s.startTs);
+      const rawEndTs = finiteNumOrNull(s.endTs);
+      let endTs = (rawEndTs != null && startTs != null && rawEndTs >= startTs) ? rawEndTs : null;
+      if (endTs != null && startTs != null && stepsCnt > 0) {
+        const maxReasonableSpan = sTf === '1W'
+          ? (stepsCnt * 10 * DAY_SEC + 28 * DAY_SEC)
+          : (sTf === '1D' ? (stepsCnt * 2.3 * DAY_SEC + 21 * DAY_SEC) : (stepsCnt * stepSec * 2 + 2 * stepSec));
+        if ((endTs - startTs) > maxReasonableSpan) endTs = null;
+      }
+      if (endTs == null && startTs != null) {
+        const estEnd = startTs + stepsCnt * stepSec;
+        const maxTrExit = sessionClosedTrades.reduce((mx, t) => (Number.isFinite(t.exitTs) && t.exitTs > mx ? t.exitTs : mx), 0);
+        endTs = Math.max(estEnd, maxTrExit || 0);
+      }
+      const ddNum = finiteNumOrNull(s.ddActual);
+
+      allSessionRows.push({
+        id: s.id ?? null,
+        ts: Number(s.ts) || 0,
+        mode: sMode,
+        source: 'trainer',
+        tf: sTf,
+        isMultiSym,
+        symbols: symsInSession,
+        symLabel: symsInSession.join('+'),
+        startTs,
+        endTs,
+        steps: stepsCnt,
+        maxSteps: Math.max(0, Math.floor(Number(s.maxSteps) || stepsCnt)),
+        cond,
+        isValidForStats,
+        endReason: String(s.endReason || cond),
+        durSec: Math.max(0, Math.round(Number(s.durSec) || 0)),
+        drill: String(s.drill || ''),
+        desc: String(s.desc || ''),
+        tradeCount: sCount,
+        wins: sWins,
+        winRate: sCount > 0 ? +((sWins / sCount) * 100).toFixed(1) : null,
+        pnl: symPnl,
+        avgR: rVals.length ? +(rVals.reduce((a, b) => a + b, 0) / rVals.length).toFixed(2) : null,
+        ddActual: ddNum != null ? +ddNum.toFixed(1) : null,
+        trades: sessionClosedTrades,
+        raw: s,
+      });
+    }
+
+    // 2) 遍历手动/自由复盘日志（仅收纳尚未在 PracticeStore 中出现过的记录）
+    const journalGroups = new Map();
+    for (const r of (journal || [])) {
+      if (!r || typeof r !== 'object') continue;
+      const rSym = normalizeTickerSym(r.sym, r.symbol);
+      if (rSym !== targetSym) continue;
+      if (isSeen(r, targetSym)) continue;
+      markSeen(r, targetSym);
+      const pk = tradePosKeyOf(r, targetSym);
+      const gk = r.session_id != null ? `s:${r.session_id}:${pk}` : `j:${pk}`;
+      if (!journalGroups.has(gk)) {
+        journalGroups.set(gk, {
+          meta: {
+            sessionId: r.session_id ?? null,
+            source: r.mode === 'trainer' ? 'trainer' : 'manual',
+            mode: ['4H', '1H', '15m'].includes(String(r.tf || '')) ? 'crypto_intraday' : (r.mode === 'trainer' ? 'trainer' : 'manual'),
+            sessionCond: null,
+            sym: targetSym,
+            tf: String(r.tf || '1D').trim(),
+          },
+          legs: [],
+        });
+      }
+      journalGroups.get(gk).legs.push(r);
+    }
+
+    for (const { meta, legs } of journalGroups.values()) {
+      const pos = mergePositionLegs(legs, meta);
+      if (pos && pos.closed) allCompletedPositions.push(pos);
+    }
+
+    // 3) 按来源口径过滤（与详情页顶部「全部 / 仅盲测 / 仅手动」严格联动）
+    const srcMatch = src => normSrcFilter === 'all' || src === normSrcFilter;
+    const srcTrades = allCompletedPositions.filter(p => srcMatch(p.source));
+    const srcSessions = allSessionRows.filter(s => srcMatch(s.source));
+
+    // 4) 统计各周期计数（供全部周期 / 单周期切换胶囊展示）
+    const tfCounts = Object.create(null);
+    const ensureTfCount = tf => {
+      if (!tfCounts[tf]) tfCounts[tf] = { trades: 0, sessions: 0 };
+      return tfCounts[tf];
+    };
+    for (const t of srcTrades) ensureTfCount(t.tf).trades++;
+    for (const s of srcSessions) ensureTfCount(s.tf).sessions++;
+
+    const availableTfs = Object.keys(tfCounts).sort((a, b) => {
+      const ia = ANALYTICS_TF_ORDER.indexOf(a);
+      const ib = ANALYTICS_TF_ORDER.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    });
+
+    // 5) 应用周期过滤并排序输出
+    const filteredTrades = (normTfFilter === 'ALL' ? srcTrades : srcTrades.filter(t => t.tf === normTfFilter))
+      .slice()
+      .sort((a, b) => (b.exitTs || 0) - (a.exitTs || 0) || (b.entryTs || 0) - (a.entryTs || 0));
+
+    const filteredSessions = (normTfFilter === 'ALL' ? srcSessions : srcSessions.filter(s => s.tf === normTfFilter))
+      .slice()
+      .sort((a, b) => (b.ts || 0) - (a.ts || 0) || (Number(b.id) || 0) - (Number(a.id) || 0));
+
+    const validSessions = filteredSessions.filter(s => s.isValidForStats);
+    const abortedSessions = filteredSessions.filter(s => !s.isValidForStats);
+    const summary = computeMetricsForTrades(filteredTrades, validSessions.length, abortedSessions.length);
+
+    return {
+      sym: targetSym,
+      tfFilter: normTfFilter,
+      sourceFilter: normSrcFilter,
+      tfCounts,
+      availableTfs,
+      summary,
+      trades: filteredTrades,
+      sessions: filteredSessions,
+    };
+  }
+
   return {
     DAY_SEC,
     TF_SEC,
@@ -1096,5 +1655,6 @@
     computeAdaptiveBucketCount,
     computeYearTicks,
     checkBackfillSpanRatio,
+    computeSymbolReplayAnalytics,
   };
 });
