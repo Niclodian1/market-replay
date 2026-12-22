@@ -4912,6 +4912,7 @@
               <option value="ALL"${ST.historySymFilter === 'ALL' ? ' selected' : ''}>全部品种</option>
               ${C().SYMBOL_ORDER.map(s => `<option value="${s}"${ST.historySymFilter === s ? ' selected' : ''}>${s}</option>`).join('')}
             </select>
+            <button type="button" class="cd-btn" id="cdHistCalBtn" title="打开复盘日历按月查看每日复盘次数、平均盈亏与胜率">📅 日历</button>
           </div>
           <div class="cd-stat-grid">
             <div class="cd-stat-box"><span>完赛局数</span><b>${finished.length}</b></div>
@@ -4957,6 +4958,11 @@
 
     document.getElementById('cdHistTf')?.addEventListener('change', e => { ST.historyTfFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdHistSym')?.addEventListener('change', e => { ST.historySymFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistCalBtn')?.addEventListener('click', async () => {
+      const opts = { sym: ST.historySymFilter || 'ALL', mode: 'crypto' };
+      if (typeof root.openReviewCalendar === 'function') root.openReviewCalendar(opts);
+      else await root.LazyFeatures?.ensure?.('calendar').then(() => root.openReviewCalendar?.(opts)).catch(() => {});
+    });
     document.getElementById('cdHistTotalCurveBtn')?.addEventListener('click', () => {
       const allH = getCryptoHistory().filter(s => {
         if (ST.historyTfFilter !== 'ALL' && s.tf !== ST.historyTfFilter) return false;
@@ -5078,7 +5084,7 @@
 
   function onKeyDown(e) {
     if (!ST.open) return;
-    if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.()
+    if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.() || root.isReviewCalendarOpen?.()
       || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
       || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
       || !!document.getElementById('qbankModalBackdrop')) return;

@@ -12,9 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261222t6">
+<link rel="stylesheet" href="dist/main.min.css?v=20261222t7">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t6">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t7">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
@@ -183,6 +183,10 @@
         <button type="button" class="btn btn-tag-studio" id="tagStudioBtn" title="打开标签管理与历史统计 (快捷键 T)">
           <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 8.2V3.4A1.2 1.2 0 0 1 3.4 2.2h4.8l5.6 5.6-5.6 5.6-6-5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="5.4" cy="5.4" r="1" fill="currentColor"/></svg>
           <span>标签</span><span class="pop-count" id="tagStudioBadge"></span>
+        </button>
+        <button type="button" class="btn btn-review-cal" id="reviewCalendarBtn" title="打开复盘日历：按月查看每日复盘次数、平均盈亏与平均胜率 (快捷键 C)">
+          <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M2.4 6.5h11.2M5.5 2v2.4M10.5 2v2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          <span>日历</span>
         </button>
         <div class="seg seg-mode" id="replayToggle">
           <button id="replayBtn" title="从任意日期开始逐根回放, 可模拟开平仓">进入复盘</button>
@@ -519,6 +523,7 @@
         <div style="display:flex;gap:6px;margin-bottom:10px">
           <button type="button" class="btn" id="prOpenInboxBtn" style="flex:1;justify-content:center">📥 收件箱</button>
           <button type="button" class="btn" id="prOpenStatsBtn" style="flex:1;justify-content:center">📊 实盘统计</button>
+          <button type="button" class="btn" id="prOpenCalendarBtn" style="flex:1;justify-content:center" title="按月查看每日复盘次数、平均盈亏与胜率">📅 复盘日历</button>
         </div>
         <h3>练习战绩 <span class="h3-sub" id="trStatMode"></span></h3>
         <div id="trTagEntryBar" class="tr-tag-entry-bar"></div>
@@ -597,7 +602,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script defer src="lightweight-charts-v5.standalone.production.js"></script>
-<script defer src="dist/core.bundle.js?v=20261222t6"></script>
+<script defer src="dist/core.bundle.js?v=20261222t7"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

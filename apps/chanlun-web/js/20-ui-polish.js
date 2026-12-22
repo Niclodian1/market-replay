@@ -744,6 +744,7 @@
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
+              <div class="km-row"><span>打开 / 关闭月度复盘日历</span><span><kbd>C</kbd></span></div>
               <div class="km-row"><span>1D/1W 复盘/练习下钻找买点（支持分屏/MACD/浮盈加仓）</span><span><kbd>D</kbd></span></div>
               <div class="km-row"><span>手动复盘当前 K 线收入题库</span><span><kbd>M</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
@@ -1509,6 +1510,7 @@
       || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
       || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
       || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+      || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
       || qbankOpen
       || !!document.getElementById('qbankModalBackdrop');
     if (base || !opts?.includeOverlays) return base;
@@ -1619,11 +1621,12 @@
       }).observe(sideTabs);
     }
 
-    // 全局热键: Cmd/Ctrl+K 搜品种 · G 开关逻辑台 · ? 快捷键帮助 · 逐层 Esc
+    // 全局热键: Cmd/Ctrl+K 搜品种 · G 开关逻辑台 · T 标签 · C 复盘日历 · ? 快捷键帮助 · 逐层 Esc
     window.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         if (eqmOpen || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
-          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())) return;
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())) return;
         e.preventDefault();
         window.toggleSymPalette();
         return;
@@ -1641,6 +1644,9 @@
         }
         if (tagOpen) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
+        }
+        if (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen()) {
+          e.preventDefault(); e.stopImmediatePropagation(); window.closeReviewCalendar?.(); return;
         }
         if (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen()) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTraderReplay?.(); return;
@@ -1687,6 +1693,7 @@
           || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
           || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
           || !!document.getElementById('qbankModalBackdrop'));
       const anyOverlayOpen = topModalOpen || paletteOpen || kbdOpen
@@ -1722,6 +1729,7 @@
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
           || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
           || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
           || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
@@ -1730,6 +1738,19 @@
         e.preventDefault();
         if (typeof window.toggleTagStudio === 'function') window.toggleTagStudio();
         else window.LazyFeatures?.ensure('tags').then(() => window.toggleTagStudio?.());
+      } else if (e.key.toLowerCase() === 'c') {
+        if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
+          || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+          || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+          || !!document.getElementById('qbankModalBackdrop')) return;
+        if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+        e.preventDefault();
+        if (typeof window.toggleReviewCalendar === 'function') window.toggleReviewCalendar();
+        else window.LazyFeatures?.ensure('calendar').then(() => window.toggleReviewCalendar?.());
       } else if (typeof inReplay === 'function' && inReplay() && !(typeof trLocked === 'function' && trLocked())) {
         // 普通复盘模式键盘控制：← / → 前后步进，Space 播放/暂停（无弹层打开时）
         if (anyOverlayOpen) return;

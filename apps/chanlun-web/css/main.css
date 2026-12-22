@@ -143,7 +143,7 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
   .tb-overlays #maPeriods, .tb-ma-inline { display: none !important; }
   .tb-pop-btn .tb-lbl { display: none; }
   .sym-trigger .sym-mkt { display: none; }
-  .btn-logic-studio, .btn-tag-studio { padding: 4px 6px; }
+  .btn-logic-studio, .btn-tag-studio, .btn-review-cal { padding: 4px 6px; }
   .tb-modes .btn { padding: 4px 6px; }
   .seg button { padding: 3px 6px; }
   .seg-mode button { padding: 4px 7px; }
@@ -1735,7 +1735,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   body.mode-replay .sym-trigger .sym-mkt, body.mode-trainer .sym-trigger .sym-mkt { display: none; }
   .sym-trigger .sym-mkt { font-size: 10px; padding: 1px 4px; flex: 0 0 auto; }
   .sym-trigger .sym-code { font-size: 14px; }
-  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #logicStudioBtn, #tagStudioBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
+  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #logicStudioBtn, #tagStudioBtn, #reviewCalendarBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
   /* 保留 indicatorPop / drawPop 包装器本身（以便内部 .pop-panel 作为底部抽屉弹出） */
   #indicatorPop, #drawPop { position: static; width: 0; height: 0; overflow: visible; margin: 0; padding: 0; }
   #tfWrap { flex: 0 0 auto; }
@@ -1934,8 +1934,8 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 .qb-prompt-box .qbp-close { padding: 3px 9px; font-size: 12px; }
 .qb-prompt-box .qbp-text { line-height: 1.55; }
 .qb-prompt-box .qbp-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
-.btn-tag-studio { background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 7px; font-weight: 600; padding: 4px 10px; gap: 5px; display: inline-flex; align-items: center; }
-.btn-tag-studio:hover, .btn-tag-studio.open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.btn-tag-studio, .btn-review-cal { background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 7px; font-weight: 600; padding: 4px 10px; gap: 5px; display: inline-flex; align-items: center; }
+.btn-tag-studio:hover, .btn-tag-studio.open, .btn-review-cal:hover, .btn-review-cal.open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
 .btn-tag-studio .pop-count.is-warn { background: var(--mode-trainer); color: #fff; }
 /* 8 种暗/亮高对比语义色变量 */
 .tone-blue { --tg: #3b82f6; }

@@ -88,6 +88,10 @@ const BUNDLES = {
   'feat-tags.bundle.js': [
     'js/28-tag-studio.js',
   ],
+  'feat-calendar.bundle.js': [
+    'js/33-review-calendar-core.js',
+    'js/33-review-calendar-ui.js',
+  ],
   'feat-drill.bundle.js': [
     'js/06-drill-core.js',
     'js/29-drill-entry.js',

@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261222t6';
+  const BUNDLE_V = '20261222t7';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -13,6 +13,16 @@
       bundle: `dist/feat-coverage.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['js/32-coverage-atlas.js'],
       onReady() {},
+    },
+    calendar: {
+      bundle: `dist/feat-calendar.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/33-review-calendar-core.js', 'js/33-review-calendar-ui.js'],
+      onReady() {
+        if (typeof window.setupReviewCalendar === 'function' && !window._reviewCalBooted) {
+          window._reviewCalBooted = true;
+          try { window.setupReviewCalendar(); } catch (e) { console.warn('[lazy:calendar]', e); }
+        }
+      },
     },
     cryptoDrill: {
       bundle: `dist/feat-crypto-drill.bundle.js?v=${BUNDLE_V}`,
@@ -233,6 +243,28 @@
       if (!_loaded.has('tags')) await ensure('tags');
       window.toggleTagStudio?.();
     });
+    ['reviewCalendarBtn', 'prOpenCalendarBtn'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener('pointerenter', () => { ensure('calendar').catch(() => {}); }, { once: true, passive: true });
+      btn.addEventListener('click', async e => {
+        e.preventDefault();
+        try {
+          if (!_loaded.has('calendar')) await ensure('calendar');
+          if (id === 'reviewCalendarBtn') window.toggleReviewCalendar?.();
+          else window.openReviewCalendar?.();
+        } catch (err) {
+          console.warn('[lazy:calendar]', err);
+          window.showToast?.('⚠ 复盘日历模块加载失败，请刷新重试', 'warn', 2600);
+        }
+      });
+    });
+    try {
+      const wantCal = location.hash === '#review-calendar' || new URLSearchParams(location.search).get('view') === 'review-calendar';
+      if (wantCal) {
+        ensure('calendar').then(() => window.openReviewCalendar?.()).catch(() => {});
+      }
+    } catch {}
 
     // 4. 结构工作台与「结构」Tab
     document.querySelector('[data-side-tab="struct"]')?.addEventListener('click', () => { ensure('struct').catch(() => {}); }, { once: true });

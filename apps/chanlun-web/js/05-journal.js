@@ -898,6 +898,7 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null
     : { market: [], entry: [], ma: [], kline: [], struct: [], mom: [], custom: [], pattern: [], exit: [] };
   return {
     trade_id: tradeId,
+    closed_wall_ts: Date.now(),
     pos_key: posKey,
     session_id: isTrainer ? (TR.archiveId ?? null) : null,
     sym: pos.sym || currentSym,
@@ -1432,7 +1433,7 @@ function setupJournal(){
     if (lsRoot && !lsRoot.hidden) return;
     if (window.isTopModalBlocking?.({ includeOverlays: true })
       || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
-      || window.isEquityCurveModalOpen?.() || window.isCryptoDrillOpen?.() || window.isCoverageAtlasOpen?.()) return;
+      || window.isEquityCurveModalOpen?.() || window.isCryptoDrillOpen?.() || window.isCoverageAtlasOpen?.() || window.isReviewCalendarOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
     e.preventDefault();

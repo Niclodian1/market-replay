@@ -503,6 +503,7 @@
         ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
         ${tile('crypto-drill', '🪙', '加密复盘', !!window.isCryptoDrillOpen?.())}
         ${tile('coverage', '◷', covLbl, false)}
+        ${tile('review-calendar', '📅', '复盘日历', !!window.isReviewCalendarOpen?.())}
         ${tile('logic-studio', '🧭', '逻辑工坊', false)}
         ${tile('tag-studio', '🏷', (() => { const b = document.getElementById('tagStudioBadge')?.textContent?.trim(); return b ? `标签管理 (${b})` : '标签管理'; })(), false)}
       </div>
@@ -603,6 +604,9 @@
         window.openCryptoDrill?.();
       } else if (act === 'coverage') {
         window.CoverageUI?.openAtlas?.({ tab: 'market' });
+      } else if (act === 'review-calendar') {
+        await window.LazyFeatures?.ensure('calendar');
+        window.openReviewCalendar?.();
       } else if (act === 'logic-studio') {
         await window.LazyFeatures?.ensure('logic');
         window.openLogicStudio?.();
