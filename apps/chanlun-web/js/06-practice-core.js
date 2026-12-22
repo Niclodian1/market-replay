@@ -120,7 +120,38 @@ function batchRows(sessions, horizon, filters={}){
   }
   return rows;
 }
-const api={VERSION,HORIZONS,validBar,features,outcomes,positions,opportunityRows,batchRows};
+function sanitizeResumePositions(openPositions){
+  if(!Array.isArray(openPositions))return [];
+  const out=[];
+  for(const raw of openPositions){
+    if(!raw||typeof raw!=='object')continue;
+    const side=raw.side==='空'?'空':(raw.side==='多'?'多':null);
+    if(!side||!Array.isArray(raw.entries)||!raw.entries.length)continue;
+    const entries=[];
+    for(const e of raw.entries){
+      if(!e||typeof e!=='object')continue;
+      const price=Number(e.price), capital=Number(e.capital), leverage=Number(e.leverage)||1;
+      if(!(price>0)||!(capital>0)||!(leverage>0))continue;
+      entries.push({...e,price,capital,leverage});
+    }
+    if(!entries.length)continue;
+    out.push({...raw,side,entries});
+  }
+  return out;
+}
+function deriveResumeBalance(session, fallbackCapital=100000){
+  const cap0=Number.isFinite(Number(session?.capital0))&&Number(session.capital0)>0
+    ? Number(session.capital0)
+    : (Number.isFinite(Number(session?.capital))&&Number(session.capital)>0 ? Number(session.capital) : fallbackCapital);
+  if(Number.isFinite(Number(session?.availBal))&&Number(session.availBal)>=0){
+    return +Number(session.availBal).toFixed(6);
+  }
+  const realized=(Array.isArray(session?.trades)?session.trades:[]).reduce((a,r)=>a+(Number(r?.pnl_u)||0),0);
+  const openPos=sanitizeResumePositions(session?.openPositions);
+  const lockedMargin=openPos.reduce((a,p)=>a+(Number(p.entries?.[0]?.capital)||0),0);
+  return +Math.max(0, cap0 + realized - lockedMargin).toFixed(6);
+}
+const api={VERSION,HORIZONS,validBar,features,outcomes,positions,opportunityRows,batchRows,sanitizeResumePositions,deriveResumeBalance};
 root.PracticeCore=api;
 if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

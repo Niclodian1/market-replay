@@ -1312,20 +1312,193 @@ function currentPracticeStats(){
 }
 function trSessionRow(cond){
   const cap0=TR.capital0||INIT_CAPITAL;
-  const endCapital=cond==='进行中'?acctEquity():(TR.endCapital??acctBal());
+  const isLive = cond === '进行中';
+  const endCapital=isLive?acctEquity():(TR.endCapital??acctBal());
   const cb=typeof curBar==='function'?curBar():null;
   const liveEnd=(cb&&Number.isFinite(cb.time)&&cb.time>=(TR.startTs||0))?cb.time:TR.startTs;
-  const endTs=(cond!=='进行中'&&Number.isFinite(TR.endTs)&&TR.endTs>=(TR.startTs||0))?TR.endTs:liveEnd;
+  const endTs=(!isLive&&Number.isFinite(TR.endTs)&&TR.endTs>=(TR.startTs||0))?TR.endTs:liveEnd;
+  const liveDur = isLive ? Math.max(0, Math.round((Date.now() - (TR.startWallTs || Date.now())) / 1000)) : (TR.durSec || 0);
   return { id:TR.archiveId??Date.now(), ts:TR.startWallTs||Date.now(),
     sym:TR.sym, tf:TR.tf, startTs:TR.startTs, endTs, steps:TR.step, maxSteps:TR.maxStep,
     capital:cap0, capital0:cap0, endCapital:+endCapital.toFixed(2), pnl:+(endCapital-cap0).toFixed(2),
     cond, endReason:TR.endReason, drill:TR.drill||'', desc:TR.desc||'', transition:TR.transition||'',
-    durSec:TR.durSec||0, marks:(TR.marks||[]).slice(), curve:(TR.curve||[]).slice(),
+    durSec:liveDur, marks:(TR.marks||[]).slice(), curve:(TR.curve||[]).slice(),
     addGain:TR.addGain||0, ddActual:TR.ddActual||0, ddCf:TR.ddCf||0, hadAdds:!!TR.hadAdds,
     flag:false, trades:TR.session.slice(), research:TR.research||null,
-    openPositions:cond==='进行中'?positions:[],
+    openPositions:isLive?positions:[],
+    ...(isLive ? {
+      availBal: +acctBal().toFixed(6),
+      addPnlRealized: +(TR.addPnlRealized || 0).toFixed(6),
+      lookback: TR.LOOKBACK,
+      curBarTs: liveEnd,
+    } : {}),
   };
 }
+
+let _dismissedResumeId = null;
+function latestInterruptedPractice(){
+  return tsLoad().find(s => s && s.cond === '中断' && s.mode !== 'crypto_intraday' && s.sym && Number.isFinite(s.startTs)) || null;
+}
+function renderTrainerResumeBanner(){
+  const host = document.getElementById('trResumeBanner');
+  if (!host) return;
+  const s = latestInterruptedPractice();
+  if (!s || s.id === _dismissedResumeId || TR.active){
+    host.hidden = true;
+    host.innerHTML = '';
+    return;
+  }
+  const openN = Array.isArray(s.openPositions) ? s.openPositions.length : 0;
+  const closedN = Array.isArray(s.trades) ? s.trades.length : 0;
+  const maxS = Math.max(20, Number(s.maxSteps) || 200);
+  const curS = Math.max(0, Number(s.steps) || 0);
+  const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  host.hidden = false;
+  host.innerHTML = `
+    <div class="tr-rb-body">
+      <b>↩ 检测到上次中断的盲测练习</b>
+      <span>进度 ${curS}/${maxS} 步${openN ? ` · ${openN} 笔在仓持仓` : ''}${closedN ? ` · ${closedN} 次平仓` : ''}${dt ? ` · ${dt}` : ''}（继续仍保持盲测打码）</span>
+    </div>
+    <div class="tr-rb-acts">
+      <button type="button" class="btn btn-primary" data-tr-resume="${s.id}">▶ 继续本局</button>
+      <button type="button" class="btn btn-ghost" data-tr-resume-dismiss="${s.id}" title="暂时收起（仍可在历史战绩中继续）">稍后</button>
+    </div>`;
+  host.querySelector('[data-tr-resume]')?.addEventListener('click', () => {
+    closeTrainerConfig(true);
+    resumeInterruptedTrainer(s.id);
+  });
+  host.querySelector('[data-tr-resume-dismiss]')?.addEventListener('click', () => {
+    _dismissedResumeId = s.id;
+    host.hidden = true;
+  });
+}
+
+async function resumeInterruptedTrainer(sessionId){
+  window._ensureTrainerDeferredSetup?.();
+  const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : alert(msg));
+  if (TR.active){ notifyErr('当前有进行中的练习，请先结束或放弃后再恢复'); return false; }
+  if (positions.length){ notifyErr('当前有未平仓持仓，请先平仓再恢复中断练习'); return false; }
+  await PracticeStore.ready;
+  const full = typeof PracticeStore.getFull === 'function'
+    ? (await PracticeStore.getFull(sessionId))
+    : PracticeStore.list(true).find(x => x && x.id === sessionId);
+  if (!full || full.mode === 'crypto_intraday' || !full.sym || !Number.isFinite(full.startTs)){
+    notifyErr('该中断记录不完整，无法恢复');
+    return false;
+  }
+  const tf = full.tf || '1D';
+  if (typeof RETIRED_TFS !== 'undefined' ? RETIRED_TFS.has(tf) : !['1D', '1W'].includes(tf)){
+    notifyErr(`该中断局为已退役周期 ${tf}，无法继续`);
+    return false;
+  }
+  let deferredRender = false;
+  if (inReplay()){ exitReplay({ deferRender: true }); deferredRender = true; }
+  stopPlay();
+  const btn = document.getElementById('trainerBtn');
+  if (btn){ btn.disabled = true; btn.textContent = '恢复中断局…'; }
+  try {
+    await switchSymbol(full.sym, true, { deferRender: true });
+    deferredRender = true;
+    if (currentSym !== full.sym) throw new Error('标的加载失败');
+    await setTF(tf, { deferRender: true });
+    const arr = DATA.levels[activeTF]?.candles || [];
+    const startIdx = idxOfTsArr(arr, full.startTs);
+    if (startIdx == null || startIdx < 5) throw new Error('原题起点已超出当前数据范围');
+    const maxStep = Math.min(500, Math.max(20, Number(full.maxSteps) || 200));
+    const lookback = Number.isFinite(Number(full.lookback)) && Number(full.lookback) >= 20
+      ? Math.min(startIdx, Number(full.lookback))
+      : Math.min(startIdx, activeTF === '1W' ? 52 : 200);
+    const targetTs = Number.isFinite(full.curBarTs) ? full.curBarTs : full.endTs;
+    let curIdx = Number.isFinite(targetTs) ? idxOfTsArr(arr, targetTs) : null;
+    if (curIdx == null || curIdx < startIdx) curIdx = startIdx + Math.max(0, Number(full.steps) || 0);
+    curIdx = Math.min(arr.length - 1, startIdx + maxStep - 1, Math.max(startIdx, curIdx));
+    const step = Math.max(0, curIdx - startIdx);
+    const cap0 = Number(full.capital0 || full.capital) || INIT_CAPITAL;
+    const restoredPos = PracticeCore.sanitizeResumePositions(full.openPositions).map(p => structuredClone(p));
+    const availBal = PracticeCore.deriveResumeBalance(full, cap0);
+
+    TR.LOOKBACK = lookback;
+    TR.maxStep = maxStep;
+    TR.step = step;
+    TR.sym = full.sym;
+    TR.tf = activeTF;
+    TR.startIdx = startIdx;
+    TR.startTs = arr[startIdx][0];
+    TR.endTs = null;
+    TR.active = true;
+    TR.revealed = false;
+    TR.archiveId = full.id;
+    TR.capital0 = cap0;
+    TR.endCapital = cap0;
+    TR.startWallTs = Date.now() - Math.max(0, Number(full.durSec) || 0) * 1000;
+    TR.durSec = Math.max(0, Number(full.durSec) || 0);
+    TR.drill = full.drill || '';
+    TR.desc = '';
+    TR.transition = '';
+    TR.endReason = '';
+    TR.session = Array.isArray(full.trades) ? structuredClone(full.trades) : [];
+    TR.marks = Array.isArray(full.marks) ? structuredClone(full.marks) : [];
+    TR.curve = Array.isArray(full.curve) ? structuredClone(full.curve) : [];
+    TR.hadAdds = !!full.hadAdds;
+    TR.addPnlRealized = Number(full.addPnlRealized) || 0;
+    TR.research = full.research ? structuredClone(full.research) : null;
+    TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
+    prCloseDecision();
+
+    positions = restoredPos;
+    const maxPid = restoredPos.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0);
+    if (maxPid >= posSeq) posSeq = maxPid + 1;
+    acctResetTo(availBal);
+
+    enterReplay(arr[curIdx][0]);
+    deferredRender = false;
+    applyBlind(true);
+    trainerChartLock(true);
+    document.getElementById('trainerBanner').style.display = 'none';
+    PracticeStore.active(TR.archiveId);
+    if (!TR.research && typeof prBars === 'function'){
+      const vis = prBars(-Infinity, replayT, { byAvail: true, tailLimit: TR.LOOKBACK + TR.step + 2 });
+      TR.research = {
+        schema: 2, mode: 'classic', cohort: 'random', repeatOf: null, rule: 'MA20-v1',
+        selection: { drill: TR.drill || null, avoidRecent: true, candidateSource: 'resumed' },
+        market: Object.entries(MARKET_GROUPS).find(([, ss]) => ss.includes(TR.sym))?.[0] || null,
+        data: { symbol: DATA.meta?.symbol || TR.sym, timestampBasis: 'UTC epoch seconds' },
+        visibleFrom: vis[0]?.[0] ?? TR.startTs, visibleThrough: replayT, bars: vis, decisions: [], events: [],
+      };
+    } else if (TR.research && !Array.isArray(TR.research.bars) && typeof prBars === 'function'){
+      TR.research.bars = prBars(-Infinity, replayT, { byAvail: true, tailLimit: TR.LOOKBACK + TR.step + 2 });
+      TR.research.visibleThrough = replayT;
+    }
+    recordEquity();
+    prCheckpoint();
+    if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
+    startTrainerTimer();
+    updateTrainerUI();
+    lockViewport(true);
+    if (typeof alignPanes === 'function') alignPanes();
+    if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+    if (typeof setSideTab === 'function') setSideTab('trade');
+    if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
+    renderJournal();
+    renderTrainerSessions();
+    requestAnimationFrame(() => {
+      window.CoverageUI?.refresh?.();
+      if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
+    });
+    window.showToast?.(`↩ 已恢复中断盲测：进度 T+${TR.step}/${TR.maxStep}${positions.length ? ` · ${positions.length} 笔在仓持仓` : ''}`, 'ok', 3200);
+    return true;
+  } catch (e){
+    TR.active = false; TR.revealed = false; positions = [];
+    PracticeStore.active(null);
+    applyBlind(false); trainerChartLock(false);
+    if (deferredRender) try { refreshAll(); } catch {}
+    notifyErr('恢复中断局失败：' + (e?.message || e));
+    console.error(e);
+    updateTrainerUI();
+    return false;
+  }
+}
+window.resumeInterruptedTrainer = resumeInterruptedTrainer;
 let _archiveUiTimer = 0, _archiveUiRaf = 0;
 function archiveSession(cond){
   if(!TR.sym)return;
@@ -1454,6 +1627,7 @@ function renderTrainerSessions(){
         ${prSessionReview(s)}
         ${table}
         <div class="ts-actions">
+          ${s.cond === '中断' && s.mode !== 'crypto_intraday' ? '<button class="btn btn-primary ts-mini" data-act="resume" title="从上次中断的进度与在仓持仓无缝继续本局盲测">▶ 继续本局</button>' : ''}
           <button class="btn ts-mini" data-act="retry" title="用同一品种/级别/起点再盲练一局">🔄 同区间重练</button>
           <button class="btn ts-mini" data-act="flag">${s.flag ? '☆ 取消错题' : '⭐ 标记错题'}</button>
           ${nPos > 0 ? `<button class="btn ts-mini" data-act="curate" title="挑选本局有价值的交易，经人工核对收入题库">📥 核对入题库</button>` : ''}
@@ -1635,6 +1809,7 @@ function openTrainerConfig(){
   if (_trCfgRaf){ cancelAnimationFrame(_trCfgRaf); _trCfgRaf = 0; }
   _trCfgOpen = true;
   syncTrainerConfigUI();
+  renderTrainerResumeBanner();
   if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.syncStore?.()).catch(() => {});
   if (bd) window.uiMotion ? window.uiMotion.openOverlay(bd) : (bd.hidden = false);
   cfg.style.display = 'flex';
@@ -1742,6 +1917,8 @@ function setupTrainer(){
       } else if (act.dataset.act === 'curate'){
         if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(s.id));
         else window.QBankUI?.curateSession(s.id);
+      } else if (act.dataset.act === 'resume'){
+        resumeInterruptedTrainer(s.id);
       } else if (act.dataset.act === 'retry'){
         if (TR.active){ window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
         if (positions.length){ window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }

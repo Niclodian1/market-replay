@@ -2777,4 +2777,13 @@ html[data-theme="light"] .cov-depth-pill.lv-5 { color: #854d0e; background: rgba
   .eqm-readout { font-size: 11px; gap: 6px 10px; padding: 5px 8px; }
   .eqm-foot { display: none; }
 }
+/* ---- 练习中断断点续练横幅 ---- */
+.tr-resume-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 11px; margin-bottom: 10px; border-radius: 9px; background: color-mix(in srgb, var(--mode-trainer-soft) 85%, var(--surface)); border: 1px solid var(--mode-trainer-border); }
+.tr-resume-banner[hidden] { display: none; }
+.tr-rb-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.tr-rb-body b { font-size: 12.5px; color: var(--ink); }
+.tr-rb-body span { font-size: 11px; color: var(--ink-2); line-height: 1.4; }
+.tr-rb-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.tr-rb-acts .btn { padding: 4px 10px; font-size: 11.5px; }
+
 
