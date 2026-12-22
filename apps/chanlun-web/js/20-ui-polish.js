@@ -753,19 +753,20 @@
             <div class="km-sec">
               <h4>快速下单（复盘 / 练习）</h4>
               <div class="km-row"><span>快速做多 / 做空（再按收回）</span><span><kbd>B</kbd> / <kbd>S</kbd></span></div>
+              <div class="km-row"><span>按 10% / 20% / 25% 止损定仓</span><span>下单条点击预设</span></div>
               <div class="km-row"><span>一键将浮盈持仓推至保本</span><span><kbd>E</kbd></span></div>
               <div class="km-row"><span>切换止损：本根 / 波段 / ATR</span><span><kbd>L</kbd> / <kbd>P</kbd> / <kbd>A</kbd></span></div>
               <div class="km-row"><span>图上直接拖拽止损线调价</span><span>按住止损线拖动</span></div>
-              <div class="km-row"><span>确认开仓</span><span><kbd>Enter</kbd></span></div>
-              <div class="km-row"><span>展开 / 收起更多开仓设置</span><span><kbd>H</kbd></span></div>
+              <div class="km-row"><span>确认开仓 / 展开更多设置</span><span><kbd>Enter</kbd> / <kbd>H</kbd></span></div>
               <div class="km-row"><span>练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
               <div class="km-row"><span>套用下单信号模板</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
             </div>
             <div class="km-sec">
-              <h4>复盘 / 练习步进与测距</h4>
-              <div class="km-row"><span>复盘步进上 / 下一根</span><span><kbd>←</kbd> / <kbd>→</kbd></span></div>
-              <div class="km-row"><span>复盘播放/暂停 · 盲测下一根</span><span><kbd>Space</kbd> / <kbd>→</kbd></span></div>
+              <h4>步进、测距与资金曲线</h4>
+              <div class="km-row"><span>复盘前后步进 / 盲测下一根</span><span><kbd>←</kbd> / <kbd>→</kbd> · <kbd>Space</kbd></span></div>
+              <div class="km-row"><span>练习 / 加密演练快进 5 根（遇事件自动停）</span><span><kbd>Shift</kbd> + <kbd>→</kbd></span></div>
               <div class="km-row"><span>两点测距（幅度 / 根数）</span><span><kbd>Shift</kbd> + 单击起终点</span></div>
+              <div class="km-row"><span>资金曲线放大窗缩放 / 重置</span><span>滚轮 / 框选 · <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></span></div>
               <div class="km-row"><span>删除选中画线 / 取消绘制</span><span><kbd>Delete</kbd> / 右键</span></div>
               <div class="km-row"><span>结构标注退回上一点 / 取消</span><span><kbd>Backspace</kbd> / <kbd>Esc</kbd></span></div>
               <div class="km-row"><span>重置副图或侧栏尺寸</span><span>双击分隔条</span></div>
