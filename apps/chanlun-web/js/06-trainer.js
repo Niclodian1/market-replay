@@ -1336,8 +1336,9 @@ function currentPracticeStats(){
       if(p.pnl>=0)st.grossWin+=p.pnl;else st.grossLoss+=p.pnl;
       st.pnlSum+=p.pnl;
       st.pnlPctSum+=p.capital>0?p.pnl/p.capital*100:0;
-      const ps=st.perSymbol[p.symbol]||(st.perSymbol[p.symbol]={orders:0,wins:0,pnl:0});
+      const ps=st.perSymbol[p.symbol]||(st.perSymbol[p.symbol]={orders:0,wins:0,pnl:0,grossWin:0,grossLoss:0});
       ps.orders++;if(p.pnl>0)ps.wins++;ps.pnl+=p.pnl;
+      if(p.pnl>=0)ps.grossWin+=p.pnl;else ps.grossLoss+=p.pnl;
     }
   }
   return st;
@@ -1767,6 +1768,23 @@ function renderTrainerStats(){
          ${equitySparkSvg(sparkPts, 132, 30, 0)}
        </button>`
     : '';
+  const symRows = PracticeCore.rankPerSymbolStats(st.perSymbol);
+  const symBoardHtml = symRows.length
+    ? `<details class="tr-sym-board" id="trSymBoard"${symRows.length <= 6 ? ' open' : ''}>
+         <summary>
+           <span>分品种表现榜（${symRows.length} 个品种）</span>
+           <span class="tr-sb-hint">点击筛选历史</span>
+         </summary>
+         <div class="tr-sb-list">
+           ${symRows.map(r => `<button type="button" class="tr-sb-row" data-sb-sym="${prEscape(r.sym)}" title="点击按 ${prEscape(r.sym)} 筛选下方历史练习 · 均盈 ${r.avgPnl >= 0 ? '+' : ''}${r.avgPnl.toFixed(0)}U${r.pf != null ? ` · PF ${r.pf}` : ''}">
+             <span class="tr-sb-sym">${prEscape(r.sym)}</span>
+             <span class="tr-sb-bar-wrap"><span class="tr-sb-bar ${r.pnl >= 0 ? 'is-up' : 'is-dn'}" style="width:${r.barPct}%"></span></span>
+             <span class="tr-sb-meta tnum">${r.orders}单 · ${r.winRate.toFixed(0)}%</span>
+             <b class="tr-sb-pnl tnum" style="color:${r.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)}U</b>
+           </button>`).join('')}
+         </div>
+       </details>`
+    : '';
   g.innerHTML =
     cell('完整持仓', `<strong>${st.orders}</strong> · ${st.exits}次`) +
     cell('胜率', `<strong>${(st.wins/st.orders*100).toFixed(1)}%</strong>`) +
@@ -1776,7 +1794,8 @@ function renderTrainerStats(){
     cell('盈亏比', `<strong>${payoffRatio}</strong>`, '单笔平均盈利 ÷ 单笔平均亏损') +
     cell('盈利因子PF', `<strong>${pf}</strong>`, '总盈利 ÷ 总亏损') +
     cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`) +
-    totalCurveBtn;
+    totalCurveBtn +
+    symBoardHtml;
   document.getElementById('trTotalCurveBtn')?.addEventListener('click', () => {
     window.openEquityCurveModal?.({
       title: '练习战绩 · 累计资金曲线',
@@ -1786,6 +1805,11 @@ function renderTrainerStats(){
       xUnit: '局',
       points: totalPts,
     });
+  });
+  document.getElementById('trSymBoard')?.addEventListener('click', e => {
+    const row = e.target.closest('[data-sb-sym]');
+    if (!row) return;
+    filterTrainerHistoryBySym(row.dataset.sbSym);
   });
 }
 

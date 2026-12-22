@@ -151,7 +151,29 @@ function deriveResumeBalance(session, fallbackCapital=100000){
   const lockedMargin=openPos.reduce((a,p)=>a+(Number(p.entries?.[0]?.capital)||0),0);
   return +Math.max(0, cap0 + realized - lockedMargin).toFixed(6);
 }
-const api={VERSION,HORIZONS,validBar,features,outcomes,positions,opportunityRows,batchRows,sanitizeResumePositions,deriveResumeBalance};
+function rankPerSymbolStats(perSymbol){
+  const rows=[];
+  for(const [sym, v] of Object.entries(perSymbol||{})){
+    if(!sym||!v||!(v.orders>0))continue;
+    const pnl=Number(v.pnl)||0;
+    const gw=Number(v.grossWin)||0;
+    const gl=Number(v.grossLoss)||0;
+    rows.push({
+      sym,
+      orders:v.orders,
+      wins:v.wins||0,
+      winRate:+(v.wins/v.orders*100).toFixed(1),
+      pnl:+pnl.toFixed(2),
+      avgPnl:+(pnl/v.orders).toFixed(2),
+      pf:gl<0?+(gw/Math.abs(gl)).toFixed(2):null,
+    });
+  }
+  rows.sort((a,b)=>b.pnl-a.pnl || b.orders-a.orders || a.sym.localeCompare(b.sym));
+  const maxAbs=rows.reduce((m,r)=>Math.max(m,Math.abs(r.pnl)),0)||1;
+  for(const r of rows) r.barPct=Math.max(6,Math.round(Math.abs(r.pnl)/maxAbs*100));
+  return rows;
+}
+const api={VERSION,HORIZONS,validBar,features,outcomes,positions,opportunityRows,batchRows,sanitizeResumePositions,deriveResumeBalance,rankPerSymbolStats};
 root.PracticeCore=api;
 if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
