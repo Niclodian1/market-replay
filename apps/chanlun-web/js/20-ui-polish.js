@@ -825,6 +825,681 @@
   window.toggleFocusChart = toggleFocusChart;
   window.isFocusChartOn = () => _focusChartOn;
 
+  // ---- 7c. 全站统一「资金曲线放大查看器」（支持悬停查值、回撤子图、金额/收益率切换、滚轮与框选缩放） ----
+  let eqmBackdrop = null;
+  let eqmOpen = false;
+  let eqmRo = null;
+  const eqm = {
+    spec: null,
+    data: null,
+    unitMode: 'val', // 'val' | 'pct'
+    showDd: true,
+    showCf: true,
+    showDdBand: true,
+    viewStart: 0,
+    viewEnd: 0,
+    hoverIdx: null,
+    drag: null,
+    geom: null,
+  };
+
+  function eqmFmtSignedU(v, dec = 0) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    const abs = Math.abs(n);
+    const d = dec != null ? dec : (abs >= 1000 ? 0 : 1);
+    const s = abs.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    return (n > 0 ? '+' : (n < 0 ? '-' : '')) + s + 'U';
+  }
+  function eqmFmtValU(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    const d = Math.abs(n) >= 1000 ? 0 : 1;
+    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) + 'U';
+  }
+  function eqmFmtAxisVal(v, isPct, isPnl) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '';
+    if (isPct) return `${n > 0 ? '+' : ''}${n.toFixed(Math.abs(n) >= 20 ? 0 : 1)}%`;
+    const sign = isPnl && n > 0 ? '+' : (n < 0 ? '-' : '');
+    const a = Math.abs(n);
+    if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(2)}M`;
+    if (a >= 1e4) return `${sign}${(a / 1e3).toFixed(a % 1000 === 0 ? 0 : 1)}k`;
+    if (a >= 1e3) return `${sign}${(a / 1e3).toFixed(1)}k`;
+    return `${sign}${a % 1 === 0 ? a.toFixed(0) : a.toFixed(1)}`;
+  }
+
+  function eqmOnKeyCapture(e) {
+    if (!eqmOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeEquityCurveModal();
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      eqmZoomBy(0.7);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      eqmZoomBy(1.4);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      eqmResetZoom();
+    }
+  }
+
+  function eqmEnsureDom() {
+    if (eqmBackdrop) return eqmBackdrop;
+    eqmBackdrop = document.createElement('div');
+    eqmBackdrop.id = 'eqModalBackdrop';
+    eqmBackdrop.className = 'eqm-backdrop';
+    eqmBackdrop.hidden = true;
+    eqmBackdrop.innerHTML = `
+      <div class="eqm-dialog" role="dialog" aria-modal="true" aria-labelledby="eqmTitle">
+        <div class="eqm-head">
+          <div class="eqm-head-l">
+            <h2 id="eqmTitle" class="eqm-title">资金曲线</h2>
+            <span id="eqmSub" class="eqm-sub"></span>
+          </div>
+          <button type="button" class="btn btn-ghost eqm-close" data-eqm="close" aria-label="关闭放大视图">✕ <kbd>Esc</kbd></button>
+        </div>
+        <div class="eqm-kpis tnum" id="eqmKpis"></div>
+        <div class="eqm-bar">
+          <div class="eqm-bar-l">
+            <div class="eqm-seg" id="eqmUnitSeg">
+              <button type="button" data-eqm-unit="val" class="is-on">金额 (U)</button>
+              <button type="button" data-eqm-unit="pct">收益率 (%)</button>
+            </div>
+            <button type="button" class="eqm-tog is-on" data-eqm="toggle-dd" aria-pressed="true">回撤子图</button>
+            <button type="button" class="eqm-tog is-on" data-eqm="toggle-dd-band" aria-pressed="true">最大回撤区</button>
+            <button type="button" class="eqm-tog is-on" data-eqm="toggle-cf" aria-pressed="true" hidden>不加仓对照</button>
+          </div>
+          <div class="eqm-bar-r">
+            <span class="eqm-range-lbl tnum" id="eqmRangeLbl"></span>
+            <div class="eqm-zgrp">
+              <button type="button" class="eqm-zbtn" data-eqm="pan-l" title="向左平移">◀</button>
+              <button type="button" class="eqm-zbtn" data-eqm="zoom-in" title="放大区间 (+)">＋</button>
+              <button type="button" class="eqm-zbtn" data-eqm="zoom-out" title="缩小区间 (-)">－</button>
+              <button type="button" class="eqm-zbtn" data-eqm="pan-r" title="向右平移">▶</button>
+              <button type="button" class="eqm-zbtn is-reset" data-eqm="reset-zoom" title="重置为全览 (0 / 双击图表)">全览</button>
+            </div>
+          </div>
+        </div>
+        <div class="eqm-readout tnum" id="eqmReadout"></div>
+        <div class="eqm-stage" id="eqmStage">
+          <svg class="eqm-svg" id="eqmSvg"></svg>
+          <div class="eqm-tip tnum" id="eqmTip" hidden></div>
+        </div>
+        <div class="eqm-foot">
+          <span>提示：鼠标悬停或手指滑动查看任意节点明细 · 滚轮缩放 · 水平拖动框选局部放大 · 双击图表还原全览</span>
+        </div>
+      </div>`;
+    document.body.appendChild(eqmBackdrop);
+
+    eqmBackdrop.addEventListener('click', e => {
+      if (e.target === eqmBackdrop) { closeEquityCurveModal(); return; }
+      const uBtn = e.target.closest('[data-eqm-unit]');
+      if (uBtn) {
+        const next = uBtn.dataset.eqmUnit === 'pct' ? 'pct' : 'val';
+        if (next === 'pct' && !(eqm.data?.mode === 'equity' && eqm.data?.base > 0)) return;
+        eqm.unitMode = next;
+        eqmSyncControls();
+        eqmRenderChart();
+        return;
+      }
+      const act = e.target.closest('[data-eqm]')?.dataset.eqm;
+      if (!act) return;
+      if (act === 'close') closeEquityCurveModal();
+      else if (act === 'toggle-dd') { eqm.showDd = !eqm.showDd; eqmSyncControls(); eqmRenderChart(); }
+      else if (act === 'toggle-dd-band') { eqm.showDdBand = !eqm.showDdBand; eqmSyncControls(); eqmRenderChart(); }
+      else if (act === 'toggle-cf') { eqm.showCf = !eqm.showCf; eqmSyncControls(); eqmRenderChart(); }
+      else if (act === 'zoom-in') eqmZoomBy(0.62);
+      else if (act === 'zoom-out') eqmZoomBy(1.55);
+      else if (act === 'pan-l') eqmPan(-0.28);
+      else if (act === 'pan-r') eqmPan(0.28);
+      else if (act === 'reset-zoom') eqmResetZoom();
+    });
+
+    const stage = eqmBackdrop.querySelector('#eqmStage');
+    const getIdxFromClientX = clientX => {
+      const g = eqm.geom;
+      if (!g || !eqm.data?.n) return null;
+      const rc = stage.getBoundingClientRect();
+      const x = clientX - rc.left;
+      const frac = Math.max(0, Math.min(1, (x - g.padL) / Math.max(1, g.plotW)));
+      return Math.round(eqm.viewStart + frac * (eqm.viewEnd - eqm.viewStart));
+    };
+
+    stage.addEventListener('wheel', e => {
+      if (!eqmOpen || !eqm.data || eqm.data.n < 4) return;
+      e.preventDefault();
+      const anchor = getIdxFromClientX(e.clientX);
+      eqmZoomBy(e.deltaY < 0 ? 0.72 : 1.38, anchor);
+    }, { passive: false });
+
+    stage.addEventListener('dblclick', () => {
+      if (eqmOpen) eqmResetZoom();
+    });
+
+    stage.addEventListener('pointerdown', e => {
+      if (!eqmOpen || !eqm.geom || !eqm.data || eqm.data.n < 3) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const rc = stage.getBoundingClientRect();
+      const x = Math.max(eqm.geom.padL, Math.min(eqm.geom.padL + eqm.geom.plotW, e.clientX - rc.left));
+      if (e.pointerType === 'touch') {
+        eqm.hoverIdx = getIdxFromClientX(e.clientX);
+        eqmUpdateHover();
+        return;
+      }
+      eqm.drag = { id: e.pointerId, startX: x, curX: x };
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    stage.addEventListener('pointermove', e => {
+      if (!eqmOpen || !eqm.geom) return;
+      const rc = stage.getBoundingClientRect();
+      if (eqm.drag && e.pointerId === eqm.drag.id) {
+        eqm.drag.curX = Math.max(eqm.geom.padL, Math.min(eqm.geom.padL + eqm.geom.plotW, e.clientX - rc.left));
+        eqmDrawBrush();
+      }
+      const idx = getIdxFromClientX(e.clientX);
+      if (idx != null && idx !== eqm.hoverIdx) {
+        eqm.hoverIdx = idx;
+        eqmUpdateHover();
+      }
+    });
+
+    const endDrag = e => {
+      if (!eqm.drag || (e.pointerId != null && e.pointerId !== eqm.drag.id)) return;
+      const d = eqm.drag;
+      eqm.drag = null;
+      eqmDrawBrush();
+      const dx = Math.abs(d.curX - d.startX);
+      if (dx >= 16 && eqm.geom) {
+        const x1 = Math.min(d.startX, d.curX);
+        const x2 = Math.max(d.startX, d.curX);
+        const f1 = (x1 - eqm.geom.padL) / Math.max(1, eqm.geom.plotW);
+        const f2 = (x2 - eqm.geom.padL) / Math.max(1, eqm.geom.plotW);
+        const span = eqm.viewEnd - eqm.viewStart;
+        let i1 = Math.floor(eqm.viewStart + f1 * span);
+        let i2 = Math.ceil(eqm.viewStart + f2 * span);
+        if (i2 - i1 < 3) {
+          const mid = Math.round((i1 + i2) / 2);
+          i1 = Math.max(0, mid - 2);
+          i2 = Math.min(eqm.data.n - 1, i1 + 3);
+        }
+        eqm.viewStart = Math.max(0, i1);
+        eqm.viewEnd = Math.min(eqm.data.n - 1, Math.max(eqm.viewStart + 1, i2));
+        eqmSyncControls();
+        eqmRenderChart();
+      }
+    };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('pointerleave', () => {
+      if (!eqm.drag) {
+        eqm.hoverIdx = null;
+        eqmUpdateHover();
+      }
+    });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      eqmRo = new ResizeObserver(() => {
+        if (eqmOpen) eqmRenderChart();
+      });
+      eqmRo.observe(stage);
+    }
+    return eqmBackdrop;
+  }
+
+  function eqmResetZoom() {
+    if (!eqm.data) return;
+    eqm.viewStart = 0;
+    eqm.viewEnd = Math.max(0, eqm.data.n - 1);
+    eqmSyncControls();
+    eqmRenderChart();
+  }
+
+  function eqmZoomBy(factor, anchorIdx = null) {
+    if (!eqm.data || eqm.data.n < 3) return;
+    const n = eqm.data.n;
+    const curSpan = Math.max(1, eqm.viewEnd - eqm.viewStart);
+    const minSpan = Math.min(n - 1, Math.max(3, Math.floor(n * 0.04)));
+    const nextSpan = Math.max(minSpan, Math.min(n - 1, Math.round(curSpan * factor)));
+    const center = anchorIdx != null ? Math.max(eqm.viewStart, Math.min(eqm.viewEnd, anchorIdx)) : Math.round((eqm.viewStart + eqm.viewEnd) / 2);
+    const ratio = (center - eqm.viewStart) / curSpan;
+    let s = Math.round(center - ratio * nextSpan);
+    let e = s + nextSpan;
+    if (s < 0) { s = 0; e = Math.min(n - 1, nextSpan); }
+    if (e > n - 1) { e = n - 1; s = Math.max(0, e - nextSpan); }
+    eqm.viewStart = s;
+    eqm.viewEnd = Math.max(s + 1, e);
+    eqmSyncControls();
+    eqmRenderChart();
+  }
+
+  function eqmPan(deltaFrac) {
+    if (!eqm.data || eqm.data.n < 3) return;
+    const n = eqm.data.n;
+    const span = eqm.viewEnd - eqm.viewStart;
+    if (span >= n - 1) return;
+    const shift = Math.round(span * deltaFrac) || (deltaFrac > 0 ? 1 : -1);
+    let s = eqm.viewStart + shift;
+    if (s < 0) s = 0;
+    if (s + span > n - 1) s = n - 1 - span;
+    eqm.viewStart = s;
+    eqm.viewEnd = s + span;
+    eqmSyncControls();
+    eqmRenderChart();
+  }
+
+  function eqmSyncControls() {
+    if (!eqmBackdrop || !eqm.data) return;
+    const d = eqm.data;
+    const canPct = d.mode === 'equity' && d.base > 0;
+    if (!canPct && eqm.unitMode === 'pct') eqm.unitMode = 'val';
+    const seg = eqmBackdrop.querySelector('#eqmUnitSeg');
+    if (seg) {
+      seg.hidden = !canPct;
+      seg.querySelectorAll('[data-eqm-unit]').forEach(b => b.classList.toggle('is-on', b.dataset.eqmUnit === eqm.unitMode));
+    }
+    const setTog = (act, on, hide = false) => {
+      const b = eqmBackdrop.querySelector(`[data-eqm="${act}"]`);
+      if (!b) return;
+      b.hidden = hide;
+      b.classList.toggle('is-on', !!on);
+      b.setAttribute('aria-pressed', String(!!on));
+    };
+    setTog('toggle-dd', eqm.showDd);
+    setTog('toggle-dd-band', eqm.showDdBand, !(d.maxDdU > 0));
+    setTog('toggle-cf', eqm.showCf, !d.hasCf);
+
+    const zoomed = d.n > 2 && (eqm.viewStart > 0 || eqm.viewEnd < d.n - 1);
+    const lbl = eqmBackdrop.querySelector('#eqmRangeLbl');
+    if (lbl && d.n > 0) {
+      const p0 = d.points[eqm.viewStart], p1 = d.points[eqm.viewEnd];
+      lbl.textContent = zoomed
+        ? `区间 ${p0?.label || ''} → ${p1?.label || ''} (${eqm.viewEnd - eqm.viewStart + 1}/${d.n})`
+        : `全览 ${d.n} 个节点`;
+    }
+    const panL = eqmBackdrop.querySelector('[data-eqm="pan-l"]');
+    const panR = eqmBackdrop.querySelector('[data-eqm="pan-r"]');
+    const rst = eqmBackdrop.querySelector('[data-eqm="reset-zoom"]');
+    if (panL) panL.disabled = eqm.viewStart <= 0;
+    if (panR) panR.disabled = eqm.viewEnd >= d.n - 1;
+    if (rst) rst.disabled = !zoomed;
+  }
+
+  function eqmRenderKpis() {
+    const box = eqmBackdrop?.querySelector('#eqmKpis');
+    const d = eqm.data;
+    if (!box || !d) return;
+    const isEq = d.mode === 'equity';
+    const netCls = d.netU > 0 ? 'is-up' : (d.netU < 0 ? 'is-dn' : '');
+    const mainVal = isEq ? eqmFmtValU(d.lastY) : eqmFmtSignedU(d.lastY);
+    const mainSub = isEq
+      ? `${eqmFmtSignedU(d.netU)}${d.netPct != null ? ` (${d.netPct >= 0 ? '+' : ''}${d.netPct.toFixed(2)}%)` : ''}`
+      : `共 ${Math.max(0, d.n - (d.points[0]?.y === 0 ? 1 : 0))} 笔结算`;
+    const peakPt = d.points[d.peakIdx];
+    const troughPt = d.points[d.troughIdx];
+    const ddMain = isEq && d.maxDdPct > 0
+      ? `-${d.maxDdPct.toFixed(2)}%`
+      : (d.maxDdU > 0 ? `-${eqmFmtValU(d.maxDdU)}` : '0');
+    const ddSub = d.maxDdU > 0
+      ? `${isEq ? `-${eqmFmtValU(d.maxDdU)} · ` : ''}${d.points[d.maxDdStartIdx]?.label || ''} → ${d.points[d.maxDdEndIdx]?.label || ''}`
+      : '暂无回撤';
+    const cfCard = d.hasCf && d.cfDiffU != null
+      ? `<div class="eqm-kpi">
+          <span class="eqm-kpi-k">加仓净贡献</span>
+          <b class="eqm-kpi-v ${d.cfDiffU >= 0 ? 'is-up' : 'is-dn'}">${eqmFmtSignedU(d.cfDiffU)}</b>
+          <span class="eqm-kpi-s">不加仓回撤 ${isEq ? d.cfMaxDdPct.toFixed(2) + '%' : eqmFmtValU(d.cfMaxDdU)}</span>
+        </div>`
+      : '';
+    box.innerHTML = `
+      <div class="eqm-kpi">
+        <span class="eqm-kpi-k">${isEq ? '当前 / 终值净值' : '累计净盈亏'}</span>
+        <b class="eqm-kpi-v ${netCls}">${mainVal}</b>
+        <span class="eqm-kpi-s ${netCls}">${mainSub}</span>
+      </div>
+      <div class="eqm-kpi">
+        <span class="eqm-kpi-k">区间最高点</span>
+        <b class="eqm-kpi-v is-up">${isEq ? eqmFmtValU(d.peakY) : eqmFmtSignedU(d.peakY)}</b>
+        <span class="eqm-kpi-s">${esc(peakPt?.label || '—')}${isEq && peakPt?.pct != null ? ` (${peakPt.pct >= 0 ? '+' : ''}${peakPt.pct.toFixed(1)}%)` : ''}</span>
+      </div>
+      <div class="eqm-kpi">
+        <span class="eqm-kpi-k">区间最低点</span>
+        <b class="eqm-kpi-v ${d.troughY < d.base ? 'is-dn' : ''}">${isEq ? eqmFmtValU(d.troughY) : eqmFmtSignedU(d.troughY)}</b>
+        <span class="eqm-kpi-s">${esc(troughPt?.label || '—')}${isEq && troughPt?.pct != null ? ` (${troughPt.pct >= 0 ? '+' : ''}${troughPt.pct.toFixed(1)}%)` : ''}</span>
+      </div>
+      <div class="eqm-kpi">
+        <span class="eqm-kpi-k">最大回撤</span>
+        <b class="eqm-kpi-v ${d.maxDdU > 0 ? 'is-dn' : ''}">${ddMain}</b>
+        <span class="eqm-kpi-s">${esc(ddSub)}</span>
+      </div>
+      ${cfCard}`;
+  }
+
+  function eqmRenderChart() {
+    const stage = eqmBackdrop?.querySelector('#eqmStage');
+    const svg = eqmBackdrop?.querySelector('#eqmSvg');
+    const d = eqm.data;
+    if (!stage || !svg || !d || d.n < 2) return;
+
+    const W = Math.max(300, Math.round(stage.clientWidth || 920));
+    const H = Math.max(260, Math.round(stage.clientHeight || 420));
+    const isMob = W <= 560;
+    const padL = isMob ? 54 : 72;
+    const padR = 22;
+    const padT = 18;
+    const padB = 26;
+    const ddGap = eqm.showDd ? 24 : 0;
+    const usableH = Math.max(180, H - padT - padB - ddGap);
+    const ddH = eqm.showDd ? Math.max(58, Math.min(110, Math.round(usableH * 0.25))) : 0;
+    const mainH = Math.max(120, usableH - ddH);
+    const totalH = padT + mainH + ddGap + ddH + padB;
+    const plotW = Math.max(80, W - padL - padR);
+
+    const sIdx = Math.max(0, Math.min(d.n - 2, eqm.viewStart));
+    const eIdx = Math.max(sIdx + 1, Math.min(d.n - 1, eqm.viewEnd));
+    const slice = d.points.slice(sIdx, eIdx + 1);
+    const isPct = eqm.unitMode === 'pct' && d.mode === 'equity' && d.base > 0;
+    const isPnl = d.mode === 'pnl';
+    const valOf = p => (isPct ? (p.pct ?? 0) : p.y);
+    const cfOf = p => (p.cf == null ? null : (isPct ? (p.cfPct ?? 0) : p.cf));
+    const baseVal = isPct ? 0 : d.base;
+
+    let minY = baseVal, maxY = baseVal;
+    for (const p of slice) {
+      const v = valOf(p);
+      if (v < minY) minY = v;
+      if (v > maxY) maxY = v;
+      if (eqm.showCf && d.hasCf) {
+        const cv = cfOf(p);
+        if (cv != null) {
+          if (cv < minY) minY = cv;
+          if (cv > maxY) maxY = cv;
+        }
+      }
+    }
+    const nice = window.MarketShared.niceAxisTicks(minY, maxY, isMob ? 5 : 6);
+    const ySpan = Math.max(1e-9, nice.max - nice.min);
+    const xOfIdx = idx => padL + ((idx - sIdx) / Math.max(1, eIdx - sIdx)) * plotW;
+    const yOfVal = v => padT + (1 - (v - nice.min) / ySpan) * mainH;
+
+    const baseY = Math.max(padT, Math.min(padT + mainH, yOfVal(baseVal)));
+    const lastV = valOf(slice[slice.length - 1]);
+    const isUp = lastV >= baseVal;
+    const mainCol = isUp ? 'var(--up)' : 'var(--down)';
+
+    const mainPts = slice.map(p => `${xOfIdx(p.idx).toFixed(1)},${yOfVal(valOf(p)).toFixed(1)}`);
+    const mainPath = 'M' + mainPts.join(' L');
+    const areaPath = `M${xOfIdx(slice[0].idx).toFixed(1)},${baseY.toFixed(1)} L${mainPts.join(' L')} L${xOfIdx(slice[slice.length - 1].idx).toFixed(1)},${baseY.toFixed(1)} Z`;
+
+    let cfPath = '';
+    if (eqm.showCf && d.hasCf) {
+      const cfPts = slice.filter(p => cfOf(p) != null).map(p => `${xOfIdx(p.idx).toFixed(1)},${yOfVal(cfOf(p)).toFixed(1)}`);
+      if (cfPts.length > 1) cfPath = `<path d="M${cfPts.join(' L')}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.88"/>`;
+    }
+
+    // Y gridlines
+    const yGrid = nice.ticks.map(tv => {
+      const y = yOfVal(tv);
+      if (y < padT - 2 || y > padT + mainH + 2) return '';
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity="0.55"/>` +
+        `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="eqm-ax">${esc(eqmFmtAxisVal(tv, isPct, isPnl))}</text>`;
+    }).join('');
+
+    // Max drawdown highlight band on main chart
+    let ddBandHtml = '';
+    if (eqm.showDdBand && d.maxDdU > 0 && d.maxDdEndIdx > d.maxDdStartIdx) {
+      const b0 = Math.max(sIdx, d.maxDdStartIdx);
+      const b1 = Math.min(eIdx, d.maxDdEndIdx);
+      if (b1 > b0) {
+        const bx = xOfIdx(b0), bw = Math.max(2, xOfIdx(b1) - bx);
+        ddBandHtml = `<rect x="${bx.toFixed(1)}" y="${padT}" width="${bw.toFixed(1)}" height="${mainH}" fill="var(--down)" opacity="0.09"/>`;
+      }
+    }
+
+    // Key markers: Peak, Trough, Flagged, Latest
+    let markersHtml = '';
+    let localPeak = slice[0], localTrough = slice[0];
+    for (const p of slice) {
+      if (valOf(p) > valOf(localPeak)) localPeak = p;
+      if (valOf(p) < valOf(localTrough)) localTrough = p;
+    }
+    if (slice.length <= 80) {
+      for (const p of slice) {
+        if (!p.flagged) continue;
+        markersHtml += `<circle cx="${xOfIdx(p.idx).toFixed(1)}" cy="${yOfVal(valOf(p)).toFixed(1)}" r="4.5" fill="var(--down)" stroke="var(--surface)" stroke-width="1.5"/>`;
+      }
+    }
+    const drawBadgeDot = (p, color, tag, above) => {
+      const cx = xOfIdx(p.idx), cy = yOfVal(valOf(p));
+      const ty = above ? Math.max(padT + 11, cy - 10) : Math.min(padT + mainH - 5, cy + 16);
+      const anchor = cx > padL + plotW - 76 ? 'end' : (cx < padL + 76 ? 'start' : 'middle');
+      const tx = anchor === 'end' ? cx - 10 : (anchor === 'start' ? cx + 10 : cx);
+      return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4" fill="${color}" stroke="var(--surface)" stroke-width="1.6"/>` +
+        `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" class="eqm-pt-lbl" fill="${color}">${esc(tag)} ${esc(eqmFmtAxisVal(valOf(p), isPct, isPnl))}</text>`;
+    };
+    if (localPeak.idx !== localTrough.idx) {
+      markersHtml += drawBadgeDot(localPeak, 'var(--up)', '高', true);
+      markersHtml += drawBadgeDot(localTrough, 'var(--down)', '低', false);
+    }
+    const lastPt = slice[slice.length - 1];
+    markersHtml += `<circle cx="${xOfIdx(lastPt.idx).toFixed(1)}" cy="${yOfVal(valOf(lastPt)).toFixed(1)}" r="4.5" fill="${mainCol}" stroke="var(--surface)" stroke-width="2"/>`;
+
+    // X-axis ticks
+    const xTop = eqm.showDd ? (padT + mainH + ddGap + ddH) : (padT + mainH);
+    const xCount = isMob ? 4 : 6;
+    const xTicks = [];
+    for (let k = 0; k < xCount; k++) {
+      const idx = Math.round(sIdx + (k / Math.max(1, xCount - 1)) * (eIdx - sIdx));
+      if (!xTicks.length || xTicks[xTicks.length - 1] !== idx) xTicks.push(idx);
+    }
+    const xLabels = xTicks.map((idx, ki) => {
+      const p = d.points[idx];
+      const x = xOfIdx(idx);
+      const anchor = ki === 0 ? 'start' : (ki === xTicks.length - 1 ? 'end' : 'middle');
+      return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${xTop}" stroke="var(--border)" stroke-width="1" opacity="0.28"/>` +
+        `<text x="${x.toFixed(1)}" y="${(xTop + 16).toFixed(1)}" text-anchor="${anchor}" class="eqm-ax">${esc(p?.label || '')}</text>`;
+    }).join('');
+
+    // Underwater Drawdown sub-chart
+    let ddHtml = '';
+    const ddTop = padT + mainH + ddGap;
+    let ddUsePct = d.mode === 'equity' && d.base > 0;
+    let ddMin = 0;
+    let yOfDd = () => ddTop;
+    if (eqm.showDd) {
+      const ddValOf = p => (ddUsePct ? (p.ddPct ?? 0) : p.ddU);
+      let minD = 0;
+      for (const p of slice) { const dv = ddValOf(p); if (dv < minD) minD = dv; }
+      const ddNice = window.MarketShared.niceAxisTicks(Math.min(minD, ddUsePct ? -1 : -10), 0, 3);
+      ddMin = ddNice.min;
+      const ddSpan = Math.max(1e-9, 0 - ddMin);
+      yOfDd = v => ddTop + ((0 - v) / ddSpan) * ddH;
+      const ddPts = slice.map(p => `${xOfIdx(p.idx).toFixed(1)},${yOfDd(ddValOf(p)).toFixed(1)}`);
+      const ddArea = `M${xOfIdx(slice[0].idx).toFixed(1)},${ddTop} L${ddPts.join(' L')} L${xOfIdx(slice[slice.length - 1].idx).toFixed(1)},${ddTop} Z`;
+      const ddGrid = ddNice.ticks.map(tv => {
+        const y = yOfDd(tv);
+        if (y < ddTop - 2 || y > ddTop + ddH + 2) return '';
+        const lbl = tv === 0 ? '0' : (ddUsePct ? `${tv.toFixed(Math.abs(tv) >= 10 ? 0 : 1)}%` : eqmFmtAxisVal(tv, false, false));
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1" opacity="0.45"/>` +
+          `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="eqm-ax">${esc(lbl)}</text>`;
+      }).join('');
+      ddHtml = `
+        <text x="${padL}" y="${ddTop - 8}" class="eqm-sub-lbl">回撤深度 (${ddUsePct ? '%' : d.unit})</text>
+        ${ddGrid}
+        <path d="${ddArea}" fill="var(--down)" opacity="0.18"/>
+        <path d="M${ddPts.join(' L')}" fill="none" stroke="var(--down)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    }
+
+    svg.setAttribute('viewBox', `0 0 ${W} ${totalH}`);
+    svg.style.height = totalH + 'px';
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="eqmAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${mainCol}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="${mainCol}" stop-opacity="0.02"/>
+        </linearGradient>
+      </defs>
+      ${yGrid}
+      ${xLabels}
+      ${ddBandHtml}
+      <line x1="${padL}" y1="${baseY.toFixed(1)}" x2="${padL + plotW}" y2="${baseY.toFixed(1)}" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.72"/>
+      <path d="${areaPath}" fill="url(#eqmAreaGrad)"/>
+      ${cfPath}
+      <path d="${mainPath}" fill="none" stroke="${mainCol}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+      ${markersHtml}
+      ${ddHtml}
+      <rect id="eqmBrush" x="0" y="${padT}" width="0" height="${mainH}" fill="var(--accent)" opacity="0.18" stroke="var(--accent)" stroke-width="1" hidden/>
+      <g id="eqmCross" hidden>
+        <line id="eqmCrossLine" x1="0" y1="${padT}" x2="0" y2="${xTop}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>
+        <circle id="eqmCrossDot" cx="0" cy="0" r="5" fill="${mainCol}" stroke="var(--surface)" stroke-width="2"/>
+        <circle id="eqmCrossDdDot" cx="0" cy="0" r="3.8" fill="var(--down)" stroke="var(--surface)" stroke-width="1.5" hidden/>
+      </g>`;
+
+    eqm.geom = { W, totalH, padL, padR, padT, mainH, ddTop, ddH, plotW, sIdx, eIdx, xOfIdx, yOfVal, valOf, cfOf, yOfDd, ddUsePct, isPct, isPnl };
+    eqmUpdateHover();
+  }
+
+  function eqmDrawBrush() {
+    const brush = eqmBackdrop?.querySelector('#eqmBrush');
+    if (!brush) return;
+    if (!eqm.drag || Math.abs(eqm.drag.curX - eqm.drag.startX) < 6) {
+      brush.setAttribute('hidden', '');
+      return;
+    }
+    const x = Math.min(eqm.drag.startX, eqm.drag.curX);
+    const w = Math.abs(eqm.drag.curX - eqm.drag.startX);
+    brush.setAttribute('x', x.toFixed(1));
+    brush.setAttribute('width', w.toFixed(1));
+    brush.removeAttribute('hidden');
+  }
+
+  function eqmUpdateHover() {
+    const d = eqm.data, g = eqm.geom;
+    if (!d || !g || !eqmBackdrop) return;
+    const readout = eqmBackdrop.querySelector('#eqmReadout');
+    const cross = eqmBackdrop.querySelector('#eqmCross');
+    const tip = eqmBackdrop.querySelector('#eqmTip');
+    const activeIdx = eqm.hoverIdx != null ? Math.max(g.sIdx, Math.min(g.eIdx, eqm.hoverIdx)) : g.eIdx;
+    const p = d.points[activeIdx];
+    if (!p) return;
+
+    const isEq = d.mode === 'equity';
+    const valStr = isEq ? eqmFmtValU(p.y) : eqmFmtSignedU(p.y);
+    const pctStr = isEq && p.pct != null ? ` (${p.pct >= 0 ? '+' : ''}${p.pct.toFixed(2)}%)` : '';
+    const dCls = p.delta > 0 ? 'is-up' : (p.delta < 0 ? 'is-dn' : '');
+    const deltaStr = p.idx > 0 || p.delta !== 0 ? `变动 <b class="${dCls}">${eqmFmtSignedU(p.delta, 1)}</b>` : '';
+    const ddStr = p.ddU < -0.01
+      ? `回撤 <b class="is-dn">${isEq && p.ddPct != null ? p.ddPct.toFixed(2) + '%' : eqmFmtSignedU(p.ddU, 1)}</b>`
+      : '回撤 <b>0</b>';
+    const cfStr = d.hasCf && eqm.showCf && p.cf != null
+      ? ` · 不加仓 <b>${eqmFmtValU(p.cf)}</b> (差 <b class="${p.y - p.cf >= 0 ? 'is-up' : 'is-dn'}">${eqmFmtSignedU(p.y - p.cf, 1)}</b>)`
+      : '';
+    const metaStr = p.meta ? ` · <span class="eqm-meta">${esc(p.meta)}</span>` : '';
+
+    if (readout) {
+      readout.innerHTML =
+        `<span class="eqm-ro-tag">${eqm.hoverIdx != null ? '当前节点' : '最新节点'} · <b>${esc(p.label)}</b></span>` +
+        `<span>${isEq ? '净值' : '累计'} <b class="${p.y >= d.base ? 'is-up' : 'is-dn'}">${valStr}${pctStr}</b></span>` +
+        (deltaStr ? `<span>${deltaStr}</span>` : '') +
+        `<span>${ddStr}</span>${cfStr}${metaStr}`;
+    }
+
+    if (eqm.hoverIdx == null) {
+      cross?.setAttribute('hidden', '');
+      if (tip) tip.hidden = true;
+      return;
+    }
+
+    const cx = g.xOfIdx(p.idx);
+    const cy = g.yOfVal(g.valOf(p));
+    cross?.removeAttribute('hidden');
+    const line = eqmBackdrop.querySelector('#eqmCrossLine');
+    const dot = eqmBackdrop.querySelector('#eqmCrossDot');
+    const ddDot = eqmBackdrop.querySelector('#eqmCrossDdDot');
+    if (line) { line.setAttribute('x1', cx.toFixed(1)); line.setAttribute('x2', cx.toFixed(1)); }
+    if (dot) { dot.setAttribute('cx', cx.toFixed(1)); dot.setAttribute('cy', cy.toFixed(1)); }
+    if (ddDot) {
+      if (eqm.showDd) {
+        const dv = g.ddUsePct ? (p.ddPct ?? 0) : p.ddU;
+        ddDot.setAttribute('cx', cx.toFixed(1));
+        ddDot.setAttribute('cy', g.yOfDd(dv).toFixed(1));
+        ddDot.removeAttribute('hidden');
+      } else {
+        ddDot.setAttribute('hidden', '');
+      }
+    }
+    if (tip) {
+      if (g.W <= 560) {
+        tip.hidden = true;
+        return;
+      }
+      tip.innerHTML =
+        `<div class="eqm-tip-h"><b>${esc(p.label)}</b>${p.flagged ? ' <span class="is-dn">● 标记</span>' : ''}</div>` +
+        `<div class="eqm-tip-r"><span>${isEq ? '净值' : '累计盈亏'}</span><b class="${p.y >= d.base ? 'is-up' : 'is-dn'}">${valStr}${pctStr}</b></div>` +
+        (deltaStr ? `<div class="eqm-tip-r"><span>${isEq ? '节点变动' : '本笔盈亏'}</span><b class="${dCls}">${eqmFmtSignedU(p.delta, 1)}</b></div>` : '') +
+        `<div class="eqm-tip-r"><span>当前回撤</span><b class="${p.ddU < -0.01 ? 'is-dn' : ''}">${p.ddU < -0.01 ? (isEq && p.ddPct != null ? `${p.ddPct.toFixed(2)}% (${eqmFmtSignedU(p.ddU, 0)})` : eqmFmtSignedU(p.ddU, 1)) : '0'}</b></div>` +
+        (d.hasCf && eqm.showCf && p.cf != null ? `<div class="eqm-tip-r"><span>不加仓对照</span><b>${eqmFmtValU(p.cf)}</b></div>` : '') +
+        (p.meta ? `<div class="eqm-tip-m">${esc(p.meta)}</div>` : '');
+      tip.hidden = false;
+      const tipW = tip.offsetWidth || 190;
+      const tipH = tip.offsetHeight || 96;
+      const left = (cx + 14 + tipW > g.W - 8) ? Math.max(8, cx - tipW - 14) : (cx + 14);
+      const top = Math.max(8, Math.min(g.padT + g.mainH - tipH - 6, cy - tipH * 0.5));
+      tip.style.left = Math.round(left) + 'px';
+      tip.style.top = Math.round(top) + 'px';
+    }
+  }
+
+  function openEquityCurveModal(spec = {}) {
+    const ms = window.MarketShared;
+    if (!ms?.analyzeEquityCurve) return false;
+    const data = ms.analyzeEquityCurve(spec);
+    if (data.n < 2) {
+      showToast('当前节点不足 2 个，暂无法绘制放大资金曲线', 'info', 1800);
+      return false;
+    }
+    const el = eqmEnsureDom();
+    eqm.spec = spec;
+    eqm.data = data;
+    eqm.unitMode = 'val';
+    eqm.showDd = true;
+    eqm.showCf = true;
+    eqm.showDdBand = true;
+    eqm.viewStart = 0;
+    eqm.viewEnd = data.n - 1;
+    eqm.hoverIdx = null;
+    eqm.drag = null;
+
+    const titleEl = el.querySelector('#eqmTitle');
+    const subEl = el.querySelector('#eqmSub');
+    if (titleEl) titleEl.textContent = spec.title || (data.mode === 'equity' ? '账户资金曲线' : '累计盈亏曲线');
+    if (subEl) subEl.textContent = spec.subtitle || '';
+
+    eqmOpen = true;
+    window.addEventListener('keydown', eqmOnKeyCapture, true);
+    openOverlay(el);
+    eqmRenderKpis();
+    eqmSyncControls();
+    requestAnimationFrame(() => eqmRenderChart());
+    return true;
+  }
+
+  function closeEquityCurveModal() {
+    if (!eqmOpen) return;
+    eqmOpen = false;
+    eqm.drag = null;
+    eqm.hoverIdx = null;
+    window.removeEventListener('keydown', eqmOnKeyCapture, true);
+    if (eqmBackdrop) closeOverlay(eqmBackdrop);
+  }
+
+  window.openEquityCurveModal = openEquityCurveModal;
+  window.closeEquityCurveModal = closeEquityCurveModal;
+  window.isEquityCurveModalOpen = () => eqmOpen;
+
   let _polishReady = false;
   function setupUiPolish() {
     if (_polishReady) return;
@@ -875,6 +1550,7 @@
         return;
       }
       if (e.key === 'Escape') {
+        if (eqmOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeEquityCurveModal(); return; }
         const tagOpen = typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen();
         const ptagOpen = typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen();
         const tagOverPtag = tagOpen && !!document.getElementById('tagStudioRoot')?.classList.contains('is-over-ptag');

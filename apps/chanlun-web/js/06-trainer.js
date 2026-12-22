@@ -84,7 +84,27 @@ function renderLiveCurve(){
   if (_lastLiveCurveSig === sig) return;
   _lastLiveCurveSig = (positions.length === 0 && last?.eq === prev?.eq && last?.cf === prev?.cf)
     ? `flat:${last?.eq}:${TR.session.length}` : sig;
-  el.innerHTML = equitySparkSvg(c, 120, 22);
+  el.innerHTML = `${equitySparkSvg(c, 120, 22)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span>`;
+  el.setAttribute('role', 'button');
+  el.setAttribute('tabindex', '0');
+  el.title = '点击放大查看本局资金曲线（支持悬停查值、回撤子图与区间缩放）';
+}
+function openTrainerCurveModal({ curve, base, title, subtitle } = {}){
+  if (!Array.isArray(curve) || curve.length < 2) return;
+  const cap0 = Number(base) > 0 ? Number(base) : (TR.capital0 || INIT_CAPITAL);
+  window.openEquityCurveModal?.({
+    title: title || '本局资金曲线',
+    subtitle: subtitle || `初始本金 ${cap0.toLocaleString('en-US')}U · ${curve.length} 个步进节点`,
+    mode: 'equity',
+    base: cap0,
+    xUnit: '步',
+    points: curve.map((pt, i) => ({
+      x: pt.step ?? i,
+      y: pt.eq,
+      cf: pt.cf ?? pt.eq,
+      label: `T+${pt.step ?? i}`,
+    })),
+  });
 }
 // 最近练过的区间(避开相邻窗口; 支持同一区间隔一段时间再盲练)
 const TRRECENT = 'chan_trainer_recent_v1';
@@ -1149,7 +1169,7 @@ function showAnswerBanner(extra){
     gradeHtml +
     (TR.drill ? `<span class="ts-badge" title="本局专项">专项: ${TR.drill}</span>` : '') +
     ((sigN || watN) ? `<span class="tb-item">信号K <b>${sigN}</b> · 观察 <b>${watN}</b></span>` : '') +
-    `<span class="tb-item" title="本局净值曲线(实线)">净值 ${equitySparkSvg(TR.curve, 168, 34, TR.capital0)}</span>` +
+    `<button type="button" class="eq-zoom-wrap" id="trBannerCurveBtn" title="点击放大查看本局资金曲线">净值 ${equitySparkSvg(TR.curve, 168, 34, TR.capital0)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` +
     (TR.hadAdds ? `<span class="tb-item" title="对照口径: 仅首仓、出场时点/比例与实际一致">加仓效果: 贡献 <b class="tnum" style="color:${(TR.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(TR.addGain || 0) >= 0 ? '+' : ''}${(TR.addGain || 0).toFixed(1)}U</b> · 回撤 实际 ${(TR.ddActual || 0).toFixed(1)}% vs 不加仓 ${(TR.ddCf || 0).toFixed(1)}%</span>` : '') +
     (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">本局复盘</button></span>` : '') +
     (n > 0 && TR.archiveId ? `<span><button class="btn btn-outline" id="trCurateBtn" title="人工核对本局有价值的交易收入题库">📥 核对入题库</button></span>` : '') +
@@ -1160,6 +1180,14 @@ function showAnswerBanner(extra){
   el.classList.remove('banner-in');
   requestAnimationFrame(() => el.classList.add('banner-in'));
   document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
+  document.getElementById('trBannerCurveBtn')?.addEventListener('click', () => {
+    openTrainerCurveModal({
+      curve: TR.curve,
+      base: TR.capital0,
+      title: `本局资金曲线 · ${DATA.meta.symbol} ${TR.tf}`,
+      subtitle: `起点 ${fmtTimeReal(TR.startTs)} · 走了 ${TR.step} 根 · 初始本金 ${(TR.capital0 || INIT_CAPITAL).toLocaleString('en-US')}U`,
+    });
+  });
   const review = document.getElementById('trReviewBtn');
   if (review) review.onclick = () => {
     if (typeof setSideTab === 'function') setSideTab('practice');
@@ -1361,9 +1389,10 @@ function renderTrainerSessions(){
     const addTag = s.hadAdds ? `<span class="ts-badge" title="加仓贡献 vs 不加仓对照(同出场时点)">加仓 ${(s.addGain || 0) >= 0 ? '+' : ''}${(s.addGain || 0).toFixed(0)}U</span>` : '';
     const ddTxt = (s.curve && s.curve.length > 1) ? ` · 最大回撤 ${(s.ddActual || 0).toFixed(1)}%` : '';
     const curveRow = (s.curve && s.curve.length > 1)
-      ? `<div class="ts-curve-row">
+      ? `<div class="ts-curve-row is-zoomable" data-act="zoom-curve" role="button" tabindex="0" title="点击放大查看本局资金曲线">
            ${equitySparkSvg(s.curve, 180, 34, s.capital)}
            <span class="ts-curve-lbl">净值曲线${s.hadAdds ? '<br>灰虚线=不加仓对照' : ''}</span>
+           <span class="eq-zoom-cta">⤢ 放大</span>
          </div>` : '';
     const addRow = s.hadAdds
       ? `<div class="ts-meta-line">加仓效果：贡献 <b class="tnum" style="color:${(s.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(s.addGain || 0) >= 0 ? '+' : ''}${(s.addGain || 0).toFixed(2)}U</b>（实际 vs 仅首仓·同出场时点） · 最大回撤 实际 <b>${(s.ddActual || 0).toFixed(1)}%</b> vs 不加仓 <b>${(s.ddCf || 0).toFixed(1)}%</b></div>`
@@ -1459,6 +1488,33 @@ function renderTrainerStats(){
   const payoffRatio = (avgWin > 0 && avgLoss > 0) ? (avgWin / avgLoss).toFixed(2) : '—';
   const pf = st.grossLoss < 0 ? (st.grossWin / Math.abs(st.grossLoss)).toFixed(2) : '—';
   const cell = (k,v,tip) => `<div class="kpi-cell"${tip ? ` title="${tip}"` : ''}><span class="k">${k}</span><span class="v tnum">${v}</span></div>`;
+  const completed = tsLoad().filter(s => s && s.cond !== '放弃' && s.cond !== '进行中').slice().reverse();
+  let cum = 0;
+  const totalPts = [{ x: 0, y: 0, delta: 0, label: '起点', meta: '' }];
+  for (let i = 0; i < completed.length; i++){
+    const s = completed[i];
+    const p = Number(s.pnl) || 0;
+    cum = +(cum + p).toFixed(2);
+    const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : `#${i + 1}`;
+    totalPts.push({
+      x: i + 1,
+      y: cum,
+      delta: p,
+      label: `第${i + 1}局`,
+      meta: `${dt} · ${s.sym || '?'} ${s.tf || ''} · ${s.cond || ''}`,
+      flagged: !!s.flag,
+    });
+  }
+  const sparkPts = totalPts.map(p => ({ eq: p.y, cf: p.y }));
+  const totalCurveBtn = totalPts.length > 1
+    ? `<button type="button" class="tr-total-curve-card" id="trTotalCurveBtn" title="点击放大查看全部练习累计资金曲线">
+         <div class="tr-total-curve-meta">
+           <b>练习累计资金曲线 ⤢</b>
+           <span>${completed.length} 局累计 ${cum >= 0 ? '+' : ''}${cum.toFixed(0)}U · 点击放大</span>
+         </div>
+         ${equitySparkSvg(sparkPts, 132, 30, 0)}
+       </button>`
+    : '';
   g.innerHTML =
     cell('完整持仓', `<strong>${st.orders}</strong> · ${st.exits}次`) +
     cell('胜率', `<strong>${(st.wins/st.orders*100).toFixed(1)}%</strong>`) +
@@ -1467,7 +1523,18 @@ function renderTrainerStats(){
     cell('累计净利', `<strong style="color:${st.pnlSum >= 0 ? 'var(--up)' : 'var(--down)'}">${st.pnlSum >= 0 ? '+' : ''}${st.pnlSum.toFixed(0)}U</strong>`) +
     cell('盈亏比', `<strong>${payoffRatio}</strong>`, '单笔平均盈利 ÷ 单笔平均亏损') +
     cell('盈利因子PF', `<strong>${pf}</strong>`, '总盈利 ÷ 总亏损') +
-    cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`);
+    cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`) +
+    totalCurveBtn;
+  document.getElementById('trTotalCurveBtn')?.addEventListener('click', () => {
+    window.openEquityCurveModal?.({
+      title: '练习战绩 · 累计资金曲线',
+      subtitle: `共 ${completed.length} 局 · ${st.orders} 个完整持仓 · 胜率 ${(st.wins / st.orders * 100).toFixed(1)}%`,
+      mode: 'pnl',
+      base: 0,
+      xUnit: '局',
+      points: totalPts,
+    });
+  });
 }
 
 let _trCfgOpen = false;
@@ -1625,7 +1692,22 @@ function setupTrainer(){
   ['trMktSel', 'trTfSel', 'trCoreOnly', 'trDrillOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
     document.getElementById(id)?.addEventListener('change', syncTrainerConfigUI));
   document.getElementById('trStepsInput')?.addEventListener('input', syncTrainerConfigUI);
-  // 历史练习明细: 点击行展开/收起; 行内按钮=标记错题 / 同区间重练(委托挂在静态父容器上)
+  // 顶部实时净值曲线点击放大
+  const liveCurveEl = document.getElementById('trCurveLive');
+  const openLiveCurve = () => {
+    if (!TR.active || !TR.curve || TR.curve.length < 2) return;
+    openTrainerCurveModal({
+      curve: TR.curve,
+      base: TR.capital0,
+      title: trLocked() ? '本局盲测资金曲线' : `本局资金曲线 · ${DATA.meta.symbol} ${TR.tf}`,
+      subtitle: `步数 ${TR.step}/${TR.maxStep} · 初始本金 ${(TR.capital0 || INIT_CAPITAL).toLocaleString('en-US')}U`,
+    });
+  };
+  liveCurveEl?.addEventListener('click', openLiveCurve);
+  liveCurveEl?.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLiveCurve(); }
+  });
+  // 历史练习明细: 点击行展开/收起; 行内按钮=放大曲线 / 标记错题 / 同区间重练(委托挂在静态父容器上)
   document.getElementById('trHistory')?.addEventListener('click', async e => {
     if (e.target.closest('[data-start-trainer]')){ openTrainerConfig(); return; }
     if(e.target.closest('[data-history-more]')){prHistoryLimit+=40;renderTrainerSessions();return;}
@@ -1635,6 +1717,17 @@ function setupTrainer(){
       const arr = tsLoad();
       const s = arr.find(x => x.id === +item?.dataset.tsid);
       if (!s) return;
+      if (act.dataset.act === 'zoom-curve'){
+        e.stopPropagation();
+        const dt = new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        openTrainerCurveModal({
+          curve: s.curve,
+          base: s.capital,
+          title: `历史练习资金曲线 · ${s.sym || '?'} ${s.tf || ''}`,
+          subtitle: `${dt} · ${s.cond || ''} · 本金 ${(s.capital || INIT_CAPITAL).toLocaleString('en-US')}U · ${s.steps || 0} 步`,
+        });
+        return;
+      }
       if (act.dataset.act === 'edit-tag'){
         e.stopPropagation();
         window.PostTradeTagCard?.openForSessionPos?.(s.id, act.dataset.pk || '');

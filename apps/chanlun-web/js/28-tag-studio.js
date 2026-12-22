@@ -459,7 +459,25 @@
               <h3>${esc(scopeTitle)}</h3>
               <span class="tagst-muted tnum">命中 ${summary.count} 笔（${summary.wins} 盈 / ${summary.losses} 亏${summary.flats ? ` / ${summary.flats} 平` : ''}）</span>
             </div>
-            ${summary.count > 1 ? buildEquitySvg(summary.equityCurve) : ''}
+            ${(() => {
+              if (summary.count <= 1 || !Array.isArray(summary.equityCurve) || summary.equityCurve.length < 2) {
+                ST._lastEqSpec = null;
+                return '';
+              }
+              ST._lastEqSpec = {
+                title: `标签资金曲线 · ${scopeTitle}`,
+                subtitle: `命中 ${summary.count} 笔（${summary.wins} 盈 / ${summary.losses} 亏）· 累计 ${fmtSigned(summary.totalPnl, 1, 'U')}`,
+                mode: 'pnl',
+                base: 0,
+                xUnit: '笔',
+                points: summary.equityCurve.map((v, i) => ({
+                  x: i,
+                  y: Number(v) || 0,
+                  label: i === 0 ? '起点' : `第${i}笔`,
+                })),
+              };
+              return `<button type="button" class="tagst-spark-btn" data-ts="zoom-eq" title="点击放大查看累计盈亏曲线">${buildEquitySvg(summary.equityCurve)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>`;
+            })()}
           </div>
           <div class="tagst-kpis">
             ${kpi('胜率', fmtPct(summary.winRate, 1), summary.winRate != null ? (summary.winRate >= 50 ? 'up' : 'down') : '')}
@@ -844,6 +862,10 @@
     if (act === 'jump-pos') {
       const pos = ST._cachedPositions.get(el.dataset.uid);
       if (pos) st.jumpToPosition(pos);
+      return;
+    }
+    if (act === 'zoom-eq') {
+      if (ST._lastEqSpec) root.openEquityCurveModal?.(ST._lastEqSpec);
       return;
     }
     if (act === 'more-pos') {

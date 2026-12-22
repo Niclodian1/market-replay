@@ -1026,7 +1026,8 @@ function qoTopModalOpen(){
     window.isDrillEntryOpen?.() ||
     window.isTraderReplayOpen?.() ||
     window.isCryptoDrillOpen?.() ||
-    window.isCoverageAtlasOpen?.()
+    window.isCoverageAtlasOpen?.() ||
+    window.isEquityCurveModalOpen?.()
   );
 }
 function qoOnKey(e){

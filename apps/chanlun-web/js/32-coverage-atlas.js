@@ -993,13 +993,30 @@
             <span class="cov-pkpi-v">${sum.longCount}多 / ${sum.shortCount}空</span>
             <span class="cov-pkpi-sub">多 ${sum.longWinRate != null ? `${sum.longWinRate}%` : '—'} · 空 ${sum.shortWinRate != null ? `${sum.shortWinRate}%` : '—'}${sum.avgHoldBars != null ? `<span class="cov-pkpi-hold"> · 均持 ${sum.avgHoldBars}根</span>` : ''}</span>
           </div>
-          <div class="cov-pkpi is-eq">
-            <div class="cov-eq-head">
-              <span class="cov-pkpi-k">累计盈亏曲线</span>
-              <span class="cov-pkpi-sub">${sum.maxWin != null || sum.maxLoss != null ? `高 ${sum.maxWin != null ? fmtCompactU(sum.maxWin) : '—'} / 低 ${sum.maxLoss != null ? fmtCompactU(sum.maxLoss) : '—'}` : `${sum.tradeCount} 笔`}</span>
-            </div>
-            ${renderEquityCurveSvg(sum.equityCurve, sym)}
-          </div>
+          ${(() => {
+            const canZoomEq = Array.isArray(sum.equityCurve) && sum.equityCurve.length > 1;
+            ST._lastDetailEqSpec = canZoomEq ? {
+              title: `${sym} 累计盈亏曲线`,
+              subtitle: `共 ${sum.tradeCount} 笔交易 · 胜率 ${sum.winRate != null ? sum.winRate + '%' : '—'} · 累计 ${fmtSignedU(sum.totalPnl)}`,
+              mode: 'pnl',
+              base: 0,
+              xUnit: '笔',
+              points: sum.equityCurve.map((p, i) => ({
+                x: i,
+                y: Number(p.cumPnl) || 0,
+                delta: Number(p.pnlU) || 0,
+                label: i === 0 ? '起点' : (p.exitTs ? ymdUtc(p.exitTs) : `第${i}笔`),
+                meta: i === 0 ? '' : `第 ${i} 笔 · 单笔 ${fmtSignedU(p.pnlU || 0)}`,
+              })),
+            } : null;
+            return `<div class="cov-pkpi is-eq${canZoomEq ? ' is-zoomable' : ''}"${canZoomEq ? ' data-cov-act="zoom-eq" role="button" tabindex="0" title="点击放大查看累计盈亏曲线"' : ''}>
+              <div class="cov-eq-head">
+                <span class="cov-pkpi-k">累计盈亏曲线</span>
+                ${canZoomEq ? '<button type="button" class="cov-eq-zoom-btn" data-cov-act="zoom-eq" title="放大查看累计盈亏曲线">⤢ 放大</button>' : `<span class="cov-pkpi-sub">${sum.tradeCount} 笔</span>`}
+              </div>
+              ${renderEquityCurveSvg(sum.equityCurve, sym)}
+            </div>`;
+          })()}
         </div>
 
         <div class="cov-perf-bar">
@@ -1835,6 +1852,10 @@
         } catch (err) {
           root.showToast?.('⚠ 无法打开加密历史回看：' + (err?.message || err), 'warn', 2400);
         }
+        return;
+      }
+      if (act === 'zoom-eq') {
+        if (ST._lastDetailEqSpec) root.openEquityCurveModal?.(ST._lastDetailEqSpec);
         return;
       }
       if (act === 'toggle-tr-legs') {

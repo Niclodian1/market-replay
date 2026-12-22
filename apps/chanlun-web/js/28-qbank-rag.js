@@ -919,8 +919,13 @@
           ${kpi('平均持仓', durTxt(k.avgHoldSec))}
           ${kpi('合规率（已复盘）', k.reviewed ? `${pct(k.complianceRate)}（${k.compliant}/${k.reviewed}）` : '待复盘')}
         </div>
-        <div style="margin-top:10px">${equitySvg(st.equity)}</div>
-        <div class="qb-dim" style="margin-top:4px">${st.equity.length <= 60 ? '按平仓顺序累计盈亏 · <span class="qb-down">●</span> 有违规或自动标记的交易' : `按平仓顺序累计盈亏（共 ${st.equity.length} 笔，绿点最高 / 红点最低 / 蓝点最新）`}</div>
+        <div style="margin-top:10px">
+          <div class="qb-row qb-between" style="margin-bottom:4px">
+            <span class="qb-dim">${st.equity.length <= 60 ? '按平仓顺序累计盈亏 · <span class="qb-down">●</span> 有违规或自动标记的交易' : `按平仓顺序累计盈亏（共 ${st.equity.length} 笔，绿点最高 / 红点最低 / 蓝点最新）`}</span>
+            ${st.equity.length > 1 ? '<button type="button" class="qb-btn sm" id="qbsEqZoomBtn" title="放大查看资金曲线与回撤子图">⤢ 放大查看</button>' : ''}
+          </div>
+          <div id="qbsEqZoomWrap" style="${st.equity.length > 1 ? 'cursor:zoom-in;' : ''}" title="${st.equity.length > 1 ? '点击放大查看资金曲线' : ''}">${equitySvg(st.equity)}</div>
+        </div>
       </div>
       ${st.insights.length ? `<div class="qbs-grid2" style="margin-bottom:13px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
         ${st.insights.map((x, i) => `<div class="qbs-insight" data-ins="${i}"><div class="qb-dim">${esc(x.title)}</div><div style="margin-top:4px;font-size:13.5px">${esc(x.text)}</div></div>`).join('')}</div>` : ''}
@@ -938,6 +943,29 @@
         ${filtered.length > shown.length ? `<div style="text-align:center;margin-top:10px"><button type="button" class="qb-btn sm" id="qbsOvMore">显示更多（还有 ${filtered.length - shown.length} 笔）</button></div>` : ''}
       </div>
     </div>`;
+    const openQbEq = () => {
+      if (st.equity.length < 2) return;
+      window.openEquityCurveModal?.({
+        title: '实盘累计资金曲线',
+        subtitle: `共 ${k.n} 笔 · 胜率 ${pct(k.winRate)} · 净盈亏 ${signed(k.net)}U`,
+        mode: 'pnl',
+        base: 0,
+        xUnit: '笔',
+        points: [
+          { x: 0, y: 0, delta: 0, label: '起点' },
+          ...st.equity.map((p, i) => ({
+            x: i + 1,
+            y: Number(p.cum) || 0,
+            delta: Number(p.pnl) || 0,
+            label: p.t ? dt(p.t) : `第${i + 1}笔`,
+            meta: `第 ${i + 1} 笔 · 单笔 ${signed(p.pnl)}U${p.flagged ? ' · 有违规/标记' : ''}`,
+            flagged: !!p.flagged,
+          })),
+        ],
+      });
+    };
+    document.getElementById('qbsEqZoomBtn')?.addEventListener('click', openQbEq);
+    document.getElementById('qbsEqZoomWrap')?.addEventListener('click', openQbEq);
     main.querySelectorAll('[data-dim]').forEach(b => b.onclick = () => { S.dim = b.dataset.dim; renderLedgerOverview(); });
     main.querySelectorAll('[data-g]').forEach(tr => tr.onclick = () => {
       const g = rows[+tr.dataset.g], key = S.dim + ':' + g.key;

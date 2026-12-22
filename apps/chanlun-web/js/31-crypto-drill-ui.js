@@ -3150,6 +3150,29 @@
       if (!eqEl._cdDelegated) {
         eqEl._cdDelegated = true;
         eqEl.addEventListener('click', e => {
+          if (e.target.closest('[data-cd-eq-zoom]')) {
+            const curve = ST.portfolio?.curve || [];
+            if (curve.length < 2) {
+              root.showToast?.('推进至少 1 根 K 线后可放大查看本局资金曲线', 'info', 1800);
+              return;
+            }
+            const cap0 = ST.portfolio.capital0 || 100000;
+            const blind = isBlindMasked();
+            root.openEquityCurveModal?.({
+              title: blind ? `加密复盘资金曲线 · ${ST.tf} 盲测中` : `加密复盘资金曲线 · ${ST.symbols.join('/')} ${ST.tf}`,
+              subtitle: `初始本金 ${cap0.toLocaleString('en-US')}U · ${curve.length} 个节点`,
+              mode: 'equity',
+              base: cap0,
+              xUnit: '步',
+              points: curve.map((pt, i) => ({
+                x: pt.step ?? i,
+                y: pt.eq,
+                cf: pt.cf ?? pt.eq,
+                label: `T+${Number.isInteger(pt.step) ? pt.step : (pt.step ?? i)}`,
+              })),
+            });
+            return;
+          }
           if (e.target.closest('#cdPosDrawerBtn')) {
             ST.drawerTab = 'positions';
             ST.drawerOpen = !ST.drawerOpen;
@@ -3170,11 +3193,12 @@
       const eqRounded = Math.round(eq);
       const balRounded = Math.round(ST.portfolio.balance);
       const pctStr = fmtPct(pct);
-      const eqSig = `${eqRounded}|${balRounded}|${pctStr}|${posCnt}|${trCnt}`;
+      const canCurve = (ST.portfolio.curve?.length || 0) >= 2;
+      const eqSig = `${eqRounded}|${balRounded}|${pctStr}|${posCnt}|${trCnt}|${canCurve ? 1 : 0}`;
       if (ST._trEqSig !== eqSig) {
         ST._trEqSig = eqSig;
         eqEl.innerHTML =
-          `<span class="cd-eq-val tnum" title="可用保证金 ${fmtInt(balRounded)}U">净值 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtInt(eqRounded)}U</b> (${pctStr})</span>` +
+          `<button type="button" class="cd-eq-val tnum" data-cd-eq-zoom="1" style="background:transparent;border:1px solid transparent;padding:2px 6px;border-radius:6px;cursor:${canCurve ? 'zoom-in' : 'default'};color:inherit;font:inherit;" title="${canCurve ? '点击放大查看本局资金曲线 · ' : ''}可用保证金 ${fmtInt(balRounded)}U">净值 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtInt(eqRounded)}U</b> (${pctStr})${canCurve ? ' <span class="eq-zoom-ico" aria-hidden="true">⤢</span>' : ''}</button>` +
           `<button type="button" class="cd-btn cd-pos-drawer-btn${posCnt ? ' has-pos' : ''}" id="cdPosDrawerBtn" title="在仓 ${posCnt} 笔 · 本局已平仓 ${trCnt} 笔">仓 <b>${posCnt}</b>/${trCnt}</button>`;
       }
     }
@@ -3238,6 +3262,7 @@
 
     const canCurate = ((rev?.trades?.length || pf.closedTrades.length) > 0) && ST.archivedId != null;
     const viewNote = ST.tf !== d.baseTf ? ` · 当前查看 ${ST.tf}` : '';
+    const sparkSvg = buildEquitySparkSvg(curve, cap0);
 
     el.hidden = false;
     el.innerHTML = `
@@ -3245,7 +3270,7 @@
         <span class="cd-rev-title">🎯 ${rev ? '历史回看' : '答案揭晓'} · ${esc(d.baseTf)}${esc(viewNote)}</span>
         <span class="cd-rev-meta">真实区间 <b>${esc(startStr)} → ${esc(endStr)}</b> · 走了 <b>${step}/${d.forward}</b> 根 ${esc(d.baseTf)}（已展开赛后 +${d.tail} 根）${reason ? ` · ${esc(reason)}` : ''} · 用时 ${fmtDur(ST.durSec)}</span>
         <span class="cd-rev-pnl">净盈亏 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(pnl)} (${fmtPct(pct)})</b> · 最大回撤 ${ddAct.toFixed(1)}%${hadAdds ? ` · 加仓贡献 <b class="${addGain >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(addGain)}</b> (不加仓回撤 ${ddCf.toFixed(1)}%)` : ''}</span>
-        ${buildEquitySparkSvg(curve, cap0)}
+        ${sparkSvg ? `<button type="button" class="eq-zoom-wrap" id="cdRevCurveBtn" title="点击放大查看本局资金曲线">${sparkSvg}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` : ''}
       </div>
       <div class="cd-rev-sub">
         <div class="cd-rev-chips">${mktChips}</div>
@@ -3256,6 +3281,21 @@
         </div>
       </div>`;
 
+    document.getElementById('cdRevCurveBtn')?.addEventListener('click', () => {
+      root.openEquityCurveModal?.({
+        title: `加密复盘资金曲线 · ${d.symbols.join('/')} ${d.baseTf}`,
+        subtitle: `${startStr} → ${endStr} · 初始本金 ${cap0.toLocaleString('en-US')}U · ${step}/${d.forward} 步`,
+        mode: 'equity',
+        base: cap0,
+        xUnit: '步',
+        points: curve.map((pt, i) => ({
+          x: pt.step ?? i,
+          y: pt.eq,
+          cf: pt.cf ?? pt.eq,
+          label: `T+${Number.isInteger(pt.step) ? pt.step : (pt.step ?? i)}`,
+        })),
+      });
+    });
     document.getElementById('cdRevNextBtn')?.addEventListener('click', () => startNewDrill());
     document.getElementById('cdRevCloseBtn')?.addEventListener('click', () => {
       ST.revealBannerHidden = true;

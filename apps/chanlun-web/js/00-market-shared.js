@@ -965,6 +965,159 @@
     return `✓ 止损 ${sz.riskPct}% 联动：保证金 ${mTxt} · ${levNote}（触损约亏 ${lossTxt}）${suffix}`;
   }
 
+  function niceAxisTicks(minV, maxV, targetCount = 5) {
+    let lo = Number(minV), hi = Number(maxV);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { min: 0, max: 1, ticks: [0, 1] };
+    if (lo > hi) { const tmp = lo; lo = hi; hi = tmp; }
+    if (Math.abs(hi - lo) < 1e-9) {
+      const pad = Math.max(Math.abs(lo) * 0.05, 1);
+      lo -= pad;
+      hi += pad;
+    }
+    const rawStep = (hi - lo) / Math.max(2, targetCount - 1);
+    const pow = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / pow;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+    const step = mult * pow;
+    const tMin = Math.floor(lo / step) * step;
+    const tMax = Math.ceil(hi / step) * step;
+    const ticks = [];
+    const maxLoop = 20;
+    for (let i = 0; i <= maxLoop; i++) {
+      const v = +(tMin + i * step).toPrecision(10);
+      ticks.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+      if (v >= tMax - step * 1e-6) break;
+    }
+    return { min: ticks[0], max: ticks[ticks.length - 1], step, ticks };
+  }
+
+  function analyzeEquityCurve(spec = {}) {
+    const rawPts = Array.isArray(spec.points) ? spec.points : [];
+    const inferredMode = spec.mode === 'pnl' ? 'pnl' : (spec.mode === 'equity' ? 'equity' : (Number(spec.base) > 0 ? 'equity' : 'pnl'));
+    const xUnit = spec.xUnit || (inferredMode === 'equity' ? '步' : '笔');
+    const unit = spec.unit || 'U';
+    const firstRaw = rawPts[0];
+    const firstVal = typeof firstRaw === 'number'
+      ? firstRaw
+      : Number(firstRaw?.y ?? firstRaw?.eq ?? firstRaw?.cumPnl ?? firstRaw?.cum ?? 0);
+    const base = Number.isFinite(Number(spec.base))
+      ? Number(spec.base)
+      : (inferredMode === 'equity' ? (Number.isFinite(firstVal) && firstVal > 0 ? firstVal : 100000) : 0);
+
+    const points = [];
+    let runPeak = inferredMode === 'equity' ? base : 0;
+    let runPeakIdx = 0;
+    let maxDdU = 0, maxDdPct = 0, maxDdStartIdx = 0, maxDdEndIdx = 0;
+    let cfPeak = base, cfMaxDdPct = 0, cfMaxDdU = 0;
+    let peakIdx = 0, troughIdx = 0;
+    let hasCf = false;
+    let prevY = base;
+
+    for (let i = 0; i < rawPts.length; i++) {
+      const p = rawPts[i];
+      const isNum = typeof p === 'number';
+      const y = isNum ? p : Number(p?.y ?? p?.eq ?? p?.cumPnl ?? p?.cum);
+      if (!Number.isFinite(y)) continue;
+      const idx = points.length;
+      const cfRaw = isNum ? null : (p?.cf != null && Number.isFinite(Number(p.cf)) ? Number(p.cf) : null);
+      if (cfRaw != null && Math.abs(cfRaw - y) > 0.01) hasCf = true;
+      const x = isNum ? idx : (Number.isFinite(Number(p?.x ?? p?.step ?? p?.i)) ? Number(p.x ?? p.step ?? p.i) : idx);
+      const explicitDelta = isNum ? null : (p?.delta ?? p?.pnlU ?? p?.pnl);
+      const delta = Number.isFinite(Number(explicitDelta)) ? Number(explicitDelta) : (idx === 0 ? y - base : y - prevY);
+      prevY = y;
+
+      if (idx === 0) {
+        runPeak = inferredMode === 'equity' ? Math.max(base, y) : Math.max(0, y);
+        runPeakIdx = 0;
+        cfPeak = cfRaw != null ? Math.max(base, cfRaw) : base;
+      } else if (y > runPeak) {
+        runPeak = y;
+        runPeakIdx = idx;
+      }
+      const ddAbs = Math.max(0, runPeak - y);
+      const ddPctVal = runPeak > 0 ? (ddAbs / runPeak) * 100 : null;
+      if (inferredMode === 'equity' && ddPctVal != null) {
+        if (ddPctVal > maxDdPct) {
+          maxDdPct = ddPctVal;
+          maxDdU = ddAbs;
+          maxDdStartIdx = runPeakIdx;
+          maxDdEndIdx = idx;
+        }
+      } else if (ddAbs > maxDdU) {
+        maxDdU = ddAbs;
+        maxDdPct = ddPctVal ?? 0;
+        maxDdStartIdx = runPeakIdx;
+        maxDdEndIdx = idx;
+      }
+
+      if (cfRaw != null) {
+        if (cfRaw > cfPeak) cfPeak = cfRaw;
+        const cDd = Math.max(0, cfPeak - cfRaw);
+        if (cDd > cfMaxDdU) cfMaxDdU = cDd;
+        if (cfPeak > 0) cfMaxDdPct = Math.max(cfMaxDdPct, (cDd / cfPeak) * 100);
+      }
+
+      const defaultLabel = !isNum && p?.label
+        ? String(p.label)
+        : (xUnit === '步' ? `T+${Number.isInteger(x) ? x : +x.toFixed(1)}` : (idx === 0 && inferredMode === 'pnl' && y === 0 ? '起点' : `第${idx}笔`));
+      const pct = base > 0 ? ((y - base) / base) * 100 : null;
+      const cfPct = base > 0 && cfRaw != null ? ((cfRaw - base) / base) * 100 : null;
+
+      points.push({
+        idx,
+        x,
+        y,
+        cf: cfRaw,
+        pct,
+        cfPct,
+        delta,
+        ddU: -ddAbs,
+        ddPct: ddPctVal != null ? -ddPctVal : null,
+        label: defaultLabel,
+        meta: !isNum && p?.meta ? String(p.meta) : '',
+        flagged: !isNum && !!p?.flagged,
+      });
+
+      if (y > points[peakIdx].y) peakIdx = idx;
+      if (y < points[troughIdx].y) troughIdx = idx;
+    }
+
+    const n = points.length;
+    const last = n ? points[n - 1] : null;
+    const first = n ? points[0] : null;
+    const lastY = last ? last.y : base;
+    const netU = lastY - base;
+    const netPct = base > 0 ? (netU / base) * 100 : null;
+    const cfLastY = hasCf && last && last.cf != null ? last.cf : null;
+    const cfDiffU = cfLastY != null ? lastY - cfLastY : null;
+
+    return {
+      mode: inferredMode,
+      base,
+      unit,
+      xUnit,
+      n,
+      points,
+      firstY: first ? first.y : base,
+      lastY,
+      netU,
+      netPct,
+      peakIdx: n ? peakIdx : 0,
+      peakY: n ? points[peakIdx].y : base,
+      troughIdx: n ? troughIdx : 0,
+      troughY: n ? points[troughIdx].y : base,
+      maxDdU,
+      maxDdPct,
+      maxDdStartIdx,
+      maxDdEndIdx,
+      hasCf,
+      cfLastY,
+      cfDiffU,
+      cfMaxDdU,
+      cfMaxDdPct,
+    };
+  }
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
@@ -980,5 +1133,6 @@
     createStandardChart, applyStandardChartTheme, clearPriceLines,
     ensureDistNodes, hideDistTag, updateDistTag,
     STOP_RISK_PRESETS, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
+    niceAxisTicks, analyzeEquityCurve,
   };
 });
