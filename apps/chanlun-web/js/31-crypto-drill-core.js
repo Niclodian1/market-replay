@@ -1427,17 +1427,48 @@
     let anchorT0BarTime = Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
     let anchorCursorTime = anchorT0BarTime;
 
+    const makeSymEntry = (s, fields) => ({
+      sym: s, candles: null, causalBars: null, causalCutIdx: -1,
+      ma: null, macd: null, atr14: null, swing: null,
+      curBar: null, clockClose: 0, t0Close: 0, pctFromT0: 0, rsVsAnchor: 0,
+      sparkPct: [], dailyCtx: null, t0Idx: -1, visStartIdx: 0, t0BarTime: anchorT0BarTime,
+      ...fields,
+    });
+    const sampleSpark = (s, t0Idx, cutIdx, barAt, t0Close) => {
+      const sparkPct = [];
+      if (!includeSpark || !(t0Close > 0) || evalClock < startEndSec) return sparkPct;
+      if (t0Idx >= 0 && cutIdx >= t0Idx) {
+        for (let i = t0Idx; i <= cutIdx; i++) sparkPct.push(+(((barAt(i).close - t0Close) / t0Close) * 100).toFixed(3));
+        return sparkPct;
+      }
+      const baseFast = _resolveFastSeries(tfStore, s, baseTf, baseTfSec, evalClock);
+      if (baseFast) {
+        const bT0 = _mapTsFast(startEndSec - 1, baseFast.cache.clean, baseFast.cache.times, baseFast.closedCount, baseFast.formingBar, baseTfSec);
+        if (bT0 >= 0) {
+          for (let i = bT0; i < baseFast.totalLen; i++) {
+            const bb = i < baseFast.closedCount ? baseFast.cache.clean[i] : baseFast.formingBar;
+            sparkPct.push(+(((bb.close - t0Close) / t0Close) * 100).toFixed(3));
+          }
+        }
+      } else {
+        const baseBars = synthesizeCausalTfSeries(tfStore, s, baseTf, evalClock);
+        const bT0 = mapTimestampToBarIdx(startEndSec - 1, baseBars, baseTfSec);
+        if (bT0 >= 0) {
+          for (let i = bT0; i < baseBars.length; i++) sparkPct.push(+(((baseBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
+        }
+      }
+      return sparkPct;
+    };
+
     for (const s of symbols) {
       const isVis = !visSet || visSet.has(s);
       if (!isVis && priceSet && !priceSet.has(s) && s !== anchorSym) {
         const fallbackPx = drill.t0CloseBySym?.[s] || 0;
-        perSym[s] = {
-          sym: s, skippedFull: true, candles: null, causalBars: null, causalCutIdx: -1,
-          ma: null, macd: null, atr14: null, swing: null,
+        perSym[s] = makeSymEntry(s, {
+          skippedFull: true,
           curBar: { time: anchorCursorTime, open: fallbackPx, high: fallbackPx, low: fallbackPx, close: fallbackPx, volume: 0, forming: false },
-          clockClose: fallbackPx, t0Close: fallbackPx, pctFromT0: 0, rsVsAnchor: 0, sparkPct: [],
-          dailyCtx: null, t0Idx: -1, visStartIdx: 0, t0BarTime: anchorT0BarTime,
-        };
+          clockClose: fallbackPx, t0Close: fallbackPx,
+        });
         continue;
       }
       const fast = _resolveFastSeries(tfStore, s, viewTf, viewTfSec, evalClock);
@@ -1448,50 +1479,14 @@
         const cutIdx = totalLen - 1;
         const barAt = idx => (idx < closedCount ? clean[idx] : formingBar);
         const t0Idx = _mapTsFast(startEndSec - 1, clean, cache.times, closedCount, formingBar, viewTfSec);
-        const clockIdx = revealed
-          ? Math.max(0, _mapTsFast(clampedClock - 1, clean, cache.times, closedCount, formingBar, viewTfSec))
-          : cutIdx;
-        const visStartIdx = t0Idx >= 0
-          ? Math.max(0, t0Idx - lookback)
-          : Math.max(0, Math.min(warmup, totalLen - lookback));
+        const clockIdx = revealed ? Math.max(0, _mapTsFast(clampedClock - 1, clean, cache.times, closedCount, formingBar, viewTfSec)) : cutIdx;
+        const visStartIdx = t0Idx >= 0 ? Math.max(0, t0Idx - lookback) : Math.max(0, Math.min(warmup, totalLen - lookback));
 
         const curBar = barAt(cutIdx);
         const clockBar = barAt(clockIdx) || curBar;
-        const t0Close = Number.isFinite(drill.t0CloseBySym?.[s])
-          ? drill.t0CloseBySym[s]
-          : (t0Idx >= 0 ? barAt(t0Idx).close : curBar.close);
-        const pctFromT0 = (evalClock >= startEndSec && t0Close > 0)
-          ? ((curBar.close - t0Close) / t0Close) * 100
-          : 0;
-
-        const sparkPct = [];
-        if (includeSpark && t0Close > 0 && evalClock >= startEndSec) {
-          if (t0Idx >= 0 && cutIdx >= t0Idx) {
-            for (let i = t0Idx; i <= cutIdx; i++) {
-              sparkPct.push(+(((barAt(i).close - t0Close) / t0Close) * 100).toFixed(3));
-            }
-          } else {
-            const baseFast = _resolveFastSeries(tfStore, s, baseTf, baseTfSec, evalClock);
-            if (baseFast) {
-              const bT0 = _mapTsFast(startEndSec - 1, baseFast.cache.clean, baseFast.cache.times, baseFast.closedCount, baseFast.formingBar, baseTfSec);
-              if (bT0 >= 0) {
-                for (let i = bT0; i < baseFast.totalLen; i++) {
-                  const bb = i < baseFast.closedCount ? baseFast.cache.clean[i] : baseFast.formingBar;
-                  sparkPct.push(+(((bb.close - t0Close) / t0Close) * 100).toFixed(3));
-                }
-              }
-            } else {
-              const baseBars = synthesizeCausalTfSeries(tfStore, s, baseTf, evalClock);
-              const bT0 = mapTimestampToBarIdx(startEndSec - 1, baseBars, baseTfSec);
-              if (bT0 >= 0) {
-                for (let i = bT0; i < baseBars.length; i++) {
-                  sparkPct.push(+(((baseBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
-                }
-              }
-            }
-          }
-        }
-
+        const t0Close = Number.isFinite(drill.t0CloseBySym?.[s]) ? drill.t0CloseBySym[s] : (t0Idx >= 0 ? barAt(t0Idx).close : curBar.close);
+        const pctFromT0 = (evalClock >= startEndSec && t0Close > 0) ? ((curBar.close - t0Close) / t0Close) * 100 : 0;
+        const sparkPct = sampleSpark(s, t0Idx, cutIdx, barAt, t0Close);
         const t0BarTime = t0Idx >= 0 ? barAt(t0Idx).time : Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
         if (s === anchorSym) {
           anchorStartIdx = t0Idx >= 0 ? t0Idx : visStartIdx;
@@ -1501,32 +1496,15 @@
           anchorCursorTime = curBar.time;
         }
 
+        const baseFields = {
+          causalCutIdx: cutIdx, curBar: { ...curBar }, clockClose: clockBar.close,
+          t0Close, pctFromT0: +pctFromT0.toFixed(2), sparkPct, t0Idx, visStartIdx, t0BarTime,
+        };
         if (!isVis) {
-          perSym[s] = {
-            sym: s,
-            skippedFull: true,
-            candles: null,
-            causalBars: null,
-            causalCutIdx: cutIdx,
-            ma: null,
-            macd: null,
-            atr14: null,
-            swing: null,
-            curBar: { ...curBar },
-            clockClose: clockBar.close,
-            t0Close,
-            pctFromT0: +pctFromT0.toFixed(2),
-            rsVsAnchor: 0,
-            sparkPct,
-            dailyCtx: null,
-            t0Idx,
-            visStartIdx,
-            t0BarTime,
-          };
+          perSym[s] = makeSymEntry(s, { ...baseFields, skippedFull: true });
           continue;
         }
 
-        // Precompute/reuse cached SMA & MACD once per raw bar array
         const formingMa = {};
         if (includeMa) {
           for (const p of maPeriods) {
@@ -1541,50 +1519,18 @@
         }
 
         const incInfo = {
-          cache,
-          viewTf,
-          visStartIdx,
-          barCount: cutIdx - visStartIdx + 1,
-          closedCount,
-          hasForming: !!formingBar,
-          formingBar,
-          formingMa,
-          formingMacd,
+          cache, viewTf, visStartIdx, barCount: cutIdx - visStartIdx + 1,
+          closedCount, hasForming: !!formingBar, formingBar, formingMa, formingMacd,
         };
-
         const atr14 = _atrFast(clean, closedCount, formingBar, cutIdx, 14);
         const swing = _swingFast(clean, closedCount, formingBar, cutIdx, 12);
-        const dailyCtx = showDailyCtx
-          ? _buildCausalDailyContextFromParts(clean, closedCount, formingBar, drill.dailyBySym?.[s])
-          : null;
+        const dailyCtx = showDailyCtx ? _buildCausalDailyContextFromParts(clean, closedCount, formingBar, drill.dailyBySym?.[s]) : null;
 
         if (tailOnlyOpt) {
-          perSym[s] = {
-            sym: s,
-            tailOnly: true,
-            incInfo,
-            candles: null,
-            causalBars: null,
-            causalCutIdx: cutIdx,
-            ma: null,
-            macd: null,
-            atr14,
-            swing,
-            curBar: { ...curBar },
-            clockClose: clockBar.close,
-            t0Close,
-            pctFromT0: +pctFromT0.toFixed(2),
-            rsVsAnchor: 0,
-            sparkPct,
-            dailyCtx,
-            t0Idx,
-            visStartIdx,
-            t0BarTime,
-          };
+          perSym[s] = makeSymEntry(s, { ...baseFields, tailOnly: true, incInfo, atr14, swing, dailyCtx });
           continue;
         }
 
-        // Full arrays requested (initial render, TF switch, reveal, newly shown pane, unit tests)
         const candles = clean.slice(visStartIdx, closedCount);
         if (formingBar) candles.push(formingBar);
         const causalBars = formingBar ? clean.slice(0, closedCount).concat([formingBar]) : clean.slice(0, closedCount);
@@ -1605,34 +1551,11 @@
           const dif = visStartIdx < closedCount ? m.difPts.slice(visStartIdx, closedCount) : [];
           const dea = visStartIdx < closedCount ? m.deaPts.slice(visStartIdx, closedCount) : [];
           const hist = visStartIdx < closedCount ? m.histPts.slice(visStartIdx, closedCount) : [];
-          if (formingMacd) {
-            dif.push(formingMacd.dif);
-            dea.push(formingMacd.dea);
-            hist.push(formingMacd.hist);
-          }
+          if (formingMacd) { dif.push(formingMacd.dif); dea.push(formingMacd.dea); hist.push(formingMacd.hist); }
           macd = { dif, dea, hist };
         }
 
-        const entryObj = {
-          sym: s,
-          candles,
-          causalBars,
-          causalCutIdx: cutIdx,
-          ma,
-          macd,
-          atr14,
-          swing,
-          curBar: { ...curBar },
-          clockClose: clockBar.close,
-          t0Close,
-          pctFromT0: +pctFromT0.toFixed(2),
-          rsVsAnchor: 0,
-          sparkPct,
-          dailyCtx,
-          t0Idx,
-          visStartIdx,
-          t0BarTime,
-        };
+        const entryObj = makeSymEntry(s, { ...baseFields, candles, causalBars, ma, macd, atr14, swing, dailyCtx });
         if (withIncInfo) entryObj.incInfo = incInfo;
         perSym[s] = entryObj;
         continue;
@@ -1643,78 +1566,31 @@
       const cutIdx = causalBars.length - 1;
       if (cutIdx < 0) {
         const fallbackPx = drill.t0CloseBySym?.[s] || 0;
-        const dummy = { time: anchorT0BarTime, open: fallbackPx, high: fallbackPx, low: fallbackPx, close: fallbackPx, volume: 0, forming: false };
-        perSym[s] = {
-          sym: s, candles: [], causalBars: [], causalCutIdx: -1,
-          ma: {}, macd: null, atr14: null, swing: null,
-          curBar: dummy, clockClose: fallbackPx,
-          t0Close: fallbackPx, pctFromT0: 0, rsVsAnchor: 0, sparkPct: [], dailyCtx: null,
-          t0Idx: -1, visStartIdx: 0, t0BarTime: anchorT0BarTime,
-        };
+        perSym[s] = makeSymEntry(s, {
+          candles: [], causalBars: [], ma: {},
+          curBar: { time: anchorT0BarTime, open: fallbackPx, high: fallbackPx, low: fallbackPx, close: fallbackPx, volume: 0, forming: false },
+          clockClose: fallbackPx, t0Close: fallbackPx,
+        });
         continue;
       }
 
       const t0Idx = mapTimestampToBarIdx(startEndSec - 1, causalBars, viewTfSec);
-      const clockIdx = revealed
-        ? Math.max(0, mapTimestampToBarIdx(clampedClock - 1, causalBars, viewTfSec))
-        : cutIdx;
-      const visStartIdx = t0Idx >= 0
-        ? Math.max(0, t0Idx - lookback)
-        : Math.max(0, Math.min(warmup, causalBars.length - lookback));
-
-      const candles = [];
-      for (let i = visStartIdx; i <= cutIdx; i++) {
-        const b = causalBars[i];
-        candles.push({
-          time: b.time,
-          open: b.open,
-          high: b.high,
-          low: b.low,
-          close: b.close,
-          volume: b.volume,
-          forming: !!b.forming,
-        });
-      }
-
+      const clockIdx = revealed ? Math.max(0, mapTimestampToBarIdx(clampedClock - 1, causalBars, viewTfSec)) : cutIdx;
+      const visStartIdx = t0Idx >= 0 ? Math.max(0, t0Idx - lookback) : Math.max(0, Math.min(warmup, causalBars.length - lookback));
+      const candles = causalBars.slice(visStartIdx, cutIdx + 1).map(b => ({
+        time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, forming: !!b.forming,
+      }));
       const ma = {};
-      if (includeMa) {
-        for (const p of maPeriods) ma[p] = computeCausalSMA(causalBars, cutIdx, visStartIdx, p);
-      }
+      if (includeMa) for (const p of maPeriods) ma[p] = computeCausalSMA(causalBars, cutIdx, visStartIdx, p);
       const macd = includeMacd ? computeCausalMACD(causalBars, cutIdx, visStartIdx) : null;
       const atr14 = computeCausalATR(causalBars, cutIdx, 14);
       const swing = computeCausalSwing(causalBars, cutIdx, 12);
-
       const curBar = causalBars[cutIdx];
       const clockBar = causalBars[clockIdx] || curBar;
-      const t0Close = Number.isFinite(drill.t0CloseBySym?.[s])
-        ? drill.t0CloseBySym[s]
-        : (t0Idx >= 0 ? causalBars[t0Idx].close : curBar.close);
-      const pctFromT0 = (evalClock >= startEndSec && t0Close > 0)
-        ? ((curBar.close - t0Close) / t0Close) * 100
-        : 0;
-
-      // 归一化走势 Sparkline：当前周期覆盖 T0 时直接采样，否则回退到 baseTf 因果序列保证完整 T0 → 当前轨迹
-      const sparkPct = [];
-      if (includeSpark && t0Close > 0 && evalClock >= startEndSec) {
-        if (t0Idx >= 0 && cutIdx >= t0Idx) {
-          for (let i = t0Idx; i <= cutIdx; i++) {
-            sparkPct.push(+(((causalBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
-          }
-        } else {
-          const baseBars = synthesizeCausalTfSeries(tfStore, s, baseTf, evalClock);
-          const bT0 = mapTimestampToBarIdx(startEndSec - 1, baseBars, baseTfSec);
-          if (bT0 >= 0) {
-            for (let i = bT0; i < baseBars.length; i++) {
-              sparkPct.push(+(((baseBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
-            }
-          }
-        }
-      }
-
-      const dailyCtx = showDailyCtx
-        ? buildCausalDailyContext(causalBars, cutIdx, drill.dailyBySym?.[s])
-        : null;
-
+      const t0Close = Number.isFinite(drill.t0CloseBySym?.[s]) ? drill.t0CloseBySym[s] : (t0Idx >= 0 ? causalBars[t0Idx].close : curBar.close);
+      const pctFromT0 = (evalClock >= startEndSec && t0Close > 0) ? ((curBar.close - t0Close) / t0Close) * 100 : 0;
+      const sparkPct = sampleSpark(s, t0Idx, cutIdx, idx => causalBars[idx], t0Close);
+      const dailyCtx = showDailyCtx ? buildCausalDailyContext(causalBars, cutIdx, drill.dailyBySym?.[s]) : null;
       const t0BarTime = t0Idx >= 0 ? causalBars[t0Idx].time : Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
       if (s === anchorSym) {
         anchorStartIdx = t0Idx >= 0 ? t0Idx : visStartIdx;
@@ -1724,26 +1600,11 @@
         anchorCursorTime = curBar.time;
       }
 
-      perSym[s] = {
-        sym: s,
-        candles,
-        causalBars,
-        causalCutIdx: cutIdx,
-        ma,
-        macd,
-        atr14,
-        swing,
-        curBar: { ...curBar },
-        clockClose: clockBar.close,
-        t0Close,
-        pctFromT0: +pctFromT0.toFixed(2),
-        rsVsAnchor: 0,
-        sparkPct,
-        dailyCtx,
-        t0Idx,
-        visStartIdx,
-        t0BarTime,
-      };
+      perSym[s] = makeSymEntry(s, {
+        candles, causalBars, causalCutIdx: cutIdx, ma, macd, atr14, swing,
+        curBar: { ...curBar }, clockClose: clockBar.close, t0Close,
+        pctFromT0: +pctFromT0.toFixed(2), sparkPct, dailyCtx, t0Idx, visStartIdx, t0BarTime,
+      });
     }
 
     const anchorPct = perSym[anchorSym]?.pctFromT0 ?? 0;

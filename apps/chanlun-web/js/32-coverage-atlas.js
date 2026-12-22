@@ -1014,6 +1014,54 @@
       </section>`;
   }
 
+  function renderSourceSegHtml(manualLabel = '仅手动', allLabel = '全部') {
+    return `<div class="cov-seg" role="group" aria-label="数据口径">
+      <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">${allLabel}</button>
+      <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
+      <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">${manualLabel}</button>
+    </div>`;
+  }
+
+  function renderDetailHeroHtml(cur, opts) {
+    return `
+      <section class="cov-detail-hero">
+        <div class="cov-detail-hero-left">
+          <div class="cov-kpi-ring">${renderRingSvg(cur.pct, 68, 5.5)}</div>
+          <div class="cov-detail-stats">
+            <div class="cov-dstat"><span class="cov-dstat-k">历史覆盖率</span><span class="cov-dstat-v is-accent">${fmtPct(cur.pct, 2)}</span><span class="cov-dstat-sub">${opts.pctSub}</span></div>
+            <div class="cov-dstat"><span class="cov-dstat-k">已刷 / 总 K 线</span><span class="cov-dstat-v">${fmtNum(cur.coveredBars)}</span><span class="cov-dstat-sub">共 ${fmtNum(cur.totalBars)} 根</span></div>
+            <div class="cov-dstat"><span class="cov-dstat-k">${opts.spanLabel}</span><span class="cov-dstat-v">${cur.yearsCovered} 年</span><span class="cov-dstat-sub">全史 ${cur.yearsTotal} 年</span></div>
+            <div class="cov-dstat"><span class="cov-dstat-k">重刷率 · 最高深度</span><span class="cov-dstat-v">${cur.maxDepth ? `${cur.maxDepth}×` : '—'}</span><span class="cov-dstat-sub">重刷占比 ${cur.repeatPct}%</span></div>
+          </div>
+        </div>
+        <div class="cov-ctrl-left">${opts.tfSegHtml}${renderSourceSegHtml(opts.manualLabel)}</div>
+      </section>`;
+  }
+
+  function renderDetailGapsCardHtml(sym, tf, gaps, isCrypto) {
+    const sub = gaps.length ? `Top ${gaps.length} 最大未复盘${isCrypto ? '空白段' : '区间'}` : '已全覆盖';
+    return `
+      <section class="cov-detail-card">
+        <div class="cov-dcard-head"><h3>推荐补刷空白盲区</h3><span class="cov-dcard-sub">${sub}</span></div>
+        ${gaps.length ? `
+        <div class="cov-gaps-stack">
+          ${gaps.map(g => `
+            <div class="cov-gap-row">
+              <div class="cov-gap-main">
+                <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}</span>
+                <span class="cov-gap-meta">约 ${fmtNum(g.estBars)} 根 · 占全史 ${g.pctShare}%</span>
+              </div>
+              <div class="cov-gap-acts">
+                ${isCrypto
+                  ? `<button type="button" class="cov-gap-btn" data-cov-act="open-crypto-date" data-sym="${sym}" data-tf="${tf}" data-ymd="${g.startYmd}">▶ 自由复盘</button>`
+                  : `<button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ts="${g.startTs}" title="从 ${g.startYmd} 开始自由复盘">▶ 复盘</button>
+                     <button type="button" class="cov-gap-btn is-blind" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${g.startTs}" data-max="${g.endTs}" title="锁定在 ${g.startYmd}~${g.endYmd} 空白段开一局盲测">🎲 盲测</button>`}
+              </div>
+            </div>`).join('')}
+        </div>` : `<div class="cov-gaps-done">🎉 ${esc(sym)} 在 ${esc(tf)} 上已基本覆盖全历史，无大段空白盲区！</div>`}
+      </section>`;
+  }
+
   function renderMarketDetail(body) {
     const ctx = getAtlasMarketContext();
     if (!body || !ctx) return;
@@ -1039,46 +1087,19 @@
     const pendingBf = ST.pendingBfConfirm && ST.pendingBfConfirm.sym === sym && ST.pendingBfConfirm.tf === tf ? ST.pendingBfConfirm : null;
     const pendingClear = ST.pendingClearKey === key;
 
+    const tfSegHtml = `<div class="cov-seg" role="group" aria-label="周期">
+      <button type="button" data-cov-tf="1D" class="${ST.atlasTf === '1D' ? 'is-active' : ''}">1D 日线</button>
+      <button type="button" data-cov-tf="1W" class="${ST.atlasTf === '1W' ? 'is-active' : ''}">1W 周线</button>
+    </div>`;
+
     body.innerHTML = `
       <div class="cov-detail-view">
-        <section class="cov-detail-hero">
-          <div class="cov-detail-hero-left">
-            <div class="cov-kpi-ring">${renderRingSvg(cur.pct, 68, 5.5)}</div>
-            <div class="cov-detail-stats">
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">历史覆盖率</span>
-                <span class="cov-dstat-v is-accent">${fmtPct(cur.pct, 2)}</span>
-                <span class="cov-dstat-sub">${cur.exactMode ? '精确索引统计' : '按 manifest 估算'}</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">已刷 / 总 K 线</span>
-                <span class="cov-dstat-v">${fmtNum(cur.coveredBars)}</span>
-                <span class="cov-dstat-sub">共 ${fmtNum(cur.totalBars)} 根</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">已覆盖历史跨度</span>
-                <span class="cov-dstat-v">${cur.yearsCovered} 年</span>
-                <span class="cov-dstat-sub">全史 ${cur.yearsTotal} 年</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">重刷率 · 最高深度</span>
-                <span class="cov-dstat-v">${cur.maxDepth ? `${cur.maxDepth}×` : '—'}</span>
-                <span class="cov-dstat-sub">重刷占比 ${cur.repeatPct}%</span>
-              </div>
-            </div>
-          </div>
-          <div class="cov-ctrl-left">
-            <div class="cov-seg" role="group" aria-label="周期">
-              <button type="button" data-cov-tf="1D" class="${ST.atlasTf === '1D' ? 'is-active' : ''}">1D 日线</button>
-              <button type="button" data-cov-tf="1W" class="${ST.atlasTf === '1W' ? 'is-active' : ''}">1W 周线</button>
-            </div>
-            <div class="cov-seg" role="group" aria-label="数据口径">
-              <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部</button>
-              <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
-              <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅手动</button>
-            </div>
-          </div>
-        </section>
+        ${renderDetailHeroHtml(cur, {
+          pctSub: cur.exactMode ? '精确索引统计' : '按 manifest 估算',
+          spanLabel: '已覆盖历史跨度',
+          tfSegHtml,
+          manualLabel: '仅手动',
+        })}
 
         <section class="cov-track-card" id="covMainTrackCard">
           <div class="cov-track-head">
@@ -1109,27 +1130,7 @@
         ${renderSymbolPerformanceSection(sym, { isCrypto: false, defaultTf: tf, cur })}
 
         <div class="cov-detail-cols">
-          <section class="cov-detail-card">
-            <div class="cov-dcard-head">
-              <h3>推荐补刷空白盲区</h3>
-              <span class="cov-dcard-sub">${gaps.length ? `Top ${gaps.length} 最大未复盘区间` : '已全覆盖'}</span>
-            </div>
-            ${gaps.length ? `
-            <div class="cov-gaps-stack">
-              ${gaps.map(g => `
-                <div class="cov-gap-row">
-                  <div class="cov-gap-main">
-                    <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}</span>
-                    <span class="cov-gap-meta">约 ${fmtNum(g.estBars)} 根 · 占全史 ${g.pctShare}%</span>
-                  </div>
-                  <div class="cov-gap-acts">
-                    <button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-ts="${g.startTs}" title="从 ${g.startYmd} 开始自由复盘">▶ 复盘</button>
-                    <button type="button" class="cov-gap-btn is-blind" data-cov-act="start-blind" data-sym="${esc(sym)}" data-tf="${esc(tf)}" data-min="${g.startTs}" data-max="${g.endTs}" title="锁定在 ${g.startYmd}~${g.endYmd} 空白段开一局盲测">🎲 盲测</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>` : `<div class="cov-gaps-done">🎉 ${esc(sym)} 在 ${esc(tf)} 上已基本覆盖全历史，无大段空白盲区！</div>`}
-          </section>
+          ${renderDetailGapsCardHtml(sym, tf, gaps, false)}
 
           <section class="cov-detail-card">
             <div class="cov-dcard-head">
@@ -1327,11 +1328,7 @@
           <div class="cov-seg" role="group" aria-label="加密周期">
             ${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t} (${fmtPct(cry.matrix[t].pct, 1)})</button>`).join('')}
           </div>
-          <div class="cov-seg" role="group" aria-label="数据口径">
-            <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部口径</button>
-            <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
-            <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅自由复盘</button>
-          </div>
+          ${renderSourceSegHtml('仅自由复盘', '全部口径')}
           ${ST.atlasSource !== 'all' ? `<span class="cov-filter-chip">筛选：${esc(sourceLabel(ST.atlasSource))} <button type="button" data-cov-src="all" aria-label="恢复全部口径">✕</button></span>` : ''}
         </div>
         <div class="cov-ctrl-right">
@@ -1412,46 +1409,11 @@
     const bList = C().buildDnaBuckets(sc, nBuckets);
     const gaps = C().findUncoveredGaps(sc, { limit: 4 });
     const yearTicks = renderYearTicksHtml(sc.domainStart, sc.domainEnd, trackW);
+    const tfSegHtml = `<div class="cov-seg" role="group" aria-label="加密周期">${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t}</button>`).join('')}</div>`;
 
     body.innerHTML = `
       <div class="cov-detail-view">
-        <section class="cov-detail-hero">
-          <div class="cov-detail-hero-left">
-            <div class="cov-kpi-ring">${renderRingSvg(sc.pct, 68, 5.5)}</div>
-            <div class="cov-detail-stats">
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">历史覆盖率</span>
-                <span class="cov-dstat-v is-accent">${fmtPct(sc.pct, 2)}</span>
-                <span class="cov-dstat-sub">${sym} · ${tf}</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">已刷 / 总 K 线</span>
-                <span class="cov-dstat-v">${fmtNum(sc.coveredBars)}</span>
-                <span class="cov-dstat-sub">共 ${fmtNum(sc.totalBars)} 根</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">时间跨度</span>
-                <span class="cov-dstat-v">${sc.yearsCovered} 年</span>
-                <span class="cov-dstat-sub">全史 ${sc.yearsTotal} 年</span>
-              </div>
-              <div class="cov-dstat">
-                <span class="cov-dstat-k">重刷率 · 最高深度</span>
-                <span class="cov-dstat-v">${sc.maxDepth ? `${sc.maxDepth}×` : '—'}</span>
-                <span class="cov-dstat-sub">重刷占比 ${sc.repeatPct}%</span>
-              </div>
-            </div>
-          </div>
-          <div class="cov-ctrl-left">
-            <div class="cov-seg" role="group" aria-label="加密周期">
-              ${['4H', '1H', '15m'].map(t => `<button type="button" data-cov-ctf="${t}" class="${tf === t ? 'is-active' : ''}">${t}</button>`).join('')}
-            </div>
-            <div class="cov-seg" role="group" aria-label="数据口径">
-              <button type="button" data-cov-src="all" class="${ST.atlasSource === 'all' ? 'is-active' : ''}">全部</button>
-              <button type="button" data-cov-src="trainer" class="${ST.atlasSource === 'trainer' ? 'is-active' : ''}">仅盲测</button>
-              <button type="button" data-cov-src="manual" class="${ST.atlasSource === 'manual' ? 'is-active' : ''}">仅自由</button>
-            </div>
-          </div>
-        </section>
+        ${renderDetailHeroHtml(sc, { pctSub: `${sym} · ${tf}`, spanLabel: '时间跨度', tfSegHtml, manualLabel: '仅自由' })}
 
         <section class="cov-track-card">
           <div class="cov-track-head">
@@ -1477,26 +1439,7 @@
         ${renderSymbolPerformanceSection(sym, { isCrypto: true, defaultTf: tf })}
 
         <div class="cov-detail-cols is-single">
-          <section class="cov-detail-card">
-            <div class="cov-dcard-head">
-              <h3>推荐补刷空白盲区</h3>
-              <span class="cov-dcard-sub">${gaps.length ? `Top ${gaps.length} 最大未复盘空白段` : '已全覆盖'}</span>
-            </div>
-            ${gaps.length ? `
-            <div class="cov-gaps-stack">
-              ${gaps.map(g => `
-                <div class="cov-gap-row">
-                  <div class="cov-gap-main">
-                    <span class="cov-gap-rng">${g.startYmd} ~ ${g.endYmd}</span>
-                    <span class="cov-gap-meta">约 ${fmtNum(g.estBars)} 根 · 占全史 ${g.pctShare}%</span>
-                  </div>
-                  <div class="cov-gap-acts">
-                    <button type="button" class="cov-gap-btn" data-cov-act="open-crypto-date" data-sym="${sym}" data-tf="${tf}" data-ymd="${g.startYmd}">▶ 自由复盘</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>` : `<div class="cov-gaps-done">🎉 ${sym} 在 ${tf} 上已基本覆盖全历史，无大段空白盲区！</div>`}
-          </section>
+          ${renderDetailGapsCardHtml(sym, tf, gaps, true)}
         </div>
       </div>
     `;

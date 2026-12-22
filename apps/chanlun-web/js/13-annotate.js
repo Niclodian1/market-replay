@@ -536,16 +536,22 @@ function annMyBuyScore(cs, i, ctx) {
   return { score, why: w, barsBelow, vr, body, d20 };
 }
 
-function annMyBuyBuild(cs = candlesFor('raw')) {
+function annEma(a, k) {
+  const out = new Array(a.length);
+  out[0] = a[0];
+  const al = 2 / (k + 1);
+  for (let i = 1; i < a.length; i++) out[i] = a[i] * al + out[i - 1] * (1 - al);
+  return out;
+}
+
+function annBuildIndicatorCtx(cs) {
   const n = cs.length;
   const h = cs.map(x => x.high), l = cs.map(x => x.low), c = cs.map(x => x.close), o = cs.map(x => x.open);
   const v = volArrFor('raw');
   const m20 = mdSma(c, 20), m60 = mdSma(c, 60), m120 = mdSma(c, 120);
-  // MACD(12,26,9)，与统计脚本同一套种子
-  const ema = (a, k) => { const out = new Array(a.length); out[0] = a[0]; const al = 2 / (k + 1); for (let i = 1; i < a.length; i++) out[i] = a[i] * al + out[i - 1] * (1 - al); return out; };
-  const e12 = ema(c, 12), e26 = ema(c, 26);
+  const e12 = annEma(c, 12), e26 = annEma(c, 26);
   const dif = c.map((_, i) => e12[i] - e26[i]);
-  const dea = ema(dif, 9);
+  const dea = annEma(dif, 9);
   const hist = dif.map((x, i) => x - dea[i]);
   const av20 = new Array(n).fill(null);
   for (let i = 20; i < n; i++) { let s = 0; for (let k = i - 20; k < i; k++) s += v[k]; av20[i] = s / 20; }
@@ -553,7 +559,39 @@ function annMyBuyBuild(cs = candlesFor('raw')) {
   for (let i = 1; i < n; i++) tr[i] = Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1]));
   const atr = new Array(n).fill(null);
   for (let i = 14; i < n; i++) { let s = 0; for (let k = i - 13; k <= i; k++) s += tr[k]; atr[i] = s / 14; }
-  const ctx = { bars:cs, h, l, c, o, v, m20, m60, m120, hist, av20, atr };
+  return { bars: cs, n, h, l, c, o, v, m20, m60, m120, hist, av20, atr };
+}
+
+function annEvalSizing(arr, multFn) {
+  let activeN = 0, riskBudget = 0, totalR = 0, ge3N = 0, winN = 0, eq = 0, peak = 0, maxDD = 0;
+  for (const x of arr) {
+    const w = multFn(x);
+    if (w > 0) {
+      activeN++;
+      riskBudget += w;
+      if (x.ge3R) ge3N++;
+      if ((x.rVal || 0) > 0) winN++;
+    }
+    const rw = (x.rVal || 0) * w;
+    totalR += rw;
+    eq += rw;
+    if (eq > peak) peak = eq;
+    if (peak - eq > maxDD) maxDD = peak - eq;
+  }
+  return {
+    activeN,
+    riskBudget,
+    winRate: activeN ? winN / activeN : 0,
+    ge3Rate: activeN ? ge3N / activeN : 0,
+    meanRRisk: riskBudget > 0 ? totalR / riskBudget : 0,
+    totalR,
+    maxDD,
+  };
+}
+
+function annMyBuyBuild(cs = candlesFor('raw')) {
+  const ctx = annBuildIndicatorCtx(cs);
+  const { n, l, c, o, m20, m120 } = ctx;
   const out = [];
   const rb = Math.max(1, ANN_MYBUY.reclaimBars | 0);
   for (let i = 121; i < n; i++) {
@@ -846,30 +884,6 @@ function annMyBuyCdEval(opts) {
   };
 
   // AI Meta-Labeling 动态分仓统计（在 kept 信号池上对比等权 1x、二元硬过滤、三级分仓 0x/1x/2x）
-  const evalSizing = (arr, multFn) => {
-    let activeN = 0, riskBudget = 0, totalR = 0, ge3N = 0, eq = 0, peak = 0, maxDD = 0;
-    for (const x of arr) {
-      const w = multFn(x);
-      if (w > 0) {
-        activeN++;
-        riskBudget += w;
-        if (x.ge3R) ge3N++;
-      }
-      const rw = (x.rVal || 0) * w;
-      totalR += rw;
-      eq += rw;
-      if (eq > peak) peak = eq;
-      if (peak - eq > maxDD) maxDD = peak - eq;
-    }
-    return {
-      activeN,
-      riskBudget,
-      ge3Rate: activeN ? ge3N / activeN : 0,
-      meanRRisk: riskBudget > 0 ? totalR / riskBudget : 0,
-      totalR,
-      maxDD,
-    };
-  };
   const metaHeavy = kept.filter(x => x.metaTier === 'heavy');
   const metaStd = kept.filter(x => x.metaTier === 'std');
   const metaActive = kept.filter(x => x.metaTier !== 'skip');
@@ -897,10 +911,10 @@ function annMyBuyCdEval(opts) {
       skip: calcTierOrderStats(metaSkipped),
     },
     metaStats: {
-      base1x: evalSizing(kept, () => 1.0),
-      binary01: evalSizing(kept, x => x.metaTier === 'skip' ? 0.0 : 1.0),
-      tiered012: evalSizing(kept, x => x.metaMult),
-      soft025: evalSizing(kept, x => x.metaTier === 'skip' ? 0.25 : x.metaMult),
+      base1x: annEvalSizing(kept, () => 1.0),
+      binary01: annEvalSizing(kept, x => x.metaTier === 'skip' ? 0.0 : 1.0),
+      tiered012: annEvalSizing(kept, x => x.metaMult),
+      soft025: annEvalSizing(kept, x => x.metaTier === 'skip' ? 0.25 : x.metaMult),
       heavyMeanR: meanR(metaHeavy),
       stdMeanR: meanR(metaStd),
       skipMeanR: meanR(metaSkipped),
@@ -943,22 +957,8 @@ const ANN_META_ADAPTIVE_MODEL = Object.freeze({"features":[],"thSkip":0.55,"thHe
 
 function annMyBuyAdaptiveEval() {
   const cs = candlesFor('raw');
-  const n = cs.length;
-  const h = cs.map(x => x.high), l = cs.map(x => x.low), c = cs.map(x => x.close), o = cs.map(x => x.open);
-  const v = volArrFor('raw');
-  const m20 = mdSma(c, 20), m60 = mdSma(c, 60), m120 = mdSma(c, 120);
-  const ema = (a, k) => { const out = new Array(a.length); out[0] = a[0]; const al = 2 / (k + 1); for (let i = 1; i < a.length; i++) out[i] = a[i] * al + out[i - 1] * (1 - al); return out; };
-  const e12 = ema(c, 12), e26 = ema(c, 26);
-  const dif = c.map((_, i) => e12[i] - e26[i]);
-  const dea = ema(dif, 9);
-  const hist = dif.map((x, i) => x - dea[i]);
-  const av20 = new Array(n).fill(null);
-  for (let i = 20; i < n; i++) { let s = 0; for (let k = i - 20; k < i; k++) s += v[k]; av20[i] = s / 20; }
-  const tr = new Array(n).fill(0);
-  for (let i = 1; i < n; i++) tr[i] = Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1]));
-  const atr = new Array(n).fill(null);
-  for (let i = 14; i < n; i++) { let s = 0; for (let k = i - 13; k <= i; k++) s += tr[k]; atr[i] = s / 14; }
-  const ctx = { bars:cs, h, l, c, o, v, m20, m60, m120, hist, av20, atr };
+  const ctx = annBuildIndicatorCtx(cs);
+  const { n, h, l, c, o, v, m20, m60, m120, hist, av20, atr } = ctx;
 
   const isSubTf = typeof activeTF !== 'undefined' && !isDateTf(activeTF);
   const useMtf = ANN_MYBUY_V5.mtfFilterMode === 'on' ? true : ANN_MYBUY_V5.mtfFilterMode === 'off' ? false : isSubTf;
@@ -1075,21 +1075,12 @@ function annMyBuyAdaptiveEval() {
     }
     const out = calcOutBuf(i, s.stop);
     const item = {
-      ...s,
-      gap,
-      rVal: out.rA,
-      mfe60R: out.mfe60R,
-      ge3R: out.mfe60R >= 3.0,
-      kept: !dropReason,
-      dropReason,
-      exemptReason,
+      ...s, gap, rVal: out.rA, mfe60R: out.mfe60R, ge3R: out.mfe60R >= 3.0,
+      kept: !dropReason, dropReason, exemptReason,
     };
     if (!dropReason) {
-      if (ANN.source === 'mybuy_v5_meta') {
-        item.tag = `v5·AI ${s.metaLabel}(P=${(s.metaP * 100).toFixed(0)}%)·${s.grade}`;
-      } else if (exemptReason) {
-        item.tag = `v5⚡${s.grade} ${s.score}分`;
-      }
+      if (ANN.source === 'mybuy_v5_meta') item.tag = `v5·AI ${s.metaLabel}(P=${(s.metaP * 100).toFixed(0)}%)·${s.grade}`;
+      else if (exemptReason) item.tag = `v5⚡${s.grade} ${s.score}分`;
       kept.push(item);
       lastSig = item;
       lastCross = s.crossIdx;
@@ -1099,27 +1090,6 @@ function annMyBuyAdaptiveEval() {
       dropped.push(item);
     }
   }
-
-  const evalSizing = (arr, multFn) => {
-    let activeN = 0, riskBudget = 0, totalR = 0, ge3N = 0, winN = 0;
-    for (const x of arr) {
-      const w = multFn(x);
-      if (w > 0) {
-        activeN++;
-        riskBudget += w;
-        if (x.ge3R) ge3N++;
-        if ((x.rVal || 0) > 0) winN++;
-      }
-      totalR += (x.rVal || 0) * w;
-    }
-    return {
-      activeN,
-      winRate: activeN ? winN / activeN : 0,
-      ge3Rate: activeN ? ge3N / activeN : 0,
-      meanRRisk: riskBudget > 0 ? totalR / riskBudget : 0,
-      totalR,
-    };
-  };
 
   // 同步获取当前品种/周期下 v4 原版冷却去重的表现做直观前后对比
   const v4Ev = annMyBuyCdEval();
@@ -1152,9 +1122,9 @@ function annMyBuyAdaptiveEval() {
         meanR: v4Ev.stats ? v4Ev.stats.keptMeanR : 0,
         totalR: v4Ev.stats ? v4Ev.stats.keptSumR : 0,
       },
-      v5Rule: evalSizing(kept, () => 1.0),
-      v5Ai01: evalSizing(kept, x => x.metaTier === 'skip' ? 0.0 : 1.0),
-      v5Ai012: evalSizing(kept, x => x.metaMult),
+      v5Rule: annEvalSizing(kept, () => 1.0),
+      v5Ai01: annEvalSizing(kept, x => x.metaTier === 'skip' ? 0.0 : 1.0),
+      v5Ai012: annEvalSizing(kept, x => x.metaMult),
     },
   };
 }
@@ -1208,10 +1178,9 @@ function annPineBuild(opts) {
     tr[i] = Math.max(h[i] - l[i], Math.abs(h[i] - pc), Math.abs(l[i] - pc));
   }
   const atr = annRma(tr, 14);
-  const ema = (a, k) => { const out = new Array(a.length); out[0] = a[0]; const al = 2 / (k + 1); for (let i = 1; i < a.length; i++) out[i] = a[i] * al + out[i - 1] * (1 - al); return out; };
-  const e12 = ema(c, 12), e26 = ema(c, 26);
+  const e12 = annEma(c, 12), e26 = annEma(c, 26);
   const dif = c.map((_, i) => e12[i] - e26[i]);
-  const dea = ema(dif, 9);
+  const dea = annEma(dif, 9);
   const hist = dif.map((x, i) => x - dea[i]);
 
   const P = Object.assign({}, ANN_PINE, opts || {});
@@ -2296,11 +2265,18 @@ function annRender() {
       : evidence.type === 'macd_peak_divergence_v1' ? `<div class="ann-grid"><span>参照段</span><b>${annDate(evidence.referenceStartTime)} ~ ${annDate(evidence.referenceEndTime)} · 最深 ${evidence.referenceHist.toPrecision(4)}（${annDate(evidence.referenceTime)}）</b><span>本次段</span><b>${annDate(evidence.segmentStartTime)} ~ ${annDate(evidence.alertTime)} · 最深 ${evidence.peakHist.toPrecision(4)}（${annDate(evidence.peakTime)}）</b><span>段长 / 面积</span><b>本次 ${evidence.segmentBars} 根 · 参照 ${evidence.referenceBars} 根 · 面积比 ${evidence.areaRatio==null?'—':evidence.areaRatio.toFixed(2)}</b><span>负柱缩短</span><b>连续 ${evidence.shrinkBars} 根（极值后第 ${evidence.shrinkBars} 根报信号）</b><span>动能减弱</span><b>${(evidence.strength*100).toFixed(0)}%（${evidence.tier}）</b><span>确认</span><b>${annDate(evidence.confirmTime)}（信号+3根）</b></div><p class="ann-line">图上红/绿底纹就是这两段：绿=本次负柱段，红=参照段。信号只在负柱已经开始缩短后出现，不看未来K线。</p>`
       : `<div class="ann-grid"><span>参照低点</span><b>${annDate(evidence.referenceTime)} · ${fmt(evidence.referenceLow)}</b><span>当前新低</span><b>${fmt(evidence.currentLow)}</b><span>间隔</span><b>${s.i-evidence.referenceIndex} 根</b><span>${evidence.metric==='dif'?'DIF':'MACD柱'}：前低 → 当前</span><b>${evidence.referenceValue.toPrecision(5)} → ${evidence.currentValue.toPrecision(5)}</b></div><p class="ann-line">候选信号可继续下跌；不使用未来K线确认底部。</p>`}
   </section>`;
+  const fmtR = v => (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
+  const fmtPct = v => (v * 100).toFixed(1) + '%';
+  const renderReasons = rs => (rs || []).map(r => {
+    const col = r.impact >= 0 ? '#3fb950' : '#f87171';
+    return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#ffffff0a;border:1px solid ${col}44;color:${col};font-size:11px;margin:2px 4px 2px 0">${r.text}</span>`;
+  }).join('');
+  const renderAnnTbl = (headers, rows, fs = '11.5px', pad = '3px 4px') => `<table style="width:100%;border-collapse:collapse;font-size:${fs};margin:6px 0;font-variant-numeric:tabular-nums"><thead><tr style="border-bottom:1px solid var(--border);color:var(--muted)">${headers.map((h, i) => `<th style="text-align:${i ? 'right' : 'left'};padding:${pad}"${h.t ? ` title="${h.t}"` : ''}>${h.l || h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr style="${r.st || 'border-bottom:1px solid #ffffff0f'}">${r.c.map((v, i) => `<td style="${i ? 'text-align:right;' : ''}padding:${pad}${r.col?.[i] ? ';color:' + r.col[i] : ''}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+
   const mybuyCdCard = ['mybuy', 'mybuy_cd', 'mybuy_meta', 'mybuy_cd_drop'].includes(ANN.source) ? (() => {
     const ev = annMyBuyCdEval();
     const st = ev.stats;
-    const fmtR = v => (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
-    const recTxt = (r) => st.manualTotal ? `${r}/${st.manualTotal} (${(r / st.manualTotal * 100).toFixed(1)}%)` : '—';
+    const recTxt = r => st.manualTotal ? `${r}/${st.manualTotal} (${(r / st.manualTotal * 100).toFixed(1)}%)` : '—';
     const curState = s.kept
       ? (s.exemptReason
           ? `<span style="color:#22d3ee;font-weight:600">⚡ 豁免保留</span> · ${s.exemptReason}（距前笔保留信号 ${s.gap} 根）`
@@ -2309,78 +2285,31 @@ function annRender() {
     const supHtml = (s.suppressedList && s.suppressedList.length)
       ? `<div class="ann-line" style="margin-top:4px;color:#a78bfa">本波段已压制后续 ${s.suppressedList.length} 个重复信号：${s.suppressedList.map(x => `<a href="javascript:void(0)" data-cd-jump="${x.i}" data-cd-src="mybuy_cd_drop" style="color:#a78bfa;text-decoration:underline">${x.date}(+${x.gap}根)</a>`).join('、')}</div>`
       : '';
+    const sumFmt = v => `${v >= 0 ? '+' : ''}${v.toFixed(0)}R`;
+    const tbl = renderAnnTbl(['方案对照', '信号', '±2根召回', '单笔均R', '合计R'], [
+      { st: `border-bottom:1px solid #ffffff0f${ANN.source === 'mybuy' ? ';background:#ffffff0a' : ''}`, c: ['引入前 · 原始v4', st.allN, recTxt(st.allRecall), fmtR(st.allMeanR), sumFmt(st.allSumR)] },
+      { st: `border-bottom:1px solid #ffffff0f${ANN.source === 'mybuy_cd' ? ';background:#22c55e18;font-weight:600' : ''}`, col: { 0: '#3fb950', 1: '#3fb950', 3: '#3fb950', 4: '#3fb950' }, c: ['引入后 · 状态机冷却', `${st.keptN} <small style="opacity:.75">(-${((1 - st.keptN / Math.max(1, st.allN)) * 100).toFixed(0)}%)</small>`, recTxt(st.keptRecall), fmtR(st.keptMeanR), sumFmt(st.keptSumR)] },
+      { st: 'border-bottom:1px solid #ffffff0f;opacity:.75', c: [`对照 · 硬冷却${ev.cd}根(无豁免)`, st.hardN, recTxt(st.hardRecall), fmtR(st.hardMeanR), sumFmt(st.hardSumR)] },
+      { st: ANN.source === 'mybuy_cd_drop' ? 'background:#a78bfa22;font-weight:600' : 'opacity:.8', col: { 0: '#a78bfa', 1: '#a78bfa', 2: 'var(--muted)' }, c: ['被压制的重复信号', st.droppedN, `连报${st.sameCrossDropN}·重穿${st.cdDropN}`, fmtR(st.droppedMeanR), sumFmt(st.droppedSumR)] },
+    ]);
     return `<section class="ann-card" style="border-color:#38bdf844">
-      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center">
-        <span>同波段冷却去重 · 引入前后对比</span>
-        <span style="font-size:11px;color:var(--muted)">图上 ▲=保留 ○=去重压制</span>
-      </div>
-      <div class="ann-line" style="margin-bottom:6px">${curState}</div>
-      ${supHtml}
-      <table style="width:100%;border-collapse:collapse;font-size:11.5px;margin:6px 0;font-variant-numeric:tabular-nums">
-        <thead>
-          <tr style="border-bottom:1px solid var(--border);color:var(--muted)">
-            <th style="text-align:left;padding:3px 4px">方案对照</th>
-            <th style="text-align:right;padding:3px 4px">信号</th>
-            <th style="text-align:right;padding:3px 4px">±2根召回</th>
-            <th style="text-align:right;padding:3px 4px">单笔均R</th>
-            <th style="text-align:right;padding:3px 4px">合计R</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr style="border-bottom:1px solid #ffffff0f${ANN.source==='mybuy'?';background:#ffffff0a':''}">
-            <td style="padding:3px 4px">引入前 · 原始v4</td>
-            <td style="text-align:right;padding:3px 4px">${st.allN}</td>
-            <td style="text-align:right;padding:3px 4px">${recTxt(st.allRecall)}</td>
-            <td style="text-align:right;padding:3px 4px">${fmtR(st.allMeanR)}</td>
-            <td style="text-align:right;padding:3px 4px">${st.allSumR >= 0 ? '+' : ''}${st.allSumR.toFixed(0)}R</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f${ANN.source==='mybuy_cd'?';background:#22c55e18;font-weight:600':''}">
-            <td style="padding:3px 4px;color:#3fb950">引入后 · 状态机冷却</td>
-            <td style="text-align:right;padding:3px 4px;color:#3fb950">${st.keptN} <small style="opacity:.75">(-${((1 - st.keptN / Math.max(1, st.allN)) * 100).toFixed(0)}%)</small></td>
-            <td style="text-align:right;padding:3px 4px">${recTxt(st.keptRecall)}</td>
-            <td style="text-align:right;padding:3px 4px;color:#3fb950">${fmtR(st.keptMeanR)}</td>
-            <td style="text-align:right;padding:3px 4px;color:#3fb950">${st.keptSumR >= 0 ? '+' : ''}${st.keptSumR.toFixed(0)}R</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f;opacity:.75">
-            <td style="padding:3px 4px">对照 · 硬冷却${ev.cd}根(无豁免)</td>
-            <td style="text-align:right;padding:3px 4px">${st.hardN}</td>
-            <td style="text-align:right;padding:3px 4px">${recTxt(st.hardRecall)}</td>
-            <td style="text-align:right;padding:3px 4px">${fmtR(st.hardMeanR)}</td>
-            <td style="text-align:right;padding:3px 4px">${st.hardSumR >= 0 ? '+' : ''}${st.hardSumR.toFixed(0)}R</td>
-          </tr>
-          <tr style="${ANN.source==='mybuy_cd_drop'?';background:#a78bfa22;font-weight:600':';opacity:.8'}">
-            <td style="padding:3px 4px;color:#a78bfa">被压制的重复信号</td>
-            <td style="text-align:right;padding:3px 4px;color:#a78bfa">${st.droppedN}</td>
-            <td style="text-align:right;padding:3px 4px;color:var(--muted)">连报${st.sameCrossDropN}·重穿${st.cdDropN}</td>
-            <td style="text-align:right;padding:3px 4px">${fmtR(st.droppedMeanR)}</td>
-            <td style="text-align:right;padding:3px 4px">${st.droppedSumR >= 0 ? '+' : ''}${st.droppedSumR.toFixed(0)}R</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center"><span>同波段冷却去重 · 引入前后对比</span><span style="font-size:11px;color:var(--muted)">图上 ▲=保留 ○=去重压制</span></div>
+      <div class="ann-line" style="margin-bottom:6px">${curState}</div>${supHtml}${tbl}
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'?'active':''}" data-cd-mode="mybuy_meta">AI-MA20交易算法 (${ev.metaActive.length}买/${st.keptN}池)</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_cd'?'active':''}" data-cd-mode="mybuy_cd">保留信号 (${st.keptN})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_cd_drop'?'active':''}" data-cd-mode="mybuy_cd_drop">被压制 (${st.droppedN})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy'?'active':''}" data-cd-mode="mybuy">原始 (${st.allN})</button>
+        ${[['mybuy_meta', `AI-MA20交易算法 (${ev.metaActive.length}买/${st.keptN}池)`], ['mybuy_cd', `保留信号 (${st.keptN})`], ['mybuy_cd_drop', `被压制 (${st.droppedN})`], ['mybuy', `原始 (${st.allN})`]]
+          .map(([m, lbl]) => `<button type="button" class="lab-btn ${ANN.source === m ? 'active' : ''}" data-cd-mode="${m}">${lbl}</button>`).join('')}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:11.5px">
         <span style="color:var(--muted)">冷却窗口:</span>
-        ${[5, 8, 10].map(k => `<button type="button" class="lab-btn ${ev.cd===k?'active':''}" data-cd-bars="${k}" style="padding:1px 6px">${k}根</button>`).join('')}
-        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="同波段内首次站上MA60允许作为双均线升级信号保留">
-          <input type="checkbox" id="cdToggleMa60" ${ev.allowMa60 ? 'checked' : ''}>破MA60升级
-        </label>
-        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="前序信号若已跌破当根最低价止损，立即重置冷却期">
-          <input type="checkbox" id="cdToggleStop" ${ev.allowStop ? 'checked' : ''}>止损重置
-        </label>
+        ${[5, 8, 10].map(k => `<button type="button" class="lab-btn ${ev.cd === k ? 'active' : ''}" data-cd-bars="${k}" style="padding:1px 6px">${k}根</button>`).join('')}
+        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="同波段内首次站上MA60允许作为双均线升级信号保留"><input type="checkbox" id="cdToggleMa60" ${ev.allowMa60 ? 'checked' : ''}>破MA60升级</label>
+        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="前序信号若已跌破当根最低价止损，立即重置冷却期"><input type="checkbox" id="cdToggleStop" ${ev.allowStop ? 'checked' : ''}>止损重置</label>
       </div>
     </section>`;
   })() : '';
   const mybuyMetaCard = ['mybuy_meta', 'mybuy_cd', 'mybuy'].includes(ANN.source) && s.metaP != null ? (() => {
     const ev = annMyBuyCdEval();
-    const ms = ev.metaStats;
     const ts = ev.tierOrderStats;
-    const fmtR = v => (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
-    const fmtPct = v => (v * 100).toFixed(1) + '%';
     const pPct = (s.tradScore != null ? s.tradScore : Math.round(s.metaP * 100)) + '分';
     const tierCol = s.metaTier === 'heavy' ? '#10b981' : s.metaTier === 'std' ? '#38bdf8' : '#f87171';
     const tierBadge = s.metaTier === 'heavy'
@@ -2388,155 +2317,63 @@ function annRender() {
       : s.metaTier === 'std'
         ? `<span style="color:#38bdf8;font-weight:700">● B档合格买点 · 1.0x 标准</span> (${pPct} ∈ 55~74分)`
         : `<span style="color:#f87171;font-weight:700">× C/D档否决 · 0x 不买</span> (${pPct} &lt; 55分)`;
-    const reasonsHtml = (s.metaReasons || []).map(r => {
-      const col = r.impact >= 0 ? '#3fb950' : '#f87171';
-      return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#ffffff0a;border:1px solid ${col}44;color:${col};font-size:11px;margin:2px 4px 2px 0">${r.text}</span>`;
-    }).join('');
     const mf = ANN_MYBUY.metaFilter || 'active';
     const stStopTxt = s.structStop != null
       ? ` · 执行止损 <b>${Math.round(s.stop).toLocaleString()}</b> (${((s.riskPct || 0) * 100).toFixed(2)}%${s.narrowStopProtected ? '·窄损托底' : ''}) · 3根结构损 <b>${Math.round(s.structStop).toLocaleString()}</b>`
       : '';
+    const tierRow = (k, lbl, col, rowSt, cMap) => ({ st: rowSt, col: cMap, c: [lbl, ts[k].n, fmtPct(ts[k].stopLe5Rate), fmtPct(ts[k].stopLe10Rate), fmtPct(ts[k].stop120Rate), fmtPct(ts[k].ge3RRate), fmtR(ts[k].meanRB)] });
+    const tbl = renderAnnTbl([
+      '查表置信分档', '笔数',
+      { l: '≤5根损', t: '买入后5根K线内触及初始执行止损' }, { l: '≤10根损', t: '买入后10根K线内触及初始执行止损' },
+      { l: '总止损率', t: '120根观察期内触及初始执行止损比例' }, { l: '≥3R率', t: '60根内最大运行浮盈≥3R比例' },
+      { l: 'MA20均R', t: 'v2.1实盘规则：破MA20离场+2.5R保本/4R锁1.2R单笔均R' },
+    ], [
+      tierRow('heavy', '★ A档强推 2x (≥75分)', '#10b981', `border-bottom:1px solid #ffffff0f;${s.metaTier === 'heavy' ? 'background:#10b98122;font-weight:700' : ''}`, { 0: '#10b981', 2: '#10b981', 3: '#10b981', 5: '#10b981', 6: '#10b981' }),
+      tierRow('std', '● B档合格 1x (55~74分)', '#38bdf8', `border-bottom:1px solid #ffffff0f;${s.metaTier === 'std' ? 'background:#38bdf822;font-weight:700' : ''}`, { 0: '#38bdf8', 2: '#38bdf8', 3: '#38bdf8', 5: '#38bdf8', 6: '#38bdf8' }),
+      tierRow('active', '✓ 买入合集 (≥55分)', '#e2e8f0', 'border-bottom:1px solid #ffffff0f;background:#ffffff06', { 0: '#e2e8f0', 6: '#10b981' }),
+      tierRow('skip', '× C/D档否决 (&lt;55分不买)', '#f87171', `opacity:0.75;${s.metaTier === 'skip' ? 'background:#f8717122;font-weight:600;opacity:1' : ''}`, { 0: '#f87171', 2: '#f87171', 3: '#f87171' }),
+    ], '11px', '3px 3px');
     return `<section class="ann-card" style="border-color:${tierCol}66">
-      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap">
-        <span>📐 MA20查表置信度算法 <small style="color:#10b981;font-weight:600">[v2.1·四维风控增强]</small></span>
-      </div>
+      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap"><span>📐 MA20查表置信度算法 <small style="color:#10b981;font-weight:600">[v2.1·四维风控增强]</small></span></div>
       <div class="ann-line" style="margin-bottom:4px">当前信号判定：${tierBadge}${stStopTxt}</div>
       <div class="ann-line" style="margin-bottom:4px;font-size:11px;color:#94a3b8">💡 v2.1 规则：4加5扣查表 + 熊市禁2x + MA60乖离&gt;3.2ATR扣分 + &lt;0.75ATR窄损托底 + 冲2.5R保本/4R锁1.2R。</div>
-      <div style="margin-bottom:6px">${reasonsHtml}</div>
-      <div style="font-size:11px;font-weight:600;color:#cbd5e1;margin:6px 0 3px">不同查表分档 · 历史止损率与盈亏统计（全样本）：</div>
-      <table style="width:100%;border-collapse:collapse;font-size:11px;margin:4px 0 8px;font-variant-numeric:tabular-nums">
-        <thead>
-          <tr style="border-bottom:1px solid var(--border);color:var(--muted)">
-            <th style="text-align:left;padding:3px 3px">查表置信分档</th>
-            <th style="text-align:right;padding:3px 3px">笔数</th>
-            <th style="text-align:right;padding:3px 3px" title="买入后5根K线内触及初始执行止损">≤5根损</th>
-            <th style="text-align:right;padding:3px 3px" title="买入后10根K线内触及初始执行止损">≤10根损</th>
-            <th style="text-align:right;padding:3px 3px" title="120根观察期内触及初始执行止损比例">总止损率</th>
-            <th style="text-align:right;padding:3px 3px" title="60根内最大运行浮盈≥3R比例">≥3R率</th>
-            <th style="text-align:right;padding:3px 3px" title="v2.1实盘规则：破MA20离场+2.5R保本/4R锁1.2R单笔均R">MA20均R</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr style="border-bottom:1px solid #ffffff0f;${s.metaTier==='heavy'?'background:#10b98122;font-weight:700':''}">
-            <td style="padding:3px 3px;color:#10b981">★ A档强推 2x (≥75分)</td>
-            <td style="text-align:right;padding:3px 3px">${ts.heavy.n}</td>
-            <td style="text-align:right;padding:3px 3px;color:#10b981">${fmtPct(ts.heavy.stopLe5Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#10b981">${fmtPct(ts.heavy.stopLe10Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.heavy.stop120Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#10b981">${fmtPct(ts.heavy.ge3RRate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#10b981">${fmtR(ts.heavy.meanRB)}</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f;${s.metaTier==='std'?'background:#38bdf822;font-weight:700':''}">
-            <td style="padding:3px 3px;color:#38bdf8">● B档合格 1x (55~74分)</td>
-            <td style="text-align:right;padding:3px 3px">${ts.std.n}</td>
-            <td style="text-align:right;padding:3px 3px;color:#38bdf8">${fmtPct(ts.std.stopLe5Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#38bdf8">${fmtPct(ts.std.stopLe10Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.std.stop120Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#38bdf8">${fmtPct(ts.std.ge3RRate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#38bdf8">${fmtR(ts.std.meanRB)}</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f;background:#ffffff06">
-            <td style="padding:3px 3px;color:#e2e8f0">✓ 买入合集 (≥55分)</td>
-            <td style="text-align:right;padding:3px 3px">${ts.active.n}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.active.stopLe5Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.active.stopLe10Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.active.stop120Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.active.ge3RRate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#10b981">${fmtR(ts.active.meanRB)}</td>
-          </tr>
-          <tr style="opacity:0.75;${s.metaTier==='skip'?'background:#f8717122;font-weight:600;opacity:1':''}">
-            <td style="padding:3px 3px;color:#f87171">× C/D档否决 (&lt;55分不买)</td>
-            <td style="text-align:right;padding:3px 3px">${ts.skip.n}</td>
-            <td style="text-align:right;padding:3px 3px;color:#f87171">${fmtPct(ts.skip.stopLe5Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#f87171">${fmtPct(ts.skip.stopLe10Rate)}</td>
-            <td style="text-align:right;padding:3px 3px;color:#f87171">${fmtPct(ts.skip.stop120Rate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtPct(ts.skip.ge3RRate)}</td>
-            <td style="text-align:right;padding:3px 3px">${fmtR(ts.skip.meanRB)}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div style="margin-bottom:6px">${renderReasons(s.metaReasons)}</div>
+      <div style="font-size:11px;font-weight:600;color:#cbd5e1;margin:6px 0 3px">不同查表分档 · 历史止损率与盈亏统计（全样本）：</div>${tbl}
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'&&mf==='active'?'active':''}" data-meta-filter="active">✓ 全部买入 (${ev.metaActive.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'&&mf==='heavy'?'active':''}" data-meta-filter="heavy">★ A档2x (${ev.metaHeavy.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'&&mf==='std'?'active':''}" data-meta-filter="std">● B档1x (${ev.metaStd.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'&&mf==='skip'?'active':''}" data-meta-filter="skip">× C/D档不买 (${ev.metaSkipped.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_meta'&&mf==='all'?'active':''}" data-meta-filter="all">候选池 (${ev.kept.length})</button>
+        ${[['active', `✓ 全部买入 (${ev.metaActive.length})`], ['heavy', `★ A档2x (${ev.metaHeavy.length})`], ['std', `● B档1x (${ev.metaStd.length})`], ['skip', `× C/D档不买 (${ev.metaSkipped.length})`], ['all', `候选池 (${ev.kept.length})`]]
+          .map(([k, lbl]) => `<button type="button" class="lab-btn ${ANN.source === 'mybuy_meta' && mf === k ? 'active' : ''}" data-meta-filter="${k}">${lbl}</button>`).join('')}
       </div>
     </section>`;
   })() : '';
   const mybuyV5Card = ['mybuy_v5', 'mybuy_v5_meta'].includes(ANN.source) ? (() => {
     const ev = annMyBuyAdaptiveEval();
     const cmp = ev.compare;
-    const fmtR = v => (v >= 0 ? '+' : '') + v.toFixed(2) + 'R';
     const pPct = ((s.metaP || 0) * 100).toFixed(1) + '%';
-    const tierCol = s.metaTier === 'heavy' ? '#10b981' : s.metaTier === 'std' ? '#38bdf8' : '#f87171';
     const tierBadge = s.metaTier === 'heavy'
       ? `<span style="color:#10b981;font-weight:700">★ 2.0x 重仓</span> (P=${pPct})`
       : s.metaTier === 'std'
         ? `<span style="color:#38bdf8;font-weight:700">● 1.0x 标准</span> (P=${pPct})`
         : `<span style="color:#f87171;font-weight:700">× 0x 放弃</span> (P=${pPct})`;
-    const reasonsHtml = (s.metaReasons || []).map(r => {
-      const col = r.impact >= 0 ? '#3fb950' : '#f87171';
-      return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#ffffff0a;border:1px solid ${col}44;color:${col};font-size:11px;margin:2px 4px 2px 0">${r.text}</span>`;
-    }).join('');
     const mf = ANN_MYBUY_V5.metaFilter || 'all';
+    const sumFmt = v => `${v >= 0 ? '+' : ''}${v.toFixed(0)}R`;
+    const tbl = renderAnnTbl(['当前品种/周期版本对比', '出击', '胜率', '均R/风险', '合计R'], [
+      { st: 'border-bottom:1px solid #ffffff0f;opacity:.8', c: ['① 原版 v4 (固定百分比+冷却)', cmp.v4.n, `${(cmp.v4.winRate * 100).toFixed(0)}%`, fmtR(cmp.v4.meanR), sumFmt(cmp.v4.totalR)] },
+      { st: `border-bottom:1px solid #ffffff0f${ANN.source === 'mybuy_v5' ? ';background:#22d3ee18;font-weight:600' : ''}`, col: { 0: '#22d3ee', 1: '#22d3ee', 3: '#22d3ee' }, c: [`② 自适应 v5 (ATR${ev.useMtf ? '+MA120共振' : ''})`, cmp.v5Rule.activeN, `${(cmp.v5Rule.winRate * 100).toFixed(0)}%`, fmtR(cmp.v5Rule.meanRRisk), sumFmt(cmp.v5Rule.totalR)] },
+      { st: `border-bottom:1px solid #ffffff0f${ANN.source === 'mybuy_v5_meta' ? ';background:#10b9811a;font-weight:600' : ''}`, col: { 0: '#10b981', 1: '#10b981', 2: '#10b981', 3: '#10b981', 4: '#10b981' }, c: ['③ v5 + 无量纲 AI (0x/1x/2x)', cmp.v5Ai012.activeN, `${(cmp.v5Ai012.winRate * 100).toFixed(0)}%`, fmtR(cmp.v5Ai012.meanRRisk), sumFmt(cmp.v5Ai012.totalR)] },
+    ]);
     return `<section class="ann-card" style="border-color:#22d3ee66">
-      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center">
-        <span>自适应跨品种/4H (v5) · ${currentSym} ${activeTF}</span>
-      </div>
-      <div class="ann-line" style="margin-bottom:4px">
-        品种中位 ATR: <b>${(ev.medAtr * 100).toFixed(2)}%</b> · 当根偏离 <b>${(s.d20Atr || 0).toFixed(2)} ATR</b> · 实体 <b>${(s.bodyAtr || 0).toFixed(2)} ATR</b>
-      </div>
+      <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center"><span>自适应跨品种/4H (v5) · ${currentSym} ${activeTF}</span></div>
+      <div class="ann-line" style="margin-bottom:4px">品种中位 ATR: <b>${(ev.medAtr * 100).toFixed(2)}%</b> · 当根偏离 <b>${(s.d20Atr || 0).toFixed(2)} ATR</b> · 实体 <b>${(s.bodyAtr || 0).toFixed(2)} ATR</b></div>
       <div class="ann-line" style="margin-bottom:4px">无量纲 AI 判定：${tierBadge} · 止损宽 <b>${((s.riskPct || 0) * 100).toFixed(2)}%</b>${ev.stopBufAtr > 0 ? ' (含0.25ATR防插针)' : ''}</div>
-      <div style="margin-bottom:6px">${reasonsHtml}</div>
-      <table style="width:100%;border-collapse:collapse;font-size:11.5px;margin:6px 0;font-variant-numeric:tabular-nums">
-        <thead>
-          <tr style="border-bottom:1px solid var(--border);color:var(--muted)">
-            <th style="text-align:left;padding:3px 4px">当前品种/周期版本对比</th>
-            <th style="text-align:right;padding:3px 4px">出击</th>
-            <th style="text-align:right;padding:3px 4px">胜率</th>
-            <th style="text-align:right;padding:3px 4px">均R/风险</th>
-            <th style="text-align:right;padding:3px 4px">合计R</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr style="border-bottom:1px solid #ffffff0f;opacity:.8">
-            <td style="padding:3px 4px">① 原版 v4 (固定百分比+冷却)</td>
-            <td style="text-align:right;padding:3px 4px">${cmp.v4.n}</td>
-            <td style="text-align:right;padding:3px 4px">${(cmp.v4.winRate * 100).toFixed(0)}%</td>
-            <td style="text-align:right;padding:3px 4px">${fmtR(cmp.v4.meanR)}</td>
-            <td style="text-align:right;padding:3px 4px">${cmp.v4.totalR >= 0 ? '+' : ''}${cmp.v4.totalR.toFixed(0)}R</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f${ANN.source==='mybuy_v5'?';background:#22d3ee18;font-weight:600':''}">
-            <td style="padding:3px 4px;color:#22d3ee">② 自适应 v5 (ATR${ev.useMtf?'+MA120共振':''})</td>
-            <td style="text-align:right;padding:3px 4px;color:#22d3ee">${cmp.v5Rule.activeN}</td>
-            <td style="text-align:right;padding:3px 4px">${(cmp.v5Rule.winRate * 100).toFixed(0)}%</td>
-            <td style="text-align:right;padding:3px 4px;color:#22d3ee">${fmtR(cmp.v5Rule.meanRRisk)}</td>
-            <td style="text-align:right;padding:3px 4px">${cmp.v5Rule.totalR >= 0 ? '+' : ''}${cmp.v5Rule.totalR.toFixed(0)}R</td>
-          </tr>
-          <tr style="border-bottom:1px solid #ffffff0f${ANN.source==='mybuy_v5_meta'?';background:#10b9811a;font-weight:600':''}">
-            <td style="padding:3px 4px;color:#10b981">③ v5 + 无量纲 AI (0x/1x/2x)</td>
-            <td style="text-align:right;padding:3px 4px;color:#10b981">${cmp.v5Ai012.activeN}</td>
-            <td style="text-align:right;padding:3px 4px;color:#10b981">${(cmp.v5Ai012.winRate * 100).toFixed(0)}%</td>
-            <td style="text-align:right;padding:3px 4px;color:#10b981">${fmtR(cmp.v5Ai012.meanRRisk)}</td>
-            <td style="text-align:right;padding:3px 4px;color:#10b981">${cmp.v5Ai012.totalR >= 0 ? '+' : ''}${cmp.v5Ai012.totalR.toFixed(0)}R</td>
-          </tr>
-        </tbody>
-      </table>
+      <div style="margin-bottom:6px">${renderReasons(s.metaReasons)}</div>${tbl}
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:6px">
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_v5'?'active':''}" data-v5-src="mybuy_v5">v5规则 (${ev.kept.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_v5_meta'&&mf==='all'?'active':''}" data-v5-filter="all">v5+AI全池 (${ev.kept.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_v5_meta'&&mf==='active'?'active':''}" data-v5-filter="active">AI出击1x+2x (${ev.metaActive.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_v5_meta'&&mf==='heavy'?'active':''}" data-v5-filter="heavy">仅2x重仓 (${ev.metaHeavy.length})</button>
-        <button type="button" class="lab-btn ${ANN.source==='mybuy_v5_meta'&&mf==='skip'?'active':''}" data-v5-filter="skip">0x放弃 (${ev.metaSkipped.length})</button>
+        <button type="button" class="lab-btn ${ANN.source === 'mybuy_v5' ? 'active' : ''}" data-v5-src="mybuy_v5">v5规则 (${ev.kept.length})</button>
+        ${[['all', `v5+AI全池 (${ev.kept.length})`], ['active', `AI出击1x+2x (${ev.metaActive.length})`], ['heavy', `仅2x重仓 (${ev.metaHeavy.length})`], ['skip', `0x放弃 (${ev.metaSkipped.length})`]]
+          .map(([k, lbl]) => `<button type="button" class="lab-btn ${ANN.source === 'mybuy_v5_meta' && mf === k ? 'active' : ''}" data-v5-filter="${k}">${lbl}</button>`).join('')}
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:11.5px">
-        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="要求收盘>MA120(对应4H下的日线MA20)且MA120近5根不下跌，过滤逆大周期主跌浪的假突破">
-          <input type="checkbox" id="v5ToggleMtf" ${ev.useMtf ? 'checked' : ''}>大周期MA120共振过滤
-        </label>
-        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="止损设在当根最低点下方 0.25×ATR14，防止4H日内插针扫损">
-          <input type="checkbox" id="v5ToggleBuf" ${ev.stopBufAtr > 0 ? 'checked' : ''}>0.25ATR防插针止损
-        </label>
+        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="要求收盘>MA120(对应4H下的日线MA20)且MA120近5根不下跌，过滤逆大周期主跌浪的假突破"><input type="checkbox" id="v5ToggleMtf" ${ev.useMtf ? 'checked' : ''}>大周期MA120共振过滤</label>
+        <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer" title="止损设在当根最低点下方 0.25×ATR14，防止4H日内插针扫损"><input type="checkbox" id="v5ToggleBuf" ${ev.stopBufAtr > 0 ? 'checked' : ''}>0.25ATR防插针止损</label>
       </div>
     </section>`;
   })() : '';
