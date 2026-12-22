@@ -80,12 +80,111 @@
     } catch {}
   }
 
+  const DRAFT_KEY = 'chan.crypto_drill.draft.v1';
+  let _draftTimer = 0;
+
+  function hasActiveBlindProgress() {
+    if (!ST.drill || !ST.portfolio || ST.mode !== 'blind' || ST.revealed || ST.replayReviewSession) return false;
+    const step = getBaseStep(ST.drill, ST.cursorEndSec);
+    return step > 0 || ST.portfolio.positions.length > 0 || ST.portfolio.closedTrades.length > 0
+      || (ST.marks && ST.marks.length > 0) || (ST.drawings && ST.drawings.length > 0);
+  }
+
+  function clearBlindDraft() {
+    if (_draftTimer) { clearTimeout(_draftTimer); _draftTimer = 0; }
+    try { localStorage.removeItem(DRAFT_KEY); } catch {}
+  }
+
+  function saveBlindDraft() {
+    if (_draftTimer) { clearTimeout(_draftTimer); _draftTimer = 0; }
+    if (!hasActiveBlindProgress()) return;
+    try {
+      const d = ST.drill;
+      const startTs = d.startEndSec - d.baseTfSec;
+      const durSec = Math.max(ST.durSec || 0, Math.floor((Date.now() - (ST.startWallTs || Date.now())) / 1000));
+      const payload = {
+        v: 1,
+        savedAt: Date.now(),
+        symbols: d.symbols.slice(),
+        baseTf: d.baseTf,
+        viewTf: ST.tf,
+        startTs,
+        startEndSec: d.startEndSec,
+        cursorEndSec: ST.cursorEndSec,
+        forward: d.forward,
+        topic: d.topic || 'random',
+        era: d.era || 'all',
+        capital0: ST.portfolio.capital0,
+        durSec,
+        marks: (ST.marks || []).slice(0, 120),
+        drawings: (ST.drawings || []).slice(0, 120),
+        portfolio: ST.portfolio.serializeState(),
+      };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+    } catch {}
+  }
+
+  function scheduleDraftSave() {
+    if (!hasActiveBlindProgress()) return;
+    if (_draftTimer) return;
+    _draftTimer = setTimeout(saveBlindDraft, 500);
+  }
+
+  function loadBlindDraft() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+      if (!C().isValidCryptoDraft(raw)) {
+        if (raw) localStorage.removeItem(DRAFT_KEY);
+        return null;
+      }
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  function archiveDraftAsInterrupted(draft) {
+    const psStore = getPracticeStore();
+    if (!draft || typeof psStore?.put !== 'function') return;
+    const pf = C().createPortfolio({ capital0: Number(draft.capital0) || 100000 });
+    pf.restoreState(draft.portfolio);
+    let openMargin = 0;
+    for (const p of pf.positions) openMargin += C().posMarginOf(p);
+    const tfSec = C().TF_SEC[draft.baseTf] || C().H1_SEC;
+    const step = Math.max(0, Math.round(((Number(draft.cursorEndSec) || draft.startEndSec) - draft.startEndSec) / tfSec));
+    const endTs = Math.max(draft.startTs, Math.floor(((Number(draft.cursorEndSec) || draft.startEndSec) - 1) / tfSec) * tfSec);
+    const row = pf.buildArchiveRow({
+      id: Date.now(),
+      startWallTs: Number(draft.savedAt) - (Number(draft.durSec) || 0) * 1000,
+      symbols: draft.symbols,
+      tf: draft.baseTf,
+      startTs: draft.startTs,
+      endTs,
+      steps: step,
+      maxSteps: Number(draft.forward) || 200,
+      endCapital: +(pf.balance + openMargin).toFixed(2),
+      cond: '中断',
+      endReason: '页面刷新中断',
+      topic: draft.topic || 'random',
+      era: draft.era || 'all',
+      durSec: Number(draft.durSec) || 0,
+      marks: Array.isArray(draft.marks) ? draft.marks : [],
+      drawings: Array.isArray(draft.drawings) ? draft.drawings : [],
+    });
+    psStore.put(row);
+    try {
+      if (typeof root.renderTrainerSessions === 'function') root.renderTrainerSessions();
+      if (typeof root.renderTrainerStats === 'function') root.renderTrainerStats();
+    } catch {}
+  }
+
   // ==================== 全局状态 ====================
 
   const P = loadPrefs();
   const ST = {
     open: false,
     booted: false,
+    pendingDraft: null,
     mode: P.mode === 'free' ? 'free' : 'blind',      // 'blind' | 'free'
     tf: ['4H', '1H', '15m'].includes(P.tf) ? P.tf : '1H',
     symbols: ['BTC', 'ETH', 'SOL'],                  // initialized via normalizeSelectedSymbols on setup
@@ -452,8 +551,10 @@
 
       ST.tfSwitchSeq++;
       ST.tfSwitching = false;
+      ST.pendingDraft = null;
       ST.drill = builtDrill;
       ST.lastVisibleRange = null;
+      const draft = opts.resumeDraft || null;
       const reviewSteps = Number(opts.reviewSession?.steps);
       ST.cursorIdx = opts.startRevealed && Number.isFinite(reviewSteps)
         ? Math.min(builtDrill.timeline.length - 1, builtDrill.startIdx + Math.max(0, reviewSteps))
@@ -466,15 +567,27 @@
         builtDrill.endCloseBySym = endMap;
       }
       ST.archivedId = opts.reviewSession?.id || null;
-      ST.startWallTs = Date.now();
-      ST.durSec = Number(opts.reviewSession?.durSec) || 0;
-      ST.marks = Array.isArray(opts.reviewSession?.marks) ? opts.reviewSession.marks.slice() : [];
-      ST.drawings = Array.isArray(opts.reviewSession?.drawings) ? opts.reviewSession.drawings.slice() : [];
-      ST.portfolio = C().createPortfolio({ capital0: Number(opts.reviewSession?.capital0) || ST.capital0 });
+      ST.durSec = draft ? Math.max(0, Number(draft.durSec) || 0) : (Number(opts.reviewSession?.durSec) || 0);
+      ST.startWallTs = Date.now() - ST.durSec * 1000;
+      ST.marks = draft && Array.isArray(draft.marks) ? draft.marks.slice()
+        : (Array.isArray(opts.reviewSession?.marks) ? opts.reviewSession.marks.slice() : []);
+      ST.drawings = draft && Array.isArray(draft.drawings) ? draft.drawings.slice()
+        : (Array.isArray(opts.reviewSession?.drawings) ? opts.reviewSession.drawings.slice() : []);
+      ST.portfolio = C().createPortfolio({ capital0: Number(draft?.capital0 || opts.reviewSession?.capital0) || ST.capital0 });
 
-      const initPrices = {};
-      for (const s of syms) initPrices[s] = builtDrill.aligned[s][builtDrill.startIdx].close;
-      ST.portfolio.recordCurve(0, initPrices);
+      if (draft && draft.portfolio && ST.portfolio.restoreState(draft.portfolio)) {
+        const minEnd = builtDrill.startEndSec;
+        const maxEnd = Math.max(minEnd, builtDrill.endCapSec - builtDrill.baseTfSec);
+        const restoredEnd = Number(draft.cursorEndSec);
+        if (Number.isFinite(restoredEnd)) {
+          ST.cursorEndSec = Math.min(maxEnd, Math.max(minEnd, restoredEnd));
+        }
+        syncBaseCursorIdx();
+      } else {
+        const initPrices = {};
+        for (const s of syms) initPrices[s] = builtDrill.aligned[s][builtDrill.startIdx].close;
+        ST.portfolio.recordCurve(0, initPrices);
+      }
 
       ST.loading = false;
       ST.loadError = '';
@@ -483,10 +596,16 @@
       renderHeader();
       renderStageLayout();
       mountCharts();
-      renderFrame({ fitMode: ST.revealed ? 'reveal' : 'start' });
+      renderFrame({ fitMode: ST.revealed ? 'reveal' : (draft ? 'follow' : 'start') });
       renderRevealBanner(opts.reviewSession ? '历史回看' : '');
       renderOverlay();
-      if (opts.reviewSession) {
+      if (draft) {
+        const stepNow = getBaseStep(builtDrill, ST.cursorEndSec);
+        root.showToast?.(`↩ 已恢复上次中断加密盲测：T+${stepNow}/${builtDrill.forward}${ST.portfolio.positions.length ? ` · ${ST.portfolio.positions.length} 笔在仓` : ''}`, 'ok', 3200);
+        if (draft.viewTf && draft.viewTf !== builtDrill.baseTf && C().TF_SEC[draft.viewTf] && typeof switchViewTf === 'function') {
+          switchViewTf(draft.viewTf);
+        }
+      } else if (opts.reviewSession) {
         root.showToast?.(`📼 已载入历史回看：${opts.reviewSession.sym} · ${opts.reviewSession.tf}`, 'info', 2400);
       }
     } catch (err) {
@@ -994,6 +1113,7 @@
     ST.durSec = Math.max(ST.durSec, Math.floor((Date.now() - ST.startWallTs) / 1000));
     ST.revealed = true;
     ST.revealBannerHidden = false;
+    clearBlindDraft();
 
     // 归档到 PracticeStore（仅盲测模式且非历史回看）
     const psStore = getPracticeStore();
@@ -1055,6 +1175,7 @@
     if (!confirm('放弃当前盲测局并直接换新题？（本局将标记为「放弃」存档）')) return;
     stopPlay();
     stopTimer();
+    clearBlindDraft();
     const d = ST.drill;
     const step = getBaseStep(d, ST.cursorEndSec);
     const psStore = getPracticeStore();
@@ -2026,6 +2147,7 @@
     renderTransport();
     if (ST.qo.open) qoDrawLines();
     if (ST.drawerOpen) renderDrawer();
+    scheduleDraftSave();
   }
 
   function applyThemeToCharts() {
@@ -3335,6 +3457,52 @@
         <button type="button" class="cd-btn is-primary" id="cdRetryBtn">重新出题</button>
       </div>`;
       document.getElementById('cdRetryBtn')?.addEventListener('click', () => startNewDrill());
+      return;
+    }
+    if (ST.pendingDraft) {
+      const dr = ST.pendingDraft;
+      const tfSec = C().TF_SEC[dr.baseTf] || C().H1_SEC;
+      const step = Math.max(0, Math.round(((Number(dr.cursorEndSec) || dr.startEndSec) - dr.startEndSec) / tfSec));
+      const openN = Array.isArray(dr.portfolio?.positions) ? dr.portfolio.positions.length : 0;
+      const closedN = Array.isArray(dr.portfolio?.closedTrades) ? dr.portfolio.closedTrades.length : 0;
+      const dt = dr.savedAt ? new Date(dr.savedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      ov.hidden = false;
+      ov.innerHTML = `<div class="cd-ov-card cd-ov-resume">
+        <div class="cd-ov-msg"><b>↩ 检测到上次中断的加密盲测</b></div>
+        <div class="cd-ov-sub">${esc(dr.baseTf)} · 进度 T+${step}/${Number(dr.forward) || 200}${openN ? ` · ${openN} 笔在仓` : ''}${closedN ? ` · ${closedN} 次平仓` : ''}${dt ? ` · ${dt}` : ''}</div>
+        <div class="cd-ov-sub" style="opacity:.75">已隐藏币种与真实日期，恢复后仍保持盲测状态</div>
+        <div class="cd-ov-acts" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px">
+          <button type="button" class="cd-btn is-primary" id="cdResumeDraftBtn">▶ 恢复继续</button>
+          <button type="button" class="cd-btn" id="cdArchiveDraftBtn">🗂 存为中断局并开新题</button>
+          <button type="button" class="cd-btn" id="cdDiscardDraftBtn">🆕 忽略并开新题</button>
+        </div>
+      </div>`;
+      document.getElementById('cdResumeDraftBtn')?.addEventListener('click', () => {
+        const draft = ST.pendingDraft;
+        ST.pendingDraft = null;
+        if (!draft) { startNewDrill(); return; }
+        startNewDrill({
+          symbols: draft.symbols,
+          tf: draft.baseTf,
+          mode: 'blind',
+          forward: Number(draft.forward) || 200,
+          targetStartSec: draft.startTs,
+          resumeDraft: draft,
+        });
+      });
+      document.getElementById('cdArchiveDraftBtn')?.addEventListener('click', () => {
+        const draft = ST.pendingDraft;
+        ST.pendingDraft = null;
+        if (draft) archiveDraftAsInterrupted(draft);
+        clearBlindDraft();
+        root.showToast?.('🗂 已将上次中断局归档，正在开启新题', 'info', 2200);
+        startNewDrill();
+      });
+      document.getElementById('cdDiscardDraftBtn')?.addEventListener('click', () => {
+        ST.pendingDraft = null;
+        clearBlindDraft();
+        startNewDrill();
+      });
       return;
     }
     ov.hidden = true;
@@ -5387,7 +5555,17 @@
     } catch {}
     syncViewportMode(true);
     const wantsFresh = !!(opts.fresh || opts.mode || opts.tf || opts.symbols || opts.freeDateStr);
-    if (!ST.drill || wantsFresh) {
+    if (!ST.drill && !wantsFresh) {
+      const savedDraft = loadBlindDraft();
+      if (savedDraft) {
+        ST.pendingDraft = savedDraft;
+        renderHeader();
+        renderOverlay();
+        return;
+      }
+      startNewDrill(opts);
+    } else if (!ST.drill || wantsFresh) {
+      ST.pendingDraft = null;
       startNewDrill(opts);
     } else {
       applyThemeToCharts();
@@ -5398,6 +5576,7 @@
   function closeStudio(opts = {}) {
     if (!ST.open) return;
     stopPlay();
+    saveBlindDraft();
     qoClose();
     closeMobSheets();
     if (ST.abortCtrl) { try { ST.abortCtrl.abort(); } catch {} ST.abortCtrl = null; }
@@ -5427,6 +5606,17 @@
     ST.focusSym = ST.symbols[0];
     buildDom();
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pagehide', saveBlindDraft);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') saveBlindDraft();
+    });
+    window.addEventListener('beforeunload', e => {
+      if (hasActiveBlindProgress()) {
+        saveBlindDraft();
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
 
     // 监听视口尺寸与横竖屏旋转，实时切换桌面/移动端极简纯图布局
     let vpTimer = null;

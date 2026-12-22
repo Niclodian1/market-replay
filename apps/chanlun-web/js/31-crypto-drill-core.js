@@ -2303,6 +2303,69 @@
       };
     }
 
+    function serializeState() {
+      const clone = v => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+      return {
+        v: 1,
+        capital0,
+        balance: +balance.toFixed(6),
+        cfBalance: +cfBalance.toFixed(6),
+        posSeq,
+        hadAdds: !!hadAdds,
+        addPnlRealized: +addPnlRealized.toFixed(6),
+        liquidated: !!liquidated,
+        positions: clone(positions),
+        closedTrades: clone(closedTrades),
+        curve: clone(curve),
+      };
+    }
+
+    function restoreState(snap) {
+      if (!snap || typeof snap !== 'object') return false;
+      const b = Number(snap.balance);
+      const cb = Number(snap.cfBalance);
+      if (!Number.isFinite(b) || b < 0) return false;
+      const clone = v => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+      balance = +b.toFixed(6);
+      cfBalance = Number.isFinite(cb) ? +cb.toFixed(6) : balance;
+      hadAdds = !!snap.hadAdds;
+      addPnlRealized = Number.isFinite(Number(snap.addPnlRealized)) ? +Number(snap.addPnlRealized).toFixed(6) : 0;
+      liquidated = !!snap.liquidated;
+      positions.length = 0;
+      if (Array.isArray(snap.positions)) {
+        for (const raw of snap.positions) {
+          if (!raw || typeof raw !== 'object' || !SYMBOLS[raw.sym] || !Array.isArray(raw.entries) || !raw.entries.length) continue;
+          const p = clone(raw);
+          ensurePosRisk(p);
+          positions.push(p);
+        }
+      }
+      closedTrades.length = 0;
+      if (Array.isArray(snap.closedTrades)) {
+        for (const t of snap.closedTrades) {
+          if (t && typeof t === 'object') closedTrades.push(clone(t));
+        }
+      }
+      curve.length = 0;
+      if (Array.isArray(snap.curve)) {
+        for (const pt of snap.curve) {
+          if (pt && typeof pt === 'object' && Number.isFinite(Number(pt.eq))) {
+            curve.push({
+              step: Number(pt.step) || 0,
+              eq: +Number(pt.eq).toFixed(2),
+              cf: Number.isFinite(Number(pt.cf)) ? +Number(pt.cf).toFixed(2) : +Number(pt.eq).toFixed(2),
+            });
+          }
+        }
+      }
+      const maxPid = Math.max(
+        positions.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0),
+        closedTrades.reduce((m, t) => Math.max(m, Number(t.pid) || 0), 0),
+      );
+      posSeq = Math.max(1, Number(snap.posSeq) || 1, maxPid + 1);
+      return true;
+    }
+
     return {
       get capital0() { return capital0; },
       get balance() { return +balance.toFixed(2); },
@@ -2325,6 +2388,8 @@
       settleAll,
       perSymbolSummary,
       buildArchiveRow,
+      serializeState,
+      restoreState,
     };
   }
 
@@ -2528,6 +2593,20 @@
     };
   }
 
+  function isValidCryptoDraft(draft, nowMs = Date.now(), maxAgeMs = 7 * 86400 * 1000) {
+    if (!draft || typeof draft !== 'object' || draft.v !== 1) return false;
+    const savedAt = Number(draft.savedAt);
+    if (!Number.isFinite(savedAt) || (nowMs - savedAt) > maxAgeMs || savedAt > nowMs + 86400 * 1000) return false;
+    const syms = normalizeSelectedSymbols(draft.symbols || []);
+    if (!syms.length) return false;
+    if (!TF_SEC[draft.baseTf]) return false;
+    const startTs = Number(draft.startTs);
+    const cursorEndSec = Number(draft.cursorEndSec);
+    if (!Number.isFinite(startTs) || startTs <= 0 || !Number.isFinite(cursorEndSec) || cursorEndSec <= startTs) return false;
+    if (!draft.portfolio || typeof draft.portfolio !== 'object' || !Number.isFinite(Number(draft.portfolio.balance))) return false;
+    return true;
+  }
+
   return {
     M15_SEC, H1_SEC, H4_SEC, DAY_SEC,
     DEFAULT_WARMUP, DEFAULT_LOOKBACK, DEFAULT_FORWARD, DEFAULT_TAIL,
@@ -2545,7 +2624,7 @@
     computeNextStepClock, collectStepSliceBars, buildMultiTfCausalFrame,
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
-    posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,
+    posBeState, addBudgetOf, maxDrawdownPct, createPortfolio, isValidCryptoDraft,
     resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol,
     resolveCompactLayout, calcCursorDist,
   };
