@@ -162,7 +162,6 @@ jobs:
           cp apps/chanlun-web/icon-192.png _site/
           cp apps/chanlun-web/icon-512.png _site/
           cp apps/chanlun-web/lightweight-charts-v5.standalone.production.js _site/
-          cp apps/chanlun-web/lightweight-charts.standalone.production.js _site/
           cp -r apps/chanlun-web/dist _site/dist
           cp -r apps/chanlun-web/data-bin _site/data-bin
           cp -r apps/chanlun-web/css _site/css
