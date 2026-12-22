@@ -508,74 +508,28 @@
 
   const findBarAtOrBefore = MS.findBarAtOrBefore;
   const findBarInBucket = MS.findBarInBucket;
-  const createMacdBundle = (chart, pal, L, on) => MS.createMacdBundle(chart, pal, L, on, 1.1);
   const applyMacdLayout = (chart, macd, on) => MS.applyMacdLayout(chart, macd, on, { mainStretch: 3.5, subStretch: 1.1 });
   const hideTrpDistTag = inst => MS.hideDistTag(inst?.distEl);
   const updateTrpDistTag = (inst, param) => MS.updateDistTag(inst, param, { prec: ST.precision, mode: 'std' });
 
   function mountAllCharts() {
     destroyAllCharts();
-    const L = root.LightweightCharts;
-    if (!L || !ST.bundle) return;
+    if (!root.LightweightCharts || !ST.bundle) return;
     const pal = chartPalette();
-    const minMove = Math.pow(10, -ST.precision);
 
     for (const tf of C().TF_LIST) {
       const host = document.getElementById(`trpChart_${tf}`);
       const hud = document.getElementById(`trpHud_${tf}`);
       const distEl = document.getElementById(`trpDist_${tf}`);
-      if (!host) continue;
-      const chart = L.createChart(host, {
-        autoSize: true,
-        layout: { background: { color: pal.bg }, textColor: pal.ink, fontSize: 11, fontFamily: 'var(--font-mono), monospace' },
-        grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
-        crosshair: { mode: 0 },
-        rightPriceScale: { borderColor: pal.border },
-        timeScale: {
-          borderColor: pal.border,
-          rightOffset: 8,
-          timeVisible: true,
-          secondsVisible: false,
-          tickMarkFormatter: ts => C().fmtBjtAxis(Number(ts), true),
-        },
-        localization: {
-          timeFormatter: ts => C().fmtBjtAxis(Number(ts), false),
-        },
+      const c = MS.createStandardChart(host, {
+        pal, precision: ST.precision, rightOffset: 8, volVisible: !!ST.volOn, macdOn: ST.macdOn,
+        macdLayout: { mainStretch: 3.5, subStretch: 1.1 },
+        tickMarkFormatter: ts => C().fmtBjtAxis(Number(ts), true),
+        timeFormatter: ts => C().fmtBjtAxis(Number(ts), false),
+        maSpecs: ST.maPeriods.map((period, idx) => ({ period, color: pal.maColors[idx % pal.maColors.length], visible: !!ST.maOn })),
       });
-
-      const candle = chart.addSeries(L.CandlestickSeries, {
-        upColor: pal.up, downColor: pal.down,
-        borderUpColor: pal.up, borderDownColor: pal.down,
-        wickUpColor: pal.up, wickDownColor: pal.down,
-        priceFormat: { type: 'price', precision: ST.precision, minMove },
-      }, 0);
-
-      const vol = chart.addSeries(L.HistogramSeries, {
-        priceFormat: { type: 'volume' },
-        priceScaleId: '',
-        lastValueVisible: false,
-        priceLineVisible: false,
-        visible: !!ST.volOn,
-      }, 0);
-      vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-
-      const maSeries = ST.maPeriods.map((period, idx) => ({
-        period,
-        color: pal.maColors[idx % pal.maColors.length],
-        series: chart.addSeries(L.LineSeries, {
-          color: pal.maColors[idx % pal.maColors.length],
-          lineWidth: 1.15,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false,
-          visible: !!ST.maOn,
-        }, 0),
-      }));
-
-      const macd = createMacdBundle(chart, pal, L, ST.macdOn);
-      applyMacdLayout(chart, macd, ST.macdOn);
-      const markersApi = typeof L.createSeriesMarkers === 'function' ? L.createSeriesMarkers(candle, []) : null;
-
+      if (!c) continue;
+      const { chart, candle, vol, maSeries, macd, markersApi } = c;
       const inst = { tf, chart, candle, vol, maSeries, macd, markersApi, priceLines: [], bars: [], hoverBar: null, host, hud, distEl, distNodes: null };
       ST.charts[tf] = inst;
 
@@ -867,24 +821,7 @@
     const pal = chartPalette();
     for (const tf of C().TF_LIST) {
       const inst = ST.charts[tf];
-      if (!inst?.chart) continue;
-      inst.chart.applyOptions({
-        layout: { background: { color: pal.bg }, textColor: pal.ink },
-        grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
-        rightPriceScale: { borderColor: pal.border },
-        timeScale: { borderColor: pal.border },
-      });
-      inst.candle.applyOptions({
-        upColor: pal.up, downColor: pal.down,
-        borderUpColor: pal.up, borderDownColor: pal.down,
-        wickUpColor: pal.up, wickDownColor: pal.down,
-      });
-      inst.maSeries.forEach((m, idx) => {
-        m.color = pal.maColors[idx % pal.maColors.length];
-        m.series.applyOptions({ color: m.color });
-      });
-      inst.macd.diff.applyOptions({ color: pal.macdDiff });
-      inst.macd.dea.applyOptions({ color: pal.macdDea });
+      if (inst?.chart) MS.applyStandardChartTheme(inst.chart, inst.candle, inst.macd, pal, inst.maSeries);
     }
     if (ST.bundle) renderFrame({ fitMode: 'none' });
   }

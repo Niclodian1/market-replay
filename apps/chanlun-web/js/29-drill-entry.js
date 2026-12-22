@@ -676,7 +676,6 @@
     };
   }
 
-  const createMacdBundle = (chart, pal, L, on) => MS.createMacdBundle(chart, pal, L, on, 1.2);
   const applyMacdLayout = (chart, bundle, on) => MS.applyMacdLayout(chart, bundle, on, {
     mainStretch: 3.5, subStretch: 1.15, scaleMargins: { top: 0.2, bottom: 0.12 },
   });
@@ -691,26 +690,6 @@
     bundle.hist.setData(md.hist.map(h => ({ time: h.time, value: h.value, color: h.value >= 0 ? pal.macdUp : pal.macdDn })));
     bundle.diff.setData(md.diff);
     bundle.dea.setData(md.dea);
-  }
-
-  function buildChartOptions(pal, rightOffset = 10) {
-    return {
-      autoSize: true,
-      layout: { background: { color: pal.bg }, textColor: pal.ink, fontSize: 11, fontFamily: 'var(--font-mono), monospace' },
-      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
-      crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: pal.border },
-      timeScale: {
-        borderColor: pal.border,
-        rightOffset,
-        timeVisible: true,
-        secondsVisible: false,
-        tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
-      },
-      localization: {
-        timeFormatter: ts => fmtAxisLabel(Number(ts), false),
-      },
-    };
   }
 
   function destroySecChart() {
@@ -748,35 +727,18 @@
     destroySecChart();
     if (!ST.splitOn || !canSplit() || !ST.data) return;
     const host = document.getElementById('drillSecHost');
-    const L = root.LightweightCharts;
-    if (!host || !L) return;
     const pal = chartPalette();
-    const minMove = Math.pow(10, -ST.precision);
-    ST.secChart = L.createChart(host, buildChartOptions(pal, 6));
-    ST.secCandle = ST.secChart.addSeries(L.CandlestickSeries, {
-      upColor: pal.up, downColor: pal.down,
-      borderUpColor: pal.up, borderDownColor: pal.down,
-      wickUpColor: pal.up, wickDownColor: pal.down,
-      priceFormat: { type: 'price', precision: ST.precision, minMove },
-    }, 0);
-    ST.secVol = ST.secChart.addSeries(L.HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: '',
-      lastValueVisible: false,
-      priceLineVisible: false,
-    }, 0);
-    ST.secVol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    for (const [period, color] of [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]]) {
-      ST.secMa[period] = ST.secChart.addSeries(L.LineSeries, {
-        color, lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false,
-        crosshairMarkerVisible: false, visible: !!ST.maOn[period],
-      }, 0);
-    }
-    ST.secMacd = createMacdBundle(ST.secChart, pal, L, ST.macdOn);
-    applyMacdLayout(ST.secChart, ST.secMacd, ST.macdOn);
-    if (typeof L.createSeriesMarkers === 'function') {
-      ST.secMarkersApi = L.createSeriesMarkers(ST.secCandle, []);
-    }
+    const c = MS.createStandardChart(host, {
+      pal, precision: ST.precision, rightOffset: 6, macdOn: ST.macdOn, macdLineWidth: 1.2,
+      macdLayout: { mainStretch: 3.5, subStretch: 1.15, scaleMargins: { top: 0.2, bottom: 0.12 } },
+      tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
+      timeFormatter: ts => fmtAxisLabel(Number(ts), false),
+      maSpecs: [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]].map(([period, color]) => ({ period, color, lineWidth: 1.1, visible: !!ST.maOn[period] })),
+    });
+    if (!c) return;
+    ST.secChart = c.chart; ST.secCandle = c.candle; ST.secVol = c.vol;
+    for (const m of c.maSeries) ST.secMa[m.period] = m.series;
+    ST.secMacd = c.macd; ST.secMarkersApi = c.markersApi;
     ST.secChart.subscribeCrosshairMove(param => {
       if (ST.syncingCross) return;
       if (!param || !param.time) {
@@ -828,41 +790,20 @@
   function mountChart() {
     destroyChart();
     const host = document.getElementById('drillChartHost');
-    const L = root.LightweightCharts;
-    if (!host || !L || !ST.data) return;
+    if (!host || !ST.data) return;
     const pal = chartPalette();
     ST.precision = calcPrecision(currentPrice());
-    const minMove = Math.pow(10, -ST.precision);
-    ST.chart = L.createChart(host, buildChartOptions(pal, 10));
-    ST.candleSeries = ST.chart.addSeries(L.CandlestickSeries, {
-      upColor: pal.up, downColor: pal.down,
-      borderUpColor: pal.up, borderDownColor: pal.down,
-      wickUpColor: pal.up, wickDownColor: pal.down,
-      priceFormat: { type: 'price', precision: ST.precision, minMove },
-    }, 0);
-    ST.volSeries = ST.chart.addSeries(L.HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: '',
-      lastValueVisible: false,
-      priceLineVisible: false,
-    }, 0);
-    ST.volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-
-    for (const [period, color] of [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]]) {
-      ST.maSeries[period] = ST.chart.addSeries(L.LineSeries, {
-        color,
-        lineWidth: 1.2,
-        priceLineVisible: false,
-        lastValueVisible: false,
-        crosshairMarkerVisible: false,
-        visible: !!ST.maOn[period],
-      }, 0);
-    }
-    ST.macdSeries = createMacdBundle(ST.chart, pal, L, ST.macdOn);
-    applyMacdLayout(ST.chart, ST.macdSeries, ST.macdOn);
-    if (typeof L.createSeriesMarkers === 'function') {
-      ST.markersApi = L.createSeriesMarkers(ST.candleSeries, []);
-    }
+    const c = MS.createStandardChart(host, {
+      pal, precision: ST.precision, rightOffset: 10, macdOn: ST.macdOn, macdLineWidth: 1.2,
+      macdLayout: { mainStretch: 3.5, subStretch: 1.15, scaleMargins: { top: 0.2, bottom: 0.12 } },
+      tickMarkFormatter: ts => fmtAxisLabel(Number(ts), true),
+      timeFormatter: ts => fmtAxisLabel(Number(ts), false),
+      maSpecs: [[20, pal.ma20], [60, pal.ma60], [120, pal.ma120]].map(([period, color]) => ({ period, color, lineWidth: 1.2, visible: !!ST.maOn[period] })),
+    });
+    if (!c) return;
+    ST.chart = c.chart; ST.candleSeries = c.candle; ST.volSeries = c.vol;
+    for (const m of c.maSeries) ST.maSeries[m.period] = m.series;
+    ST.macdSeries = c.macd; ST.markersApi = c.markersApi;
     refreshChartGeom();
     if (typeof ResizeObserver !== 'undefined') {
       ST.geomRo = new ResizeObserver(refreshChartGeom);
@@ -912,17 +853,7 @@
 
   function applyThemeToInstance(chart, candle, vol, maMap, macd, bars, pal) {
     if (!chart || !candle) return;
-    chart.applyOptions({
-      layout: { background: { color: pal.bg }, textColor: pal.ink },
-      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
-      rightPriceScale: { borderColor: pal.border },
-      timeScale: { borderColor: pal.border },
-    });
-    candle.applyOptions({
-      upColor: pal.up, downColor: pal.down,
-      borderUpColor: pal.up, borderDownColor: pal.down,
-      wickUpColor: pal.up, wickDownColor: pal.down,
-    });
+    MS.applyStandardChartTheme(chart, candle, macd, pal);
     if (maMap[20]) maMap[20].applyOptions({ color: pal.ma20 });
     if (maMap[60]) maMap[60].applyOptions({ color: pal.ma60 });
     if (maMap[120]) maMap[120].applyOptions({ color: pal.ma120 });
@@ -930,8 +861,6 @@
       vol.setData(bars.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol })));
     }
     if (macd) {
-      macd.diff.applyOptions({ color: pal.macdDiff });
-      macd.dea.applyOptions({ color: pal.macdDea });
       try { chart.priceScale?.('right', 1)?.applyOptions?.({ borderColor: pal.border }); } catch {}
       setMacdData(macd, bars, pal);
     }

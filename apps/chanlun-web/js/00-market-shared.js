@@ -593,7 +593,7 @@
 
   function createIdbKv(dbName, version, stores) {
     let _db = null;
-    function open() {
+    const open = () => {
       if (_db) return Promise.resolve(_db);
       if (typeof indexedDB === 'undefined') return Promise.resolve(null);
       return new Promise(resolve => {
@@ -609,68 +609,36 @@
           req.onerror = () => resolve(null);
         } catch { resolve(null); }
       });
-    }
-    async function get(store, key) {
+    };
+    async function run(store, mode, fn, fallback) {
       const db = await open();
-      if (!db) return null;
+      if (!db) return fallback;
       return new Promise(resolve => {
         try {
-          const req = db.transaction(store, 'readonly').objectStore(store).get(key);
-          req.onsuccess = () => resolve(req.result || null);
-          req.onerror = () => resolve(null);
-        } catch { resolve(null); }
-      });
-    }
-    async function all(store) {
-      const db = await open();
-      if (!db) return [];
-      return new Promise(resolve => {
-        try {
-          const req = db.transaction(store, 'readonly').objectStore(store).getAll();
-          req.onsuccess = () => resolve(req.result || []);
-          req.onerror = () => resolve([]);
-        } catch { resolve([]); }
-      });
-    }
-    async function put(store, val) {
-      const db = await open();
-      if (!db) return;
-      return new Promise(resolve => {
-        try {
-          const tx = db.transaction(store, 'readwrite');
-          tx.objectStore(store).put(val);
-          tx.oncomplete = tx.onerror = () => resolve();
-        } catch { resolve(); }
-      });
-    }
-    async function putMany(store, items) {
-      if (!items?.length) return;
-      const db = await open();
-      if (!db) return;
-      return new Promise(resolve => {
-        try {
-          const tx = db.transaction(store, 'readwrite');
+          const tx = db.transaction(store, mode);
           const os = tx.objectStore(store);
-          for (const it of items) os.put(it);
-          tx.oncomplete = tx.onerror = () => resolve();
-        } catch { resolve(); }
+          if (mode === 'readonly') {
+            const req = fn(os);
+            req.onsuccess = () => resolve(req.result || fallback);
+            req.onerror = () => resolve(fallback);
+          } else {
+            fn(os);
+            tx.oncomplete = tx.onerror = () => resolve();
+          }
+        } catch { resolve(fallback); }
       });
     }
-    async function del(store, key) {
-      const db = await open();
-      if (!db) return;
-      return new Promise(resolve => {
-        try {
-          const tx = db.transaction(store, 'readwrite');
-          tx.objectStore(store).delete(key);
-          tx.oncomplete = tx.onerror = () => resolve();
-        } catch { resolve(); }
-      });
-    }
-    return { open, get, all, put, putMany, del };
+    return {
+      open,
+      get: (store, key) => run(store, 'readonly', os => os.get(key), null),
+      all: store => run(store, 'readonly', os => os.getAll(), []),
+      put: (store, val) => run(store, 'readwrite', os => os.put(val)),
+      putMany: (store, items) => (items?.length ? run(store, 'readwrite', os => { for (const it of items) os.put(it); }) : Promise.resolve()),
+      del: (store, key) => run(store, 'readwrite', os => os.delete(key)),
+    };
   }
 
-  // ==================== Lightweight Charts v5 共享主题/MACD/距离标 ====================
+  // ==================== Lightweight Charts v5 共享主题/建图/MACD/距离标 ====================
 
   const isLightTheme = () => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
 
@@ -731,6 +699,75 @@
         try { chart.priceScale?.('right', 1)?.applyOptions?.({ scaleMargins: opts.scaleMargins, borderColor: chartPalette().border }); } catch {}
       }
     } catch {}
+  }
+
+  function createStandardChart(host, opts) {
+    const L = opts.L || root.LightweightCharts;
+    if (!host || !L) return null;
+    const pal = opts.pal || chartPalette();
+    const prec = opts.precision ?? 2;
+    const minMove = Math.pow(10, -prec);
+    const chart = L.createChart(host, {
+      autoSize: true,
+      layout: { background: { color: pal.bg }, textColor: pal.ink, fontSize: 11, fontFamily: 'var(--font-mono), monospace' },
+      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
+      crosshair: { mode: 0 },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: {
+        borderColor: pal.border, rightOffset: opts.rightOffset ?? 8,
+        timeVisible: true, secondsVisible: false,
+        tickMarkFormatter: opts.tickMarkFormatter,
+      },
+      localization: opts.timeFormatter ? { timeFormatter: opts.timeFormatter } : undefined,
+    });
+    const candle = chart.addSeries(L.CandlestickSeries, {
+      upColor: pal.up, downColor: pal.down,
+      borderUpColor: pal.up, borderDownColor: pal.down,
+      wickUpColor: pal.up, wickDownColor: pal.down,
+      priceFormat: { type: 'price', precision: prec, minMove },
+    }, 0);
+    const volOpts = { priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false };
+    if (opts.volVisible !== undefined) volOpts.visible = !!opts.volVisible;
+    const vol = chart.addSeries(L.HistogramSeries, volOpts, 0);
+    vol.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    const maSeries = (opts.maSpecs || []).map(spec => ({
+      period: spec.period,
+      color: spec.color,
+      series: chart.addSeries(L.LineSeries, {
+        color: spec.color, lineWidth: spec.lineWidth ?? 1.15,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        visible: spec.visible !== false,
+      }, 0),
+    }));
+    const macd = createMacdBundle(chart, pal, L, opts.macdOn, opts.macdLineWidth ?? 1.1);
+    applyMacdLayout(chart, macd, opts.macdOn, opts.macdLayout || {});
+    const markersApi = typeof L.createSeriesMarkers === 'function' ? L.createSeriesMarkers(candle, []) : null;
+    return { chart, candle, vol, maSeries, macd, markersApi };
+  }
+
+  function applyStandardChartTheme(chart, candle, macd, pal, maSeries) {
+    if (!chart || !candle) return;
+    chart.applyOptions({
+      layout: { background: { color: pal.bg }, textColor: pal.ink },
+      grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
+      rightPriceScale: { borderColor: pal.border },
+      timeScale: { borderColor: pal.border },
+    });
+    candle.applyOptions({
+      upColor: pal.up, downColor: pal.down,
+      borderUpColor: pal.up, borderDownColor: pal.down,
+      wickUpColor: pal.up, wickDownColor: pal.down,
+    });
+    if (Array.isArray(maSeries) && pal.maColors) {
+      maSeries.forEach((m, idx) => {
+        m.color = pal.maColors[idx % pal.maColors.length];
+        m.series.applyOptions({ color: m.color });
+      });
+    }
+    if (macd) {
+      macd.diff.applyOptions({ color: pal.macdDiff });
+      macd.dea.applyOptions({ color: pal.macdDea });
+    }
   }
 
   function clearPriceLines(series, lines) {
@@ -821,7 +858,8 @@
     computeSma, computeMacd, computeAtr, foldTailIntoBuckets,
     findBarByTime, findBarIndexByTime, findBarAtOrBefore, findBarInBucket, findActiveBarIdx,
     createIdbKv,
-    isLightTheme, chartPalette, createMacdBundle, applyMacdLayout, clearPriceLines,
+    isLightTheme, chartPalette, createMacdBundle, applyMacdLayout,
+    createStandardChart, applyStandardChartTheme, clearPriceLines,
     ensureDistNodes, hideDistTag, updateDistTag,
   };
 });
