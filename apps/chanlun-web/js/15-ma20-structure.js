@@ -110,7 +110,7 @@ function ma20StructureRefresh(){
 function ma20StructureSelect(index){
   const r=ma20StructureRows(MA20_V3.mode,true)[index];if(!r)return;
   MA20_V3.time=r.time;ma20StructureRefresh();candleSeries.setMarkers(buildMarkers(activeView));
-  const position=()=>{if(MA20_V3.time!==r.time)return;const i=cover67IndicatorBar(r.time,candlesFor(activeView));if(i>=0)chart.timeScale().setVisibleLogicalRange({from:i-65,to:i+25});};
+  const position=()=>{if(MA20_V3.time!==r.time)return;const i=cover67IndicatorBar(r.time,candlesFor(activeView));if(i>=0){if(typeof setVisibleAbsLogicalRange==='function')setVisibleAbsLogicalRange(i-65,i+25);else chart.timeScale().setVisibleLogicalRange({from:i-65,to:i+25});}};
   position();requestAnimationFrame(position);setTimeout(position,160);
   document.querySelector('[data-v3-entries] [aria-current="true"]')?.scrollIntoView({block:'nearest'});
 }

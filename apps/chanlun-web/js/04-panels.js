@@ -115,6 +115,19 @@ function buildMacdData(v, startIdx = 0, endIdx = null){
   }
   return { hist, diff, dea };
 }
+function buildMacdHistData(v, startIdx = 0, endIdx = null){
+  const T = t(), m = rawMacdFor(v), vf = visibleFrameInfo(v), cs = vf.bars;
+  const upCol = T.up, dnCol = T.down;
+  const n = endIdx == null ? vf.len : Math.min(vf.len, endIdx | 0);
+  const a = Math.max(0, startIdx | 0), len = Math.max(0, n - a);
+  const hist = new Array(len);
+  const mh = m.hist;
+  for (let i = a, j = 0; i < n; i++, j++){
+    const hv = mh[i];
+    hist[j] = { time: cs[i].time, value: hv, color: hv >= 0 ? upCol : dnCol };
+  }
+  return hist;
+}
 
 function buildMaps(v, append = false){
   // idxMap 已升级为零内存 O(logN) Proxy, 无需再构造 16K 键哈希表!
@@ -213,6 +226,15 @@ function _markersEqual(a, b){
 window.__resetIncrementalCache = () => {
   _renderedCandleFrame = null;
   _lastRenderedMarkers = null;
+};
+window._syncRenderedTheme = () => {
+  if (_renderedCandleFrame) _renderedCandleFrame.theme = themeKey();
+};
+window._setMarkersMemo = markers => {
+  if (!_markersEqual(markers, _lastRenderedMarkers)){
+    candleSeries.setMarkers(markers);
+    _lastRenderedMarkers = markers;
+  }
 };
 // 单次合批 setMarkers 守卫: 防止 rebuildMA → cover67 / ma20v3 / macd3seg 在一次刷新里重复跑 3~4 遍 buildMarkers + setMarkers
 window._batchingMarkers = false;
@@ -335,6 +357,7 @@ function setView(v){
   refreshAll();
   // 练习中禁止 fitContent(会暴露练习窗口之外的全部历史), 改为锁定视口
   if (trLocked()) lockViewport();
+  else if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
   else chart.timeScale().fitContent();
 }
 
@@ -364,6 +387,7 @@ async function setTF(tf, opts = {}){
   if (!switching && !needChunkLoad) return;
   stopPlay();
   if (switching) window.closeDrillEntry?.({ force: true });
+  if (typeof resetChartWindow === 'function') resetChartWindow();
   _activeSubPane = null;
   activeTF = tf;
   window.updateReplayDrillUI?.();
@@ -372,8 +396,12 @@ async function setTF(tf, opts = {}){
   document.getElementById('symbolBadge').textContent = `${DATA.meta.symbol} · ${tf}`;
   chart.applyOptions(chartOptions());
   // 副图必须保持 autoSize: false，由 alignPanes() 统一管理尺寸，避免开启内部 ResizeObserver 与主图抢占尺寸导致抖动
-  volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
+  if (!volumeChart?._isFacade){
+    volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
+  }
+  if (!macdChart?._isFacade){
+    macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
+  }
   // 分片或真题分钟级: 复盘日期输入升级到分钟精度
   document.getElementById('replayDate').type = (chunkedActive() || (typeof isDateTf === 'function' && !isDateTf())) ? 'datetime-local' : 'date';
   document.body.classList.toggle('tf-chunked', chunkedActive());
@@ -389,7 +417,8 @@ async function setTF(tf, opts = {}){
       if (typeof window.StructureAnnotator?.setLoading === 'function') window.StructureAnnotator.setLoading(false);
       if (!deferRender){
         refreshAll();
-        chart.timeScale().fitContent();
+        if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
+        else chart.timeScale().fitContent();
       }
       return;
     }
@@ -409,6 +438,8 @@ async function setTF(tf, opts = {}){
     // 分钟级分片周期默认锚定右侧最新窗口 (预留左缘 > 30 根，避免切入瞬间触发左缘 <30 的自动前插分片死循环)
     const n = ChunkStore.win.candles.length;
     chart.timeScale().setVisibleLogicalRange({ from: Math.max(35, n - 240), to: n + 5 });
+  } else if (typeof setDefaultReadableRange === 'function') {
+    setDefaultReadableRange();
   } else {
     chart.timeScale().fitContent();
   }
@@ -961,7 +992,8 @@ function exitReplay(opts = {}){
   updateReplayResumeUI();
   if (!deferRender){
     if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
-    chart.timeScale().fitContent();
+    if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
+    else chart.timeScale().fitContent();
   }
   if (wasManual && openMine > 0 && !opts.silent){
     window.showToast?.(`ℹ 已保存断点与 ${openMine} 笔未平仓持仓，下次点击「继续复盘」可继续`, 'info', 2800);

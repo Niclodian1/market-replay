@@ -122,7 +122,10 @@ function cover67IndicatorSelect(index) {
   const position = () => {
     if (COVER67_INDICATOR.time !== row.time) return;
     const cs = candlesFor(activeView), j = cover67IndicatorBar(row.time, cs);
-    if (j >= 0) chart.timeScale().setVisibleLogicalRange({ from: j - 65, to: j + 25 });
+    if (j >= 0){
+      if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(j - 65, j + 25);
+      else chart.timeScale().setVisibleLogicalRange({ from: j - 65, to: j + 25 });
+    }
     if (COVER67_INDICATOR.popupTime === row.time) cover67VolumeOpen(row.time);
   };
   position(); requestAnimationFrame(position); setTimeout(position, 160);

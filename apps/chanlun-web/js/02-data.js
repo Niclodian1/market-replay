@@ -301,20 +301,37 @@ function candleFrame(v){
   return frame;
 }
 
-// ---- 图表视口窗口化 (阶段2: 练习锁定/揭晓与手动回放仅喂可见窗口给 LW Charts, 省 20~30× setData 耗时) ----
+// ---- 图表视口窗口化 (阶段2+3: 练习/回放/普通看图统一窗口化, 默认喂最近 ~1200 根给 LW Charts, 向左滚近左缘自动无跳动前插历史) ----
 // 指标(MA/MACD/52W)仍从全量 TypedArray 预热计算, 数值 100% 逐位一致。
+const NORMAL_WIN_DEFAULT = 480;
+const NORMAL_WIN_PREPEND = 800;
 let _activeChartWinOffset = 0;
 let _activeChartWinEnd = 0;
 let _manualReplayWinAnchor = -1;
 let _manualReplayWinKey = '';
+let _browseWinStart = -1;
+let _browseWinEnd = -1;
+let _browseWinKey = '';
+let _revealedWinStart = -1;
+let _revealedWinEnd = -1;
+let _revealedWinKey = '';
 function resetChartWindow(){
   _activeChartWinOffset = 0;
   _activeChartWinEnd = 0;
   _manualReplayWinAnchor = -1;
   _manualReplayWinKey = '';
+  _browseWinStart = -1;
+  _browseWinEnd = -1;
+  _browseWinKey = '';
+  _revealedWinStart = -1;
+  _revealedWinEnd = -1;
+  _revealedWinKey = '';
 }
 function chartWinOffset(){ return _activeChartWinOffset; }
 function chartWinEnd(){ return _activeChartWinEnd; }
+function _winContextKey(){
+  return `${typeof currentSym === 'string' ? currentSym : ''}|${typeof activeTF === 'string' ? activeTF : ''}|${typeof activeView === 'string' ? activeView : ''}`;
+}
 function chartSliceRange(totalLen){
   if (totalLen <= 0){ _activeChartWinOffset = 0; _activeChartWinEnd = 0; return { start: 0, end: 0 }; }
   if (!chunkedActive() && typeof TR !== 'undefined' && TR.active){
@@ -324,19 +341,24 @@ function chartSliceRange(totalLen){
       _activeChartWinEnd = totalLen;
       return { start: _activeChartWinOffset, end: totalLen };
     }
-    // 揭晓态：保留完整练习区间 + 前后充足背景（~420 根），避免瞬间灌入过多 K 线拖慢揭晓首帧
-    const start = Math.max(0, (TR.startIdx || 0) - (TR.LOOKBACK || 200) - 40);
-    const end = Math.min(totalLen, (TR.startIdx || 0) + Math.max(TR.step || 0, 60) + 120);
-    _activeChartWinOffset = Math.min(start, Math.max(0, totalLen - 1));
-    _activeChartWinEnd = Math.max(_activeChartWinOffset + 1, end);
+    // 揭晓态：保留完整练习区间 + 前后充足背景（~420 根），且支持用户向左/向右滚屏无缝扩展
+    const rKey = `${_winContextKey()}|${TR.startIdx || 0}|${TR.step || 0}`;
+    if (_revealedWinKey !== rKey || _revealedWinStart < 0 || _revealedWinEnd <= _revealedWinStart){
+      _revealedWinKey = rKey;
+      const start = Math.max(0, (TR.startIdx || 0) - (TR.LOOKBACK || 200) - 40);
+      const end = Math.min(totalLen, (TR.startIdx || 0) + Math.max(TR.step || 0, 60) + 120);
+      _revealedWinStart = Math.min(start, Math.max(0, totalLen - 1));
+      _revealedWinEnd = Math.max(_revealedWinStart + 1, end);
+    }
+    _activeChartWinOffset = Math.min(_revealedWinStart, Math.max(0, totalLen - 1));
+    _activeChartWinEnd = Math.min(totalLen, Math.max(_activeChartWinOffset + 1, _revealedWinEnd));
     return { start: _activeChartWinOffset, end: _activeChartWinEnd };
   }
   // 手动回放模式：粘性窗口锚点（~600~1600 根），步进时 winStart 恒定，保持 100% O(1) update/pop 路径
-  if (!chunkedActive() && inReplay() && totalLen > 1200){
-    const key = `${typeof currentSym === 'string' ? currentSym : ''}|${typeof activeTF === 'string' ? activeTF : ''}|${typeof activeView === 'string' ? activeView : ''}`;
+  if (!chunkedActive() && inReplay() && totalLen > NORMAL_WIN_DEFAULT){
+    const key = _winContextKey();
     if (_manualReplayWinKey !== key || _manualReplayWinAnchor < 0
-        || totalLen < _manualReplayWinAnchor + 40
-        || totalLen - _manualReplayWinAnchor > 1600){
+        || totalLen < _manualReplayWinAnchor + 40){
       _manualReplayWinKey = key;
       _manualReplayWinAnchor = Math.max(0, totalLen - 600);
     }
@@ -344,9 +366,98 @@ function chartSliceRange(totalLen){
     _activeChartWinEnd = totalLen;
     return { start: _activeChartWinOffset, end: totalLen };
   }
+  // 普通自由看图模式：默认尾窗 1200 根，滚到左缘自动前插，点击全景/历史跳转按需扩展
+  if (!chunkedActive() && !inReplay() && totalLen > NORMAL_WIN_DEFAULT){
+    const key = _winContextKey();
+    if (_browseWinKey !== key || _browseWinStart < 0 || _browseWinEnd <= _browseWinStart){
+      _browseWinKey = key;
+      _browseWinStart = Math.max(0, totalLen - NORMAL_WIN_DEFAULT);
+      _browseWinEnd = totalLen;
+    }
+    _activeChartWinOffset = Math.min(Math.max(0, _browseWinStart), Math.max(0, totalLen - 1));
+    _activeChartWinEnd = Math.min(totalLen, Math.max(_activeChartWinOffset + 1, _browseWinEnd));
+    return { start: _activeChartWinOffset, end: _activeChartWinEnd };
+  }
   _activeChartWinOffset = 0;
   _activeChartWinEnd = totalLen;
   return { start: 0, end: totalLen };
+}
+function extendChartWindow(dir, step = NORMAL_WIN_PREPEND){
+  if (chunkedActive() || (typeof trLocked === 'function' && trLocked())) return 0;
+  const vf = visibleFrameInfo(typeof activeView !== 'undefined' ? activeView : 'raw');
+  const totalLen = vf.len;
+  if (!totalLen) return 0;
+  const inRev = typeof TR !== 'undefined' && TR.active && TR.revealed;
+  const inMan = !inRev && inReplay();
+  if (dir < 0){
+    const prev = _activeChartWinOffset;
+    if (prev <= 0) return 0;
+    const next = Math.max(0, prev - step);
+    const added = prev - next;
+    if (!added) return 0;
+    if (inRev) _revealedWinStart = next;
+    else if (inMan) _manualReplayWinAnchor = next;
+    else _browseWinStart = next;
+    return added;
+  } else if (dir > 0){
+    const prevEnd = _activeChartWinEnd;
+    if (prevEnd >= totalLen || inMan) return 0;
+    const nextEnd = Math.min(totalLen, prevEnd + step);
+    const added = nextEnd - prevEnd;
+    if (!added) return 0;
+    if (inRev) _revealedWinEnd = nextEnd;
+    else _browseWinEnd = nextEnd;
+    return added;
+  }
+  return 0;
+}
+function expandChartWindowFull(){
+  if (chunkedActive() || (typeof trLocked === 'function' && trLocked())) return false;
+  const vf = visibleFrameInfo(typeof activeView !== 'undefined' ? activeView : 'raw');
+  const totalLen = vf.len;
+  if (!totalLen || (_activeChartWinOffset === 0 && _activeChartWinEnd === totalLen)) return false;
+  const inRev = typeof TR !== 'undefined' && TR.active && TR.revealed;
+  const inMan = !inRev && inReplay();
+  if (inRev){ _revealedWinStart = 0; _revealedWinEnd = totalLen; }
+  else if (inMan){ _manualReplayWinAnchor = 0; }
+  else { _browseWinKey = _winContextKey(); _browseWinStart = 0; _browseWinEnd = totalLen; }
+  return true;
+}
+function ensureChartAbsRangeLoaded(fromAbs, toAbs){
+  if (chunkedActive() || (typeof trLocked === 'function' && trLocked())) return _activeChartWinOffset;
+  const vf = visibleFrameInfo(typeof activeView !== 'undefined' ? activeView : 'raw');
+  const totalLen = vf.len;
+  if (!totalLen) return 0;
+  const needFrom = Math.max(0, Math.floor(fromAbs));
+  const needTo = Math.min(totalLen, Math.ceil(toAbs));
+  if (needFrom >= _activeChartWinOffset && needTo <= _activeChartWinEnd) return _activeChartWinOffset;
+  const pad = 400;
+  const newStart = Math.max(0, Math.min(needFrom - pad, totalLen - 1));
+  const newEnd = Math.min(totalLen, Math.max(needTo + pad, newStart + NORMAL_WIN_DEFAULT));
+  const inRev = typeof TR !== 'undefined' && TR.active && TR.revealed;
+  const inMan = !inRev && inReplay();
+  if (inRev){
+    _revealedWinKey = `${_winContextKey()}|${TR.startIdx || 0}|${TR.step || 0}`;
+    _revealedWinStart = Math.min(_revealedWinStart >= 0 ? _revealedWinStart : newStart, newStart);
+    _revealedWinEnd = Math.max(_revealedWinEnd > 0 ? _revealedWinEnd : newEnd, newEnd);
+  } else if (inMan){
+    _manualReplayWinKey = _winContextKey();
+    _manualReplayWinAnchor = Math.min(_manualReplayWinAnchor >= 0 ? _manualReplayWinAnchor : newStart, newStart);
+  } else {
+    _browseWinKey = _winContextKey();
+    _browseWinStart = newStart;
+    _browseWinEnd = newEnd;
+  }
+  if (typeof applySeries === 'function') applySeries();
+  return _activeChartWinOffset;
+}
+function setVisibleAbsLogicalRange(fromAbs, toAbs){
+  if (typeof chart === 'undefined') return;
+  const winOff = ensureChartAbsRangeLoaded(fromAbs, toAbs);
+  chart.timeScale().setVisibleLogicalRange({
+    from: Math.max(0, fromAbs - winOff),
+    to: toAbs - winOff,
+  });
 }
 function _resolveVisibleLen(frame){
   if (!inReplay()) return frame.bars.length;

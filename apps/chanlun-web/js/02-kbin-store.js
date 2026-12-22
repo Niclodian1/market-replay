@@ -11,7 +11,7 @@
   const KBIN_HEADER_SIZE = 40;
   const CBIN_HEADER_SIZE = 12;
   const CACHE_NAME = 'chanlun-kbin-v1';
-  const MAX_MEM_SYMS = 2;
+  const MAX_MEM_SYMS = 8;
   const DAY_SEC = 86400;
 
   // 解析数据根地址：支持 ?dataBase=... / <meta name="chanlun-data-base"> / window.CHANLUN_DATA_BASE / 同源 data-bin/

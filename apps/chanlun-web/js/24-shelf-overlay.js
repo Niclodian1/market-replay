@@ -331,7 +331,8 @@
     const from = Math.max(0, iStart - 22);
     const to = Math.min(cs.length + 6, Math.max(iStart, iEnd) + 26);
     try {
-      chart.timeScale().setVisibleLogicalRange({ from, to });
+      if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(from, to);
+      else chart.timeScale().setVisibleLogicalRange({ from, to });
     } catch {}
   }
 

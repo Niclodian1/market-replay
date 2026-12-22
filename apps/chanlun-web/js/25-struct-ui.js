@@ -399,10 +399,9 @@
     const padL = rec.type === 'kline' ? 28 : 22;
     const padR = rec.type === 'kline' ? 24 : 30;
     try {
-      chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, iStart - padL),
-        to: Math.min(cs.length + 6, Math.max(iStart, iEnd) + padR),
-      });
+      const from = Math.max(0, iStart - padL), to = Math.min(cs.length + 6, Math.max(iStart, iEnd) + padR);
+      if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(from, to);
+      else chart.timeScale().setVisibleLogicalRange({ from, to });
     } catch {}
   }
 

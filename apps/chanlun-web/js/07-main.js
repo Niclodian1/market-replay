@@ -45,13 +45,18 @@ function applyTheme(){
   macdLineSeries.applyOptions({ color: t().ink2 });
   macdSignalSeries.applyOptions({ color: t().muted });
   const winStart = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+  const winEndRaw = typeof chartWinEnd === 'function' ? chartWinEnd() : 0;
+  const winEnd = winEndRaw > winStart ? winEndRaw : null;
   window._batchingMarkers = true;
   try {
-    volumeSeries.setData(buildVolData(activeView, winStart));
-    const md = buildMacdData(activeView, winStart);
-    macdHistSeries.setData(md.hist);
-    macdLineSeries.setData(md.diff);
-    macdSignalSeries.setData(md.dea);
+    volumeSeries.setData(buildVolData(activeView, winStart, winEnd));
+    if (typeof buildMacdHistData === 'function'){
+      macdHistSeries.setData(buildMacdHistData(activeView, winStart, winEnd));
+    } else {
+      const md = buildMacdData(activeView, winStart, winEnd);
+      macdHistSeries.setData(md.hist);
+    }
+    if (typeof window._syncRenderedTheme === 'function') window._syncRenderedTheme();
     buildMaps(activeView);
     renderTradeList();
     computeStats();
@@ -67,7 +72,9 @@ function applyTheme(){
   } finally {
     window._batchingMarkers = false;
   }
-  candleSeries.setMarkers(buildMarkers(activeView));
+  const markers = buildMarkers(activeView);
+  if (typeof window._setMarkersMemo === 'function') window._setMarkersMemo(markers);
+  else candleSeries.setMarkers(markers);
 }
 
 // ---- 三面板十字光标同步 + 时间刻度对齐 ----
@@ -469,8 +476,9 @@ document.getElementById('tradeList')?.addEventListener('click', e => {
   const p = all.find(x => x.t === time);
   if (p) showDetail(p);
   if (i == null) return;
-  const half = Math.max(60, Math.floor(candlesFor('raw').length * 0.08));
-  chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
+  const half = Math.max(60, Math.floor((typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw').len : candlesFor('raw').length) * 0.08));
+  if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(Math.max(0, i - half), i + half);
+  else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
 });
 
 // ---- 回测交易面板 ----
@@ -565,7 +573,8 @@ function selectTrade(tr){
     const pad = 20;
     const from = Math.max(0, i1 - pad);
     const to = i2 != null && i2 > i1 ? i2 + pad : from + 160;
-    chart.timeScale().setVisibleLogicalRange({ from, to: Math.max(to, from + 60) });
+    if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(from, Math.max(to, from + 60));
+    else chart.timeScale().setVisibleLogicalRange({ from, to: Math.max(to, from + 60) });
   }
 }
 
@@ -614,6 +623,7 @@ document.getElementById('layerToggle')?.addEventListener('click', e => {
 });
 document.getElementById('fitBtn').addEventListener('click', () => {
   if (trLocked()) return;
+  if (typeof expandChartWindowFull === 'function' && expandChartWindowFull()) applySeries();
   chart.timeScale().fitContent();
   window.showToast?.('已适应全部 K 线', 'info', 1200);
 });
@@ -842,8 +852,9 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
         showDetail(target);
         const i = idxMap[target.t];
         if (i != null){
-          const half = Math.max(60, Math.floor(candlesFor('raw').length * 0.08));
-          chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
+          const half = Math.max(60, Math.floor((typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw').len : candlesFor('raw').length) * 0.08));
+          if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(Math.max(0, i - half), i + half);
+          else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
         }
       }
     }
@@ -853,7 +864,9 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
       if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
       if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
       if (typeof buildMarkers === 'function' && typeof candleSeries !== 'undefined' && _hasInitialData){
-        candleSeries.setMarkers(buildMarkers(activeView));
+        const mk = buildMarkers(activeView);
+        if (typeof window._setMarkersMemo === 'function') window._setMarkersMemo(mk);
+        else candleSeries.setMarkers(mk);
       }
     });
     KbinStore.loadFng().then(() => {
@@ -888,8 +901,9 @@ if (QP.get('detail')){
     showDetail(target);
     const i = idxMap[target.t];
     if (i != null){
-      const half = Math.max(60, Math.floor(candlesFor('raw').length * 0.08));
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
+      const half = Math.max(60, Math.floor((typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw').len : candlesFor('raw').length) * 0.08));
+      if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(Math.max(0, i - half), i + half);
+      else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
     }
   }
 }

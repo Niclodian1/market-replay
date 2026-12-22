@@ -112,8 +112,7 @@
       ind.style.width = w + 'px';
       ind.style.transform = `translate3d(${x}px, 0, 0)`;
       ind.style.opacity = '1';
-      void ind.offsetWidth;
-      ind.style.transition = '';
+      requestAnimationFrame(() => { ind.style.transition = ''; });
     } else {
       ind.style.width = w + 'px';
       ind.style.transform = `translate3d(${x}px, 0, 0)`;
@@ -124,24 +123,23 @@
   function shake(el) {
     if (!el || prefersReduced()) return;
     el.classList.remove('ui-shake');
-    void el.offsetWidth;
-    el.classList.add('ui-shake');
-    el.addEventListener('animationend', () => el.classList.remove('ui-shake'), { once: true });
+    requestAnimationFrame(() => {
+      el.classList.add('ui-shake');
+      el.addEventListener('animationend', () => el.classList.remove('ui-shake'), { once: true });
+    });
   }
 
   function pulseNum(el, dir) {
     if (!el || prefersReduced()) return;
     const cls = dir === 'up' ? 'num-tick-up' : dir === 'down' ? 'num-tick-down' : 'num-tick';
     el.classList.remove('num-tick-up', 'num-tick-down', 'num-tick');
-    void el.offsetWidth;
-    el.classList.add(cls);
+    requestAnimationFrame(() => el.classList.add(cls));
   }
 
   function popBadge(el) {
     if (!el || prefersReduced()) return;
     el.classList.remove('badge-pop');
-    void el.offsetWidth;
-    el.classList.add('badge-pop');
+    requestAnimationFrame(() => el.classList.add('badge-pop'));
   }
 
   function flipFrom(el, prevRect, dur = 240) {
@@ -152,15 +150,16 @@
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
     el.style.transition = 'none';
     el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
-    void el.offsetWidth;
-    el.style.transition = `transform ${dur}ms var(--ease-spring)`;
-    el.style.transform = 'translate3d(0, 0, 0)';
-    const cleanup = () => {
-      el.style.transition = '';
-      el.style.transform = '';
-    };
-    el.addEventListener('transitionend', cleanup, { once: true });
-    setTimeout(cleanup, dur + 60);
+    requestAnimationFrame(() => {
+      el.style.transition = `transform ${dur}ms var(--ease-spring)`;
+      el.style.transform = 'translate3d(0, 0, 0)';
+      const cleanup = () => {
+        el.style.transition = '';
+        el.style.transform = '';
+      };
+      el.addEventListener('transitionend', cleanup, { once: true });
+      setTimeout(cleanup, dur + 60);
+    });
   }
 
   function positionPopover(trigger, panel) {
@@ -187,8 +186,7 @@
     const ico = btn.querySelector('.ui-ico');
     if (!ico) return;
     ico.classList.remove('ico-swap');
-    void ico.offsetWidth;
-    ico.classList.add('ico-swap');
+    requestAnimationFrame(() => ico.classList.add('ico-swap'));
   }
 
   window.uiMotion = {

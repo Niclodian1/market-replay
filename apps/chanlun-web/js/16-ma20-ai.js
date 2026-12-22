@@ -68,7 +68,7 @@ function ma20AICard(i){
   <details><summary>复核填写示例</summary><p class="ann-line">例如：不做。区域仍在高位来回穿越，调整时间不足；本根虽强，但不是我等待的整理后启动。可选表单中标出调整开始、结束与参照高点。</p></details>
  </section>`;
 }
-function ma20AIContext(i){const row=ma20AIData().rows[i];if(!row)return;MA20_AI.contextTime=row.time;MA20_AI.on=true;candleSeries.setMarkers(buildMarkers(activeView));const apply=()=>chart.timeScale().setVisibleLogicalRange({from:Math.max(0,(row.anchors?.advanceLow?.i??i-90)-10),to:i+20});apply();requestAnimationFrame(apply);}
+function ma20AIContext(i){const row=ma20AIData().rows[i];if(!row)return;MA20_AI.contextTime=row.time;MA20_AI.on=true;candleSeries.setMarkers(buildMarkers(activeView));const apply=()=>{const f=Math.max(0,(row.anchors?.advanceLow?.i??i-90)-10),t=i+20;if(typeof setVisibleAbsLogicalRange==='function')setVisibleAbsLogicalRange(f,t);else chart.timeScale().setVisibleLogicalRange({from:f,to:t});};apply();requestAnimationFrame(apply);}
 function ma20AIMarkers(view){
  if(!MA20_AI.on||!ma20AISupported())return [];
  const cs=candlesFor(view),groups=new Map();
@@ -78,7 +78,7 @@ function ma20AIMarkers(view){
 }
 function ma20AISelect(index){
  const r=ma20AIRows(MA20_AI.mode,true)[index];if(!r)return;MA20_AI.time=r.time;MA20_AI.contextTime=null;ma20AIRefresh();candleSeries.setMarkers(buildMarkers(activeView));
- const move=()=>{if(MA20_AI.time!==r.time)return;const i=cover67IndicatorBar(r.time,candlesFor(activeView));if(i>=0)chart.timeScale().setVisibleLogicalRange({from:i-90,to:i+20});};move();requestAnimationFrame(move);setTimeout(move,160);
+ const move=()=>{if(MA20_AI.time!==r.time)return;const i=cover67IndicatorBar(r.time,candlesFor(activeView));if(i>=0){if(typeof setVisibleAbsLogicalRange==='function')setVisibleAbsLogicalRange(i-90,i+20);else chart.timeScale().setVisibleLogicalRange({from:i-90,to:i+20});}};move();requestAnimationFrame(move);setTimeout(move,160);
 }
 function ma20AIReview(time=MA20_AI.time){
  if(!ma20AISupported())return;

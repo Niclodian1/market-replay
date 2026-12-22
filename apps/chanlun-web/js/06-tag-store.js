@@ -531,7 +531,8 @@
       if (idxA != null && typeof chart !== 'undefined') {
         const from = Math.max(0, Math.min(idxA, idxB ?? idxA) - 18);
         const to = Math.max(idxA, idxB ?? idxA) + 22;
-        chart.timeScale().setVisibleLogicalRange({ from, to });
+        if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(from, to);
+        else chart.timeScale().setVisibleLogicalRange({ from, to });
         window.showToast?.(`📍 已定位至 ${targetSym} · ${pos.entryTime || ''} → ${pos.exitTime || ''}`, 'info', 2600);
       } else {
         window.showToast?.(`已切至 ${targetSym}（未找到精确 K 线时间戳）`, 'info', 2200);

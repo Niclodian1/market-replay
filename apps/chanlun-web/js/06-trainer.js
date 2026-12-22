@@ -1022,7 +1022,8 @@ function endTrainer(){
     renderJournal();
     refreshAll();
     if (typeof setSideTab === 'function') setSideTab('logic');
-    chart.timeScale().fitContent();
+    if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
+    else chart.timeScale().fitContent();
   }
   updateTrainerUI();
 }
@@ -1264,12 +1265,16 @@ function showAnswerBanner(extra){
     }
     const pos = locateIdx(TR.startTs);
     if (pos == null){ window.showToast?.('⚠ 定位失败：起点不在当前数据中', 'warn'); return; }
-    const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
-    const localPos = Math.max(0, pos - winOff);
-    chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, localPos - TR.LOOKBACK),
-      to: localPos + TR.step + 15,
-    });
+    if (typeof setVisibleAbsLogicalRange === 'function'){
+      setVisibleAbsLogicalRange(Math.max(0, pos - TR.LOOKBACK), pos + TR.step + 15);
+    } else {
+      const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+      const localPos = Math.max(0, pos - winOff);
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, localPos - TR.LOOKBACK),
+        to: localPos + TR.step + 15,
+      });
+    }
   };
 }
 

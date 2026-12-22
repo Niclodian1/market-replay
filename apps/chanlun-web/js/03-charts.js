@@ -177,12 +177,23 @@ window.computeStopFocusBounds = computeStopFocusBounds;
 window.setQuickOrderPriceFocus = setQuickOrderPriceFocus;
 
 // 默认高清晰视口范围: 长历史品种优先展示合适根数 K 线(移动端更宽大醒目, 桌面保持高信息密度)
+const _chartMobMq = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+  ? window.matchMedia('(max-width: 768px)') : null;
+let _chartIsMob = _chartMobMq ? _chartMobMq.matches : false;
+if (_chartMobMq){
+  const onMq = e => { _chartIsMob = e.matches; };
+  if (_chartMobMq.addEventListener) _chartMobMq.addEventListener('change', onMq);
+  else if (_chartMobMq.addListener) _chartMobMq.addListener(onMq);
+}
 function setDefaultReadableRange(){
-  const cs = candlesFor(activeView);
+  const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView) : null;
+  const totalLen = vf ? vf.len : candlesFor(activeView).length;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
-  const n = Math.max(0, cs.length - winOff);
+  const winEndRaw = typeof chartWinEnd === 'function' ? chartWinEnd() : totalLen;
+  const winEnd = (winEndRaw > winOff && winEndRaw <= totalLen) ? winEndRaw : totalLen;
+  const n = Math.max(0, winEnd - winOff);
   if (!n) return;
-  const isMob = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const isMob = _chartIsMob;
   const span = isMob
     ? (activeTF === '1W' ? 52 : 68)
     : (activeTF === '1W' ? 120 : 150);
@@ -517,6 +528,44 @@ chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
       }
       requestAnimationFrame(() => { ChunkStore._extending = false; });
     });
+  }
+});
+
+// 阶段3: 日线/周线窗口化平滑漫游 — 向左滚近左缘自动前插历史，向右滚近右缘自动续载，保持像素级零跳动
+let _winExtending = false;
+chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
+  if (chunkedActive() || (typeof trLocked === 'function' && trLocked()) || _applyingSeries || _syncingRange || _winExtending || !r) return;
+  if (typeof extendChartWindow !== 'function' || typeof visibleFrameInfo !== 'function') return;
+  const winOff = chartWinOffset(), winEnd = chartWinEnd();
+  const visLen = visibleFrameInfo(activeView).len;
+  const winLen = winEnd - winOff;
+  if (winLen <= 0) return;
+  if (winOff > 0 && r.from < 60){
+    const added = extendChartWindow(-1);
+    if (added > 0){
+      _winExtending = true;
+      const snap = { from: r.from, to: r.to };
+      queueMicrotask(() => {
+        const cur = chart.timeScale().getVisibleLogicalRange() || snap;
+        applySeries();
+        chart.timeScale().setVisibleLogicalRange({ from: cur.from + added, to: cur.to + added });
+        requestAnimationFrame(() => { _winExtending = false; });
+      });
+      return;
+    }
+  }
+  if (winEnd < visLen && r.to > winLen - 60){
+    const added = extendChartWindow(1);
+    if (added > 0){
+      _winExtending = true;
+      const snap = { from: r.from, to: r.to };
+      queueMicrotask(() => {
+        const cur = chart.timeScale().getVisibleLogicalRange() || snap;
+        applySeries();
+        chart.timeScale().setVisibleLogicalRange({ from: cur.from, to: cur.to });
+        requestAnimationFrame(() => { _winExtending = false; });
+      });
+    }
   }
 });
 

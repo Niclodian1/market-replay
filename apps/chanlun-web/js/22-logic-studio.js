@@ -1582,7 +1582,9 @@
             const i1 = locateIdx(c.capsule.barTime);
             const i2 = c.evolution?.exitTime ? locateIdx(c.evolution.exitTime) : null;
             if (i1 != null) {
-              chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i1 - 25), to: Math.max(i1 + 45, (i2 ?? i1) + 25) });
+              const from = Math.max(0, i1 - 25), to = Math.max(i1 + 45, (i2 ?? i1) + 25);
+              if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(from, to);
+              else chart.timeScale().setVisibleLogicalRange({ from, to });
               closeLogicStudio();
             }
           }

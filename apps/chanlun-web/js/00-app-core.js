@@ -274,7 +274,6 @@ async function switchSymbol(sym, force, opts = {}){
     window.ReplayCoverage?.newPass?.();
     if (deferRender) return;
     refreshAll();
-    if (typeof window.renderLegendBar === 'function') window.renderLegendBar(null);
     // 默认展示最近约 180 根高清晰视角（或短历史全量），比把 64 年压成 1px 竖线清晰 100 倍
     if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
     else chart.timeScale().fitContent();
@@ -289,14 +288,15 @@ async function switchSymbol(sym, force, opts = {}){
       }
     }
     window.updateReplayResumeUI?.();
-    window.CoverageUI?.refresh?.();
+    window.CoverageUI?.scheduleRefresh?.();
     if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
-    if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
+    if (typeof window.renderLogicSidebar === 'function'){
+      requestAnimationFrame(() => window.renderLogicSidebar());
+    }
     const chartBox = document.querySelector('.chart-box');
     if (chartBox && !window.uiMotion?.prefersReduced?.()) {
       chartBox.classList.remove('sym-swap-in');
-      void chartBox.offsetWidth;
-      chartBox.classList.add('sym-swap-in');
+      requestAnimationFrame(() => chartBox.classList.add('sym-swap-in'));
     }
     if (positions.length) flashBtn('snapshotBtn', '⚠ 有持仓，结算需切回原品种/周期');
   } catch (e) {
