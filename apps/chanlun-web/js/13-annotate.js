@@ -311,7 +311,6 @@ const AI_MA20_FROZEN_SPEC = Object.freeze({
   name: 'MA20突破·查表置信度算法',
   version: 'MA20-TRAD-v2.1',
   frozenDate: '2026-11-11',
-  docUrl: 'docs/ai-ma20-v1-frozen.html',
   thSkip: 0.55,
   thHeavy: 0.75,
 });
@@ -2403,10 +2402,6 @@ function annRender() {
     return `<section class="ann-card" style="border-color:${tierCol}66">
       <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap">
         <span>📐 MA20查表置信度算法 <small style="color:#10b981;font-weight:600">[v2.1·四维风控增强]</small></span>
-        <span style="display:inline-flex;gap:8px">
-          <a href="docs/ai-ma20-v1-frozen.html" target="_blank" style="font-size:11px;color:#10b981;text-decoration:none">📄 盲测与查表规则 ↗</a>
-          <a href="analysis/mybuy.html#metaSection" target="_blank" style="font-size:11px;color:#58a6ff;text-decoration:none">📊 完整报告 ↗</a>
-        </span>
       </div>
       <div class="ann-line" style="margin-bottom:4px">当前信号判定：${tierBadge}${stStopTxt}</div>
       <div class="ann-line" style="margin-bottom:4px;font-size:11px;color:#94a3b8">💡 v2.1 规则：4加5扣查表 + 熊市禁2x + MA60乖离&gt;3.2ATR扣分 + &lt;0.75ATR窄损托底 + 冲2.5R保本/4R锁1.2R。</div>
@@ -2491,7 +2486,6 @@ function annRender() {
     return `<section class="ann-card" style="border-color:#22d3ee66">
       <div class="ann-sec" style="display:flex;justify-content:space-between;align-items:center">
         <span>自适应跨品种/4H (v5) · ${currentSym} ${activeTF}</span>
-        <a href="analysis/mybuy.html#v5Section" target="_blank" style="font-size:11px;color:#58a6ff;text-decoration:none">📊 17市场评测 ↗</a>
       </div>
       <div class="ann-line" style="margin-bottom:4px">
         品种中位 ATR: <b>${(ev.medAtr * 100).toFixed(2)}%</b> · 当根偏离 <b>${(s.d20Atr || 0).toFixed(2)} ATR</b> · 实体 <b>${(s.bodyAtr || 0).toFixed(2)} ATR</b>

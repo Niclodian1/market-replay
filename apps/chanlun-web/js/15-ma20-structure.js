@@ -128,7 +128,7 @@ function ma20StructureReview(mode=MA20_V3.mode,time=MA20_V3.time){
   const list=document.createElement('button');list.id='ma20StructureList';list.textContent='V3差异复核';toolbar.appendChild(list);
   const panel=document.createElement('section');panel.id='ma20StructurePanel';panel.className='c67-indicator-panel ma20-v3-panel';panel.hidden=true;
   panel.innerHTML=`<div class="c67-panel-head"><b>MA20 结构识别 V3</b><button class="btn" data-v3-close>×</button></div>
-    <p class="note"><a href="docs/ma20-review-2026-11-03.html" target="_blank" rel="noopener">查看 BTC 买点统计与规则说明 ↗</a></p><p class="note" data-v3-status></p><p class="note">点色：蓝 ≥1.2 倍量 · 橙 0.9–1.2 · 紫 &lt;0.9 · 灰未知；✓ 与手选买点重合。量能只提示，不筛选。</p><p class="note" data-v3-reference></p>
+    <p class="note" data-v3-status></p><p class="note">点色：蓝 ≥1.2 倍量 · 橙 0.9–1.2 · 紫 &lt;0.9 · 灰未知；✓ 与手选买点重合。量能只提示，不筛选。</p><p class="note" data-v3-reference></p>
     <label class="ann-form-field">查看范围<select data-v3-mode><option value="diff">算法额外候选 · 待复核</option><option value="all">全部算法候选</option><option value="missed">我的买点 · 算法漏选</option></select></label>
     <div class="c67-panel-nav"><button class="btn" data-v3-prev>上一条</button><span data-v3-position></span><button class="btn" data-v3-next>下一条</button></div>
     <div class="c67-entries" data-v3-entries></div><button class="btn" data-v3-review>进入本组标注</button>`;

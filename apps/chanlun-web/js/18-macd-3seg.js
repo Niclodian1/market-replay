@@ -826,7 +826,7 @@ function macd3segEnable(on) {
         <button class="btn" data-m3s-hide>×</button>
       </div>
     </div>
-    <p class="note">规则：价格三次新低(高) + 柱子两次缩短；确认缩短当根收盘入场；第三极值硬止损；次日柱子未继续缩短即止损。点击下方任意品种卡片即可切换图表。<a href="docs/macd-3seg-divergence.html" target="_blank" rel="noopener">算法说明 ↗</a></p>
+    <p class="note">规则：价格三次新低(高) + 柱子两次缩短；确认缩短当根收盘入场；第三极值硬止损；次日柱子未继续缩短即止损。点击下方任意品种卡片即可切换图表。</p>
     <div class="c67-entries m3s-panel-body" data-m3s-entries></div>`;
   document.body.appendChild(panel);
 
