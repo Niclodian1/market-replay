@@ -12,127 +12,28 @@
   const MAX_CHUNK_CACHE = 80;
   const DAILY_TTL_MS = 6 * 3600 * 1000;
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  const isLight = () => document.documentElement.dataset.theme === 'light';
+  const MS = root.MarketShared;
+  const esc = MS.esc;
+  const isLight = MS.isLightTheme;
 
-  function chartPalette() {
-    const th = (typeof THEMES !== 'undefined' && THEMES[isLight() ? 'light' : 'dark']) || null;
-    if (isLight()) {
-      return {
-        bg: th?.plane || '#f8fafc', surface: th?.surface || '#ffffff', ink: th?.ink2 || '#334155',
-        grid: th?.grid || '#edf1f7', border: th?.border || '#e2e8f0',
-        up: th?.up || '#089981', down: th?.down || '#e11d48',
-        upVol: 'rgba(8,153,129,.26)', downVol: 'rgba(225,29,72,.26)',
-        macdUp: 'rgba(8,153,129,.72)', macdDn: 'rgba(225,29,72,.72)',
-        macdDiff: '#334155', macdDea: '#d97706',
-        maColors: ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30d'],
-        entry: '#2563eb', stop: '#e11d48', tp: '#059669', refLine: '#0ea5e9', trendLine: '#f59e0b',
-      };
-    }
-    return {
-      bg: th?.plane || '#0b0e14', surface: th?.surface || '#111620', ink: th?.ink2 || '#a9b4c7',
-      grid: th?.grid || '#141923', border: th?.border || '#1f2736',
-      up: th?.up || '#0d9f86', down: th?.down || '#ef4452',
-      upVol: 'rgba(13,159,134,.28)', downVol: 'rgba(239,68,82,.28)',
-      macdUp: 'rgba(13,159,134,.72)', macdDn: 'rgba(239,68,82,.72)',
-      macdDiff: '#cbd5e1', macdDea: '#f59e0b',
-      maColors: ['#f59e0b', '#3b82f6', '#a855f7', '#06b6d4', '#ec4899', '#84cc16'],
-      entry: '#60a5fa', stop: '#f87171', tp: '#34d399', refLine: '#38bdf8', trendLine: '#fbbf24',
-    };
-  }
-
-  function _fastFmtNum(n, digits) {
-    const neg = n < 0;
-    const d = digits > 0 ? digits : 0;
-    const s = (neg ? -n : n).toFixed(d);
-    const dot = s.indexOf('.');
-    const intLen = dot < 0 ? s.length : dot;
-    if (intLen <= 3) return neg ? '-' + s : s;
-    let i = intLen % 3;
-    let out = i > 0 ? s.slice(0, i) : '';
-    for (; i < intLen; i += 3) out += (out ? ',' : '') + s.slice(i, i + 3);
-    return (neg ? '-' : '') + out + (dot < 0 ? '' : s.slice(dot));
-  }
-
-  function fmtInt(v) {
-    const n = Math.round(Number(v));
-    if (!Number.isFinite(n)) return '—';
-    return _fastFmtNum(n, 0);
-  }
-
-  function fmtPx(px, prec) {
-    const n = Number(px);
-    if (!Number.isFinite(n)) return '—';
-    const d = prec != null ? prec : C().calcPrecision(n);
-    return _fastFmtNum(n, d);
-  }
-
-  function fmtU(v, signed = true) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return '—';
-    const abs = Math.abs(n);
-    const digits = abs >= 1000 ? 0 : 1;
-    return `${signed && n > 0 ? '+' : ''}${_fastFmtNum(n, digits)}U`;
-  }
-
-  function fmtPct(v, signed = true, d = 2) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return '—';
-    return `${signed && n > 0 ? '+' : ''}${n.toFixed(d)}%`;
-  }
-
-  function fmtDur(sec) {
-    const s = Math.max(0, Math.floor(sec || 0));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${m < 10 ? '0' : ''}${m}:${r < 10 ? '0' : ''}${r}`;
-  }
+  const chartPalette = () => MS.chartPalette(
+    { upVol: 'rgba(8,153,129,.26)', downVol: 'rgba(225,29,72,.26)', entry: '#2563eb', stop: '#e11d48', tp: '#059669', refLine: '#0ea5e9', trendLine: '#f59e0b' },
+    { upVol: 'rgba(13,159,134,.28)', downVol: 'rgba(239,68,82,.28)', entry: '#60a5fa', stop: '#f87171', tp: '#34d399', refLine: '#38bdf8', trendLine: '#fbbf24' }
+  );
+  const fmtInt = MS.fmtInt;
+  const fmtPx = (px, prec) => MS.fmtPx(px, prec, 'crypto');
+  const fmtU = (v, signed = true) => MS.fmtU(v, signed);
+  const fmtPct = MS.fmtPct;
+  const fmtDur = MS.fmtDur;
 
   // ==================== IndexedDB 缓存与偏好 ====================
-
-  let _db = null;
-  function openDb() {
-    if (_db) return Promise.resolve(_db);
-    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-    return new Promise(resolve => {
-      try {
-        const req = indexedDB.open(DB_NAME, DB_VER);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: 'key' });
-          if (!db.objectStoreNames.contains('daily')) db.createObjectStore('daily', { keyPath: 'sym' });
-        };
-        req.onsuccess = () => { _db = req.result; resolve(_db); };
-        req.onerror = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-
-  async function idbGet(store, key) {
-    const db = await openDb();
-    if (!db) return null;
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readonly');
-        const req = tx.objectStore(store).get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-
-  async function idbPut(store, val) {
-    const db = await openDb();
-    if (!db) return;
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readwrite');
-        tx.objectStore(store).put(val);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch { resolve(); }
-    });
-  }
+  const idb = MS.createIdbKv(DB_NAME, DB_VER, [
+    { name: 'chunks', keyPath: 'key' },
+    { name: 'daily', keyPath: 'sym' },
+  ]);
+  const openDb = idb.open;
+  const idbGet = idb.get;
+  const idbPut = idb.put;
 
   async function cacheChunkPut(key, bars, source) {
     await idbPut('chunks', { key, bars, source, ts: Date.now() });
@@ -1188,42 +1089,8 @@
   }
 
   // ==================== Lightweight Charts v5 多图挂载与联动 ====================
-
-  function createMacdBundle(chart, pal, L, on) {
-    const pIdx = on ? 1 : 0;
-    const hist = chart.addSeries(L.HistogramSeries, {
-      priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, visible: !!on,
-    }, pIdx);
-    const diff = chart.addSeries(L.LineSeries, {
-      color: pal.macdDiff, lineWidth: 1.1, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    const dea = chart.addSeries(L.LineSeries, {
-      color: pal.macdDea, lineWidth: 1.1, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    return { hist, diff, dea };
-  }
-
-  function applyMacdLayout(chart, macd, on) {
-    if (!chart || !macd) return;
-    const targetIdx = on ? 1 : 0;
-    try {
-      for (const s of [macd.hist, macd.diff, macd.dea]) {
-        s.applyOptions({ visible: !!on });
-        s.moveToPane?.(targetIdx);
-      }
-      const keep = on ? 2 : 1;
-      const panes = chart.panes?.() || [];
-      for (let i = panes.length - 1; i >= keep; i--) {
-        try { panes[i].setPreserveEmptyPane?.(false); } catch {}
-        try { chart.removePane?.(i); } catch {}
-      }
-      const cur = chart.panes?.() || [];
-      if (cur[0]) cur[0].setStretchFactor?.(on ? 3.6 : 1);
-      if (on && cur[1]) cur[1].setStretchFactor?.(1.1);
-    } catch {}
-  }
+  const createMacdBundle = (chart, pal, L, on) => MS.createMacdBundle(chart, pal, L, on, 1.1);
+  const applyMacdLayout = (chart, macd, on) => MS.applyMacdLayout(chart, macd, on, { mainStretch: 3.6, subStretch: 1.1 });
 
   function destroyCharts() {
     for (const sym of Object.keys(ST.charts)) {
@@ -1267,101 +1134,11 @@
     }
   }
 
-  function findBarByTime(bars, ts) {
-    if (!Array.isArray(bars) || !bars.length) return null;
-    let lo = 0;
-    let hi = bars.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (bars[mid].time === ts) return bars[mid];
-      if (bars[mid].time < ts) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return bars[Math.max(0, Math.min(bars.length - 1, hi))];
-  }
-
-  function findBarIndexByTime(bars, ts) {
-    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
-    let lo = 0;
-    let hi = bars.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (bars[mid].time === ts) return mid;
-      if (bars[mid].time < ts) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return null;
-  }
-
-  function ensurePaneDistNodes(inst) {
-    if (inst.distNodes && inst.distNodes.host === inst.distEl) return inst.distNodes;
-    inst.distEl.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
-    inst.distNodes = {
-      host: inst.distEl,
-      pp: inst.distEl.querySelector('[data-pp]'),
-      dp: inst.distEl.querySelector('[data-dp]'),
-      nb: inst.distEl.querySelector('[data-nb]'),
-    };
-    return inst.distNodes;
-  }
-
-  function hidePaneDistTag(inst) {
-    if (inst?.distEl && inst.distEl.style.display !== 'none') {
-      inst.distEl.style.display = 'none';
-    }
-  }
-
-  function updatePaneDistTag(inst, param) {
-    if (!inst?.distEl || !inst.candle || !inst.bars.length) {
-      hidePaneDistTag(inst);
-      return;
-    }
-    const pt = param?.point;
-    if (!pt || inst.host?.classList?.contains('cd-stop-dragging')) {
-      hidePaneDistTag(inst);
-      return;
-    }
-    const hostH = inst.host?.clientHeight || 300;
-    let pane0H = hostH;
-    try {
-      const p0 = inst.chart?.panes?.()?.[0];
-      const h = p0?.getHeight?.();
-      if (Number.isFinite(h) && h > 40) pane0H = Math.min(hostH, h);
-    } catch {}
-    if (pt.x < 0 || pt.y < 0 || pt.y > pane0H || (param.paneIndex != null && param.paneIndex !== 0)) {
-      hidePaneDistTag(inst);
-      return;
-    }
-    const lastBar = inst.bars[inst.bars.length - 1];
-    const refPx = lastBar?.close;
-    const px = inst.candle.coordinateToPrice(pt.y);
-    const barIdx = param.time != null ? findBarIndexByTime(inst.bars, Number(param.time)) : null;
-    const info = C().calcCursorDist(px, refPx, barIdx, inst.bars.length);
-    if (!info) {
-      hidePaneDistTag(inst);
-      return;
-    }
-    const col = info.isUp ? 'var(--up)' : 'var(--down)';
-    const dn = ensurePaneDistNodes(inst);
-    dn.pp.textContent = (info.pct >= 0 ? '+' : '') + info.pct.toFixed(2) + '%';
-    dn.pp.style.color = col;
-    dn.dp.textContent = (info.dp >= 0 ? '+' : '-') + fmtPx(Math.abs(info.dp), inst.prec);
-    dn.dp.style.color = col;
-    dn.nb.textContent = info.barsBack > 0 ? `${info.barsBack}根` : '';
-    dn.nb.style.display = info.barsBack > 0 ? '' : 'none';
-
-    let rw = 62;
-    try {
-      const w = inst.chart?.priceScale?.('right')?.width?.();
-      if (Number.isFinite(w) && w > 30) rw = Math.max(54, Math.round(w));
-    } catch {}
-    const wStr = (rw - 2) + 'px';
-    if (inst.distEl.style.width !== wStr) inst.distEl.style.width = wStr;
-    const tagH = info.barsBack > 0 ? 44 : 32;
-    const top = (pt.y > pane0H - tagH - 18) ? Math.max(4, pt.y - tagH - 13) : (pt.y + 13);
-    inst.distEl.style.top = Math.round(top) + 'px';
-    if (inst.distEl.style.display !== 'block') inst.distEl.style.display = 'block';
-  }
+  const findBarByTime = MS.findBarByTime;
+  const hidePaneDistTag = inst => MS.hideDistTag(inst?.distEl);
+  const updatePaneDistTag = (inst, param) => MS.updateDistTag(inst, param, {
+    prec: inst?.prec, mode: 'crypto', skip: !!inst?.host?.classList?.contains('cd-stop-dragging'),
+  });
 
   function mountCharts() {
     destroyCharts();

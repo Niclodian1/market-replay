@@ -14,136 +14,38 @@
   const MAX_KLINE_CACHE = 120;
   const LIST_PAGE_SIZE = 120;
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  const isLight = () => document.documentElement.dataset.theme === 'light';
+  const MS = root.MarketShared;
+  const esc = MS.esc;
+  const isLight = MS.isLightTheme;
   const isNarrow = () => window.innerWidth < 900;
 
-  function chartPalette() {
-    const th = (typeof THEMES !== 'undefined' && THEMES[isLight() ? 'light' : 'dark']) || null;
-    if (isLight()) {
-      return {
-        bg: th?.plane || '#f8fafc', surface: th?.surface || '#ffffff', ink: th?.ink2 || '#334155',
-        grid: th?.grid || '#edf1f7', border: th?.border || '#e2e8f0',
-        up: th?.up || '#089981', down: th?.down || '#e11d48',
-        upVol: 'rgba(8,153,129,.28)', downVol: 'rgba(225,29,72,.28)',
-        macdUp: 'rgba(8,153,129,.72)', macdDn: 'rgba(225,29,72,.72)',
-        macdDiff: '#334155', macdDea: '#d97706',
-        maColors: ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30d'],
-        open: '#2563eb', close: '#7c3aed', initStop: '#e11d48', finalStop: '#f59e0b', refLine: '#0ea5e9',
-      };
-    }
-    return {
-      bg: th?.plane || '#0b0e14', surface: th?.surface || '#111620', ink: th?.ink2 || '#a9b4c7',
-      grid: th?.grid || '#141923', border: th?.border || '#1f2736',
-      up: th?.up || '#0d9f86', down: th?.down || '#ef4452',
-      upVol: 'rgba(13,159,134,.30)', downVol: 'rgba(239,68,82,.30)',
-      macdUp: 'rgba(13,159,134,.72)', macdDn: 'rgba(239,68,82,.72)',
-      macdDiff: '#cbd5e1', macdDea: '#f59e0b',
-      maColors: ['#f59e0b', '#3b82f6', '#a855f7', '#06b6d4', '#ec4899', '#84cc16'],
-      open: '#60a5fa', close: '#c084fc', initStop: '#f87171', finalStop: '#fbbf24', refLine: '#38bdf8',
-    };
-  }
-
-  function fmtPx(px, prec) {
-    const n = Number(px);
-    if (!Number.isFinite(n)) return '—';
-    const d = prec != null ? prec : C().calcPrecision(n);
-    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-  }
-  function fmtU(v, signed = true) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return '—';
-    const abs = Math.abs(n);
-    const digits = abs >= 1000 ? 0 : abs >= 10 ? 1 : 2;
-    const prefix = signed && n > 0 ? '+' : '';
-    return prefix + n.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits === 0 ? 0 : 1 }) + 'U';
-  }
-  function fmtPct(v, signed = true, d = 2) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return '—';
-    return `${signed && n > 0 ? '+' : ''}${n.toFixed(d)}%`;
-  }
+  const chartPalette = () => MS.chartPalette(
+    { open: '#2563eb', close: '#7c3aed', initStop: '#e11d48', finalStop: '#f59e0b', refLine: '#0ea5e9' },
+    { open: '#60a5fa', close: '#c084fc', initStop: '#f87171', finalStop: '#fbbf24', refLine: '#38bdf8' }
+  );
+  const fmtPx = (px, prec) => MS.fmtPx(px, prec != null ? prec : C().calcPrecision(px), 'std');
+  const fmtU = (v, signed = true) => MS.fmtU(v, signed, { small2: true });
+  const fmtPct = MS.fmtPct;
   function fmtHold(min) {
     const m = Number(min);
     if (!Number.isFinite(m)) return '—';
     if (m < 0) return `⚠ ${m.toFixed(0)}分`;
     if (m < 60) return `${m.toFixed(0)}分`;
     const h = m / 60;
-    if (h < 24) return `${h.toFixed(1)}时`;
-    return `${(h / 24).toFixed(1)}天`;
+    return h < 24 ? `${h.toFixed(1)}时` : `${(h / 24).toFixed(1)}天`;
   }
 
   // ==================== IndexedDB & Preferences ====================
-  let _db = null;
-  function openDb() {
-    if (_db) return Promise.resolve(_db);
-    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-    return new Promise(resolve => {
-      try {
-        const req = indexedDB.open(DB_NAME, DB_VER);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains('klines')) db.createObjectStore('klines', { keyPath: 'key' });
-          if (!db.objectStoreNames.contains('datasets')) db.createObjectStore('datasets', { keyPath: 'id' });
-          if (!db.objectStoreNames.contains('annotations')) db.createObjectStore('annotations', { keyPath: 'id' });
-        };
-        req.onsuccess = () => { _db = req.result; resolve(_db); };
-        req.onerror = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-
-  async function idbGet(store, key) {
-    const db = await openDb();
-    if (!db) return null;
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readonly');
-        const req = tx.objectStore(store).get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-
-  async function idbAll(store) {
-    const db = await openDb();
-    if (!db) return [];
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readonly');
-        const req = tx.objectStore(store).getAll();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => resolve([]);
-      } catch { resolve([]); }
-    });
-  }
-
-  async function idbPut(store, val) {
-    const db = await openDb();
-    if (!db) return;
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readwrite');
-        tx.objectStore(store).put(val);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch { resolve(); }
-    });
-  }
-
-  async function idbDelete(store, key) {
-    const db = await openDb();
-    if (!db) return;
-    return new Promise(resolve => {
-      try {
-        const tx = db.transaction(store, 'readwrite');
-        tx.objectStore(store).delete(key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch { resolve(); }
-    });
-  }
+  const idb = MS.createIdbKv(DB_NAME, DB_VER, [
+    { name: 'klines', keyPath: 'key' },
+    { name: 'datasets', keyPath: 'id' },
+    { name: 'annotations', keyPath: 'id' },
+  ]);
+  const openDb = idb.open;
+  const idbGet = idb.get;
+  const idbAll = idb.all;
+  const idbPut = idb.put;
+  const idbDelete = idb.del;
 
   async function cacheKlineGet(key) {
     const row = await idbGet('klines', key);
@@ -252,15 +154,8 @@
     noteSaveTimer: 0,
   };
 
-  function parseMaPeriods(str) {
-    const arr = String(str || '20,60,120')
-      .split(/[,，\s]+/)
-      .map(x => Math.floor(Number(x)))
-      .filter(n => Number.isFinite(n) && n >= 2 && n <= 300);
-    return [...new Set(arr)].slice(0, 6);
-  }
+  const parseMaPeriods = str => MS.parseMaPeriods(str || '20,60,120', [20, 60, 120], 6);
   ST.maPeriods = parseMaPeriods(ST.maStr);
-  if (!ST.maPeriods.length) ST.maPeriods = [20, 60, 120];
 
   // ==================== Scoped Styles ====================
   function ensureStyles() {
@@ -611,145 +506,12 @@
     }
   }
 
-  function findBarAtOrBefore(bars, tSec) {
-    if (!Array.isArray(bars) || !bars.length) return null;
-    let lo = 0, hi = bars.length - 1, ans = null;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (bars[mid].time <= tSec) { ans = bars[mid]; lo = mid + 1; }
-      else hi = mid - 1;
-    }
-    return ans;
-  }
-
-  function findBarInBucket(bars, bucketStart, bucketSec) {
-    if (!Array.isArray(bars) || !bars.length) return null;
-    const targetEnd = bucketStart + bucketSec - 1;
-    const b = findBarAtOrBefore(bars, targetEnd);
-    if (b && b.time >= bucketStart) return b;
-    return findBarAtOrBefore(bars, bucketStart);
-  }
-
-  function createMacdBundle(chart, pal, L, on) {
-    const pIdx = on ? 1 : 0;
-    const hist = chart.addSeries(L.HistogramSeries, {
-      priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, visible: !!on,
-    }, pIdx);
-    const diff = chart.addSeries(L.LineSeries, {
-      color: pal.macdDiff, lineWidth: 1.1, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    const dea = chart.addSeries(L.LineSeries, {
-      color: pal.macdDea, lineWidth: 1.1, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    return { hist, diff, dea };
-  }
-
-  function applyMacdLayout(chart, macd, on) {
-    if (!chart || !macd) return;
-    const targetIdx = on ? 1 : 0;
-    try {
-      for (const s of [macd.hist, macd.diff, macd.dea]) {
-        s.applyOptions({ visible: !!on });
-        s.moveToPane?.(targetIdx);
-      }
-      const keep = on ? 2 : 1;
-      const panes = chart.panes?.() || [];
-      for (let i = panes.length - 1; i >= keep; i--) {
-        try { panes[i].setPreserveEmptyPane?.(false); } catch {}
-        try { chart.removePane?.(i); } catch {}
-      }
-      const cur = chart.panes?.() || [];
-      if (cur[0]) cur[0].setStretchFactor?.(on ? 3.5 : 1);
-      if (on && cur[1]) cur[1].setStretchFactor?.(1.1);
-    } catch {}
-  }
-
-  function findBarIndexByTimeTrp(bars, ts) {
-    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
-    let lo = 0;
-    let hi = bars.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (bars[mid].time === ts) return mid;
-      if (bars[mid].time < ts) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return null;
-  }
-
-  function ensureTrpDistNodes(inst) {
-    if (inst.distNodes && inst.distNodes.host === inst.distEl) return inst.distNodes;
-    inst.distEl.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
-    inst.distNodes = {
-      host: inst.distEl,
-      pp: inst.distEl.querySelector('[data-pp]'),
-      dp: inst.distEl.querySelector('[data-dp]'),
-      nb: inst.distEl.querySelector('[data-nb]'),
-    };
-    return inst.distNodes;
-  }
-
-  function hideTrpDistTag(inst) {
-    if (inst?.distEl && inst.distEl.style.display !== 'none') {
-      inst.distEl.style.display = 'none';
-    }
-  }
-
-  function updateTrpDistTag(inst, param) {
-    if (!inst?.distEl || !inst.candle || !inst.bars.length) {
-      hideTrpDistTag(inst);
-      return;
-    }
-    const pt = param?.point;
-    if (!pt) {
-      hideTrpDistTag(inst);
-      return;
-    }
-    const hostH = inst.host?.clientHeight || 300;
-    let pane0H = hostH;
-    try {
-      const p0 = inst.chart?.panes?.()?.[0];
-      const h = p0?.getHeight?.();
-      if (Number.isFinite(h) && h > 40) pane0H = Math.min(hostH, h);
-    } catch {}
-    if (pt.x < 0 || pt.y < 0 || pt.y > pane0H || (param.paneIndex != null && param.paneIndex !== 0)) {
-      hideTrpDistTag(inst);
-      return;
-    }
-    const lastBar = inst.bars[inst.bars.length - 1];
-    const refPx = lastBar?.close;
-    const px = inst.candle.coordinateToPrice(pt.y);
-    if (!Number.isFinite(px) || !(refPx > 0)) {
-      hideTrpDistTag(inst);
-      return;
-    }
-    const dp = px - refPx;
-    const pct = (dp / refPx) * 100;
-    const barIdx = param.time != null ? findBarIndexByTimeTrp(inst.bars, Number(param.time)) : null;
-    const nb = barIdx != null ? Math.max(0, inst.bars.length - 1 - barIdx) : 0;
-    const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
-    const dn = ensureTrpDistNodes(inst);
-    dn.pp.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
-    dn.pp.style.color = col;
-    dn.dp.textContent = (dp >= 0 ? '+' : '-') + fmtPx(Math.abs(dp), ST.precision);
-    dn.dp.style.color = col;
-    dn.nb.textContent = nb > 0 ? `${nb}根` : '';
-    dn.nb.style.display = nb > 0 ? '' : 'none';
-
-    let rw = 62;
-    try {
-      const w = inst.chart?.priceScale?.('right')?.width?.();
-      if (Number.isFinite(w) && w > 30) rw = Math.max(54, Math.round(w));
-    } catch {}
-    const wStr = (rw - 2) + 'px';
-    if (inst.distEl.style.width !== wStr) inst.distEl.style.width = wStr;
-    const tagH = nb > 0 ? 44 : 32;
-    const top = (pt.y > pane0H - tagH - 18) ? Math.max(4, pt.y - tagH - 13) : (pt.y + 13);
-    inst.distEl.style.top = Math.round(top) + 'px';
-    if (inst.distEl.style.display !== 'block') inst.distEl.style.display = 'block';
-  }
+  const findBarAtOrBefore = MS.findBarAtOrBefore;
+  const findBarInBucket = MS.findBarInBucket;
+  const createMacdBundle = (chart, pal, L, on) => MS.createMacdBundle(chart, pal, L, on, 1.1);
+  const applyMacdLayout = (chart, macd, on) => MS.applyMacdLayout(chart, macd, on, { mainStretch: 3.5, subStretch: 1.1 });
+  const hideTrpDistTag = inst => MS.hideDistTag(inst?.distEl);
+  const updateTrpDistTag = (inst, param) => MS.updateDistTag(inst, param, { prec: ST.precision, mode: 'std' });
 
   function mountAllCharts() {
     destroyAllCharts();
@@ -2030,23 +1792,11 @@
   }
 
   // ==================== Actions: Export / Import / QBank ====================
-  function copyText(text, okMsg) {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).then(() => root.showToast?.(okMsg, 'ok', 1800)).catch(() => {});
-    } else {
-      root.showToast?.(okMsg, 'info', 1800);
-    }
+  async function copyText(text, okMsg) {
+    const ok = await MS.copyText(text);
+    root.showToast?.(okMsg, ok ? 'ok' : 'info', 1800);
   }
-
-  function downloadFile(content, filename, mime = 'text/plain;charset=utf-8') {
-    const blob = new Blob([content], { type: mime });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
-  }
+  const downloadFile = (content, filename, mime = 'text/plain;charset=utf-8') => MS.downloadText(filename, content, mime);
 
   async function handleSaveToQbank() {
     const tr = ST.tradeMap.get(ST.selectedId);

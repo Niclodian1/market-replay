@@ -368,18 +368,7 @@
     }
   }
 
-  // ---- 视图定位（兼容原始与包含处理视图） ----
-  function findActiveBarIdx(cs, ts) {
-    if (!cs || !cs.length) return 0;
-    let lo = 0, hi = cs.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (cs[mid].time < ts) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo > 0 && Math.abs(cs[lo - 1].time - ts) < Math.abs(cs[lo].time - ts)) return lo - 1;
-    return lo;
-  }
+  const findActiveBarIdx = (cs, ts) => root.MarketShared.findActiveBarIdx(cs, ts);
 
   function focusAnnotation(id) {
     const rec = ST.store[id];

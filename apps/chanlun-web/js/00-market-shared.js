@@ -1,0 +1,827 @@
+// js/00-market-shared.js — 全站共享基础设施（格式化/时间/哈希/ZIP/交易所K线/指标/IDB/LW v5副图与距离标）
+// UMD：浏览器挂载 window.MarketShared，Node 单测可通过 require('./00-market-shared.js') 直接复用。
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.MarketShared = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
+  'use strict';
+
+  const DAY_SEC = 86400;
+  const BJT_OFFSET = 8 * 3600;
+  const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ESC_MAP[m]);
+  const p2 = n => (n < 10 ? '0' : '') + n;
+  const dayOpenOf = sec => Math.floor(sec / DAY_SEC) * DAY_SEC;
+
+  function fastFmtNum(n, digits) {
+    const neg = n < 0;
+    const d = digits > 0 ? digits : 0;
+    const s = (neg ? -n : n).toFixed(d);
+    const dot = s.indexOf('.');
+    const intLen = dot < 0 ? s.length : dot;
+    if (intLen <= 3) return neg ? '-' + s : s;
+    let i = intLen % 3;
+    let out = i > 0 ? s.slice(0, i) : '';
+    for (; i < intLen; i += 3) out += (out ? ',' : '') + s.slice(i, i + 3);
+    return (neg ? '-' : '') + out + (dot < 0 ? '' : s.slice(dot));
+  }
+
+  function calcPrecision(px, mode = 'std') {
+    const n = Math.abs(Number(px));
+    if (!Number.isFinite(n) || n <= 0) return 2;
+    if (mode === 'crypto') {
+      if (n >= 10000) return 1;
+      if (n >= 100) return 2;
+      if (n >= 1) return 3;
+      if (n >= 0.01) return 4;
+      return 6;
+    }
+    if (n >= 1000) return 1;
+    if (n >= 10) return 2;
+    if (n >= 1) return 3;
+    return Math.min(8, Math.max(4, 3 - Math.floor(Math.log10(n))));
+  }
+
+  function fmtPx(px, prec, mode = 'std') {
+    const n = Number(px);
+    if (!Number.isFinite(n)) return '—';
+    const d = prec != null ? prec : calcPrecision(n, mode);
+    return fastFmtNum(n, d);
+  }
+
+  function fmtInt(v) {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? fastFmtNum(n, 0) : '—';
+  }
+
+  function fmtU(v, signed = true, opts = {}) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    const abs = Math.abs(n);
+    const digits = opts.digits != null ? opts.digits : (abs >= 1000 ? 0 : (opts.small2 && abs < 10 ? 2 : 1));
+    const prefix = signed && n > 0 ? '+' : '';
+    if (opts.trimZero) {
+      return prefix + n.toLocaleString('en-US', { maximumFractionDigits: digits }) + 'U';
+    }
+    return prefix + fastFmtNum(n, digits) + 'U';
+  }
+
+  function fmtPct(v, signed = true, d = 2) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    return `${signed && n > 0 ? '+' : ''}${n.toFixed(d)}%`;
+  }
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return `${p2(Math.floor(s / 60))}:${p2(s % 60)}`;
+  }
+
+  function fmtDurZh(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '—';
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+    if (h >= 24) return `${Math.floor(h / 24)}天${h % 24}时`;
+    if (h > 0) return `${h}时${m}分`;
+    if (m > 0) return `${m}分${s}秒`;
+    return `${s}秒`;
+  }
+
+  function ymdUtc(sec) {
+    const d = new Date(sec * 1000);
+    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+  }
+
+  function fmtBjt(sec, withTime = true) {
+    const n = Number(sec);
+    if (!Number.isFinite(n)) return '—';
+    const d = new Date((n + BJT_OFFSET) * 1000);
+    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+    return withTime ? `${ymd} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}` : ymd;
+  }
+
+  function fmtBjtAxis(sec, compact = true) {
+    const n = Number(sec);
+    if (!Number.isFinite(n)) return '';
+    const d = new Date((n + BJT_OFFSET) * 1000);
+    const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate());
+    const hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
+    if (compact) return hh === '00' && mm === '00' ? `${mo}-${dd}` : `${mo}-${dd} ${hh}:${mm}`;
+    return `${d.getUTCFullYear()}-${mo}-${dd} ${hh}:${mm}`;
+  }
+
+  const toBjtInput = t => new Date((t + BJT_OFFSET) * 1000).toISOString().slice(0, 19);
+  const parseBjtInput = s => s ? Math.floor(Date.parse(s.length === 16 ? s + ':00+08:00' : s + '+08:00') / 1000) : NaN;
+
+  function parseMaPeriods(input, fallback = [20, 60, 120], max = 6) {
+    const arr = Array.isArray(input) ? input : String(input || '').split(/[,，\s]+/).filter(Boolean);
+    const out = [], seen = new Set();
+    for (const v of arr) {
+      const n = Math.floor(Number(v));
+      if (Number.isFinite(n) && n >= 2 && n <= 250 && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+      if (out.length >= max) break;
+    }
+    return out.length ? out : fallback.slice();
+  }
+
+  function fnv1aHex(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  }
+
+  function downloadText(filename, content, mime = 'application/json') {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  function injectStyleOnce(id, css) {
+    if (typeof document === 'undefined' || document.getElementById(id)) return;
+    const st = document.createElement('style');
+    st.id = id;
+    st.textContent = css;
+    document.head.appendChild(st);
+  }
+
+  async function mapPool(items, concurrency, fn) {
+    const results = new Array(items.length);
+    let idx = 0;
+    async function worker() {
+      while (idx < items.length) {
+        const cur = idx++;
+        results[cur] = await fn(items[cur], cur);
+      }
+    }
+    const workers = [];
+    for (let i = 0; i < Math.min(concurrency, items.length); i++) workers.push(worker());
+    await Promise.all(workers);
+    return results;
+  }
+
+  // ==================== OHLCV 解析、ZIP 解压与交易所 K 线拉取 ====================
+
+  function mergeBars(a, b, maxBars = 0) {
+    const map = new Map();
+    for (const src of [a, b]) {
+      if (!Array.isArray(src)) continue;
+      for (let i = 0; i < src.length; i++) {
+        const bar = src[i];
+        if (!bar || !Number.isFinite(bar.time)) continue;
+        map.set(bar.time, bar);
+      }
+    }
+    const out = [...map.values()].sort((x, y) => x.time - y.time);
+    return maxBars > 0 && out.length > maxBars ? out.slice(out.length - maxBars) : out;
+  }
+
+  function parseOhlcvRows(rows, stepSec, minCols = 6, maxBars = 0) {
+    const out = [];
+    if (!Array.isArray(rows)) return out;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!Array.isArray(r) || r.length < minCols) continue;
+      const rawTs = Number(r[0]);
+      if (!Number.isFinite(rawTs) || rawTs <= 0) continue;
+      const time = rawTs > 1e14 ? Math.floor(rawTs / 1e6) : (rawTs > 1e11 ? Math.floor(rawTs / 1000) : Math.floor(rawTs));
+      const open = Number(r[1]), high = Number(r[2]), low = Number(r[3]), close = Number(r[4]);
+      const volume = Number(r[5]) || 0;
+      if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(close) || open <= 0 || close <= 0) continue;
+      if (stepSec && time % stepSec !== 0) continue;
+      out.push({
+        time,
+        open,
+        high: Math.max(open, close, Number.isFinite(high) ? high : open),
+        low: Math.min(open, close, Number.isFinite(low) ? low : open),
+        close,
+        volume: Math.max(0, volume),
+      });
+    }
+    return mergeBars([], out, maxBars);
+  }
+
+  function parseCsvKlines(text, stepSec, minCols = 6, maxBars = 0) {
+    if (typeof text !== 'string' || !text) return [];
+    const lines = text.split(/\r?\n/);
+    const rows = [];
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i].trim();
+      if (!ln) continue;
+      const cols = ln.split(',');
+      if (cols.length < minCols || !/^\d+$/.test(cols[0])) continue;
+      rows.push(cols);
+    }
+    return parseOhlcvRows(rows, stepSec, minCols, maxBars);
+  }
+
+  async function inflateRaw(slice) {
+    if (typeof DecompressionStream !== 'undefined') {
+      const stream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    if (typeof require === 'function') {
+      return new Uint8Array(require('zlib').inflateRawSync(Buffer.from(slice)));
+    }
+    throw new Error('DecompressionStream unavailable');
+  }
+
+  // 零依赖读取 ZIP 内全部条目（通过 EOCD + Central Directory 兼容 Data Descriptor）
+  async function unzipAllEntries(arrayBuffer) {
+    const u8 = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    if (u8.byteLength < 22) throw new Error('ZIP 文件损坏或过短');
+    const minOff = Math.max(0, u8.byteLength - 65557);
+    let eocd = -1;
+    for (let i = u8.byteLength - 22; i >= minOff; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('ZIP 缺少 EOCD 记录');
+    const cdCount = dv.getUint16(eocd + 10, true);
+    let cdPos = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder('utf-8');
+    const entries = new Map();
+    for (let n = 0; n < cdCount && cdPos + 46 <= u8.byteLength; n++) {
+      if (dv.getUint32(cdPos, true) !== 0x02014b50) break;
+      const method = dv.getUint16(cdPos + 10, true);
+      const compSize = dv.getUint32(cdPos + 20, true);
+      const nameLen = dv.getUint16(cdPos + 28, true);
+      const extraLen = dv.getUint16(cdPos + 30, true);
+      const commLen = dv.getUint16(cdPos + 32, true);
+      const locOff = dv.getUint32(cdPos + 42, true);
+      const name = dec.decode(u8.subarray(cdPos + 46, cdPos + 46 + nameLen));
+      cdPos += 46 + nameLen + extraLen + commLen;
+      if (name.endsWith('/') || locOff + 30 > u8.byteLength) continue;
+      if (dv.getUint32(locOff, true) !== 0x04034b50) continue;
+      const dataStart = locOff + 30 + dv.getUint16(locOff + 26, true) + dv.getUint16(locOff + 28, true);
+      if (dataStart + compSize > u8.byteLength) continue;
+      const rawSlice = u8.subarray(dataStart, dataStart + compSize);
+      const bytes = method === 0 ? rawSlice : (method === 8 ? await inflateRaw(rawSlice) : null);
+      if (bytes) entries.set(name, bytes);
+    }
+    return entries;
+  }
+
+  async function unzipFirstText(arrayBuffer) {
+    const entries = await unzipAllEntries(arrayBuffer);
+    for (const bytes of entries.values()) return new TextDecoder('utf-8').decode(bytes);
+    throw new Error('ZIP 为空');
+  }
+
+  async function fetchBinanceRest(baseUrl, pair, interval, loSec, hiSec, stepSec, fetchFn, opts = {}) {
+    const maxPages = Math.max(1, Math.min(12, Number(opts.maxPages) || Math.ceil((hiSec - loSec) / (stepSec * 1000)) + 2));
+    const endInclMs = (hiSec - stepSec) * 1000;
+    const minCols = opts.minCols || 6;
+    const maxBars = opts.maxBars || 0;
+    const raw = [];
+    let cursorMs = loSec * 1000;
+    let status = 200;
+    for (let page = 0; page < maxPages && cursorMs <= endInclMs; page++) {
+      const url = `${baseUrl}?symbol=${encodeURIComponent(pair)}&interval=${interval}&startTime=${cursorMs}&endTime=${endInclMs}&limit=1000`;
+      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
+      if (!res.ok) {
+        status = res.status;
+        if (res.status === 451 || res.status === 403) return { bars: [], blocked: true, status };
+        break;
+      }
+      const chunk = await res.json();
+      if (!Array.isArray(chunk) || !chunk.length) break;
+      raw.push(...chunk);
+      const lastMs = Number(chunk[chunk.length - 1][0]);
+      if (!Number.isFinite(lastMs) || lastMs <= cursorMs || chunk.length < 1000) break;
+      cursorMs = lastMs + stepSec * 1000;
+    }
+    return {
+      bars: parseOhlcvRows(raw, stepSec, minCols, maxBars).filter(b => b.time >= loSec && b.time < hiSec),
+      blocked: false,
+      status,
+    };
+  }
+
+  async function fetchOkxCandles(instId, okxBar, loSec, hiSec, stepSec, fetchFn, opts = {}) {
+    const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
+    const maxCap = opts.maxPagesCap || 28;
+    const maxPages = Math.max(1, Math.min(maxCap, Math.ceil((hiSec - loSec) / (stepSec * 100)) + (opts.pageSlack ?? 2)));
+    const minCols = opts.minCols || 6;
+    const maxBars = opts.maxBars || 0;
+    const raw = [];
+    let afterMs = hiSec * 1000;
+    const minMs = loSec * 1000;
+    const fetchOpts = opts.signal ? { signal: opts.signal } : undefined;
+
+    // 可选近端兜底：history-candles 尚未落库的最新 K 线先走 /candles
+    const recentWin = opts.recentWindowSec || 0;
+    if (recentWin > 0 && hiSec >= nowSec - recentWin) {
+      let recentAfter = afterMs;
+      const rPages = opts.recentPages || 1;
+      const rLimit = opts.recentLimit || 100;
+      for (let p = 0; p < rPages && recentAfter > minMs; p++) {
+        try {
+          const url = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${recentAfter}&limit=${rLimit}`;
+          const res = await fetchFn(url, fetchOpts);
+          if (!res.ok) break;
+          const json = await res.json();
+          const chunk = Array.isArray(json?.data) ? json.data : [];
+          if (!chunk.length) break;
+          raw.push(...chunk);
+          const oldestMs = Number(chunk[chunk.length - 1][0]);
+          if (!Number.isFinite(oldestMs) || oldestMs >= recentAfter) break;
+          recentAfter = oldestMs;
+          afterMs = Math.min(afterMs, oldestMs);
+          if (oldestMs <= minMs) break;
+        } catch (err) {
+          if (err?.name === 'AbortError') throw err;
+          break;
+        }
+      }
+    }
+
+    for (let page = 0; page < maxPages && afterMs > minMs; page++) {
+      const url = `https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${afterMs}&limit=100`;
+      const res = await fetchFn(url, fetchOpts);
+      if (!res.ok) break;
+      const json = await res.json();
+      const chunk = Array.isArray(json?.data) ? json.data : [];
+      if (!chunk.length) break;
+      raw.push(...chunk);
+      const oldestMs = Number(chunk[chunk.length - 1][0]);
+      if (!Number.isFinite(oldestMs) || oldestMs >= afterMs || oldestMs <= minMs) break;
+      afterMs = oldestMs;
+    }
+    return parseOhlcvRows(raw, stepSec, minCols, maxBars).filter(b => b.time >= loSec && b.time < hiSec);
+  }
+
+  async function fetchBinanceUmArchive(pair, interval, loSec, hiSec, stepSec, fetchFn, opts = {}) {
+    if (opts.requireDecompressionStream && typeof DecompressionStream === 'undefined' && !opts.allowNoDecompress) return [];
+    const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
+    const curYm = ymdUtc(nowSec).slice(0, 7);
+    const firstDay = dayOpenOf(loSec);
+    const maxEndSec = opts.endLagSec ? Math.min(hiSec - stepSec, nowSec - opts.endLagSec) : (hiSec - stepSec);
+    const lastDay = dayOpenOf(Math.max(loSec, maxEndSec));
+    if (lastDay < firstDay) return [];
+    const base = 'https://data.binance.vision/data/futures/um';
+    const minCols = opts.minCols || 6;
+    const maxBars = opts.maxBars || 0;
+
+    const fetchZip = async url => {
+      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
+      if (!res.ok) return null;
+      return parseCsvKlines(await unzipFirstText(await res.arrayBuffer()), stepSec, minCols, maxBars);
+    };
+
+    const all = [];
+    const dailyFallbackDays = [];
+    if (opts.preferMonthly !== false) {
+      const byMonth = new Map();
+      for (let d = firstDay; d <= lastDay; d += DAY_SEC) {
+        const ym = ymdUtc(d).slice(0, 7);
+        if (!byMonth.has(ym)) byMonth.set(ym, []);
+        byMonth.get(ym).push(d);
+      }
+      await mapPool([...byMonth.entries()], opts.monthConcurrency || 4, async ([ym, days]) => {
+        if (ym < curYm) {
+          try {
+            const mBars = await fetchZip(`${base}/monthly/klines/${pair}/${interval}/${pair}-${interval}-${ym}.zip`);
+            if (Array.isArray(mBars) && mBars.length) { all.push(...mBars); return; }
+          } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+          }
+        }
+        dailyFallbackDays.push(...days);
+      });
+    } else {
+      for (let d = firstDay; d <= lastDay; d += DAY_SEC) dailyFallbackDays.push(d);
+    }
+
+    if (dailyFallbackDays.length) {
+      const dayResults = await mapPool(dailyFallbackDays, opts.dayConcurrency || 6, async d => {
+        try {
+          return await fetchZip(`${base}/daily/klines/${pair}/${interval}/${pair}-${interval}-${ymdUtc(d)}.zip`);
+        } catch (err) {
+          if (err?.name === 'AbortError') throw err;
+          return null;
+        }
+      });
+      for (const r of dayResults) if (Array.isArray(r)) all.push(...r);
+    }
+    return mergeBars([], all, maxBars).filter(b => b.time >= loSec && b.time < hiSec);
+  }
+
+  function normBar(b, rawIdx, volFallback, nullVol = false) {
+    if (!b || typeof b !== 'object') return null;
+    let time, open, high, low, close, volume;
+    if (Array.isArray(b)) {
+      if (b.length < 5) return null;
+      time = +b[0]; open = +b[1]; high = +b[2]; low = +b[3]; close = +b[4];
+      volume = b[5] != null && b[5] !== '' ? +b[5] : (volFallback != null ? +volFallback : (nullVol ? null : 0));
+    } else {
+      time = +b.time; open = +b.open; high = +b.high; low = +b.low; close = +b.close;
+      volume = b.volume != null && b.volume !== '' ? +b.volume : (volFallback != null ? +volFallback : (nullVol ? null : 0));
+    }
+    if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(high) ||
+        !Number.isFinite(low) || !Number.isFinite(close)) return null;
+    if (!(open > 0 && high > 0 && low > 0 && close > 0)) return null;
+    if (high < low || high < Math.max(open, close) || low > Math.min(open, close)) return null;
+    const volClean = Number.isFinite(volume) && volume >= 0 ? volume : (nullVol ? null : 0);
+    return { _rawIdx: rawIdx, time, open, high, low, close, volume: volClean };
+  }
+
+  function sanitizeBars(rawBars, rawVols, nullVol = false) {
+    if (!Array.isArray(rawBars)) return [];
+    const hasVols = Array.isArray(rawVols);
+    const out = [];
+    for (let i = 0; i < rawBars.length; i++) {
+      const nb = normBar(rawBars[i], i, hasVols ? rawVols[i] : null, nullVol);
+      if (!nb) continue;
+      if (out.length) {
+        const prev = out[out.length - 1];
+        if (nb.time === prev.time) { out[out.length - 1] = nb; continue; }
+        if (nb.time < prev.time) continue;
+      }
+      out.push(nb);
+    }
+    return out;
+  }
+
+  // ==================== 指标计算与时间二分查找 ====================
+
+  function computeSma(bars, period) {
+    if (!Array.isArray(bars) || period < 1 || bars.length < period) return [];
+    const out = [];
+    let sum = 0;
+    for (let i = 0; i < bars.length; i++) {
+      sum += bars[i].close;
+      if (i >= period) sum -= bars[i - period].close;
+      if (i >= period - 1) out.push({ time: bars[i].time, value: sum / period });
+    }
+    return out;
+  }
+
+  // 与 02-data.js macdLocal 同口径: EMA 种子=首值；histScale 默认 1，2 则为经典 2*(DIF-DEA)
+  function computeMacd(bars, fast = 12, slow = 26, signal = 9, histScale = 1) {
+    const n = Array.isArray(bars) ? bars.length : 0;
+    if (!n) return { diff: [], dea: [], hist: [] };
+    const kF = 2 / (fast + 1), kS = 2 / (slow + 1), kSig = 2 / (signal + 1);
+    const diff = new Array(n), dea = new Array(n), hist = new Array(n);
+    let eF = bars[0].close, eS = bars[0].close, eSig = 0;
+    for (let i = 0; i < n; i++) {
+      const c = bars[i].close, t = bars[i].time;
+      if (i > 0) {
+        eF = c * kF + eF * (1 - kF);
+        eS = c * kS + eS * (1 - kS);
+      }
+      const d = eF - eS;
+      eSig = i === 0 ? d : d * kSig + eSig * (1 - kSig);
+      diff[i] = { time: t, value: d };
+      dea[i] = { time: t, value: eSig };
+      hist[i] = { time: t, value: (d - eSig) * histScale };
+    }
+    return { diff, dea, hist };
+  }
+
+  function computeAtr(bars, period = 14) {
+    if (!Array.isArray(bars) || bars.length < 2) return null;
+    const start = Math.max(1, bars.length - period);
+    let sum = 0, cnt = 0;
+    for (let i = start; i < bars.length; i++) {
+      const b = bars[i], prev = bars[i - 1];
+      sum += Math.max(b.high - b.low, Math.abs(b.high - prev.close), Math.abs(b.low - prev.close));
+      cnt++;
+    }
+    return cnt ? sum / cnt : null;
+  }
+
+  function foldTailIntoBuckets(tailItems, bucketSec, cursorEndSec) {
+    const out = [];
+    let cur = null;
+    for (let i = 0; i < tailItems.length; i++) {
+      const b = tailItems[i];
+      if (b.time + b.stepSec > cursorEndSec) break;
+      const bk = Math.floor(b.time / bucketSec) * bucketSec;
+      if (!cur || cur.time !== bk) {
+        if (cur) out.push(cur);
+        cur = {
+          time: bk, open: b.open, high: b.high, low: b.low, close: b.close,
+          volume: b.volume || 0, forming: bk + bucketSec > cursorEndSec,
+        };
+      } else {
+        if (b.high > cur.high) cur.high = b.high;
+        if (b.low < cur.low) cur.low = b.low;
+        cur.close = b.close;
+        cur.volume += b.volume || 0;
+        cur.forming = bk + bucketSec > cursorEndSec;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  function findBarByTime(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length) return null;
+    let lo = 0, hi = bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time === ts) return bars[mid];
+      if (bars[mid].time < ts) lo = mid + 1; else hi = mid - 1;
+    }
+    return bars[Math.max(0, Math.min(bars.length - 1, hi))];
+  }
+
+  function findBarIndexByTime(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
+    let lo = 0, hi = bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time === ts) return mid;
+      if (bars[mid].time < ts) lo = mid + 1; else hi = mid - 1;
+    }
+    return null;
+  }
+
+  function findBarAtOrBefore(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return null;
+    let lo = 0, hi = bars.length - 1, ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bars[mid].time <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans >= 0 ? bars[ans] : null;
+  }
+
+  function findBarInBucket(bars, startT, bucketSec) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(startT)) return null;
+    const last = findBarAtOrBefore(bars, startT + bucketSec - 1);
+    return (last && last.time >= startT) ? last : findBarAtOrBefore(bars, startT);
+  }
+
+  function findActiveBarIdx(cs, ts) {
+    if (!Array.isArray(cs) || !cs.length) return 0;
+    let lo = 0, hi = cs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cs[mid].time < ts) lo = mid + 1; else hi = mid;
+    }
+    return (lo > 0 && Math.abs(cs[lo - 1].time - ts) < Math.abs(cs[lo].time - ts)) ? lo - 1 : lo;
+  }
+
+  // ==================== IndexedDB KV 封装 ====================
+
+  function createIdbKv(dbName, version, stores) {
+    let _db = null;
+    function open() {
+      if (_db) return Promise.resolve(_db);
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      return new Promise(resolve => {
+        try {
+          const req = indexedDB.open(dbName, version);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            for (const s of stores) {
+              if (!db.objectStoreNames.contains(s.name)) db.createObjectStore(s.name, { keyPath: s.keyPath || 'key' });
+            }
+          };
+          req.onsuccess = () => { _db = req.result; resolve(_db); };
+          req.onerror = () => resolve(null);
+        } catch { resolve(null); }
+      });
+    }
+    async function get(store, key) {
+      const db = await open();
+      if (!db) return null;
+      return new Promise(resolve => {
+        try {
+          const req = db.transaction(store, 'readonly').objectStore(store).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch { resolve(null); }
+      });
+    }
+    async function all(store) {
+      const db = await open();
+      if (!db) return [];
+      return new Promise(resolve => {
+        try {
+          const req = db.transaction(store, 'readonly').objectStore(store).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        } catch { resolve([]); }
+      });
+    }
+    async function put(store, val) {
+      const db = await open();
+      if (!db) return;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).put(val);
+          tx.oncomplete = tx.onerror = () => resolve();
+        } catch { resolve(); }
+      });
+    }
+    async function putMany(store, items) {
+      if (!items?.length) return;
+      const db = await open();
+      if (!db) return;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(store, 'readwrite');
+          const os = tx.objectStore(store);
+          for (const it of items) os.put(it);
+          tx.oncomplete = tx.onerror = () => resolve();
+        } catch { resolve(); }
+      });
+    }
+    async function del(store, key) {
+      const db = await open();
+      if (!db) return;
+      return new Promise(resolve => {
+        try {
+          const tx = db.transaction(store, 'readwrite');
+          tx.objectStore(store).delete(key);
+          tx.oncomplete = tx.onerror = () => resolve();
+        } catch { resolve(); }
+      });
+    }
+    return { open, get, all, put, putMany, del };
+  }
+
+  // ==================== Lightweight Charts v5 共享主题/MACD/距离标 ====================
+
+  const isLightTheme = () => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+
+  function chartPalette(extraLight = null, extraDark = null) {
+    const light = isLightTheme();
+    const th = (typeof THEMES !== 'undefined' && THEMES[light ? 'light' : 'dark']) || null;
+    if (light) {
+      return Object.assign({
+        bg: th?.plane || '#f8fafc', surface: th?.surface || '#ffffff', ink: th?.ink2 || '#334155',
+        grid: th?.grid || '#edf1f7', border: th?.border || '#e2e8f0',
+        up: th?.up || '#089981', down: th?.down || '#e11d48',
+        upVol: 'rgba(8,153,129,.28)', downVol: 'rgba(225,29,72,.28)',
+        macdUp: 'rgba(8,153,129,.72)', macdDn: 'rgba(225,29,72,.72)',
+        macdDiff: '#334155', macdDea: '#d97706',
+        maColors: ['#d97706', '#2563eb', '#7c3aed', '#0891b2', '#db2777', '#65a30d'],
+      }, extraLight || {});
+    }
+    return Object.assign({
+      bg: th?.plane || '#0b0e14', surface: th?.surface || '#111620', ink: th?.ink2 || '#a9b4c7',
+      grid: th?.grid || '#141923', border: th?.border || '#1f2736',
+      up: th?.up || '#0d9f86', down: th?.down || '#ef4452',
+      upVol: 'rgba(13,159,134,.30)', downVol: 'rgba(239,68,82,.30)',
+      macdUp: 'rgba(13,159,134,.72)', macdDn: 'rgba(239,68,82,.72)',
+      macdDiff: '#cbd5e1', macdDea: '#f59e0b',
+      maColors: ['#f59e0b', '#3b82f6', '#a855f7', '#06b6d4', '#ec4899', '#84cc16'],
+    }, extraDark || {});
+  }
+
+  function createMacdBundle(chart, pal, L, on, lineWidth = 1.1) {
+    if (!chart || !L) return null;
+    const pIdx = on ? 1 : 0;
+    const base = { priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, visible: !!on };
+    return {
+      hist: chart.addSeries(L.HistogramSeries, base, pIdx),
+      diff: chart.addSeries(L.LineSeries, { ...base, color: pal.macdDiff, lineWidth, crosshairMarkerVisible: false }, pIdx),
+      dea:  chart.addSeries(L.LineSeries, { ...base, color: pal.macdDea,  lineWidth, crosshairMarkerVisible: false }, pIdx),
+    };
+  }
+
+  function applyMacdLayout(chart, bundle, on, opts = {}) {
+    if (!chart || !bundle) return;
+    const targetIdx = on ? 1 : 0;
+    try {
+      for (const s of [bundle.hist, bundle.diff, bundle.dea]) {
+        s.applyOptions({ visible: !!on });
+        s.moveToPane?.(targetIdx);
+      }
+      const keep = on ? 2 : 1;
+      const panes = chart.panes?.() || [];
+      for (let i = panes.length - 1; i >= keep; i--) {
+        try { panes[i].setPreserveEmptyPane?.(false); } catch {}
+        try { chart.removePane?.(i); } catch {}
+      }
+      const cur = chart.panes?.() || [];
+      if (cur[0]) cur[0].setStretchFactor?.(on ? (opts.mainStretch || 3.5) : 1);
+      if (on && cur[1]) cur[1].setStretchFactor?.(opts.subStretch || 1.1);
+      if (on && opts.scaleMargins) {
+        try { chart.priceScale?.('right', 1)?.applyOptions?.({ scaleMargins: opts.scaleMargins, borderColor: chartPalette().border }); } catch {}
+      }
+    } catch {}
+  }
+
+  function clearPriceLines(series, lines) {
+    if (!Array.isArray(lines)) return [];
+    if (series) {
+      for (const pl of lines) {
+        try { series.removePriceLine(pl.line || pl); } catch {}
+      }
+    }
+    return [];
+  }
+
+  function ensureDistNodes(holder, distEl) {
+    if (holder.distNodes && holder.distNodes.host === distEl) return holder.distNodes;
+    distEl.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
+    holder.distNodes = {
+      host: distEl,
+      pp: distEl.querySelector('[data-pp]'),
+      dp: distEl.querySelector('[data-dp]'),
+      nb: distEl.querySelector('[data-nb]'),
+    };
+    return holder.distNodes;
+  }
+
+  function hideDistTag(distEl) {
+    if (distEl && distEl.style.display !== 'none') distEl.style.display = 'none';
+  }
+
+  function updateDistTag(inst, param, opts = {}) {
+    const distEl = inst?.distEl;
+    if (!distEl || !inst.candle || !inst.bars?.length || !param?.point || opts.skip) {
+      hideDistTag(distEl);
+      return;
+    }
+    const pt = param.point;
+    const hostH = inst.host?.clientHeight || 300;
+    let pane0H = hostH;
+    try {
+      const h = inst.chart?.panes?.()?.[0]?.getHeight?.();
+      if (Number.isFinite(h) && h > 40) pane0H = Math.min(hostH, h);
+    } catch {}
+    if (pt.x < 0 || pt.y < 0 || pt.y > pane0H || (param.paneIndex != null && param.paneIndex !== 0)) {
+      hideDistTag(distEl);
+      return;
+    }
+    const refPx = inst.bars[inst.bars.length - 1]?.close;
+    const px = inst.candle.coordinateToPrice(pt.y);
+    if (!Number.isFinite(px) || !(refPx > 0)) {
+      hideDistTag(distEl);
+      return;
+    }
+    const dp = px - refPx;
+    const pct = (dp / refPx) * 100;
+    const barIdx = param.time != null ? findBarIndexByTime(inst.bars, Number(param.time)) : null;
+    const nb = barIdx != null ? Math.max(0, inst.bars.length - 1 - barIdx) : 0;
+    const col = dp >= 0 ? 'var(--up)' : 'var(--down)';
+    const dn = ensureDistNodes(inst, distEl);
+    const prec = opts.prec != null ? opts.prec : inst.prec;
+    const mode = opts.mode || 'std';
+    dn.pp.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+    dn.pp.style.color = col;
+    dn.dp.textContent = (dp >= 0 ? '+' : '-') + fmtPx(Math.abs(dp), prec, mode);
+    dn.dp.style.color = col;
+    dn.nb.textContent = nb > 0 ? `${nb}根` : '';
+    dn.nb.style.display = nb > 0 ? '' : 'none';
+
+    let rw = 62;
+    try {
+      const w = inst.chart?.priceScale?.('right')?.width?.();
+      if (Number.isFinite(w) && w > 30) rw = Math.max(54, Math.round(w));
+    } catch {}
+    const wStr = (rw - 2) + 'px';
+    if (distEl.style.width !== wStr) distEl.style.width = wStr;
+    const tagH = nb > 0 ? 44 : 32;
+    const top = (pt.y > pane0H - tagH - 18) ? Math.max(4, pt.y - tagH - 13) : (pt.y + 13);
+    distEl.style.top = Math.round(top) + 'px';
+    if (distEl.style.display !== 'block') distEl.style.display = 'block';
+  }
+
+  return {
+    DAY_SEC, BJT_OFFSET,
+    esc, p2, dayOpenOf,
+    fastFmtNum, calcPrecision, fmtPx, fmtInt, fmtU, fmtPct, fmtDur, fmtDurZh,
+    ymdUtc, fmtBjt, fmtBjtAxis, toBjtInput, parseBjtInput,
+    parseMaPeriods, fnv1aHex, copyText, downloadText, injectStyleOnce, mapPool,
+    mergeBars, parseOhlcvRows, parseCsvKlines, inflateRaw, unzipAllEntries, unzipFirstText,
+    fetchBinanceRest, fetchOkxCandles, fetchBinanceUmArchive, normBar, sanitizeBars,
+    computeSma, computeMacd, computeAtr, foldTailIntoBuckets,
+    findBarByTime, findBarIndexByTime, findBarAtOrBefore, findBarInBucket, findActiveBarIdx,
+    createIdbKv,
+    isLightTheme, chartPalette, createMacdBundle, applyMacdLayout, clearPriceLines,
+    ensureDistNodes, hideDistTag, updateDistTag,
+  };
+});

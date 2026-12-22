@@ -234,92 +234,13 @@
     return { ok: true, reason: '', meta };
   }
 
-  function mergeBars(a, b) {
-    const map = new Map();
-    for (const src of [a, b]) {
-      if (!Array.isArray(src)) continue;
-      for (const bar of src) {
-        if (!bar || !Number.isFinite(bar.time)) continue;
-        map.set(bar.time, bar);
-      }
-    }
-    const out = [...map.values()].sort((x, y) => x.time - y.time);
-    return out.length > MAX_CACHE_BARS ? out.slice(out.length - MAX_CACHE_BARS) : out;
-  }
-
-  function parseOhlcvRows(rows, stepSec) {
-    const out = [];
-    if (!Array.isArray(rows)) return out;
-    for (const r of rows) {
-      if (!Array.isArray(r) || r.length < 6) continue;
-      const rawTs = Number(r[0]);
-      if (!Number.isFinite(rawTs) || rawTs <= 0) continue;
-      const time = rawTs > 1e14 ? Math.floor(rawTs / 1e6) : Math.floor(rawTs / 1000);
-      const open = Number(r[1]);
-      const high = Number(r[2]);
-      const low = Number(r[3]);
-      const close = Number(r[4]);
-      const volume = Number(r[5]) || 0;
-      if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(close) || open <= 0 || close <= 0) continue;
-      if (stepSec && time % stepSec !== 0) continue;
-      out.push({
-        time,
-        open,
-        high: Math.max(open, close, Number.isFinite(high) ? high : open),
-        low: Math.min(open, close, Number.isFinite(low) ? low : open),
-        close,
-        volume: Math.max(0, volume),
-      });
-    }
-    return mergeBars([], out);
-  }
+  const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const mergeBars = (a, b) => _ms().mergeBars(a, b, MAX_CACHE_BARS);
+  const parseOhlcvRows = (rows, stepSec) => _ms().parseOhlcvRows(rows, stepSec, 6, MAX_CACHE_BARS);
   const parseBinanceRows = parseOhlcvRows;
   const parseOkxRows = parseOhlcvRows;
-
-  function parseCsvKlines(text, stepSec) {
-    if (typeof text !== 'string' || !text) return [];
-    const lines = text.split(/\r?\n/);
-    const rows = [];
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i].trim();
-      if (!ln) continue;
-      const cols = ln.split(',');
-      if (cols.length < 6 || !/^\d+$/.test(cols[0])) continue;
-      rows.push(cols);
-    }
-    return parseOhlcvRows(rows, stepSec);
-  }
-
-  // 零依赖解压单文件 ZIP（通过 EOCD + Central Directory 兼容 Data Descriptor）
-  async function unzipFirstText(arrayBuffer) {
-    const u8 = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
-    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-    if (u8.byteLength < 22) throw new Error('zip too short');
-    const minOff = Math.max(0, u8.byteLength - 65557);
-    let eocd = -1;
-    for (let i = u8.byteLength - 22; i >= minOff; i--) {
-      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    }
-    if (eocd < 0) throw new Error('zip EOCD missing');
-    const cdOff = dv.getUint32(eocd + 16, true);
-    if (cdOff + 46 > u8.byteLength || dv.getUint32(cdOff, true) !== 0x02014b50) throw new Error('zip CD invalid');
-    const method = dv.getUint16(cdOff + 10, true);
-    const compSize = dv.getUint32(cdOff + 20, true);
-    const locOff = dv.getUint32(cdOff + 42, true);
-    if (locOff + 30 > u8.byteLength || dv.getUint32(locOff, true) !== 0x04034b50) throw new Error('zip LFH invalid');
-    const nameLen = dv.getUint16(locOff + 26, true);
-    const extraLen = dv.getUint16(locOff + 28, true);
-    const dataStart = locOff + 30 + nameLen + extraLen;
-    if (dataStart + compSize > u8.byteLength) throw new Error('zip truncated');
-    const slice = u8.subarray(dataStart, dataStart + compSize);
-    if (method === 0) return new TextDecoder().decode(slice);
-    if (method === 8) {
-      if (typeof DecompressionStream === 'undefined') throw new Error('DecompressionStream unavailable');
-      const stream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      return await new Response(stream).text();
-    }
-    throw new Error(`zip method ${method} unsupported`);
-  }
+  const parseCsvKlines = (text, stepSec) => _ms().parseCsvKlines(text, stepSec, 6, MAX_CACHE_BARS);
+  const unzipFirstText = ab => _ms().unzipFirstText(ab);
 
   function cacheCovers(bars, startSec, endExclSec, stepSec) {
     if (!Array.isArray(bars) || !bars.length) return false;
@@ -339,104 +260,26 @@
     return prev != null;
   }
 
-  function ymdOf(daySec) {
-    const d = new Date(daySec * 1000);
-    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+  const ymdOf = sec => _ms().ymdUtc(sec);
+
+  function fetchBinanceRest(baseUrl, pair, interval, s0, e0, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchBinanceRest(baseUrl, pair, interval, s0, e0, stepSec, fetchFn, {
+      ...opts, maxPages: Math.max(1, Math.min(8, Number(opts.maxPages) || 4)), minCols: 6, maxBars: MAX_CACHE_BARS,
+    });
   }
 
-  async function fetchBinanceRest(baseUrl, pair, interval, s0, e0, stepSec, fetchFn, opts = {}) {
-    const maxPages = Math.max(1, Math.min(8, Number(opts.maxPages) || 4));
-    const endInclMs = (e0 - stepSec) * 1000;
-    const raw = [];
-    let cursorMs = s0 * 1000;
-    for (let page = 0; page < maxPages && cursorMs <= endInclMs; page++) {
-      const url = `${baseUrl}?symbol=${encodeURIComponent(pair)}&interval=${interval}&startTime=${cursorMs}&endTime=${endInclMs}&limit=1000`;
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) {
-        if (res.status === 451 || res.status === 403) return { bars: [], blocked: true };
-        break;
-      }
-      const chunk = await res.json();
-      if (!Array.isArray(chunk) || !chunk.length) break;
-      raw.push(...chunk);
-      const lastMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(lastMs) || lastMs <= cursorMs || chunk.length < 1000) break;
-      cursorMs = lastMs + stepSec * 1000;
-    }
-    return { bars: parseBinanceRows(raw, stepSec).filter(b => b.time >= s0 && b.time < e0), blocked: false };
+  function fetchBinanceUmArchive(meta, interval, s0, e0, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchBinanceUmArchive(meta.binance, interval, s0, e0, stepSec, fetchFn, {
+      ...opts, requireDecompressionStream: true, preferMonthly: interval === '4h',
+      monthConcurrency: 8, dayConcurrency: 12, minCols: 6, maxBars: MAX_CACHE_BARS,
+    });
   }
 
-  async function fetchZipBars(url, stepSec, fetchFn, signal) {
-    const res = await fetchFn(url, signal ? { signal } : undefined);
-    if (!res.ok) return null;
-    const ab = await res.arrayBuffer();
-    const txt = await unzipFirstText(ab);
-    return parseCsvKlines(txt, stepSec);
-  }
-
-  async function fetchBinanceUmArchive(meta, interval, s0, e0, stepSec, fetchFn, opts = {}) {
-    if (typeof DecompressionStream === 'undefined' && !opts.allowNoDecompress) return [];
-    const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
-    const nowDt = new Date(nowSec * 1000);
-    const curYm = `${nowDt.getUTCFullYear()}-${p2(nowDt.getUTCMonth() + 1)}`;
-    const firstDay = dayOpenOf(s0);
-    const lastDay = dayOpenOf(Math.max(s0, e0 - stepSec));
-    const base = `https://data.binance.vision/data/futures/um`;
-
-    const fetchDailyList = async days => {
-      const results = await Promise.all(days.map(d =>
-        fetchZipBars(`${base}/daily/klines/${meta.binance}/${interval}/${meta.binance}-${interval}-${ymdOf(d)}.zip`, stepSec, fetchFn, opts.signal)
-          .catch(err => { if (err?.name === 'AbortError') throw err; return null; })
-      ));
-      const all = [];
-      for (const r of results) if (Array.isArray(r)) all.push(...r);
-      return all;
-    };
-
-    const all = [];
-    if (interval === '4h') {
-      // 按自然月分组：已完成月份优先拉单个约 6KB 月归档，失败回退日归档
-      const byMonth = new Map();
-      for (let d = firstDay; d <= lastDay; d += DAY_SEC) {
-        const ym = ymdOf(d).slice(0, 7);
-        if (!byMonth.has(ym)) byMonth.set(ym, []);
-        byMonth.get(ym).push(d);
-      }
-      await Promise.all([...byMonth.entries()].map(async ([ym, days]) => {
-        if (ym < curYm) {
-          const mBars = await fetchZipBars(`${base}/monthly/klines/${meta.binance}/4h/${meta.binance}-4h-${ym}.zip`, stepSec, fetchFn, opts.signal)
-            .catch(err => { if (err?.name === 'AbortError') throw err; return null; });
-          if (Array.isArray(mBars) && mBars.length) { all.push(...mBars); return; }
-        }
-        all.push(...(await fetchDailyList(days)));
-      }));
-    } else {
-      const days = [];
-      for (let d = firstDay; d <= lastDay; d += DAY_SEC) days.push(d);
-      all.push(...(await fetchDailyList(days)));
-    }
-    return mergeBars([], all).filter(b => b.time >= s0 && b.time < e0);
-  }
-
-  async function fetchOkxSwap(meta, interval, s0, e0, stepSec, fetchFn, opts = {}) {
+  function fetchOkxSwap(meta, interval, s0, e0, stepSec, fetchFn, opts = {}) {
     const okxBar = interval === '4h' ? '4H' : '15m';
-    const okxMaxPages = Math.min(28, Math.ceil((e0 - s0) / (stepSec * 100)) + 2);
-    const raw = [];
-    let afterMs = e0 * 1000;
-    const minMs = s0 * 1000;
-    for (let page = 0; page < okxMaxPages && afterMs > minMs; page++) {
-      const url = `https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(meta.okx)}&bar=${okxBar}&after=${afterMs}&limit=100`;
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) break;
-      const json = await res.json();
-      const chunk = Array.isArray(json?.data) ? json.data : [];
-      if (!chunk.length) break;
-      raw.push(...chunk);
-      const oldestMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(oldestMs) || oldestMs >= afterMs || oldestMs <= minMs) break;
-      afterMs = oldestMs;
-    }
-    return parseOkxRows(raw, stepSec).filter(b => b.time >= s0 && b.time < e0);
+    return _ms().fetchOkxCandles(meta.okx, okxBar, s0, e0, stepSec, fetchFn, {
+      ...opts, maxPagesCap: 28, pageSlack: 2, minCols: 6, maxBars: MAX_CACHE_BARS,
+    });
   }
 
   async function fetchKlinesRange(sym, interval, startSec, endExclSec, opts = {}) {
@@ -1099,44 +942,8 @@
     return formatBlindLabel(cursorEndSec, baseDayOpenSec, false);
   }
 
-  function computeSma(bars, period) {
-    if (!Array.isArray(bars) || bars.length < period || period < 1) return [];
-    const out = [];
-    let sum = 0;
-    for (let i = 0; i < bars.length; i++) {
-      sum += bars[i].close;
-      if (i >= period) sum -= bars[i - period].close;
-      if (i >= period - 1) out.push({ time: bars[i].time, value: sum / period });
-    }
-    return out;
-  }
-
-  // 与 02-data.js macdLocal 完全同口径: EMA(12,26,9) 种子=首值, hist=diff-dea
-  function computeMacd(bars) {
-    if (!Array.isArray(bars) || !bars.length) return { diff: [], dea: [], hist: [] };
-    const k12 = 2 / 13;
-    const k26 = 2 / 27;
-    const k9 = 2 / 10;
-    const n = bars.length;
-    const diff = new Array(n);
-    const dea = new Array(n);
-    const hist = new Array(n);
-    let e12 = null;
-    let e26 = null;
-    let ed = null;
-    for (let i = 0; i < n; i++) {
-      const c = bars[i].close;
-      const t = bars[i].time;
-      e12 = e12 == null ? c : c * k12 + e12 * (1 - k12);
-      e26 = e26 == null ? c : c * k26 + e26 * (1 - k26);
-      const dv = e12 - e26;
-      ed = ed == null ? dv : dv * k9 + ed * (1 - k9);
-      diff[i] = { time: t, value: dv };
-      dea[i] = { time: t, value: ed };
-      hist[i] = { time: t, value: dv - ed };
-    }
-    return { diff, dea, hist };
-  }
+  const computeSma = (bars, period) => _ms().computeSma(bars, period);
+  const computeMacd = bars => _ms().computeMacd(bars, 12, 26, 9, 1);
 
   function estimateFriction(notional, r0, oneWayRate = 0.0005) {
     const n = Number(notional);

@@ -12,7 +12,8 @@
   const DAILY_TRAIN = 5;
   const DAILY_TRIAGE = 20;
 
-  const esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[x]));
+  const MS = root.MarketShared;
+  const esc = MS.esc;
   const fmt = (x, n = 2) => Number.isFinite(x) ? x.toLocaleString('en-US', { maximumFractionDigits: n, minimumFractionDigits: n }) : '—';
   const px = x => Number.isFinite(x) ? +x.toPrecision(8) : '—';
   const signed = (x, n = 2) => Number.isFinite(x) ? (x > 0 ? '+' : '') + fmt(x, n) : '—';
@@ -20,16 +21,9 @@
   const clr = x => x > 0 ? 'qb-up' : x < 0 ? 'qb-down' : '';
   const dt = (t, day = false) => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, day ? 10 : 16).replace('T', ' ');
   const hm = t => new Date((t + 8 * 3600) * 1000).toISOString().slice(11, 16);
-  const toLocalInput = t => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 19);
-  const parseBjtInput = s => s ? Math.floor(Date.parse((s.length === 16 ? s + ':00+08:00' : s + '+08:00')) / 1000) : NaN;
-  const durTxt = sec => {
-    if (!Number.isFinite(sec) || sec < 0) return '—';
-    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-    if (h >= 24) return `${Math.floor(h / 24)}天${h % 24}时`;
-    if (h > 0) return `${h}时${m}分`;
-    if (m > 0) return `${m}分${s}秒`;
-    return `${s}秒`;
-  };
+  const toLocalInput = MS.toBjtInput;
+  const parseBjtInput = MS.parseBjtInput;
+  const durTxt = MS.fmtDurZh;
   const sideStr = d => d === 1 ? '多' : '空';
   const todayKey = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   const kpi = (name, val, cls = '') => `<div><small>${name}</small><b class="${cls}">${val}</b></div>`;
@@ -450,17 +444,8 @@
     downloadText(JSON.stringify(data), 'holding-backup-' + Date.now() + '.json', 'application/json');
     root.showToast?.(`已导出完整备份（${cases.size} 笔交易 · ${questions.size} 道题）`, 'ok', 2200);
   }
-  function downloadText(text, name, type = 'text/markdown') {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type }));
-    a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-  async function copyText(text, msg) {
-    try { await navigator.clipboard.writeText(text); }
-    catch { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-    root.showToast?.(msg, 'ok', 2000);
-  }
+  const downloadText = (text, name, type = 'text/markdown') => MS.downloadText(name, text, type);
+  async function copyText(text, msg) { await MS.copyText(text); root.showToast?.(msg, 'ok', 2000); }
   function getCurrentQueryBars() {
     if (typeof curBar !== 'function' || typeof prBars !== 'function') return { bars: [], bar: null };
     const bar = curBar();

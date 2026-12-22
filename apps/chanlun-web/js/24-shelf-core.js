@@ -104,66 +104,8 @@
     ].join('|');
   }
 
-  function normBar(b, rawIdx) {
-    if (!b || typeof b !== 'object') return null;
-    if (Array.isArray(b)) {
-      if (b.length < 5) return null;
-      return {
-        _rawIdx: rawIdx,
-        time: +b[0],
-        open: +b[1],
-        high: +b[2],
-        low: +b[3],
-        close: +b[4],
-        volume: b[5] != null ? +b[5] : 0,
-      };
-    }
-    return {
-      _rawIdx: rawIdx,
-      time: +b.time,
-      open: +b.open,
-      high: +b.high,
-      low: +b.low,
-      close: +b.close,
-      volume: b.volume != null ? +b.volume : 0,
-    };
-  }
-
-  function isValidBar(b) {
-    return !!(b &&
-      Number.isFinite(b.time) &&
-      Number.isFinite(b.open) &&
-      Number.isFinite(b.high) &&
-      Number.isFinite(b.low) &&
-      Number.isFinite(b.close) &&
-      b.open > 0 &&
-      b.high > 0 &&
-      b.low > 0 &&
-      b.close > 0 &&
-      b.high >= b.low &&
-      b.high >= Math.max(b.open, b.close) &&
-      b.low <= Math.min(b.open, b.close));
-  }
-
-  // 校验、过滤坏行，并按时间戳严格递增去重（相同时间戳保留后出现的最新有效 K 线，乱序旧时间戳跳过）
-  function sanitizeBars(rawBars) {
-    if (!Array.isArray(rawBars)) return [];
-    const bars = [];
-    for (let idx = 0; idx < rawBars.length; idx++) {
-      const nb = normBar(rawBars[idx], idx);
-      if (!isValidBar(nb)) continue;
-      if (bars.length) {
-        const prev = bars[bars.length - 1];
-        if (nb.time === prev.time) {
-          bars[bars.length - 1] = nb;
-          continue;
-        }
-        if (nb.time < prev.time) continue;
-      }
-      bars.push(nb);
-    }
-    return bars;
-  }
+  const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const sanitizeBars = rawBars => _ms().sanitizeBars(rawBars, null, false);
 
   function computeVol(bars, fastP, baseP) {
     const n = bars.length;

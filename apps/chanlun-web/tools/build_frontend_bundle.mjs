@@ -46,6 +46,7 @@ function writeCompressed(outPath, contentBuf) {
 
 const BUNDLES = {
   'core.bundle.js': [
+    'js/00-market-shared.js',
     'js/02-kbin-store.js',
     'js/00-lazy-loader.js',
     'js/00-app-core.js',

@@ -99,53 +99,11 @@
     return xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
   }
 
-  function normBar(b, rawIdx, volFallback) {
-    if (!b || typeof b !== 'object') return null;
-    let time, open, high, low, close, volume;
-    if (Array.isArray(b)) {
-      if (b.length < 5) return null;
-      time = +b[0]; open = +b[1]; high = +b[2]; low = +b[3]; close = +b[4];
-      volume = b[5] != null && b[5] !== '' ? +b[5] : (volFallback != null ? +volFallback : null);
-    } else {
-      time = +b.time; open = +b.open; high = +b.high; low = +b.low; close = +b.close;
-      volume = b.volume != null && b.volume !== '' ? +b.volume : (volFallback != null ? +volFallback : null);
-    }
-    if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(high) ||
-        !Number.isFinite(low) || !Number.isFinite(close)) return null;
-    if (!(open > 0 && high > 0 && low > 0 && close > 0)) return null;
-    if (high < low || high < Math.max(open, close) || low > Math.min(open, close)) return null;
-    const volClean = Number.isFinite(volume) && volume >= 0 ? volume : null;
-    return { _rawIdx: rawIdx, time, open, high, low, close, volume: volClean };
-  }
-
-  // 清洗 K 线数组并合并外部 parallel volumes，时间戳严格递增去重（保留最新有效行）
-  function sanitizeBars(rawBars, rawVols) {
-    if (!Array.isArray(rawBars)) return [];
-    const hasVols = Array.isArray(rawVols);
-    const out = [];
-    for (let i = 0; i < rawBars.length; i++) {
-      const nb = normBar(rawBars[i], i, hasVols ? rawVols[i] : null);
-      if (!nb) continue;
-      if (out.length) {
-        const prev = out[out.length - 1];
-        if (nb.time === prev.time) { out[out.length - 1] = nb; continue; }
-        if (nb.time < prev.time) continue;
-      }
-      out.push(nb);
-    }
-    return out;
-  }
-
+  const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const sanitizeBars = (rawBars, rawVols) => _ms().sanitizeBars(rawBars, rawVols, true);
   function findBarByTime(bars, ts) {
-    if (!bars || !bars.length || !Number.isFinite(ts)) return -1;
-    let lo = 0, hi = bars.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const mt = bars[mid].time;
-      if (mt === ts) return mid;
-      if (mt < ts) lo = mid + 1; else hi = mid - 1;
-    }
-    return -1;
+    const idx = _ms().findBarIndexByTime(bars, ts);
+    return idx == null ? -1 : idx;
   }
 
   // 严格因果指标计算（索引 i 仅使用 <= i 的数据）

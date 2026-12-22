@@ -9,54 +9,16 @@
   const MACD_PREF_KEY = 'chan_drill_macd_v1';
   const readMacdPref = () => { try { return localStorage.getItem(MACD_PREF_KEY) !== '0'; } catch { return true; } };
   const saveMacdPref = on => { try { localStorage.setItem(MACD_PREF_KEY, on ? '1' : '0'); } catch {} };
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-  const isLight = () => document.documentElement.dataset.theme === 'light';
-  const chartPalette = () => {
-    const th = (typeof THEMES !== 'undefined' && THEMES[isLight() ? 'light' : 'dark']) || null;
-    if (isLight()) {
-      return {
-        bg: th?.plane || '#f8fafc', surface: th?.surface || '#ffffff', ink: th?.ink2 || '#334155',
-        grid: th?.grid || '#edf1f7', border: th?.border || '#e2e8f0',
-        up: th?.up || '#089981', down: th?.down || '#e11d48',
-        upVol: 'rgba(8,153,129,.30)', downVol: 'rgba(225,29,72,.30)',
-        macdUp: 'rgba(8,153,129,.74)', macdDn: 'rgba(225,29,72,.74)',
-        macdDiff: '#334155', macdDea: '#d97706',
-        ma20: '#d97706', ma60: '#2563eb', ma120: '#7c3aed',
-        ref: '#64748b', entry: '#2563eb', stop: '#e11d48', draftStop: '#d97706', add: '#d97706',
-      };
-    }
-    return {
-      bg: th?.plane || '#0b0e14', surface: th?.surface || '#111620', ink: th?.ink2 || '#a9b4c7',
-      grid: th?.grid || '#141923', border: th?.border || '#1f2736',
-      up: th?.up || '#0d9f86', down: th?.down || '#ef4452',
-      upVol: 'rgba(13,159,134,.32)', downVol: 'rgba(239,68,82,.32)',
-      macdUp: 'rgba(13,159,134,.74)', macdDn: 'rgba(239,68,82,.74)',
-      macdDiff: '#cbd5e1', macdDea: '#f59e0b',
-      ma20: '#f59e0b', ma60: '#3b82f6', ma120: '#a855f7',
-      ref: '#6b7689', entry: '#60a5fa', stop: '#f87171', draftStop: '#fbbf24', add: '#fbbf24',
-    };
-  };
-
-  function calcPrecision(price) {
-    const p = Number(price);
-    if (!Number.isFinite(p) || p <= 0) return 2;
-    if (p >= 1000) return 1;
-    if (p >= 10) return 2;
-    if (p >= 1) return 3;
-    return Math.min(8, Math.max(4, 3 - Math.floor(Math.log10(p))));
-  }
-  function fmtPx(p, prec) {
-    const n = Number(p);
-    if (!Number.isFinite(n)) return '—';
-    const d = prec != null ? prec : calcPrecision(n);
-    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-  }
-  function fmtU(n, signed = false) {
-    const v = Number(n);
-    if (!Number.isFinite(v)) return '—';
-    const s = signed && v > 0 ? '+' : '';
-    return s + v.toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'U';
-  }
+  const MS = root.MarketShared;
+  const esc = MS.esc;
+  const isLight = MS.isLightTheme;
+  const chartPalette = () => MS.chartPalette(
+    { upVol: 'rgba(8,153,129,.30)', downVol: 'rgba(225,29,72,.30)', macdUp: 'rgba(8,153,129,.74)', macdDn: 'rgba(225,29,72,.74)', ma20: '#d97706', ma60: '#2563eb', ma120: '#7c3aed', ref: '#64748b', entry: '#2563eb', stop: '#e11d48', draftStop: '#d97706', add: '#d97706' },
+    { upVol: 'rgba(13,159,134,.32)', downVol: 'rgba(239,68,82,.32)', macdUp: 'rgba(13,159,134,.74)', macdDn: 'rgba(239,68,82,.74)', ma20: '#f59e0b', ma60: '#3b82f6', ma120: '#a855f7', ref: '#6b7689', entry: '#60a5fa', stop: '#f87171', draftStop: '#fbbf24', add: '#fbbf24' }
+  );
+  const calcPrecision = price => MS.calcPrecision(price, 'std');
+  const fmtPx = (p, prec) => MS.fmtPx(p, prec, 'std');
+  const fmtU = (n, signed = false) => MS.fmtU(n, signed, { digits: 1, trimZero: true });
 
   const STOP_SPEC = {
     bar:   { key: 'L', label: '本根极值', short: '本根', color: '#f59e0b' },
@@ -366,25 +328,8 @@
     return ST.ctx.step + s.step;
   }
 
-  function findBarAtOrBefore(bars, t) {
-    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(t)) return null;
-    let lo = 0;
-    let hi = bars.length - 1;
-    let ans = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      if (bars[mid].time <= t) { ans = mid; lo = mid + 1; }
-      else hi = mid - 1;
-    }
-    return ans >= 0 ? bars[ans] : null;
-  }
-  function findBarInBucket(bars, startT, bucketSec) {
-    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(startT)) return null;
-    const endT = startT + bucketSec;
-    const last = findBarAtOrBefore(bars, endT - 1);
-    if (last && last.time >= startT) return last;
-    return findBarAtOrBefore(bars, startT);
-  }
+  const findBarAtOrBefore = MS.findBarAtOrBefore;
+  const findBarInBucket = MS.findBarInBucket;
 
   function logEvent(kind, text, tsSec) {
     const tStr = ST.data ? fmtStatus(tsSec ?? ST.data.cursorEndSec) : '';
@@ -392,22 +337,8 @@
     if (ST.events.length > 30) ST.events.length = 30;
   }
 
-  function hideDistTag() {
-    const el = document.getElementById('drillDistTag');
-    if (el && el.style.display !== 'none') el.style.display = 'none';
-  }
-
-  function ensureDistNodes(dist) {
-    if (ST.distNodes && ST.distNodes.host === dist) return ST.distNodes;
-    dist.innerHTML = '<div data-pp style="font-weight:700"></div><div data-dp></div><div data-nb style="color:var(--muted)"></div>';
-    ST.distNodes = {
-      host: dist,
-      pp: dist.querySelector('[data-pp]'),
-      dp: dist.querySelector('[data-dp]'),
-      nb: dist.querySelector('[data-nb]'),
-    };
-    return ST.distNodes;
-  }
+  const hideDistTag = () => MS.hideDistTag(document.getElementById('drillDistTag'));
+  const ensureDistNodes = dist => MS.ensureDistNodes(ST, dist);
 
   function refreshChartGeom() {
     const host = document.getElementById('drillChartHost');
@@ -745,45 +676,10 @@
     };
   }
 
-  function createMacdBundle(chart, pal, L, on) {
-    if (!chart || !L) return null;
-    const pIdx = on ? 1 : 0;
-    const hist = chart.addSeries(L.HistogramSeries, {
-      priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, visible: !!on,
-    }, pIdx);
-    const diff = chart.addSeries(L.LineSeries, {
-      color: pal.macdDiff, lineWidth: 1.2, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    const dea = chart.addSeries(L.LineSeries, {
-      color: pal.macdDea, lineWidth: 1.2, priceScaleId: 'right',
-      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, visible: !!on,
-    }, pIdx);
-    return { hist, diff, dea };
-  }
-
-  function applyMacdLayout(chart, bundle, on) {
-    if (!chart || !bundle) return;
-    const targetIdx = on ? 1 : 0;
-    try {
-      for (const s of [bundle.hist, bundle.diff, bundle.dea]) {
-        s.applyOptions({ visible: !!on });
-        s.moveToPane?.(targetIdx);
-      }
-      const keep = on ? 2 : 1;
-      const panes = chart.panes?.() || [];
-      for (let i = panes.length - 1; i >= keep; i--) {
-        try { panes[i].setPreserveEmptyPane?.(false); } catch {}
-        try { chart.removePane?.(i); } catch {}
-      }
-      const cur = chart.panes?.() || [];
-      if (cur[0]) cur[0].setStretchFactor?.(on ? 3.5 : 1);
-      if (on && cur[1]) cur[1].setStretchFactor?.(1.15);
-      if (on) {
-        try { chart.priceScale?.('right', 1)?.applyOptions?.({ scaleMargins: { top: 0.2, bottom: 0.12 }, borderColor: chartPalette().border }); } catch {}
-      }
-    } catch {}
-  }
+  const createMacdBundle = (chart, pal, L, on) => MS.createMacdBundle(chart, pal, L, on, 1.2);
+  const applyMacdLayout = (chart, bundle, on) => MS.applyMacdLayout(chart, bundle, on, {
+    mainStretch: 3.5, subStretch: 1.15, scaleMargins: { top: 0.2, bottom: 0.12 },
+  });
 
   function setMacdData(bundle, bars, pal) {
     if (!bundle) return;

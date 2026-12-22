@@ -54,40 +54,22 @@
     { id: 'noise', label: '✕ 噪音/运气' },
   ];
 
+  const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
   const p2 = n => (n < 10 ? '0' + n : '' + n);
   const dayOpenOf = sec => Math.floor(Number(sec) / DAY_SEC) * DAY_SEC;
-  const ymdUtc = sec => {
-    const d = new Date(sec * 1000);
-    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-  };
+  const ymdUtc = sec => _ms().ymdUtc(sec);
 
   function fmtBjt(sec, withSec = false) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '—';
-    const d = new Date((n + 8 * H1_SEC) * 1000);
-    const base = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-    return withSec ? `${base}:${p2(d.getUTCSeconds())}` : base;
+    const base = _ms().fmtBjt(sec, true);
+    if (!withSec || base === '—') return base;
+    return `${base}:${p2(new Date((Number(sec) + 8 * H1_SEC) * 1000).getUTCSeconds())}`;
   }
-
-  function fmtBjtAxis(sec, compact = false) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '';
-    const d = new Date((n + 8 * H1_SEC) * 1000);
-    const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate());
-    const hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
-    if (compact) return hh === '00' && mm === '00' ? `${mo}-${dd}` : `${mo}-${dd} ${hh}:${mm}`;
-    return `${d.getUTCFullYear()}-${mo}-${dd} ${hh}:${mm}`;
-  }
-
-  function calcPrecision(px) {
+  const fmtBjtAxis = (sec, compact = false) => _ms().fmtBjtAxis(sec, compact);
+  const calcPrecision = px => {
     const n = Math.abs(Number(px));
-    if (!Number.isFinite(n) || n <= 0) return 2;
-    if (n >= 1000) return 1;
-    if (n >= 10) return 2;
-    if (n >= 1) return 3;
-    if (n >= 0.01) return 4;
-    return Math.min(8, Math.max(5, 3 - Math.floor(Math.log10(n))));
-  }
+    if (Number.isFinite(n) && n > 0 && n < 0.01) return Math.min(8, Math.max(5, 3 - Math.floor(Math.log10(n))));
+    return _ms().calcPrecision(px, 'std');
+  };
 
   // ==================== 1. 交易记录标准化与并发索引 ====================
   function toNum(v) {
@@ -350,117 +332,11 @@
     return routes;
   }
 
-  function mergeBars(a, b) {
-    const map = new Map();
-    for (const src of [a, b]) {
-      if (!Array.isArray(src)) continue;
-      for (let i = 0; i < src.length; i++) {
-        const bar = src[i];
-        if (!bar || !Number.isFinite(bar.time)) continue;
-        map.set(bar.time, bar);
-      }
-    }
-    return [...map.values()].sort((x, y) => x.time - y.time);
-  }
-
-  function parseOhlcvRows(rows, stepSec) {
-    const out = [];
-    if (!Array.isArray(rows)) return out;
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      if (!Array.isArray(r) || r.length < 5) continue;
-      const rawTs = Number(r[0]);
-      if (!Number.isFinite(rawTs) || rawTs <= 0) continue;
-      const time = rawTs > 1e14 ? Math.floor(rawTs / 1e6) : rawTs > 1e11 ? Math.floor(rawTs / 1000) : Math.floor(rawTs);
-      const open = Number(r[1]), high = Number(r[2]), low = Number(r[3]), close = Number(r[4]);
-      const volume = Number(r[5]) || 0;
-      if (!Number.isFinite(open) || !Number.isFinite(close) || open <= 0 || close <= 0) continue;
-      if (stepSec && time % stepSec !== 0) continue;
-      out.push({
-        time,
-        open,
-        high: Math.max(open, close, Number.isFinite(high) ? high : open),
-        low: Math.min(open, close, Number.isFinite(low) ? low : open),
-        close,
-        volume: Math.max(0, volume),
-      });
-    }
-    return mergeBars([], out);
-  }
-
-  function parseCsvKlines(text, stepSec) {
-    if (typeof text !== 'string' || !text) return [];
-    const lines = text.split(/\r?\n/);
-    const rows = [];
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i].trim();
-      if (!ln) continue;
-      const cols = ln.split(',');
-      if (cols.length < 5 || !/^\d+$/.test(cols[0])) continue;
-      rows.push(cols);
-    }
-    return parseOhlcvRows(rows, stepSec);
-  }
-
-  async function inflateRaw(slice) {
-    if (typeof DecompressionStream !== 'undefined') {
-      const stream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      return new Uint8Array(await new Response(stream).arrayBuffer());
-    }
-    if (typeof require === 'function') {
-      return new Uint8Array(require('zlib').inflateRawSync(Buffer.from(slice)));
-    }
-    throw new Error('当前环境不支持 ZIP 解压');
-  }
-
-  // 零依赖读取 ZIP 内全部条目（供 Binance 归档 ZIP 与浏览器 .xlsx 解析共用）
-  async function unzipAllEntries(arrayBuffer) {
-    const u8 = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
-    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-    if (u8.byteLength < 22) throw new Error('ZIP 文件损坏或过短');
-    const minOff = Math.max(0, u8.byteLength - 65557);
-    let eocd = -1;
-    for (let i = u8.byteLength - 22; i >= minOff; i--) {
-      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    }
-    if (eocd < 0) throw new Error('ZIP 缺少 EOCD 记录');
-    const cdCount = dv.getUint16(eocd + 10, true);
-    let cdPos = dv.getUint32(eocd + 16, true);
-    const dec = new TextDecoder('utf-8');
-    const entries = new Map();
-    for (let n = 0; n < cdCount && cdPos + 46 <= u8.byteLength; n++) {
-      if (dv.getUint32(cdPos, true) !== 0x02014b50) break;
-      const method = dv.getUint16(cdPos + 10, true);
-      const compSize = dv.getUint32(cdPos + 20, true);
-      const nameLen = dv.getUint16(cdPos + 28, true);
-      const extraLen = dv.getUint16(cdPos + 30, true);
-      const commLen = dv.getUint16(cdPos + 32, true);
-      const locOff = dv.getUint32(cdPos + 42, true);
-      const name = dec.decode(u8.subarray(cdPos + 46, cdPos + 46 + nameLen));
-      cdPos += 46 + nameLen + extraLen + commLen;
-      if (name.endsWith('/') || locOff + 30 > u8.byteLength) continue;
-      if (dv.getUint32(locOff, true) !== 0x04034b50) continue;
-      const locNameLen = dv.getUint16(locOff + 26, true);
-      const locExtraLen = dv.getUint16(locOff + 28, true);
-      const dataStart = locOff + 30 + locNameLen + locExtraLen;
-      if (dataStart + compSize > u8.byteLength) continue;
-      const rawSlice = u8.subarray(dataStart, dataStart + compSize);
-      let bytes;
-      if (method === 0) bytes = rawSlice;
-      else if (method === 8) bytes = await inflateRaw(rawSlice);
-      else continue;
-      entries.set(name, bytes);
-    }
-    return entries;
-  }
-
-  async function unzipFirstText(arrayBuffer) {
-    const entries = await unzipAllEntries(arrayBuffer);
-    for (const bytes of entries.values()) {
-      return new TextDecoder('utf-8').decode(bytes);
-    }
-    throw new Error('ZIP 为空');
-  }
+  const mergeBars = (a, b) => _ms().mergeBars(a, b);
+  const parseOhlcvRows = (rows, stepSec) => _ms().parseOhlcvRows(rows, stepSec, 5);
+  const parseCsvKlines = (text, stepSec) => _ms().parseCsvKlines(text, stepSec, 5);
+  const unzipAllEntries = ab => _ms().unzipAllEntries(ab);
+  const unzipFirstText = ab => _ms().unzipFirstText(ab);
 
   function scaleBars(bars, factor) {
     if (!factor || factor === 1) return bars;
@@ -527,137 +403,22 @@
     return coversOpen && coversClose && (coversStart || coversEnd || bars.length >= Math.min(80, win.expectedBars * 0.6));
   }
 
-  async function mapPool(items, concurrency, fn) {
-    const results = new Array(items.length);
-    let idx = 0;
-    async function worker() {
-      while (idx < items.length) {
-        const cur = idx++;
-        results[cur] = await fn(items[cur], cur);
-      }
-    }
-    const workers = [];
-    for (let i = 0; i < Math.min(concurrency, items.length); i++) workers.push(worker());
-    await Promise.all(workers);
-    return results;
+  const mapPool = (items, concurrency, fn) => _ms().mapPool(items, concurrency, fn);
+
+  function fetchBinanceRest(baseUrl, pair, interval, loSec, hiSec, stepSec, fetchFn, signal) {
+    return _ms().fetchBinanceRest(baseUrl, pair, interval, loSec, hiSec, stepSec, fetchFn, { signal, minCols: 5 });
   }
 
-  async function fetchBinanceRest(baseUrl, pair, interval, loSec, hiSec, stepSec, fetchFn, signal) {
-    const maxPages = Math.min(12, Math.ceil((hiSec - loSec) / (stepSec * 1000)) + 2);
-    const endInclMs = (hiSec - stepSec) * 1000;
-    const raw = [];
-    let cursorMs = loSec * 1000;
-    for (let page = 0; page < maxPages && cursorMs <= endInclMs; page++) {
-      const url = `${baseUrl}?symbol=${encodeURIComponent(pair)}&interval=${interval}&startTime=${cursorMs}&endTime=${endInclMs}&limit=1000`;
-      const res = await fetchFn(url, signal ? { signal } : undefined);
-      if (!res.ok) {
-        if (res.status === 451 || res.status === 403) return { bars: [], blocked: true, status: res.status };
-        return { bars: parseOhlcvRows(raw, stepSec).filter(b => b.time >= loSec && b.time < hiSec), blocked: false, status: res.status };
-      }
-      const chunk = await res.json();
-      if (!Array.isArray(chunk) || !chunk.length) break;
-      raw.push(...chunk);
-      const lastMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(lastMs) || lastMs <= cursorMs || chunk.length < 1000) break;
-      cursorMs = lastMs + stepSec * 1000;
-    }
-    return { bars: parseOhlcvRows(raw, stepSec).filter(b => b.time >= loSec && b.time < hiSec), blocked: false, status: 200 };
-  }
-
-  async function fetchOkxCandles(instId, tf, loSec, hiSec, stepSec, fetchFn, opts = {}) {
-    const okxBar = OKX_BAR[tf] || '15m';
-    const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
-    const maxPages = Math.min(48, Math.ceil((hiSec - loSec) / (stepSec * 100)) + 3);
-    const raw = [];
-    let afterMs = hiSec * 1000;
-    const minMs = loSec * 1000;
-
-    // 近期 48 小时内优先用 /candles 补齐尚未落入 history-candles 的最新 K 线
-    if (hiSec >= nowSec - 48 * H1_SEC) {
-      let recentAfter = hiSec * 1000;
-      for (let p = 0; p < 4 && recentAfter > minMs; p++) {
-        const url = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${recentAfter}&limit=300`;
-        const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-        if (!res.ok) break;
-        const json = await res.json();
-        const chunk = Array.isArray(json?.data) ? json.data : [];
-        if (!chunk.length) break;
-        raw.push(...chunk);
-        const oldestMs = Number(chunk[chunk.length - 1][0]);
-        if (!Number.isFinite(oldestMs) || oldestMs >= recentAfter) break;
-        recentAfter = oldestMs;
-        afterMs = Math.min(afterMs, oldestMs);
-        if (oldestMs <= minMs) break;
-      }
-    }
-
-    for (let page = 0; page < maxPages && afterMs > minMs; page++) {
-      const url = `https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${afterMs}&limit=100`;
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) break;
-      const json = await res.json();
-      const chunk = Array.isArray(json?.data) ? json.data : [];
-      if (!chunk.length) break;
-      raw.push(...chunk);
-      const oldestMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(oldestMs) || oldestMs >= afterMs || oldestMs <= minMs) break;
-      afterMs = oldestMs;
-    }
-    return parseOhlcvRows(raw, stepSec).filter(b => b.time >= loSec && b.time < hiSec);
-  }
-
-  async function fetchBinanceUmArchive(pair, tf, loSec, hiSec, stepSec, fetchFn, opts = {}) {
-    const interval = TF_INTERVAL[tf];
-    const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000);
-    const curYm = ymdUtc(nowSec).slice(0, 7);
-    const firstDay = dayOpenOf(loSec);
-    const lastDay = dayOpenOf(Math.max(loSec, Math.min(hiSec - stepSec, nowSec - 12 * H1_SEC)));
-    if (lastDay < firstDay) return [];
-    const base = 'https://data.binance.vision/data/futures/um';
-
-    const fetchZip = async url => {
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) return null;
-      const txt = await unzipFirstText(await res.arrayBuffer());
-      return parseCsvKlines(txt, stepSec);
-    };
-
-    const byMonth = new Map();
-    for (let d = firstDay; d <= lastDay; d += DAY_SEC) {
-      const ym = ymdUtc(d).slice(0, 7);
-      if (!byMonth.has(ym)) byMonth.set(ym, []);
-      byMonth.get(ym).push(d);
-    }
-
-    const all = [];
-    const dailyFallbackDays = [];
-
-    // 已完成月份全部优先拉单个月归档（4H / 1H / 15m 均极快），当月或失败月份再并发拉日归档
-    await mapPool([...byMonth.entries()], 4, async ([ym, days]) => {
-      if (ym < curYm) {
-        try {
-          const mBars = await fetchZip(`${base}/monthly/klines/${pair}/${interval}/${pair}-${interval}-${ym}.zip`);
-          if (Array.isArray(mBars) && mBars.length) { all.push(...mBars); return; }
-        } catch (err) {
-          if (err?.name === 'AbortError') throw err;
-        }
-      }
-      dailyFallbackDays.push(...days);
+  function fetchOkxCandles(instId, tf, loSec, hiSec, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchOkxCandles(instId, OKX_BAR[tf] || '15m', loSec, hiSec, stepSec, fetchFn, {
+      ...opts, maxPagesCap: 48, pageSlack: 3, recentWindowSec: 48 * H1_SEC, recentPages: 4, recentLimit: 300, minCols: 5,
     });
+  }
 
-    if (dailyFallbackDays.length) {
-      const dayResults = await mapPool(dailyFallbackDays, 6, async d => {
-        try {
-          return await fetchZip(`${base}/daily/klines/${pair}/${interval}/${pair}-${interval}-${ymdUtc(d)}.zip`);
-        } catch (err) {
-          if (err?.name === 'AbortError') throw err;
-          return null;
-        }
-      });
-      for (const r of dayResults) if (Array.isArray(r)) all.push(...r);
-    }
-
-    return mergeBars([], all).filter(b => b.time >= loSec && b.time < hiSec);
+  function fetchBinanceUmArchive(pair, tf, loSec, hiSec, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchBinanceUmArchive(pair, TF_INTERVAL[tf], loSec, hiSec, stepSec, fetchFn, {
+      ...opts, preferMonthly: true, endLagSec: 12 * H1_SEC, monthConcurrency: 4, dayConcurrency: 6, minCols: 5,
+    });
   }
 
   let _fapiBlocked = false;
@@ -960,31 +721,7 @@
     return out;
   }
 
-  function foldTailIntoBuckets(tailItems, bucketSec, cursorEndSec) {
-    const out = [];
-    let cur = null;
-    for (let i = 0; i < tailItems.length; i++) {
-      const b = tailItems[i];
-      if (b.time + b.stepSec > cursorEndSec) break;
-      const bk = Math.floor(b.time / bucketSec) * bucketSec;
-      if (!cur || cur.time !== bk) {
-        if (cur) out.push(cur);
-        cur = {
-          time: bk, open: b.open, high: b.high, low: b.low, close: b.close,
-          volume: b.volume || 0,
-          forming: bk + bucketSec > cursorEndSec,
-        };
-      } else {
-        if (b.high > cur.high) cur.high = b.high;
-        if (b.low < cur.low) cur.low = b.low;
-        cur.close = b.close;
-        cur.volume += b.volume || 0;
-        cur.forming = bk + bucketSec > cursorEndSec;
-      }
-    }
-    if (cur) out.push(cur);
-    return out;
-  }
+  const foldTailIntoBuckets = (tailItems, bucketSec, cursorEndSec) => _ms().foldTailIntoBuckets(tailItems, bucketSec, cursorEndSec);
 
   function buildTriTfFrame(bundle, cursorEndSec) {
     if (!bundle) return { bars15m: [], bars1h: [], bars4h: [], lastPrice: null, lastTime: null };
@@ -1065,51 +802,9 @@
     };
   }
 
-  function computeSma(bars, period) {
-    const out = [];
-    if (!Array.isArray(bars) || period <= 0) return out;
-    let sum = 0;
-    for (let i = 0; i < bars.length; i++) {
-      sum += bars[i].close;
-      if (i >= period) sum -= bars[i - period].close;
-      if (i >= period - 1) out.push({ time: bars[i].time, value: sum / period });
-    }
-    return out;
-  }
-
-  function computeMacd(bars, fast = 12, slow = 26, signal = 9) {
-    const diff = [], dea = [], hist = [];
-    if (!Array.isArray(bars) || !bars.length) return { diff, dea, hist };
-    const kF = 2 / (fast + 1), kS = 2 / (slow + 1), kSig = 2 / (signal + 1);
-    let emaF = bars[0].close, emaS = bars[0].close, emaSig = 0;
-    for (let i = 0; i < bars.length; i++) {
-      const c = bars[i].close;
-      if (i > 0) {
-        emaF = c * kF + emaF * (1 - kF);
-        emaS = c * kS + emaS * (1 - kS);
-      }
-      const d = emaF - emaS;
-      emaSig = i === 0 ? d : d * kSig + emaSig * (1 - kSig);
-      const h = (d - emaSig) * 2;
-      diff.push({ time: bars[i].time, value: d });
-      dea.push({ time: bars[i].time, value: emaSig });
-      hist.push({ time: bars[i].time, value: h });
-    }
-    return { diff, dea, hist };
-  }
-
-  function computeAtr(bars, period = 14) {
-    if (!Array.isArray(bars) || bars.length < 2) return null;
-    const trs = [];
-    for (let i = 1; i < bars.length; i++) {
-      const b = bars[i], prev = bars[i - 1];
-      const tr = Math.max(b.high - b.low, Math.abs(b.high - prev.close), Math.abs(b.low - prev.close));
-      trs.push(tr);
-    }
-    const slice = trs.slice(-period);
-    if (!slice.length) return null;
-    return slice.reduce((a, x) => a + x, 0) / slice.length;
-  }
+  const computeSma = (bars, period) => _ms().computeSma(bars, period);
+  const computeMacd = (bars, fast = 12, slow = 26, signal = 9) => _ms().computeMacd(bars, fast, slow, signal, 2);
+  const computeAtr = (bars, period = 14) => _ms().computeAtr(bars, period);
 
   function computeLiveState(trade, frame, cursorEndSec, blindMode = false) {
     const openSec = Math.min(trade.openSec, trade.closeSec);

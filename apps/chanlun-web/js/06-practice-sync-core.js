@@ -13,14 +13,8 @@
   const TOMBSTONE_TTL_MS = 180 * 86400 * 1000;
   const TOMBSTONE_SOFT_CAP = 500;
 
-  function fnv1aHex(str) {
-    let h = 0x811c9dc5;
-    for (let i = 0; i < str.length; i++) {
-      h ^= str.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
-    return (h >>> 0).toString(16).padStart(8, '0');
-  }
+  const _ms = () => root.MarketShared || (typeof MarketShared !== 'undefined' ? MarketShared : null) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const fnv1aHex = str => _ms().fnv1aHex(str);
 
   function bucketOf(session) {
     const t = Number.isFinite(session?.ts) ? session.ts : (Number.isFinite(session?.id) ? session.id : 0);

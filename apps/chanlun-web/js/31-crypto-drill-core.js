@@ -98,36 +98,10 @@
     '纪律执行',
   ];
 
-  function calcPrecision(px) {
-    const n = Math.abs(Number(px));
-    if (!Number.isFinite(n) || n <= 0) return 2;
-    if (n >= 10000) return 1;
-    if (n >= 100) return 2;
-    if (n >= 1) return 3;
-    if (n >= 0.01) return 4;
-    return 6;
-  }
-
-  function fmtBjt(sec, withTime = true) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '—';
-    const d = new Date((n + BJT_OFFSET) * 1000);
-    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-    if (!withTime) return ymd;
-    return `${ymd} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-  }
-
-  function fmtBjtAxis(sec, compact = true) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '';
-    const d = new Date((n + BJT_OFFSET) * 1000);
-    const mo = p2(d.getUTCMonth() + 1);
-    const dd = p2(d.getUTCDate());
-    const hh = p2(d.getUTCHours());
-    const mm = p2(d.getUTCMinutes());
-    if (compact) return hh === '00' && mm === '00' ? `${mo}-${dd}` : `${mo}-${dd} ${hh}:${mm}`;
-    return `${d.getUTCFullYear()}-${mo}-${dd} ${hh}:${mm}`;
-  }
+  const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const calcPrecision = px => _ms().calcPrecision(px, 'crypto');
+  const fmtBjt = (sec, withTime = true) => _ms().fmtBjt(sec, withTime);
+  const fmtBjtAxis = (sec, compact = true) => _ms().fmtBjtAxis(sec, compact);
 
   function fmtRelativeStep(idx, startIdx) {
     const diff = Math.round(idx - startIdx);
@@ -155,128 +129,24 @@
     return maxInc;
   }
 
-  function parseMaPeriods(input) {
-    const arr = Array.isArray(input)
-      ? input
-      : String(input || '').split(/[,，\s]+/).filter(Boolean);
-    const out = [];
-    const seen = new Set();
-    for (const v of arr) {
-      const n = Math.floor(Number(v));
-      if (Number.isFinite(n) && n >= 2 && n <= 250 && !seen.has(n)) {
-        seen.add(n);
-        out.push(n);
-      }
-      if (out.length >= 6) break;
-    }
-    return out.length ? out : DEFAULT_MA_PERIODS.slice();
-  }
+  const parseMaPeriods = input => _ms().parseMaPeriods(input, DEFAULT_MA_PERIODS, 6);
 
   // ==================== 1. K线解析与多源公开拉取器 ====================
+  const mergeBars = (a, b) => _ms().mergeBars(a, b);
+  const parseOhlcvRows = (rows, stepSec) => _ms().parseOhlcvRows(rows, stepSec, 6);
 
-  function mergeBars(a, b) {
-    const map = new Map();
-    for (const src of [a, b]) {
-      if (!Array.isArray(src)) continue;
-      for (const bar of src) {
-        if (!bar || !Number.isFinite(bar.time)) continue;
-        map.set(bar.time, bar);
-      }
-    }
-    return [...map.values()].sort((x, y) => x.time - y.time);
+  function fetchBinanceRange(pair, interval, startSec, endExclSec, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchBinanceRest(
+      'https://data-api.binance.vision/api/v3/klines',
+      pair, interval, startSec, endExclSec, stepSec, fetchFn,
+      { ...opts, maxPages: Math.max(1, Math.min(12, Number(opts.maxPages) || 3)), minCols: 6 }
+    );
   }
 
-  function parseOhlcvRows(rows, stepSec) {
-    const out = [];
-    if (!Array.isArray(rows)) return out;
-    for (const r of rows) {
-      if (!Array.isArray(r) || r.length < 6) continue;
-      const rawTs = Number(r[0]);
-      if (!Number.isFinite(rawTs) || rawTs <= 0) continue;
-      const time = rawTs > 1e14 ? Math.floor(rawTs / 1e6) : (rawTs > 1e11 ? Math.floor(rawTs / 1000) : Math.floor(rawTs));
-      const open = Number(r[1]);
-      const high = Number(r[2]);
-      const low = Number(r[3]);
-      const close = Number(r[4]);
-      const volume = Number(r[5]) || 0;
-      if (!Number.isFinite(time) || !Number.isFinite(open) || !Number.isFinite(close) || open <= 0 || close <= 0) continue;
-      if (stepSec && time % stepSec !== 0) continue;
-      out.push({
-        time,
-        open,
-        high: Math.max(open, close, Number.isFinite(high) ? high : open),
-        low: Math.min(open, close, Number.isFinite(low) ? low : open),
-        close,
-        volume: Math.max(0, volume),
-      });
-    }
-    return mergeBars([], out);
-  }
-
-  async function fetchBinanceRange(pair, interval, startSec, endExclSec, stepSec, fetchFn, opts = {}) {
-    const maxPages = Math.max(1, Math.min(12, Number(opts.maxPages) || 3));
-    const endInclMs = (endExclSec - stepSec) * 1000;
-    const raw = [];
-    let cursorMs = startSec * 1000;
-    for (let page = 0; page < maxPages && cursorMs <= endInclMs; page++) {
-      const url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(pair)}&interval=${interval}&startTime=${cursorMs}&endTime=${endInclMs}&limit=1000`;
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) {
-        if (res.status === 451 || res.status === 403) return { bars: [], blocked: true };
-        break;
-      }
-      const chunk = await res.json();
-      if (!Array.isArray(chunk) || !chunk.length) break;
-      raw.push(...chunk);
-      const lastMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(lastMs) || lastMs <= cursorMs || chunk.length < 1000) break;
-      cursorMs = lastMs + stepSec * 1000;
-    }
-    return {
-      bars: parseOhlcvRows(raw, stepSec).filter(b => b.time >= startSec && b.time < endExclSec),
-      blocked: false,
-    };
-  }
-
-  async function fetchOkxRange(instId, okxBar, startSec, endExclSec, stepSec, fetchFn, opts = {}) {
-    const maxPages = Math.max(1, Math.min(20, Math.ceil((endExclSec - startSec) / (stepSec * 100)) + 2));
-    const raw = [];
-    let afterMs = endExclSec * 1000;
-    const minMs = startSec * 1000;
-    const nowMs = (Number.isFinite(opts.nowSec) ? opts.nowSec : Math.floor(Date.now() / 1000)) * 1000;
-
-    // 最近几根 K 线 history-candles 可能尚未入库，先尝试 candles 兜底近端
-    if (nowMs - afterMs < stepSec * 1000 * 120) {
-      try {
-        const urlRecent = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${afterMs}&limit=100`;
-        const resR = await fetchFn(urlRecent, opts.signal ? { signal: opts.signal } : undefined);
-        if (resR.ok) {
-          const jR = await resR.json();
-          const cR = Array.isArray(jR?.data) ? jR.data : [];
-          if (cR.length) {
-            raw.push(...cR);
-            const oldestR = Number(cR[cR.length - 1][0]);
-            if (Number.isFinite(oldestR) && oldestR < afterMs) afterMs = oldestR;
-          }
-        }
-      } catch (e) {
-        if (e?.name === 'AbortError') throw e;
-      }
-    }
-
-    for (let page = 0; page < maxPages && afterMs > minMs; page++) {
-      const url = `https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(instId)}&bar=${okxBar}&after=${afterMs}&limit=100`;
-      const res = await fetchFn(url, opts.signal ? { signal: opts.signal } : undefined);
-      if (!res.ok) break;
-      const json = await res.json();
-      const chunk = Array.isArray(json?.data) ? json.data : [];
-      if (!chunk.length) break;
-      raw.push(...chunk);
-      const oldestMs = Number(chunk[chunk.length - 1][0]);
-      if (!Number.isFinite(oldestMs) || oldestMs >= afterMs || oldestMs <= minMs) break;
-      afterMs = oldestMs;
-    }
-    return parseOhlcvRows(raw, stepSec).filter(b => b.time >= startSec && b.time < endExclSec);
+  function fetchOkxRange(instId, okxBar, startSec, endExclSec, stepSec, fetchFn, opts = {}) {
+    return _ms().fetchOkxCandles(instId, okxBar, startSec, endExclSec, stepSec, fetchFn, {
+      ...opts, maxPagesCap: 20, pageSlack: 2, recentWindowSec: stepSec * 120, recentPages: 1, recentLimit: 100, minCols: 6,
+    });
   }
 
   async function fetchSymbolRange(sym, tf, startSec, endExclSec, opts = {}) {

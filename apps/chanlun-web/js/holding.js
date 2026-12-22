@@ -1,27 +1,16 @@
 (() => {
 'use strict';
-const H = window.HoldingCore, Q = window.QBankCore, $ = id => document.getElementById(id);
-const escape = v => String(v ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const H = window.HoldingCore, Q = window.QBankCore, MS = window.MarketShared, $ = id => document.getElementById(id);
+const escape = MS.esc;
 const fmt = (x, n = 2) => Number.isFinite(x) ? x.toLocaleString('en-US', {maximumFractionDigits: n, minimumFractionDigits: n}) : '未知';
 const px = x => Number.isFinite(x) ? +x.toPrecision(8) : '未知';
 const signed = (x, n = 2) => Number.isFinite(x) ? (x > 0 ? '+' : '') + fmt(x, n) : '未知';
 const pct = x => Number.isFinite(x) ? (x * 100).toFixed(1) + '%' : '—';
 const color = x => x > 0 ? 'up' : x < 0 ? 'down' : '';
 const dt = (t, day = false) => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, day ? 10 : 19).replace('T', ' ');
-const toLocalInput = t => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 19);
-const parseBjtInput = s => {
-  if (!s) return NaN;
-  const iso = s.length === 16 ? s + ':00+08:00' : s + '+08:00';
-  return Math.floor(Date.parse(iso) / 1000);
-};
-const durTxt = sec => {
-  if (!Number.isFinite(sec) || sec < 0) return '—';
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
-  if (h >= 24) return `${Math.floor(h / 24)}天${h % 24}时`;
-  if (h > 0) return `${h}时${m}分`;
-  if (m > 0) return `${m}分${s}秒`;
-  return `${s}秒`;
-};
+const toLocalInput = MS.toBjtInput;
+const parseBjtInput = MS.parseBjtInput;
+const durTxt = MS.fmtDurZh;
 const side = c => c.dir === 1 ? '多' : '空';
 const stat = (name, value, cls = '') => `<div><small>${name}</small><b class="${cls}">${value}</b></div>`;
 const button = (id, label, cls = '') => `<button type="button" id="${id}" class="${cls}">${label}</button>`;
@@ -1192,17 +1181,7 @@ $('liveForm').onsubmit = async e => {
 };
 
 // ==================== 工具栏：盲练记录 / 导入 / 备份 / 复制 ====================
-async function copyText(text, okMsg) {
-  try {
-    await navigator.clipboard.writeText(text);
-    $('status').textContent = okMsg;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    document.execCommand('copy'); ta.remove();
-    $('status').textContent = okMsg;
-  }
-}
+async function copyText(text, okMsg) { await MS.copyText(text); $('status').textContent = okMsg; }
 
 $('history').onclick = () => {
   const attempts = progress.runs.filter(r => cases.has(r.id));

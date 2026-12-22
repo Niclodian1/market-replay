@@ -305,18 +305,7 @@
     requestRedraw();
   }
 
-  // 将时间戳二分映射到当前活动视图（raw 或 merged）的逻辑下标，修复包含处理视图定位偏移
-  function findActiveBarIdx(cs, ts) {
-    if (!cs || !cs.length) return 0;
-    let lo = 0, hi = cs.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (cs[mid].time < ts) lo = mid + 1;
-      else hi = mid;
-    }
-    if (lo > 0 && Math.abs(cs[lo - 1].time - ts) < Math.abs(cs[lo].time - ts)) return lo - 1;
-    return lo;
-  }
+  const findActiveBarIdx = (cs, ts) => root.MarketShared.findActiveBarIdx(cs, ts);
 
   function focusSelected(scroll = true) {
     const b = SHELF.filtered[SHELF.selIdx];
