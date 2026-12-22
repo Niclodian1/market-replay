@@ -30,7 +30,7 @@ import pandas as pd
 
 REPO = Path(__file__).resolve().parents[2]
 DATA_ROOT = REPO / "data"
-MANIFEST_PATH = REPO / "experiments" / "ma_a_atr_entry" / "manifest.csv"
+MANIFEST_PATH = DATA_ROOT / "manifest.csv"
 DAY_SECONDS = 24 * 3600
 TF_SECONDS = {"1day": DAY_SECONDS, "4h": 4 * 3600, "1h": 3600}
 
@@ -523,6 +523,7 @@ def rebuild_manifest() -> None:
                              "Binance spot closed candles; legacy timestamps preserved",
                              DATA_ROOT / "crypto" / f"{safe}_{tfs}.parquet"))
     manifest = pd.DataFrame([r for r in rows if r]).sort_values(["asset_class", "symbol", "timeframe"])
+    MANIFEST_PATH.parent.mkdir(parents=True, exist_ok=True)
     manifest.to_csv(MANIFEST_PATH, index=False)
     print(f"[manifest] {MANIFEST_PATH} ({len(manifest)} panels)")
 

@@ -204,7 +204,7 @@ def backup(report_dir):
         paths=list((REPO/'data').rglob('*.parquet'))
         paths+=list((REPO/'apps'/'chanlun-web'/'data-view').glob('*.js'))
         paths+=list((REPO/'apps'/'chanlun-web'/'intraday').rglob('*'))
-        paths+=[REPO/'experiments'/'ma_a_atr_entry'/'manifest.csv']
+        paths+=[daily.MANIFEST_PATH]
         for path in paths:
             if path.is_file():archive.write(path,path.relative_to(REPO))
     print(f'[backup] {report_dir / "backup.zip"}',flush=True)
