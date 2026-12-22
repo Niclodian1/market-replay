@@ -1118,6 +1118,111 @@
     };
   }
 
+  const WORKSPACE_BACKUP_FORMAT = 'chanlun-full-backup-v1';
+  const WORKSPACE_SAFE_KEYS = Object.freeze([
+    'chan_journal_v1',
+    'chan_account_v2',
+    'chan_replay_positions_v1',
+    'chan_replay_state_v1',
+    'chan_replay_coverage_v1',
+    'chan_trainer_recent_v1',
+    'chanlun.quick.templates.v1',
+    'chanlun.journal.sizing.v1',
+    'chanlun.tags.catalog.v1',
+    'chan.holding.progress.v1',
+    'chan.qbank.questions.v1',
+    'chan.qbank.logicTags.v1',
+    'chanlun.logic.cards.v1',
+    'chanlun.logic.patterns.v1',
+    'chanlun.logic.taboos.v1',
+    'chanlun.logic.sbg.v1',
+    'chanlun.struct.v1',
+    'chanlun.ann.v1',
+    'chan.crypto_drill.prefs.v1',
+    'chan.trader_replay.annotations.v1',
+    'chan.trader_replay.custom_tags.v1',
+    'chan_drawings_v2',
+  ]);
+  const _SAFE_KEY_SET = new Set(WORKSPACE_SAFE_KEYS);
+
+  function isSafeBackupStorageKey(key) {
+    if (typeof key !== 'string' || !key || key.length > 120) return false;
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false;
+    const low = key.toLowerCase();
+    if (low.includes('token') || low.includes('gist.sync') || low.includes('secret')) return false;
+    if (_SAFE_KEY_SET.has(key)) return true;
+    if (key.startsWith('chan_drawings_v2:') && key.length <= 64) return true;
+    return false;
+  }
+
+  function validateWorkspaceBackup(doc) {
+    if (!doc || typeof doc !== 'object') return { ok: false, error: '备份文件不是有效的 JSON 对象' };
+    if (doc.format !== WORKSPACE_BACKUP_FORMAT || doc.version !== 1) {
+      return { ok: false, error: '不支持的备份格式或版本号' };
+    }
+    const sessions = Array.isArray(doc.sessions) ? doc.sessions.filter(s => s && typeof s === 'object' && s.id != null) : [];
+    const storage = Object.create(null);
+    if (doc.storage && typeof doc.storage === 'object' && !Array.isArray(doc.storage)) {
+      for (const [k, v] of Object.entries(doc.storage)) {
+        if (!isSafeBackupStorageKey(k)) continue;
+        if (typeof v === 'string' && v.length <= 8 * 1024 * 1024) storage[k] = v;
+      }
+    }
+    const tagCatalog = doc.tagCatalog && typeof doc.tagCatalog === 'object' ? doc.tagCatalog : null;
+    return { ok: true, sessions, storage, tagCatalog };
+  }
+
+  function mergeStorageValue(key, localRaw, incomingRaw) {
+    if (typeof incomingRaw !== 'string' || !incomingRaw) return { changed: false, value: localRaw };
+    if (localRaw == null || localRaw === '') return { changed: true, value: incomingRaw };
+    if (localRaw === incomingRaw) return { changed: false, value: localRaw };
+    try {
+      if (key === 'chan_journal_v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        if (!Array.isArray(a) || !Array.isArray(b)) return { changed: false, value: localRaw };
+        const sig = r => `${r?.pid ?? ''}|${r?.symbol || ''}|${r?.entry_ts ?? r?.entry_time ?? ''}|${r?.exit_ts ?? r?.exit_time ?? ''}|${r?.side || ''}|${r?.pnl_u ?? ''}`;
+        const seen = new Set(a.map(sig));
+        const merged = a.slice();
+        let added = 0;
+        for (const row of b) {
+          const k = sig(row);
+          if (!seen.has(k)) { seen.add(k); merged.push(row); added++; }
+        }
+        return added ? { changed: true, value: JSON.stringify(merged), added } : { changed: false, value: localRaw };
+      }
+      if (key === 'chanlun.quick.templates.v1' || key === 'chan.qbank.questions.v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        if (!Array.isArray(a) || !Array.isArray(b)) return { changed: false, value: localRaw };
+        const idOf = x => x?.id || x?.name || JSON.stringify(x);
+        const seen = new Set(a.map(idOf));
+        const merged = a.slice();
+        let added = 0;
+        for (const item of b) {
+          const k = idOf(item);
+          if (!seen.has(k)) { seen.add(k); merged.push(item); added++; }
+        }
+        return added ? { changed: true, value: JSON.stringify(merged), added } : { changed: false, value: localRaw };
+      }
+      if (key === 'chan_trainer_recent_v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        if (!Array.isArray(a) || !Array.isArray(b)) return { changed: false, value: localRaw };
+        const sig = x => `${x?.sym || ''}|${x?.tf || ''}|${Math.round(Number(x?.ts) || 0)}`;
+        const seen = new Set(a.map(sig));
+        const merged = a.slice();
+        let added = 0;
+        for (const item of b) {
+          const k = sig(item);
+          if (!seen.has(k)) { seen.add(k); merged.push(item); added++; }
+        }
+        return added ? { changed: true, value: JSON.stringify(merged.slice(0, 60)), added } : { changed: false, value: localRaw };
+      }
+    } catch {
+      return { changed: false, value: localRaw };
+    }
+    // 非数组配置类键：保留本机非空配置，不做破坏性覆盖
+    return { changed: false, value: localRaw };
+  }
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
@@ -1134,5 +1239,6 @@
     ensureDistNodes, hideDistTag, updateDistTag,
     STOP_RISK_PRESETS, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
+    WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,
   };
 });

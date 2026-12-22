@@ -471,12 +471,83 @@ function setupPracticeResearch(){
     prAcceptPoint({time,point:{x,y}});
     e.stopPropagation();
   },true);
+  async function prExportFullBackup(){
+    try{
+      await PracticeStore.ready;
+      const MS = window.MarketShared;
+      const sessions = typeof PracticeStore.getAllFull === 'function'
+        ? await PracticeStore.getAllFull()
+        : PracticeStore.list(true);
+      const storage = Object.create(null);
+      let keyCount = 0;
+      for (let i = 0; i < localStorage.length; i++){
+        const k = localStorage.key(i);
+        if (!MS?.isSafeBackupStorageKey?.(k)) continue;
+        const v = localStorage.getItem(k);
+        if (typeof v === 'string' && v.length){
+          storage[k] = v;
+          keyCount++;
+        }
+      }
+      const payload = {
+        format: MS?.WORKSPACE_BACKUP_FORMAT || 'chanlun-full-backup-v1',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        sessions: sessions || [],
+        tagCatalog: window.TagStore?.getCatalog?.() || null,
+        storage,
+      };
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
+      const name = `chanlun-full-backup-${stamp}.json`;
+      MS?.downloadText?.(name, JSON.stringify(payload, null, 2), 'application/json');
+      prEl('practiceStorageStatus').textContent = `已导出全量备份：${sessions.length} 局练习 · ${keyCount} 项本地数据（不含同步 Token）。`;
+      window.showToast?.(`📦 已导出全量备份（${sessions.length} 局 · ${keyCount} 项数据）`, 'ok', 2800);
+    }catch(err){
+      prEl('practiceStorageStatus').textContent = '全量备份失败：' + (err?.message || err);
+    }
+  }
+  window.exportFullWorkspaceBackup = prExportFullBackup;
   prEl('prExport').addEventListener('click',prExport);
+  prEl('prFullBackup')?.addEventListener('click',prExportFullBackup);
   prEl('prImport').addEventListener('change',async e=>{
     const file=e.target.files[0];e.target.value='';
     if(!file||trLocked())return;
     try{
       const doc=JSON.parse(await file.text());
+      const MS = window.MarketShared;
+      if (doc?.format === (MS?.WORKSPACE_BACKUP_FORMAT || 'chanlun-full-backup-v1')){
+        const v = MS?.validateWorkspaceBackup?.(doc);
+        if (!v || !v.ok) throw new Error(v?.error || '全量备份校验失败');
+        await PracticeStore.ready;
+        if(trLocked())return;
+        const existing=new Set(PracticeStore.list(true).map(s=>s.id));
+        let sessAdded = 0;
+        for (const s of v.sessions){
+          if (existing.has(s.id)) continue;
+          const row = s.cond === '进行中' ? { ...s, cond: '中断' } : s;
+          await PracticeStore.put(row);
+          existing.add(s.id);
+          sessAdded++;
+        }
+        let keysMerged = 0;
+        for (const [k, incoming] of Object.entries(v.storage)){
+          if (k === 'chanlun.tags.catalog.v1') continue;
+          const cur = localStorage.getItem(k);
+          const res = MS.mergeStorageValue(k, cur, incoming);
+          if (res.changed){
+            try { localStorage.setItem(k, res.value); keysMerged++; } catch {}
+          }
+        }
+        const tagRes = v.tagCatalog && window.TagStore?.mergeImportedCatalog
+          ? window.TagStore.mergeImportedCatalog(v.tagCatalog)
+          : { added: 0 };
+        prEl('practiceStorageStatus').textContent = `全量合并恢复完成：新增 ${sessAdded} 局练习 · 合并 ${keysMerged} 项工作区数据${tagRes.added > 0 ? ` · 新增 ${tagRes.added} 个标签` : ''}（未覆盖本机已有记录）。`;
+        window.showToast?.(`✓ 已合并恢复 ${sessAdded} 局练习 · ${keysMerged} 项数据`, 'ok', 3200);
+        renderTrainerSessions(); renderTrainerStats();
+        if (typeof renderJournal === 'function') renderJournal();
+        window.CoverageUI?.scheduleRefresh?.();
+        return;
+      }
       const rows=prReadImport(doc);
       await PracticeStore.ready;
       if(trLocked())return;

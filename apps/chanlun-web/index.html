@@ -558,7 +558,8 @@
         <div id="practiceStorageStatus" class="note" role="status"></div>
         <div class="card-actions">
           <button type="button" class="btn btn-ghost" id="prExport">导出练习 JSON</button>
-          <label class="btn btn-ghost pr-import">导入 JSON<input id="prImport" type="file" accept=".json,application/json"></label>
+          <button type="button" class="btn btn-ghost" id="prFullBackup" title="一键导出全部练习、账本、题库、标签、断点、复盘覆盖与画线（不含同步 Token）">📦 全量备份</button>
+          <label class="btn btn-ghost pr-import" title="支持导入练习 JSON 或全量备份 JSON（安全合并，不覆盖已有数据）">导入 / 合并<input id="prImport" type="file" accept=".json,application/json"></label>
           <button type="button" class="btn btn-ghost btn-danger card-act-end" id="trStatsClear">清零战绩</button>
         </div>
       </section>

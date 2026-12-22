@@ -1518,9 +1518,68 @@
   };
 
   let _polishReady = false;
+  function setupRuntimeErrorGuard() {
+    const diag = window.__chanlunDiagnostics || (window.__chanlunDiagnostics = []);
+    let lastToastAt = 0;
+    const isBenign = msg => {
+      const s = String(msg || '');
+      return !s
+        || s === 'Script error.'
+        || s.includes('ResizeObserver loop')
+        || s.includes('AbortError')
+        || s.includes('The user aborted a request');
+    };
+    const record = (kind, msg, extra = {}) => {
+      if (isBenign(msg)) return;
+      const entry = {
+        at: new Date().toISOString(),
+        kind,
+        message: String(msg).slice(0, 300),
+        source: extra.source ? String(extra.source).split('/').pop() : '',
+        line: extra.line || 0,
+        col: extra.col || 0,
+        stack: extra.stack ? String(extra.stack).slice(0, 800) : '',
+      };
+      diag.push(entry);
+      if (diag.length > 20) diag.shift();
+      const now = Date.now();
+      if (now - lastToastAt < 15000) return;
+      lastToastAt = now;
+      window.showToast?.(`⚠ 脚本异常：${entry.message.slice(0, 56)}`, 'warn', {
+        ms: 6000,
+        action: {
+          label: '复制诊断',
+          onClick: () => {
+            const payload = JSON.stringify({
+              ua: navigator.userAgent,
+              href: location.pathname,
+              recentErrors: diag.slice(-5),
+            }, null, 2);
+            window.MarketShared?.copyText?.(payload);
+            window.showToast?.('✓ 已复制错误诊断信息', 'ok', 1800);
+          },
+        },
+      });
+    };
+    window.addEventListener('error', ev => {
+      record('error', ev?.message || ev?.error?.message, {
+        source: ev?.filename,
+        line: ev?.lineno,
+        col: ev?.colno,
+        stack: ev?.error?.stack,
+      });
+    });
+    window.addEventListener('unhandledrejection', ev => {
+      const r = ev?.reason;
+      const name = r?.name || '';
+      if (name === 'AbortError') return;
+      record('unhandledrejection', r?.message || String(r || ''), { stack: r?.stack });
+    });
+  }
   function setupUiPolish() {
     if (_polishReady) return;
     _polishReady = true;
+    setupRuntimeErrorGuard();
     setupToolbarPopovers();
     setupIndicatorCount();
     setupSideResizer();
