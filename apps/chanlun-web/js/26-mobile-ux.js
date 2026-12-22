@@ -46,9 +46,7 @@
     syncScheduled: false,
   };
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[ch]));
+  const esc = s => window.MarketShared.esc(s);
 
   function triggerResizeChart() {
     if (typeof alignPanes === 'function') requestAnimationFrame(() => alignPanes());

@@ -158,11 +158,7 @@
   ST.maPeriods = parseMaPeriods(ST.maStr);
 
   // ==================== Scoped Styles ====================
-  function ensureStyles() {
-    if (document.getElementById('traderReplayStyles')) return;
-    const st = document.createElement('style');
-    st.id = 'traderReplayStyles';
-    st.textContent = `
+  const ensureStyles = () => MS.injectStyleOnce('traderReplayStyles', `
       #traderReplayRoot{--trp-sat:env(safe-area-inset-top,0px);--trp-sab:env(safe-area-inset-bottom,0px);--trp-sal:env(safe-area-inset-left,0px);--trp-sar:env(safe-area-inset-right,0px);position:fixed;inset:0;height:100dvh;z-index:1090;background:#0b0e14;color:#e2e8f0;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;overscroll-behavior:contain;font-family:var(--font-sans,system-ui,-apple-system,sans-serif)}
       #traderReplayRoot[hidden],#traderReplayRoot [hidden]{display:none !important}
       #traderReplayRoot *{box-sizing:border-box}
@@ -352,9 +348,7 @@
         .trp-arena .trp-pane{display:none}
         .trp-arena .trp-pane.is-mob-active{display:flex;grid-column:1 !important;grid-row:1 !important}
       }
-    `;
-    document.head.appendChild(st);
-  }
+    `);
 
   // ==================== Annotations & Data Loading ====================
   async function loadAnnotations() {

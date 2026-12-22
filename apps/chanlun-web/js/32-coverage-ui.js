@@ -11,9 +11,7 @@
   const ATLAS_PREF_KEY = 'chanlun.cov.atlas.v1';
   const C = () => root.CoverageCore;
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[ch]));
+  const esc = s => window.MarketShared.esc(s);
 
   const getPracticeStore = () => (typeof PracticeStore !== 'undefined' ? PracticeStore : root.PracticeStore);
   const getKbinStore = () => (typeof KbinStore !== 'undefined' ? KbinStore : root.KbinStore);

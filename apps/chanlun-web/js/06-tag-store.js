@@ -7,9 +7,7 @@
   const J_KEY = 'chan_journal_v1';
   const TPL_KEY = 'chanlun.quick.templates.v1';
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
+  const esc = s => window.MarketShared.esc(s);
 
   const fmtPx = v => {
     const n = Number(v);

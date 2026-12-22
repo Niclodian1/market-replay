@@ -13,7 +13,7 @@
   const CRYPTO_SYMS = new Set(['BTC', 'ETH', 'SOL', 'PEPE', 'HYPE']);
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
   const MOD_KBD = IS_MAC ? '⌘K' : 'Ctrl K';
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = s => window.MarketShared.esc(s);
 
   // ---- 0. 统一图标集（统一 1.35px-1.4px 线宽矢量图标，替代风格分裂的 emoji） ----
   const UI_ICONS = {

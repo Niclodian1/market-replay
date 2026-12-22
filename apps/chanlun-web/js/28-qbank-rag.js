@@ -95,35 +95,9 @@
   const questionsOf = c => [...questions.values()].filter(q => q.caseId === c.id);
   const invalidateCaches = () => { featCache.clear(); pathCache.clear(); flagsCache.clear(); _flagsBuilt = false; };
 
-  function openDb() {
-    if (_db) return Promise.resolve(_db);
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('cases')) req.result.createObjectStore('cases', { keyPath: 'id' }); };
-      req.onsuccess = () => { _db = req.result; resolve(_db); };
-      req.onerror = () => reject(req.error);
-    });
-  }
-  async function dbAll() {
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('cases', 'readonly');
-      const req = tx.objectStore('cases').getAll();
-      tx.oncomplete = () => resolve(req.result || []);
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
-  }
-  async function dbPut(items) {
-    if (!items?.length) return;
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('cases', 'readwrite');
-      const store = tx.objectStore('cases');
-      for (const item of items) store.put(item);
-      tx.oncomplete = () => resolve();
-      tx.onerror = tx.onabort = () => reject(tx.error);
-    });
-  }
+  const _idb = MS.createIdbKv(DB_NAME, 1, [{ name: 'cases', keyPath: 'id' }]);
+  const dbAll = () => _idb.all('cases');
+  const dbPut = items => _idb.putMany('cases', items);
 
   async function syncStore(force = false) {
     const H = Hc();

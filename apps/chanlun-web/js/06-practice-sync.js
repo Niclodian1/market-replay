@@ -11,7 +11,7 @@
   const TOKEN_CREATE_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=chanlun-practice-sync';
 
   const Core = () => window.PracticeSyncCore;
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = s => window.MarketShared.esc(s);
 
   function genDeviceId() {
     return 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);

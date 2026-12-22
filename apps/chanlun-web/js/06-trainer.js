@@ -441,7 +441,6 @@ function applyBlind(on){
   if (on){
     if (!TR._blindAlgoSnap){
       TR._blindAlgoSnap = {
-        aiMa20: typeof AI_MA20_STATE !== 'undefined' && !!AI_MA20_STATE.on,
         macd3seg: typeof MACD3SEG !== 'undefined' && !!MACD3SEG.on,
         cover67: typeof COVER67_INDICATOR !== 'undefined' && !!COVER67_INDICATOR.on,
         v3: typeof MA20_V3 !== 'undefined' && !!MA20_V3.on,

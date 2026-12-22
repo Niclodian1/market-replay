@@ -252,7 +252,7 @@ function annHandleChartPick(param){
 function annAssessmentCard(d) {
   if(!annAssessmentActive())return '';
   const a=d?.assessment||{},cs=candlesFor('raw'),sg=ANN.sigs[ANN.idx];
-  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const esc = s => window.MarketShared.esc(s);
   const select=key=>{const [label,...options]=AnnotationForm.FIELDS[key];return `<label class="ann-form-field"><span>${label}（可选）</span><select data-assessment="${key}"><option value="">请选择</option>${options.map(v=>`<option${a[key]===v?' selected':''}>${v}</option>`).join('')}</select></label>`;};
   const input=(key,label,placeholder,type='text')=>`<label class="ann-form-field"><span>${label}</span><span class="ann-date-pick-row"><input type="${type}" ${type==='number'?'step="any" min="0"':'list="annReferenceBars"'} data-assessment="${key}" value="${esc(a[key])}" placeholder="${placeholder}">${AnnotationForm.ANCHORS[key]?`<button type="button" class="lab-btn" data-ann-pick="${key}">图上选择</button>`:''}</span></label>`;
   const dateCounts=new Map();for(const c of cs.slice(0,sg.i+1)){const t=AnnotationForm.stamp(c,activeTF);dateCounts.set(t,(dateCounts.get(t)||0)+1);}

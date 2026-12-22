@@ -414,9 +414,7 @@
   }
 
   // ---- 4. 浏览器交互层：复盘模式悬浮 HUD (#replayHud) + 悬停/固定详卡 (#replayHudPop) ----
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
+  const esc = s => window.MarketShared.esc(s);
 
   function fmtPx(v) {
     const n = Number(v);

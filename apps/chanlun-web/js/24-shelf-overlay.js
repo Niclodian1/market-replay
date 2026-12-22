@@ -38,9 +38,7 @@
     _clearArmedScope: '',
   };
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[ch]));
+  const esc = s => window.MarketShared.esc(s);
 
   const curSym = () => (typeof currentSym !== 'undefined' ? String(currentSym).toUpperCase() : 'BTC');
   const curTf = () => (typeof activeTF !== 'undefined' ? String(activeTF) : '1D');

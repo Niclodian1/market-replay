@@ -26,7 +26,7 @@
     },
   };
 
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = s => window.MarketShared.esc(s);
   const uid = p => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const blindNow = () => typeof trLocked === 'function' && trLocked();
   const curSymKey = () => (typeof currentSym !== 'undefined' && currentSym) ? currentSym : 'BTC';
