@@ -124,10 +124,12 @@
       }
     }
     ST.overPtag = !!window.isPostTradeTagOpen?.();
+    ST.overCd = !!window.isCryptoDrillOpen?.();
     const wasOpen = ST.open;
     ST.open = true;
     const el = ensureRoot();
     el.classList.toggle('is-over-ptag', ST.overPtag);
+    el.classList.toggle('is-over-cd', ST.overCd);
     renderFull();
     document.getElementById('tagStudioBtn')?.classList.add('open');
     if (!wasOpen && window.uiMotion?.openOverlay) {
@@ -145,13 +147,14 @@
   function closeTagStudio() {
     ST.open = false;
     ST.overPtag = false;
+    ST.overCd = false;
     ST.editingId = null;
     ST.editDraft = null;
     ST.deletingId = null;
     ST.armedPurgeKey = null;
     document.getElementById('tagStudioBtn')?.classList.remove('open');
     if (ST.rootEl) {
-      ST.rootEl.classList.remove('is-over-ptag');
+      ST.rootEl.classList.remove('is-over-ptag', 'is-over-cd');
       if (window.uiMotion?.closeOverlay) window.uiMotion.closeOverlay(ST.rootEl, { duration: 150 });
       else ST.rootEl.hidden = true;
     }
