@@ -528,6 +528,18 @@
             <input type="checkbox" id="trOnlyFlagged"> 只看错题
           </label>
         </div>
+        <div class="tr-hist-bar" id="trHistToolbar">
+          <div class="tr-hf-pills" id="trHistCondPills" role="tablist" aria-label="按状态筛选历史练习">
+            <button type="button" class="tr-hf-pill is-on" data-tr-cond="all">全部</button>
+            <button type="button" class="tr-hf-pill" data-tr-cond="done">完成</button>
+            <button type="button" class="tr-hf-pill" data-tr-cond="interrupted">中断</button>
+            <button type="button" class="tr-hf-pill" data-tr-cond="abandoned">放弃</button>
+          </div>
+          <div class="tr-hf-right">
+            <input type="search" id="trHistSearch" class="tr-hf-inp" placeholder="筛选品种…" aria-label="按品种筛选历史练习" autocomplete="off">
+            <button type="button" class="btn btn-ghost tr-hf-clean" id="trCleanAbortedBtn" hidden title="批量清理中断与放弃的未完成局（6 秒内可撤销）">清理中断/放弃</button>
+          </div>
+        </div>
         <div id="trHistory"></div>
         <details id="practiceBatch" class="pr-review">
           <summary>批次分析</summary>

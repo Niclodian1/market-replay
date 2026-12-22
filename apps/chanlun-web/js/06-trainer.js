@@ -1539,6 +1539,21 @@ function updatePracticeCount(){
   window.CoverageUI?.scheduleRefresh?.();
 }
 let prHistoryLimit=40;
+let trHistCondFilter = 'all';
+let trHistQuery = '';
+function filterTrainerHistoryBySym(sym){
+  trHistCondFilter = 'all';
+  trHistQuery = String(sym || '').trim();
+  const inp = document.getElementById('trHistSearch');
+  if (inp) inp.value = trHistQuery;
+  const onlyChk = document.getElementById('trOnlyFlagged');
+  if (onlyChk) onlyChk.checked = false;
+  document.querySelectorAll('#trHistCondPills [data-tr-cond]').forEach(b => b.classList.toggle('is-on', b.dataset.trCond === 'all'));
+  prHistoryLimit = 40;
+  renderTrainerSessions();
+  document.getElementById('trHistToolbar')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+}
+window.filterTrainerHistoryBySym = filterTrainerHistoryBySym;
 function renderTrainerSessions(){
   updatePracticeCount();
   window.TagStore?.refreshTagBadges?.();
@@ -1547,12 +1562,40 @@ function renderTrainerSessions(){
   const prevExpanded = new Set([...box.querySelectorAll('.ts-item.is-expanded')].map(el => el.dataset.tsid));
   if(prEl('practiceBatch')?.open&&!trLocked())prRenderBatch();
   const only = !!document.getElementById('trOnlyFlagged')?.checked;
-  let arr = tsLoad();
+  const allArr = tsLoad();
+  const cntDone = allArr.filter(s => s.cond === '完成' || s.cond === '爆仓').length;
+  const cntInt = allArr.filter(s => s.cond === '中断').length;
+  const cntAb = allArr.filter(s => s.cond === '放弃').length;
+  const cntUnfinished = cntInt + cntAb;
+  const pillCounts = { all: allArr.length, done: cntDone, interrupted: cntInt, abandoned: cntAb };
+  document.querySelectorAll('#trHistCondPills [data-tr-cond]').forEach(b => {
+    const k = b.dataset.trCond;
+    const baseLbl = { all: '全部', done: '完成', interrupted: '中断', abandoned: '放弃' }[k] || k;
+    const c = pillCounts[k] || 0;
+    b.textContent = c > 0 ? `${baseLbl} ${c}` : baseLbl;
+    b.classList.toggle('is-on', k === trHistCondFilter);
+  });
+  const cleanBtn = document.getElementById('trCleanAbortedBtn');
+  if (cleanBtn) {
+    cleanBtn.hidden = cntUnfinished === 0;
+    if (cleanBtn.dataset.armed !== '1') {
+      cleanBtn.textContent = `清理中断/放弃 (${cntUnfinished})`;
+    }
+  }
+  const q = trHistQuery.trim().toLowerCase();
+  let arr = allArr;
   if (only) arr = arr.filter(s => s.flag);
+  if (trHistCondFilter === 'done') arr = arr.filter(s => s.cond === '完成' || s.cond === '爆仓');
+  else if (trHistCondFilter === 'interrupted') arr = arr.filter(s => s.cond === '中断');
+  else if (trHistCondFilter === 'abandoned') arr = arr.filter(s => s.cond === '放弃');
+  if (q) arr = arr.filter(s => String(s.sym || '').toLowerCase().includes(q) || String(s.tf || '').toLowerCase().includes(q) || String(s.drill || '').toLowerCase().includes(q));
   if (!arr.length){
-    box.innerHTML = only
-      ? '<div class="ts-empty">暂无错题。在任意已完成的练习局中点「标记错题」即可归档。</div>'
-      : '<div class="ts-empty">暂无历史练习局。<div class="ts-empty-cta"><button type="button" class="btn btn-outline ts-mini" data-start-trainer>▶ 开始第一局盲测</button></div></div>';
+    const hasFilter = only || trHistCondFilter !== 'all' || !!q;
+    box.innerHTML = hasFilter && allArr.length
+      ? `<div class="ts-empty">当前筛选条件下暂无匹配记录。<div class="ts-empty-cta"><button type="button" class="btn btn-outline ts-mini" data-hist-reset-filter>重置筛选</button></div></div>`
+      : (only
+        ? '<div class="ts-empty">暂无错题。在任意已完成的练习局中点「标记错题」即可归档。</div>'
+        : '<div class="ts-empty">暂无历史练习局。<div class="ts-empty-cta"><button type="button" class="btn btn-outline ts-mini" data-start-trainer>▶ 开始第一局盲测</button></div></div>');
     return;
   }
   box.innerHTML = arr.slice(0,prHistoryLimit).map(s => {
@@ -1631,6 +1674,7 @@ function renderTrainerSessions(){
           <button class="btn ts-mini" data-act="retry" title="用同一品种/级别/起点再盲练一局">🔄 同区间重练</button>
           <button class="btn ts-mini" data-act="flag">${s.flag ? '☆ 取消错题' : '⭐ 标记错题'}</button>
           ${nPos > 0 ? `<button class="btn ts-mini" data-act="curate" title="挑选本局有价值的交易，经人工核对收入题库">📥 核对入题库</button>` : ''}
+          <button class="btn ts-mini ts-del-btn" data-act="delete" title="删除本局记录（支持 6 秒内撤销）">🗑 删除</button>
         </div>
       </div>
     </div>`;
@@ -1888,6 +1932,7 @@ function setupTrainer(){
   document.getElementById('trHistory')?.addEventListener('click', async e => {
     if (e.target.closest('[data-start-trainer]')){ openTrainerConfig(); return; }
     if(e.target.closest('[data-history-more]')){prHistoryLimit+=40;renderTrainerSessions();return;}
+    if(e.target.closest('[data-hist-reset-filter]')){filterTrainerHistoryBySym('');return;}
     const act = e.target.closest('[data-act]');
     if (act){
       const item = act.closest('.ts-item');
@@ -1908,6 +1953,26 @@ function setupTrainer(){
       if (act.dataset.act === 'edit-tag'){
         e.stopPropagation();
         window.PostTradeTagCard?.openForSessionPos?.(s.id, act.dataset.pk || '');
+        return;
+      }
+      if (act.dataset.act === 'delete'){
+        e.stopPropagation();
+        const full = typeof PracticeStore.getFull === 'function' ? ((await PracticeStore.getFull(s.id)) || s) : s;
+        await PracticeStore.remove(s.id);
+        renderTrainerStats();
+        renderTrainerSessions();
+        window.showToast?.(`🗑 已删除 ${s.sym || ''} ${s.tf || ''}（${s.cond || ''}）`, 'info', {
+          ms: 6000,
+          action: {
+            label: '撤销',
+            onClick: async () => {
+              await PracticeStore.put(full);
+              renderTrainerStats();
+              renderTrainerSessions();
+              window.showToast?.('✓ 已撤销删除', 'ok', 1800);
+            },
+          },
+        });
         return;
       }
       if (act.dataset.act === 'flag'){
@@ -1939,6 +2004,62 @@ function setupTrainer(){
     }
   });
   document.getElementById('trOnlyFlagged')?.addEventListener('change', renderTrainerSessions);
+  document.getElementById('trHistCondPills')?.addEventListener('click', e => {
+    const b = e.target.closest('[data-tr-cond]');
+    if (!b) return;
+    trHistCondFilter = b.dataset.trCond || 'all';
+    prHistoryLimit = 40;
+    renderTrainerSessions();
+  });
+  document.getElementById('trHistSearch')?.addEventListener('input', e => {
+    trHistQuery = e.target.value || '';
+    prHistoryLimit = 40;
+    renderTrainerSessions();
+  });
+  {
+    let cleanArmTimer = 0;
+    const cleanBtn = document.getElementById('trCleanAbortedBtn');
+    cleanBtn?.addEventListener('click', async () => {
+      if (trLocked()) return;
+      const targets = tsLoad().filter(s => s && (s.cond === '中断' || s.cond === '放弃'));
+      if (!targets.length) return;
+      if (cleanBtn.dataset.armed !== '1'){
+        cleanBtn.dataset.armed = '1';
+        cleanBtn.classList.add('is-armed');
+        cleanBtn.textContent = `确认清理 ${targets.length} 局?`;
+        clearTimeout(cleanArmTimer);
+        cleanArmTimer = setTimeout(() => {
+          cleanBtn.dataset.armed = '';
+          cleanBtn.classList.remove('is-armed');
+          renderTrainerSessions();
+        }, 3500);
+        return;
+      }
+      clearTimeout(cleanArmTimer);
+      cleanBtn.dataset.armed = '';
+      cleanBtn.classList.remove('is-armed');
+      const backups = [];
+      for (const s of targets){
+        const full = typeof PracticeStore.getFull === 'function' ? ((await PracticeStore.getFull(s.id)) || s) : s;
+        backups.push(full);
+        await PracticeStore.remove(s.id);
+      }
+      renderTrainerStats();
+      renderTrainerSessions();
+      window.showToast?.(`🧹 已清理 ${backups.length} 局中断/放弃记录`, 'info', {
+        ms: 6000,
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            for (const row of backups) await PracticeStore.put(row);
+            renderTrainerStats();
+            renderTrainerSessions();
+            window.showToast?.(`✓ 已恢复 ${backups.length} 局记录`, 'ok', 1800);
+          },
+        },
+      });
+    });
+  }
   // 练习模式切换：随机行情盲测 vs 题库真题盲练（含实盘真题）
   let trSrcMode = 'random';
   const syncTrSourceMode = mode => {
@@ -2011,7 +2132,9 @@ function setupTrainer(){
     const clrBtn = document.getElementById('trStatsClear');
     clrBtn?.addEventListener('click', async () => {
       if (trLocked()) return;
-      const prevSessions = JSON.parse(JSON.stringify(PracticeStore.list(true) || []));
+      const prevSessions = JSON.parse(JSON.stringify(
+        (typeof PracticeStore.getAllFull === 'function' ? await PracticeStore.getAllFull() : PracticeStore.list(true)) || []
+      ));
       const prevStatsRaw = localStorage.getItem(TRKEY);
       if (!prevSessions.length && !prevStatsRaw) return;
       if (clrBtn.dataset.armed !== '1') {
