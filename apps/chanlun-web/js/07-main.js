@@ -102,8 +102,19 @@ if (typeof IS_LWC_V5 === 'undefined' || !IS_LWC_V5){
 // 价格格式化: 自适应精度(PEPE 等微价币 ≥0.01 显示4位, 否则8位; 常规价格1位)
 const fmt = n => {
   n = Number(n);
-  const d = Math.abs(n) >= 1 ? 1 : Math.abs(n) >= 0.01 ? 4 : 8;
-  return n.toLocaleString('en-US', { maximumFractionDigits: d });
+  if (!Number.isFinite(n)) return String(n);
+  const abs = Math.abs(n);
+  const d = abs >= 1 ? 1 : abs >= 0.01 ? 4 : 8;
+  const neg = n < 0;
+  let s = (neg ? -n : n).toFixed(d);
+  if (d > 0) s = s.replace(/\.?0+$/, '');
+  const dot = s.indexOf('.');
+  const intLen = dot < 0 ? s.length : dot;
+  if (intLen <= 3) return (neg && s !== '0' ? '-' : '') + s;
+  let i = intLen % 3;
+  let out = i > 0 ? s.slice(0, i) : '';
+  for (; i < intLen; i += 3) out += (out ? ',' : '') + s.slice(i, i + 3);
+  return (neg ? '-' : '') + out + (dot < 0 ? '' : s.slice(dot));
 };
 // 信号悬停详情卡(fixed 定位跟随光标): 展示买卖点/背驰/盘整/交易的完整生成依据
 const pointCardEl = document.createElement('div');
@@ -165,13 +176,21 @@ requestAnimationFrame(_refreshChartGeom);
 
 // 图例默认回退最新一根 K 线(告别 "BTC/USD — —" 空白态)，光标移入则实时跟踪悬停 K 线
 let _lastLegendTime = null;
+let _legendEls = null;
 function renderLegendBar(bar){
-  const oh = document.getElementById('legendOhlc');
-  const ch = document.getElementById('legendChg');
-  const dt = document.getElementById('legendDate');
+  if (!_legendEls || !_legendEls.oh?.isConnected){
+    _legendEls = {
+      oh: document.getElementById('legendOhlc'),
+      ch: document.getElementById('legendChg'),
+      dt: document.getElementById('legendDate'),
+    };
+  }
+  const { oh, ch, dt } = _legendEls;
   if (!oh || !ch || !dt) return;
-  const cs = candlesFor(activeView);
-  const d = bar || (cs.length ? cs[cs.length - 1] : null);
+  const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView) : null;
+  const cs = vf ? vf.bars : candlesFor(activeView);
+  const len = vf ? vf.len : cs.length;
+  const d = bar || (len ? cs[len - 1] : null);
   if (!d){
     _lastLegendTime = null;
     oh.textContent = '—'; _ohNodes = null;
@@ -180,14 +199,15 @@ function renderLegendBar(bar){
     return;
   }
   const nodes = _ensureOhlcNodes(oh);
-  dt.textContent = fmtTime(d.time);
+  const blind = typeof trLocked === 'function' && trLocked();
+  if (!blind) dt.textContent = fmtTime(d.time);
   if (typeof window.updateLegendFgi === 'function') window.updateLegendFgi(d.time);
   nodes.o.textContent = fmt(d.open);
   nodes.h.textContent = fmt(d.high);
   nodes.l.textContent = fmt(d.low);
   nodes.c.textContent = fmt(d.close);
-  const i = idxMap[d.time];
-  const prev = (i > 0 && i < cs.length && cs[i]?.time === d.time) ? cs[i - 1]?.close : null;
+  const i = bar ? idxMap[d.time] : (len - 1);
+  const prev = (i > 0 && i < len && cs[i]?.time === d.time) ? cs[i - 1]?.close : null;
   if (prev){
     const pct = (d.close - prev) / prev * 100;
     ch.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
@@ -658,7 +678,14 @@ function setSideTab(tab){
     }
   });
   const tabsEl = document.getElementById('sideTabs');
-  if (tabsEl) window.uiMotion?.syncTabIndicator?.(tabsEl, '.side-tab.active', !changed);
+  if (tabsEl && window.uiMotion?.syncTabIndicator){
+    if (setSideTab._indRaf) cancelAnimationFrame(setSideTab._indRaf);
+    const instant = !changed;
+    setSideTab._indRaf = requestAnimationFrame(() => {
+      setSideTab._indRaf = 0;
+      window.uiMotion?.syncTabIndicator?.(tabsEl, '.side-tab.active', instant);
+    });
+  }
 }
 document.getElementById('sideTabs')?.addEventListener('click', e => {
   const b = e.target.closest('[data-side-tab]');

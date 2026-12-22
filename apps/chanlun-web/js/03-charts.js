@@ -326,23 +326,50 @@ function sma(closes, period){
   }
   return out;
 }
-function rebuildMA(append = false){
+const _smaFullCache = new WeakMap();
+function _getCachedSmaArray(fullBars, period){
+  let byP = _smaFullCache.get(fullBars);
+  if (!byP){ byP = Object.create(null); _smaFullCache.set(fullBars, byP); }
+  let arr = byP[period];
+  if (arr && arr.length === fullBars.length) return arr;
+  const n = fullBars.length;
+  arr = new Float64Array(n);
+  arr.fill(NaN);
+  let sum = 0;
+  for (let i = 0; i < n; i++){
+    sum += fullBars[i].close;
+    if (i >= period) sum -= fullBars[i - period].close;
+    if (i >= period - 1) arr[i] = sum / period;
+  }
+  byP[period] = arr;
+  return arr;
+}
+function rebuildMA(mode = false, prevLen = 0){
   const periods = parseMaPeriods();
-  const cs = candlesFor(activeView);
+  const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView) : null;
+  const fullBars = vf ? vf.bars : candlesFor(activeView);
+  const n = vf ? vf.len : fullBars.length;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
-  const appendMA=append===true&&maSeries.length===periods.length&&maSeries.every((item,i)=>item.period===periods[i]);
-  if(appendMA){
-    const bar=cs.at(-1);
-    for(const {period,series} of maSeries){
-      if(cs.length<period)continue;
-      let sum=0;
-      for(let i=cs.length-period;i<cs.length;i++)sum+=cs[i].close;
-      series.update({time:bar.time,value:sum/period});
+  const winEndRaw = typeof chartWinEnd === 'function' ? chartWinEnd() : n;
+  const winEnd = (winEndRaw > winOff && winEndRaw <= n) ? winEndRaw : n;
+  const samePeriods = maSeries.length === periods.length && maSeries.every((item, i) => item.period === periods[i]);
+  const isAppend = (mode === true || mode === 'append') && samePeriods && winEnd === n && n > 0;
+  const isPop = mode === 'pop' && samePeriods && winEnd === n && prevLen === n + 1;
+  if (isAppend){
+    const lastIdx = n - 1;
+    const barTime = fullBars[lastIdx].time;
+    for (const { period, series } of maSeries){
+      if (n < period) continue;
+      const vals = _getCachedSmaArray(fullBars, period);
+      const v = vals[lastIdx];
+      if (!Number.isNaN(v)) series.update({ time: barTime, value: v });
     }
-  }else{
-    const n = cs.length;
-    const closes = new Float64Array(n);
-    for (let i = 0; i < n; i++) closes[i] = cs[i].close;
+  } else if (isPop){
+    for (const { period, series } of maSeries){
+      // Only pop if the removed bar at index (prevLen - 1) actually had an MA point (>= period - 1)
+      if (prevLen >= period && typeof series.pop === 'function') series.pop(1);
+    }
+  } else {
     // 复用已有 series, 多退少补
     while (maSeries.length < periods.length){
       const s = _addLineSeries(chart, {
@@ -358,11 +385,17 @@ function rebuildMA(append = false){
     periods.forEach((p, i) => {
       const item = maSeries[i];
       item.period = p;
-      item.series.applyOptions({ color: MA_COLORS[i % MA_COLORS.length] });
-      const vals = sma(closes, p);
-      const pts = [];
-      for (let j = winOff; j < n; j++){
-        if (vals[j] != null) pts.push({ time: cs[j].time, value: vals[j] });
+      const col = MA_COLORS[i % MA_COLORS.length];
+      if (item._color !== col){
+        item._color = col;
+        item.series.applyOptions({ color: col });
+      }
+      const vals = _getCachedSmaArray(fullBars, p);
+      const startJ = Math.max(winOff, p - 1);
+      const cnt = Math.max(0, winEnd - startJ);
+      const pts = new Array(cnt);
+      for (let j = startJ, k = 0; j < winEnd; j++, k++){
+        pts[k] = { time: fullBars[j].time, value: vals[j] };
       }
       item.series.setData(pts);
     });
@@ -378,12 +411,16 @@ function rebuildMA(append = false){
   if (typeof ma20AIRefresh === 'function') ma20AIRefresh();
 }
 // 左上角 MA 图例: 颜色色块 + 周期, 与 MA_COLORS 顺序一致; MA 关闭或留空时隐藏
+let _lastMaLegendSig = null;
 function renderMaLegend(){
   const el = document.getElementById('legendMa');
   if (!el) return;
   const btn = document.querySelector('#overlayToggle button[data-ov="ma"]');
   const on = !btn || btn.classList.contains('active');
   const periods = parseMaPeriods();
+  const sig = on ? periods.join(',') : '';
+  if (_lastMaLegendSig === sig) return;
+  _lastMaLegendSig = sig;
   if (!on || !periods.length){ el.innerHTML = ''; return; }
   el.innerHTML = periods.map((p, i) =>
     `<span class="ma-item"><i style="background:${MA_COLORS[i % MA_COLORS.length]}"></i>MA${p}</span>`).join('');

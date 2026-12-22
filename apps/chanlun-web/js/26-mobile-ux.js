@@ -264,8 +264,52 @@
     if (prevActive !== active) triggerResizeChart();
     if (!active) { stopHoldRepeat(); return; }
 
+    // Fast path during stepping when no open positions exist and thumb bar buttons are unchanged
+    const hasPos = typeof positions !== 'undefined' && Array.isArray(positions) && positions.length > 0;
+    if (!hasPos && trOn) {
+      const revealed0 = document.getElementById('trainerAgain')?.style.display !== 'none';
+      const decOn0 = document.getElementById('trainerDecision')?.style.display !== 'none';
+      const drillEl0 = document.getElementById('trainerDrillBtn');
+      const drillOn0 = !!(drillEl0 && drillEl0.style.display !== 'none' && !drillEl0.disabled);
+      const fastMode = revealed0 ? 'revealed' : 'trainer';
+      const btnSig = `t|${revealed0?1:0}|${decOn0?1:0}|${drillOn0?1:0}`;
+      if (bar.dataset.mtbMode === fastMode && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
+        const progRaw = document.getElementById('trainerProgress')?.textContent?.trim() || '0/200';
+        const progShort = progRaw.split('·')[0].trim();
+        const elapsed = document.getElementById('trainerElapsed')?.textContent?.trim() || '00:00';
+        const progEl = bar._mtbProgEl?.isConnected ? bar._mtbProgEl : (bar._mtbProgEl = bar.querySelector('[data-mtb-prog]'));
+        const progTxt = revealed0 ? `已揭示 · ${progShort}` : progShort;
+        if (progEl && progEl.textContent !== progTxt) progEl.textContent = progTxt;
+        const elapsedEl = bar._mtbElapsedEl?.isConnected ? bar._mtbElapsedEl : (bar._mtbElapsedEl = bar.querySelector('[data-mtb-elapsed]'));
+        if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
+        return;
+      }
+      bar._mtbBtnSig = btnSig;
+    } else if (!hasPos && rpOn) {
+      const isPlaying0 = (document.getElementById('replayPlay')?.textContent || '').includes('暂停');
+      const spd0 = typeof window.getReplaySpeed === 'function' ? window.getReplaySpeed() : 1;
+      const rpDrillEl0 = document.getElementById('replayDrillBtn');
+      const rpDrillOn0 = !!(rpDrillEl0 && rpDrillEl0.style.display !== 'none' && !rpDrillEl0.disabled);
+      const btnSig = `r|${isPlaying0?1:0}|${spd0}|${rpDrillOn0?1:0}`;
+      if (bar.dataset.mtbMode === 'replay' && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
+        const dateVal = document.getElementById('replayDate')?.value || '';
+        const dateShort = dateVal ? dateVal.slice(2, 10) : '选日期';
+        const dTxt = bar._mtbDateTxtEl?.isConnected ? bar._mtbDateTxtEl : (bar._mtbDateTxtEl = bar.querySelector('[data-mtb-date-txt]'));
+        const nextDateTxt = `📅 ${dateShort}`;
+        if (dTxt && dTxt.textContent !== nextDateTxt) dTxt.textContent = nextDateTxt;
+        const dInp = bar._mtbDateInpEl?.isConnected ? bar._mtbDateInpEl : (bar._mtbDateInpEl = bar.querySelector('[data-mtb-date]'));
+        const nextDateVal = dateVal.slice(0, 10);
+        if (dInp && dInp.value !== nextDateVal) dInp.value = nextDateVal;
+        return;
+      }
+      bar._mtbBtnSig = btnSig;
+    } else {
+      bar._mtbBtnSig = '';
+    }
+
     const pnlInfo = liveOpenPnlSummary();
     const cancelPos = typeof window.latestCancellableOpenPos === 'function' ? window.latestCancellableOpenPos() : null;
+    bar._mtbFlatReady = !hasPos && !pnlInfo && !cancelPos;
     const pnlHtml = pnlInfo
       ? `<button type="button" class="mtb-pill ${pnlInfo.pnl >= 0 ? 'is-up' : 'is-dn'}" data-mtb="pos-pop" title="点击快捷减仓 / 保本 / 全平">${esc(pnlInfo.text.replace(' · ', ' '))}</button>`
       : '';
@@ -289,12 +333,12 @@
       const drillEl = document.getElementById('trainerDrillBtn');
       const drillOn = !!(drillEl && drillEl.style.display !== 'none' && !drillEl.disabled);
       const statusHtml = revealed
-        ? `<span class="mtb-pill">已揭示 · ${esc(progShort)}</span>
+        ? `<span class="mtb-pill" data-mtb-prog></span>
             <span class="mtb-pill" data-mtb-elapsed></span>
             <span class="mtb-spacer"></span>
             <button type="button" class="mtb-mini" data-mtb="practice">战绩</button>
             <button type="button" class="mtb-mini" data-mtb="trade">复盘明细</button>`
-        : `<span class="mtb-pill">${esc(progShort)}</span>
+        : `<span class="mtb-pill" data-mtb-prog></span>
             ${pnlHtml || '<span class="mtb-pill" data-mtb-elapsed></span>'}
             <span class="mtb-zoom-grp" aria-label="缩放K线">
               <button type="button" class="mtb-zbtn" data-mtb="zoom-out" title="缩小K线">−</button>
@@ -312,6 +356,9 @@
         : `${tradeButtons}
            <button type="button" class="mtb-btn is-next" data-mtb="tr-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>`;
       syncThumbContents(bar, revealed ? 'revealed' : 'trainer', statusHtml, actionsHtml, positionHtml);
+      const progEl = bar.querySelector('[data-mtb-prog]');
+      const progTxt = revealed ? `已揭示 · ${progShort}` : progShort;
+      if (progEl && progEl.textContent !== progTxt) progEl.textContent = progTxt;
       const elapsedEl = bar.querySelector('[data-mtb-elapsed]');
       if (elapsedEl && elapsedEl.textContent !== elapsed) elapsedEl.textContent = elapsed;
     } else {
@@ -325,8 +372,8 @@
       const rpDrillEl = document.getElementById('replayDrillBtn');
       const rpDrillOn = !!(rpDrillEl && rpDrillEl.style.display !== 'none' && !rpDrillEl.disabled);
       const statusHtml = `<label class="mtb-pill is-btn mtb-date-pill" title="点击跳转到任意历史日期">
-            <span>📅 ${esc(dateShort)}</span>
-            <input type="date" class="mtb-date-inp" data-mtb-date value="${esc(dateVal.slice(0, 10))}" aria-label="选择复盘日期">
+            <span data-mtb-date-txt></span>
+            <input type="date" class="mtb-date-inp" data-mtb-date aria-label="选择复盘日期">
           </label>
           ${pnlHtml}
           <span class="mtb-zoom-grp" aria-label="缩放K线">
@@ -342,6 +389,12 @@
       syncThumbContents(bar, 'replay', statusHtml, `${tradeButtons}
         <button type="button" class="mtb-btn is-step" data-mtb="rp-prev" aria-label="上一根">◀</button>
         <button type="button" class="mtb-btn is-next" data-mtb="rp-next" title="点按前进 1 根，长按连续推进">▶ 下一根</button>`, positionHtml);
+      const dTxt = bar.querySelector('[data-mtb-date-txt]');
+      const nextDateTxt = `📅 ${dateShort}`;
+      if (dTxt && dTxt.textContent !== nextDateTxt) dTxt.textContent = nextDateTxt;
+      const dInp = bar.querySelector('[data-mtb-date]');
+      const nextDateVal = dateVal.slice(0, 10);
+      if (dInp && dInp.value !== nextDateVal) dInp.value = nextDateVal;
     }
   }
 

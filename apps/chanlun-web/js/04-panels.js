@@ -15,12 +15,14 @@ function buildMarkers(v){
     fastFor(v, pivotMode).forEach(x => fastTimes.add(x.t));
   }
 
-  topMarks(v).forEach(x => {
-    if (layers.fractals && !sellTimes.has(x.time) && !fastTimes.has(x.time)) out.push({ time:x.time, position:'aboveBar', color:T.top, shape:'arrowDown', text:'', size:1 });
-  });
-  botMarks(v).forEach(x => {
-    if (layers.fractals && !fastTimes.has(x.time)) out.push({ time:x.time, position:'belowBar', color:T.bottom, shape:'arrowUp', text:'', size:1 });
-  });
+  if (layers.fractals){
+    topMarks(v).forEach(x => {
+      if (!sellTimes.has(x.time) && !fastTimes.has(x.time)) out.push({ time:x.time, position:'aboveBar', color:T.top, shape:'arrowDown', text:'', size:1 });
+    });
+    botMarks(v).forEach(x => {
+      if (!fastTimes.has(x.time)) out.push({ time:x.time, position:'belowBar', color:T.bottom, shape:'arrowUp', text:'', size:1 });
+    });
+  }
   if (layers.buys) buysFor(v, pivotMode).forEach(b => {
     out.push({ time:b.t, position:'aboveBar', color:kindColor(b.k), shape:'circle', text:b.k, size:1 });
   });
@@ -85,10 +87,11 @@ function buildMarkers(v){
   return out;
 }
 
-function buildVolData(v, startIdx = 0){
-  const T = t(), cs = candlesFor(v), vols = volArrFor(v);
+function buildVolData(v, startIdx = 0, endIdx = null){
+  const T = t(), vf = visibleFrameInfo(v), cs = vf.bars, vols = rawVolArrFor(v);
   const upCol = T.up + '99', dnCol = T.down + '99';
-  const n = cs.length, a = Math.max(0, startIdx | 0);
+  const n = endIdx == null ? vf.len : Math.min(vf.len, endIdx | 0);
+  const a = Math.max(0, startIdx | 0);
   const out = new Array(Math.max(0, n - a));
   for (let i = a, j = 0; i < n; i++, j++){
     const c = cs[i];
@@ -97,10 +100,11 @@ function buildVolData(v, startIdx = 0){
   return out;
 }
 
-function buildMacdData(v, startIdx = 0){
-  const T = t(), m = macdFor(v), cs = candlesFor(v);
+function buildMacdData(v, startIdx = 0, endIdx = null){
+  const T = t(), m = rawMacdFor(v), vf = visibleFrameInfo(v), cs = vf.bars;
   const upCol = T.up, dnCol = T.down;
-  const n = cs.length, a = Math.max(0, startIdx | 0), len = Math.max(0, n - a);
+  const n = endIdx == null ? vf.len : Math.min(vf.len, endIdx | 0);
+  const a = Math.max(0, startIdx | 0), len = Math.max(0, n - a);
   const hist = new Array(len), diff = new Array(len), dea = new Array(len);
   const mh = m.hist, md = m.diff, me = m.dea;
   for (let i = a, j = 0; i < n; i++, j++){
@@ -195,7 +199,21 @@ function buildMaps(v, append = false){
   });
 }
 
-let _applySeriesRaf = 0, _renderedCandleFrame = null;
+let _applySeriesRaf = 0, _renderedCandleFrame = null, _lastRenderedMarkers = null;
+function _markersEqual(a, b){
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++){
+    const x = a[i], y = b[i];
+    if (x.time !== y.time || x.position !== y.position || x.color !== y.color
+        || x.shape !== y.shape || x.text !== y.text || x.size !== y.size) return false;
+  }
+  return true;
+}
+window.__resetIncrementalCache = () => {
+  _renderedCandleFrame = null;
+  _lastRenderedMarkers = null;
+};
 // 单次合批 setMarkers 守卫: 防止 rebuildMA → cover67 / ma20v3 / macd3seg 在一次刷新里重复跑 3~4 遍 buildMarkers + setMarkers
 window._batchingMarkers = false;
 function applySeries(opts = {}){
@@ -203,40 +221,70 @@ function applySeries(opts = {}){
   window._batchingMarkers = true;
   if (_applySeriesRaf) cancelAnimationFrame(_applySeriesRaf);
   try {
-    const v = activeView, cs = candlesFor(v), bar = cs.at(-1), previous = _renderedCandleFrame;
-    const win = typeof chartSliceRange === 'function' ? chartSliceRange(cs.length) : { start: 0, end: cs.length };
-    const winStart = win.start;
-    const append = !!(opts.step && trLocked() && previous?.view === v && previous.theme === themeKey() &&
-      previous.winStart === winStart &&
-      cs.length === previous.length + 1 && cs[winStart] === previous.first && cs.at(-2) === previous.last);
+    const v = activeView;
+    const vf = visibleFrameInfo(v);
+    const fullBars = vf.bars, visLen = vf.len;
+    const previous = _renderedCandleFrame;
+    const win = typeof chartSliceRange === 'function' ? chartSliceRange(visLen) : { start: 0, end: visLen };
+    const winStart = win.start, winEnd = win.end;
+    const firstBar = winEnd > winStart ? fullBars[winStart] : null;
+    const bar = winEnd > winStart ? fullBars[winEnd - 1] : null;
+    const sameCtx = !!(opts.step && previous && previous.view === v && previous.theme === themeKey()
+      && previous.fullBars === fullBars && previous.winStart === winStart
+      && winEnd === visLen && previous.winEnd === previous.length
+      && firstBar && firstBar === previous.first);
+    const append = sameCtx && visLen === previous.length + 1 && visLen >= 2 && fullBars[visLen - 2] === previous.last;
+    const canPop = sameCtx && visLen === previous.length - 1 && visLen > winStart
+      && typeof candleSeries.pop === 'function'
+      && typeof volumeSeries.pop === 'function'
+      && typeof macdHistSeries.pop === 'function'
+      && typeof macdLineSeries.pop === 'function'
+      && typeof macdSignalSeries.pop === 'function';
+    const incMode = append ? 'append' : (canPop ? 'pop' : false);
     let md = null;
     if (append){
-      const T = t(), i = cs.length - 1, m = macdFor(v);
+      const T = t(), i = visLen - 1, m = rawMacdFor(v), vols = rawVolArrFor(v);
       candleSeries.update(bar);
-      volumeSeries.update({ time: bar.time, value: volArrFor(v)[i], color: (bar.close >= bar.open ? T.up : T.down) + '99' });
+      volumeSeries.update({ time: bar.time, value: vols[i], color: (bar.close >= bar.open ? T.up : T.down) + '99' });
       macdHistSeries.update({ time: bar.time, value: m.hist[i], color: m.hist[i] >= 0 ? T.up : T.down });
       macdLineSeries.update({ time: bar.time, value: m.diff[i] });
       macdSignalSeries.update({ time: bar.time, value: m.dea[i] });
+    } else if (canPop){
+      candleSeries.pop(1);
+      volumeSeries.pop(1);
+      macdHistSeries.pop(1);
+      macdLineSeries.pop(1);
+      macdSignalSeries.pop(1);
     } else {
-      const sliceCs = winStart > 0 ? cs.slice(winStart) : cs;
+      const sliceCs = (winStart > 0 || winEnd < fullBars.length) ? fullBars.slice(winStart, winEnd) : fullBars;
       candleSeries.setData(sliceCs);
-      volumeSeries.setData(buildVolData(v, winStart));
-      md = buildMacdData(v, winStart);
+      volumeSeries.setData(buildVolData(v, winStart, winEnd));
+      md = buildMacdData(v, winStart, winEnd);
       macdHistSeries.setData(md.hist);
       macdLineSeries.setData(md.diff);
       macdSignalSeries.setData(md.dea);
+      _lastRenderedMarkers = null;
     }
-    buildMaps(v, append);
-    rebuildMA(append);
-    if (!append && typeof applyPriceFormats === 'function') applyPriceFormats(cs, md);
+    buildMaps(v, !!incMode);
+    rebuildMA(incMode, previous ? previous.length : 0);
+    if (!incMode && typeof applyPriceFormats === 'function'){
+      applyPriceFormats(bar ? [bar] : [], md);
+    }
     if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
     if (typeof macd3segRefresh === 'function') macd3segRefresh();
     if (typeof shelfDetectorRefresh === 'function') shelfDetectorRefresh();
     if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
-    // 所有子模块状态同步完成后, 统一只执行 1 次 buildMarkers + setMarkers!
+    // 所有子模块状态同步完成后, 统一最多执行 1 次 buildMarkers + setMarkers!
     window._batchingMarkers = false;
-    candleSeries.setMarkers(buildMarkers(v));
-    _renderedCandleFrame = { view: v, theme: themeKey(), winStart, first: cs[winStart], last: bar, length: cs.length };
+    const markers = buildMarkers(v);
+    if (!_markersEqual(markers, _lastRenderedMarkers)){
+      candleSeries.setMarkers(markers);
+      _lastRenderedMarkers = markers;
+    }
+    _renderedCandleFrame = {
+      view: v, theme: themeKey(), fullBars, winStart, winEnd,
+      first: firstBar, last: bar, length: visLen,
+    };
   } finally {
     window._batchingMarkers = false;
     _applySeriesRaf = requestAnimationFrame(() => {
@@ -274,8 +322,8 @@ function refreshAll(opts = {}){
     setTimeout(alignPanes, 80);
   }
   if (typeof window.syncWeeklySplitChart === 'function' && !opts.light) window.syncWeeklySplitChart();
-  // 练习视口锁定: 任何刷新(fitContent/切视图/步进)后都把可视范围拉回锁定窗口
-  if (trLocked()) requestAnimationFrame(lockViewport);
+  // 练习视口锁定: 任何刷新(fitContent/切视图/步进)后都把可视范围拉回锁定窗口(trainerStep 内部已同步调用一次 lockViewport，避免同帧双调用)
+  if (trLocked() && !opts.fromTrainerStep) requestAnimationFrame(lockViewport);
 }
 if (typeof IS_LWC_V5 === 'undefined' || !IS_LWC_V5){
   window.addEventListener('resize', () => requestAnimationFrame(alignPanes));
@@ -758,39 +806,65 @@ window.setReplaySpeed = setReplaySpeed;
 window.cycleReplaySpeed = cycleReplaySpeed;
 window.getReplaySpeed = () => replaySpeed;
 
+const _allTimesCache = new WeakMap();
 function allTimes(){
   if (chunkedActive()) return ChunkStore.win ? ChunkStore.win.times : [];
-  return (L() ? L().candles : []).map(c => c[0]);
+  const lv = L();
+  if (!lv) return [];
+  if (lv._kbin?.times) return lv._kbin.times;
+  const candles = lv.candles;
+  if (!Array.isArray(candles) || !candles.length) return [];
+  let cached = _allTimesCache.get(candles);
+  if (!cached || cached.length !== candles.length){
+    cached = new Float64Array(candles.length);
+    for (let i = 0; i < candles.length; i++) cached[i] = candles[i][0];
+    _allTimesCache.set(candles, cached);
+  }
+  return cached;
 }
 function replayPos(times, wall){
-  let pos = -1;
-  for (let i = 0; i < times.length; i++){
-    if (barAvailTs(times[i]) <= wall) pos = i;
+  const n = times ? times.length : 0;
+  if (!n) return -1;
+  const isW = typeof activeTF !== 'undefined' && activeTF === '1W';
+  let lo = 0, hi = n - 1, pos = -1;
+  if (!isW){
+    while (lo <= hi){
+      const mid = (lo + hi) >>> 1;
+      if (times[mid] <= wall){ pos = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return pos;
+  }
+  while (lo <= hi){
+    const mid = (lo + hi) >>> 1;
+    if (barAvailTs(times[mid], '1W') <= wall){ pos = mid; lo = mid + 1; } else hi = mid - 1;
   }
   return pos;
 }
-function setReplayT(ts){
+function setReplayT(ts, opts = {}){
   const times = allTimes();
   if (!times.length) return;
   replayT = resolveBarTime(ts);
-  const pos = replayPos(times, replayT);
-  const shown = pos >= 0 ? pos + 1 : 0;
-  document.getElementById('replayInfo').textContent =
-    `${fmtTime(replayT)} · ${shown}/${times.length}`;
-  const inp = document.getElementById('replayDate');
-  if (inp){
-    const d = new Date(replayT * 1000);
-    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-    inp.value = chunkedActive()
-      ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
-      : ymd;
+  const locked = typeof trLocked === 'function' && trLocked();
+  if (!locked){
+    const pos = replayPos(times, replayT);
+    const shown = pos >= 0 ? pos + 1 : 0;
+    document.getElementById('replayInfo').textContent =
+      `${fmtTime(replayT)} · ${shown}/${times.length}`;
+    const inp = document.getElementById('replayDate');
+    if (inp){
+      const d = new Date(replayT * 1000);
+      const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+      inp.value = chunkedActive()
+        ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
+        : ymd;
+    }
   }
   checkStopAndLiquidate();   // 新K线: 检查止损/爆仓
   checkAccountBlowup();      // 账户级爆仓: 净值≤0 强平并结束本局
   if (typeof window.dismissOpenUndoToasts === 'function') window.dismissOpenUndoToasts();
-  refreshAll({ light: true, step: true });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
-  window.updateReplayDrillUI?.();
-  if (isManualReplayActive()) ReplayProgress.saveCurrent(!replayTimer);
+  refreshAll({ light: true, step: true, fromTrainerStep: !!opts.fromTrainerStep });   // 步进轻量刷新: 图表立即更新, 侧栏面板 rAF 合并
+  if (!opts.fromTrainerStep) window.updateReplayDrillUI?.();
+  if (isManualReplayActive()) ReplayProgress.saveCurrent(false);
   window.CoverageUI?.syncReplayCursor?.(replayT);
 }
 // 模式徽标与重点色: 复盘=蓝 / 练习=橙; body class 统一由这里维护
@@ -900,7 +974,7 @@ function stopPlay(){
   if (pb) pb.textContent = '▶ 播放';
   if (wasPlaying && isManualReplayActive()) ReplayProgress.saveCurrentNow();
 }
-function stepReplay(dir){
+function stepReplay(dir, opts = {}){
   const times = allTimes();
   if (!times.length) return;
   const i = replayPos(times, replayT);
@@ -909,7 +983,7 @@ function stepReplay(dir){
   if (dir > 0 && i >= 0 && isManualReplayActive()){
     window.ReplayCoverage?.onReplayStep?.(currentSym, activeTF, times[i], times[ni], 'manual');
   }
-  setReplayT(barAvailTs(times[ni]));
+  setReplayT(barAvailTs(times[ni]), opts);
   // 分钟级: 步进到窗口末尾时自动续载下一分片并补一步(普通复盘向右漫游用)
   if (chunkedActive() && dir > 0 && ni === times.length - 1 && !ChunkStore._extending){
     ChunkStore._extending = true;

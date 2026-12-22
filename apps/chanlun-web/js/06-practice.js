@@ -57,16 +57,67 @@ function prBegin(rep, drill, avoid){
   PracticeStore.active(TR.archiveId);
   prCheckpoint();
 }
-function prCheckpoint(){
+let _prCkTimer = null, _prCkDirty = false;
+function prFlushCheckpoint(){
+  if (_prCkTimer){ clearTimeout(_prCkTimer); _prCkTimer = null; }
+  if (!_prCkDirty) return;
+  _prCkDirty = false;
+  if (!trLocked() || !TR.research) return;
+  PracticeStore.put(trSessionRow('进行中'), { silent: true });
+}
+if (typeof window !== 'undefined'){
+  window.addEventListener('pagehide', prFlushCheckpoint);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') prFlushCheckpoint(); });
+}
+function prCheckpoint(opts){
   if(!trLocked()||!TR.research||replayT==null)return;
   const r=TR.research;
   if(r.visibleThrough!==replayT){
     if(replayT>r.visibleThrough){
       const lastCaptured = r.bars.length ? r.bars[r.bars.length - 1][0] : -Infinity;
-      r.bars.push(...prBars(lastCaptured + 1, replayT, { byAvail: true }));
+      let fastDone = false;
+      if (!chunkedActive()){
+        const level = L();
+        const candles = level?.candles;
+        if (candles && candles.length){
+          let idx = r._lastBarIdx;
+          if (idx == null || idx < 0 || idx >= candles.length || candles[idx][0] !== lastCaptured){
+            // Locate lastCaptured once via binary search
+            let lo = 0, hi = candles.length - 1, hit = -1;
+            while (lo <= hi){
+              const mid = (lo + hi) >>> 1;
+              if (candles[mid][0] <= lastCaptured){ hit = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            idx = hit;
+          }
+          const isW = typeof activeTF !== 'undefined' && activeTF === '1W';
+          let ni = idx + 1;
+          while (ni < candles.length){
+            const b = candles[ni];
+            const av = isW && typeof barAvailTs === 'function' ? barAvailTs(b[0]) : b[0];
+            if (av > replayT) break;
+            const high = Math.max(b[2], b[3]), low = Math.min(b[2], b[3]);
+            const clamp = v => Math.max(low, Math.min(high, v));
+            const vol = level.volume?.[ni];
+            r.bars.push([b[0], clamp(b[1]), high, low, clamp(b[4]), Number.isFinite(vol) && vol >= 0 ? vol : null]);
+            idx = ni;
+            ni++;
+          }
+          r._lastBarIdx = idx;
+          fastDone = true;
+        }
+      }
+      if (!fastDone) r.bars.push(...prBars(lastCaptured + 1, replayT, { byAvail: true }));
     }
     r.visibleThrough=replayT;
   }
+  if (opts && opts.throttle){
+    _prCkDirty = true;
+    if (!_prCkTimer) _prCkTimer = setTimeout(prFlushCheckpoint, 600);
+    return;
+  }
+  if (_prCkTimer){ clearTimeout(_prCkTimer); _prCkTimer = null; }
+  _prCkDirty = false;
   PracticeStore.put(trSessionRow('进行中'));
 }
 function prVisibleContext(){

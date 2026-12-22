@@ -3138,7 +3138,10 @@
     const ps = getPracticeStore();
     if (ps) {
       ps.ready?.then?.(() => scheduleRefresh());
-      ps.onChange?.(() => scheduleRefresh());
+      ps.onChange?.(ev => {
+        if (ev?.silent && ev?.session?.cond === '进行中') return;
+        scheduleRefresh();
+      });
     }
 
     window.addEventListener('chanlun:tags-changed', () => {

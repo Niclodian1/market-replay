@@ -76,7 +76,12 @@ const posById = id => positions.find(p => p.id === id);
 const posLayoutOk = pos => (pos.sym === currentSym || pos.sym === DATA.meta.symbol) && pos.tf === activeTF;
 
 function curBar(){
-  const cs = candlesFor(trLocked() ? 'raw' : activeView);
+  const v = trLocked() ? 'raw' : activeView;
+  if (typeof visibleFrameInfo === 'function'){
+    const vf = visibleFrameInfo(v);
+    return vf.len ? vf.bars[vf.len - 1] : null;
+  }
+  const cs = candlesFor(v);
   return cs.length ? cs[cs.length-1] : null;
 }
 const posCapital = pos => pos.entries.reduce((a,e) => a + e.capital, 0);
@@ -355,6 +360,7 @@ function showGiveback(bar, eq){
     (peak == null ? '' : ' · 从本局收盘峰值算共 ' + (peak-eq+loss).toFixed(1) + ' U') + '（未计费用、跳空与强平）';
 }
 function renderJournal(){
+  if (typeof _resetLivePnlCache === 'function') _resetLivePnlCache();
   const posBadge = document.getElementById('sideTabPosBadge');
   if (posBadge){
     const prev = posBadge.textContent;
@@ -582,12 +588,57 @@ function updateExitEstimate(card, pos){
     goBtn.classList.toggle('is-loss', est < 0);
   }
 }
+let _lastLivePnlFlatKey = null;
+let _lastJournalModeTxt = null;
+let _lastBeHidden = false;
+function _resetLivePnlCache(){ _lastLivePnlFlatKey = null; _lastBeHidden = false; }
 // 浮动盈亏实时刷新: 回放每根K线/切视图时由 refreshAll 驱动, 只改文本不重建表单(避免打断输入)
 function updateLivePnl(){
-  document.getElementById('journalMode').textContent =
-    inReplay() ? `· ${activeTF} @ ${fmtTime(replayT)}` : '';
+  const jm = document.getElementById('journalMode');
+  if (jm){
+    const nextJm = inReplay() ? `· ${activeTF} @ ${fmtTime(replayT)}` : '';
+    if (_lastJournalModeTxt !== nextJm){
+      _lastJournalModeTxt = nextJm;
+      jm.textContent = nextJm;
+    }
+  }
   const bar = curBar();
   if (!bar) return;
+  if (!positions.length){
+    const bal = acctBal();
+    const base = (TR.active && TR.capital0) ? TR.capital0 : INIT_CAPITAL;
+    const flatKey = `${bal}|${base}|${posPopup ? 1 : 0}`;
+    if (_lastLivePnlFlatKey !== flatKey || !_lastBeHidden){
+      _lastLivePnlFlatKey = flatKey;
+      const balEl = document.querySelector('[data-abal]');
+      if (balEl){
+        const fsEl = document.querySelector('[data-fsum]');
+        const eqEl = document.querySelector('[data-aeq]');
+        const usEl = document.querySelector('[data-aused]');
+        balEl.textContent = bal.toFixed(0) + 'U';
+        if (usEl) usEl.textContent = '0';
+        if (fsEl){ fsEl.textContent = '+0.0U'; fsEl.style.color = 'var(--up)'; }
+        if (eqEl){
+          eqEl.textContent = bal.toFixed(0) + 'U';
+          eqEl.style.color = bal > base ? 'var(--up)' : (bal < base ? 'var(--down)' : '');
+        }
+        const levEl = document.querySelector('[data-alev]');
+        if (levEl) levEl.textContent = '—';
+      }
+      const gbEl = document.getElementById('jGiveback');
+      if (gbEl && gbEl.textContent) gbEl.textContent = '';
+      if (!_lastBeHidden){
+        syncTopBeButtons();
+        _lastBeHidden = true;
+      }
+      window.MobileUX?.sync?.();
+    }
+    if (document.getElementById('jStop')?.value) updateStopLossEstimate();
+    if (typeof qoSyncBar === 'function') qoSyncBar();
+    return;
+  }
+  _lastLivePnlFlatKey = null;
+  _lastBeHidden = false;
   // 账户行
   const balEl = document.querySelector('[data-abal]');
   if (balEl){

@@ -162,9 +162,10 @@
   // WeakMap 缓存 O(N) SMA20/60/120 与 b20 序列；每次悬停 O(1) 取均值，分位仅扫 1 年窗口(<5µs)。
   const _maCache = new WeakMap();
   function _ensureMaSeries(bars) {
-    let c = _maCache.get(bars);
-    if (c && c.len === bars.length) return c;
-    const n = bars.length;
+    const src = (bars && bars._fullBars) || bars;
+    let c = _maCache.get(src);
+    if (c && c.len === src.length) return c;
+    const n = src.length;
     const ma20 = new Float64Array(n);
     const ma60 = new Float64Array(n);
     const ma120 = new Float64Array(n);
@@ -175,11 +176,11 @@
     b20.fill(NaN);
     let s20 = 0, s60 = 0, s120 = 0;
     for (let i = 0; i < n; i++) {
-      const cl = Number(bars[i]?.close);
+      const cl = Number(src[i]?.close);
       s20 += cl; s60 += cl; s120 += cl;
-      if (i >= 20) s20 -= Number(bars[i - 20]?.close);
-      if (i >= 60) s60 -= Number(bars[i - 60]?.close);
-      if (i >= 120) s120 -= Number(bars[i - 120]?.close);
+      if (i >= 20) s20 -= Number(src[i - 20]?.close);
+      if (i >= 60) s60 -= Number(src[i - 60]?.close);
+      if (i >= 120) s120 -= Number(src[i - 120]?.close);
       if (i >= 19) {
         const m = s20 / 20;
         ma20[i] = m;
@@ -189,7 +190,7 @@
       if (i >= 119) ma120[i] = s120 / 120;
     }
     c = { len: n, ma20, ma60, ma120, b20 };
-    _maCache.set(bars, c);
+    _maCache.set(src, c);
     return c;
   }
 
@@ -457,16 +458,17 @@
     return [20, 60, 120];
   }
 
-  function resolveRawIdxForTs(rawBars, hoverTs) {
-    if (!rawBars.length) return -1;
-    if (hoverTs == null) return rawBars.length - 1;
-    let lo = 0, hi = rawBars.length - 1, ans = -1;
+  function resolveRawIdxForTs(rawBars, hoverTs, maxLen) {
+    const n = maxLen != null ? Math.min(rawBars.length, maxLen) : rawBars.length;
+    if (!n) return -1;
+    if (hoverTs == null) return n - 1;
+    let lo = 0, hi = n - 1, ans = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
       if (rawBars[mid].time <= hoverTs) { ans = mid; lo = mid + 1; }
       else hi = mid - 1;
     }
-    return ans >= 0 ? ans : rawBars.length - 1;
+    return ans >= 0 ? ans : n - 1;
   }
 
   function resolveCausalTsForFng(bar) {
@@ -796,12 +798,14 @@
       return;
     }
 
-    if (typeof candlesFor !== 'function') {
+    if (typeof candlesFor !== 'function' && typeof visibleFrameInfo !== 'function') {
       hud.hidden = true;
       return;
     }
-    const rawBars = candlesFor('raw');
-    if (!rawBars || !rawBars.length) {
+    const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw') : null;
+    const rawBars = vf ? vf.bars : candlesFor('raw');
+    const visLen = vf ? vf.len : (rawBars ? rawBars.length : 0);
+    if (!rawBars || !visLen) {
       hud.hidden = true;
       return;
     }
@@ -819,10 +823,10 @@
       });
     }
 
-    const idx = resolveRawIdxForTs(rawBars, _lastHoverTs);
+    const idx = resolveRawIdxForTs(rawBars, _lastHoverTs, visLen);
     const bar = rawBars[idx];
     if (!bar) { hud.hidden = true; return; }
-    const latestBar = rawBars[rawBars.length - 1];
+    const latestBar = rawBars[visLen - 1];
     const isHovering = _lastHoverTs != null && bar.time !== latestBar.time;
     const barYmd = tsToYmd(bar.time);
     const fngTs = resolveCausalTsForFng(bar);
@@ -841,11 +845,41 @@
     }
     _lastRenderSig = sig;
 
+    const pShortTxt = ma?.p20 != null ? `P${Math.round(ma.p20 * 100)}` : '';
+    const b20Txt = ma?.b20 != null ? fmtSignedPct(ma.b20, 1) : '—';
+    const maCls = `rh-pill rh-pill-ma tone-${adv.tone}${_activeKind === 'ma' ? ' is-active' : ''}${_pinnedKind === 'ma' ? ' is-pinned' : ''}`;
+    const shapeKey = `${crypto ? (fgi ? 'cf' : 'cn') : 's'}|${isHovering ? 1 : 0}|${pShortTxt ? 1 : 0}`;
+    if (hud._rhShape === shapeKey && hud._rhNodes && hud._rhNodes.maBtn?.isConnected) {
+      const n = hud._rhNodes;
+      if (crypto && fgi && n.fgiBtn) {
+        const fgiCls = `rh-pill rh-pill-fgi ${fgi.cls}${_activeKind === 'fgi' ? ' is-active' : ''}${_pinnedKind === 'fgi' ? ' is-pinned' : ''}`;
+        if (n.fgiBtn.className !== fgiCls) n.fgiBtn.className = fgiCls;
+        n.fgiBtn.setAttribute('aria-expanded', String(_activeKind === 'fgi'));
+        if (n.fgiVal) n.fgiVal.textContent = String(fgi.value);
+        if (n.fgiTag) n.fgiTag.textContent = fgi.label;
+        if (n.fgiDelta) {
+          const dt = fgi.d7 != null && fgi.d7 !== 0 ? `${fgi.d7 > 0 ? '↑' : '↓'}${Math.abs(fgi.d7)}` : '';
+          n.fgiDelta.textContent = dt;
+          n.fgiDelta.hidden = !dt;
+        }
+        if (n.fgiBar) n.fgiBar.style.width = `${Math.max(0, Math.min(100, fgi.value))}%`;
+      }
+      if (n.maBtn.className !== maCls) n.maBtn.className = maCls;
+      n.maBtn.setAttribute('aria-expanded', String(_activeKind === 'ma'));
+      if (n.maVal) n.maVal.textContent = b20Txt;
+      if (n.maP) n.maP.textContent = pShortTxt;
+      if (n.maAct) n.maAct.textContent = adv.shortTag;
+      if (n.hoverEl) n.hoverEl.textContent = `悬停 ${barYmd.slice(5)}`;
+      hud.hidden = false;
+      _refreshOpenPop();
+      return;
+    }
+
     const parts = [];
 
     if (crypto) {
       if (fgi) {
-        const d7Str = fgi.d7 != null && fgi.d7 !== 0 ? `<span class="rh-delta">${fgi.d7 > 0 ? '↑' : '↓'}${Math.abs(fgi.d7)}</span>` : '';
+        const dt = fgi.d7 != null && fgi.d7 !== 0 ? `${fgi.d7 > 0 ? '↑' : '↓'}${Math.abs(fgi.d7)}` : '';
         const pct = Math.max(0, Math.min(100, fgi.value));
         parts.push(
           `<button type="button" class="rh-pill rh-pill-fgi ${fgi.cls}${_activeKind === 'fgi' ? ' is-active' : ''}${_pinnedKind === 'fgi' ? ' is-pinned' : ''}" data-rh-kind="fgi" aria-haspopup="dialog" aria-expanded="${_activeKind === 'fgi'}" title="悬停或点击查看加密贪婪与恐慌指数详情 (${fgi.ymd})">` +
@@ -853,7 +887,7 @@
             `<span class="rh-lbl">贪婪恐慌</span>` +
             `<b class="rh-val">${fgi.value}</b>` +
             `<span class="rh-tag">${esc(fgi.label)}</span>` +
-            d7Str +
+            `<span class="rh-delta"${dt ? '' : ' hidden'}>${dt}</span>` +
             `<span class="rh-mini-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` +
           `</button>`
         );
@@ -867,10 +901,9 @@
       }
     }
 
-    const pShort = ma?.p20 != null ? ` <small class="rh-p">P${Math.round(ma.p20 * 100)}</small>` : '';
-    const b20Txt = ma?.b20 != null ? fmtSignedPct(ma.b20, 1) : '—';
+    const pShort = pShortTxt ? ` <small class="rh-p">${pShortTxt}</small>` : '';
     parts.push(
-      `<button type="button" class="rh-pill rh-pill-ma tone-${adv.tone}${_activeKind === 'ma' ? ' is-active' : ''}${_pinnedKind === 'ma' ? ' is-pinned' : ''}" data-rh-kind="ma" aria-haspopup="dialog" aria-expanded="${_activeKind === 'ma'}" title="悬停或点击查看 MA20/60/120 偏离率及开仓/减仓建议">` +
+      `<button type="button" class="${maCls}" data-rh-kind="ma" aria-haspopup="dialog" aria-expanded="${_activeKind === 'ma'}" title="悬停或点击查看 MA20/60/120 偏离率及开仓/减仓建议">` +
         `<span class="rh-lbl">MA20偏离</span>` +
         `<b class="rh-val">${esc(b20Txt)}</b>${pShort}` +
         `<span class="rh-sep" aria-hidden="true">·</span>` +
@@ -883,6 +916,21 @@
     }
 
     hud.innerHTML = parts.join('');
+    const fgiBtn = hud.querySelector('.rh-pill-fgi');
+    const maBtn = hud.querySelector('.rh-pill-ma');
+    hud._rhShape = shapeKey;
+    hud._rhNodes = {
+      fgiBtn,
+      fgiVal: fgiBtn?.querySelector('.rh-val') || null,
+      fgiTag: fgiBtn?.querySelector('.rh-tag') || null,
+      fgiDelta: fgiBtn?.querySelector('.rh-delta') || null,
+      fgiBar: fgiBtn?.querySelector('.rh-mini-bar > i') || null,
+      maBtn,
+      maVal: maBtn?.querySelector('.rh-val') || null,
+      maP: maBtn?.querySelector('.rh-p') || null,
+      maAct: maBtn?.querySelector('.rh-action') || null,
+      hoverEl: hud.querySelector('.rh-hover-date') || null,
+    };
     hud.hidden = false;
     _refreshOpenPop();
   }

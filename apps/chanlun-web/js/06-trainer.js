@@ -28,7 +28,13 @@ function cfEquity(){
 // 记录本局净值点(同一 step 覆盖, 避免开/平仓产生重复点)
 function recordEquity(){
   if (!TR.active) return;
-  const eq = +acctEquity().toFixed(2), cf = +cfEquity().toFixed(2);
+  let eq, cf;
+  if (!positions.length){
+    eq = cf = +acctBal().toFixed(2);
+  } else {
+    eq = +acctEquity().toFixed(2);
+    cf = +cfEquity().toFixed(2);
+  }
   const last = TR.curve[TR.curve.length - 1];
   if (last && last.step === TR.step){ last.eq = eq; last.cf = cf; }
   else TR.curve.push({ step: TR.step, eq, cf });
@@ -61,12 +67,24 @@ function maxDrawdown(pts, key = 'eq'){
   }
   return mdd;
 }
+let _lastLiveCurveSig = '';
 function renderLiveCurve(){
   const el = document.getElementById('trCurveLive');
   if (!el) return;
   const on = TR.active && TR.curve.length >= 2;
-  el.style.display = on ? 'inline-flex' : 'none';
-  if (on) el.innerHTML = equitySparkSvg(TR.curve, 120, 22);
+  const disp = on ? 'inline-flex' : 'none';
+  if (el.style.display !== disp) el.style.display = disp;
+  if (!on){ _lastLiveCurveSig = ''; return; }
+  const c = TR.curve;
+  const last = c[c.length - 1];
+  const prev = c[c.length - 2];
+  // When flat (no open positions / unchanged equity across steps), SVG line is visually identical
+  const sig = `${c.length}|${last?.eq}|${last?.cf}|${prev?.eq}|${TR.session.length}|${positions.length}`;
+  if (positions.length === 0 && last?.eq === prev?.eq && last?.cf === prev?.cf && _lastLiveCurveSig.startsWith('flat:' + last?.eq + ':' + TR.session.length)) return;
+  if (_lastLiveCurveSig === sig) return;
+  _lastLiveCurveSig = (positions.length === 0 && last?.eq === prev?.eq && last?.cf === prev?.cf)
+    ? `flat:${last?.eq}:${TR.session.length}` : sig;
+  el.innerHTML = equitySparkSvg(c, 120, 22);
 }
 // 最近练过的区间(避开相邻窗口; 支持同一区间隔一段时间再盲练)
 const TRRECENT = 'chan_trainer_recent_v1';
@@ -531,16 +549,27 @@ const RIGHT_PAD = 10;
 const TR_MIN_SPAN = 18;
 let _lvLocking = false;
 let _trUserSpan = null;
+function _visLen(v){
+  return typeof visibleFrameInfo === 'function' ? visibleFrameInfo(v).len : candlesFor(v).length;
+}
+const _trMobMq = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
+  ? window.matchMedia('(max-width: 768px)') : null;
+let _trIsMobNarrow = _trMobMq ? _trMobMq.matches : false;
+if (_trMobMq){
+  const onMq = e => { _trIsMobNarrow = e.matches; };
+  if (_trMobMq.addEventListener) _trMobMq.addEventListener('change', onMq);
+  else if (_trMobMq.addListener) _trMobMq.addListener(onMq);
+}
 function lockViewport(resetZoom = false){
   if (!trLocked()) return;
   if (resetZoom === true) _trUserSpan = null;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
-  const n = Math.max(0, candlesFor(activeView).length - winOff);
+  const n = Math.max(0, _visLen(activeView) - winOff);
   if (!n) return;
   const left = practiceWindowStart();
   const right = n + RIGHT_PAD;
   const maxSpan = Math.max(TR_MIN_SPAN, right - left);
-  const mobileDefault = (typeof window !== 'undefined' && window.innerWidth <= 768) ? 80 : (TR.LOOKBACK + RIGHT_PAD + 5);
+  const mobileDefault = _trIsMobNarrow ? 80 : (TR.LOOKBACK + RIGHT_PAD + 5);
   const defaultSpan = Math.min(maxSpan, mobileDefault);
   const span = _trUserSpan != null ? Math.min(maxSpan, Math.max(TR_MIN_SPAN, _trUserSpan)) : defaultSpan;
   _lvLocking = true;
@@ -558,7 +587,7 @@ function enforcePracticeBounds(r){
   if (!trLocked() || !r || _lvLocking || (typeof _applyingSeries !== 'undefined' && _applyingSeries) || !TR.sym) return;   // TR.sym=未进入有效局时不修正
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
   const left = practiceWindowStart();
-  const right = Math.max(0, candlesFor('raw').length - winOff) + RIGHT_PAD;
+  const right = Math.max(0, _visLen('raw') - winOff) + RIGHT_PAD;
   const maxSpan = Math.max(TR_MIN_SPAN, right - left);
   const curSpan = r.to - r.from;
   if (!Number.isFinite(curSpan) || curSpan <= 0) return;
@@ -591,7 +620,7 @@ window.trainerZoomBy = function(factor){
   const r = ts.getVisibleLogicalRange();
   if (!r || !Number.isFinite(r.from) || !Number.isFinite(r.to)) return;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
-  const n = Math.max(0, candlesFor(activeView).length - winOff);
+  const n = Math.max(0, _visLen(activeView) - winOff);
   const curSpan = Math.max(TR_MIN_SPAN, r.to - r.from);
   if (trLocked()){
     const left = practiceWindowStart();
@@ -860,6 +889,30 @@ async function enterTrainer(opts = {}){
   }
 }
 
+function updateTrainerStepUI(){
+  const progEl = document.getElementById('trainerProgress');
+  if (progEl) {
+    progEl.textContent = `${TR.step}/${TR.maxStep} · 判断 ${TR.research?.decisions.length||0} · 平仓 ${TR.session.length} 次`;
+    progEl.style.setProperty('--prog', String(Math.min(1, TR.step / Math.max(1, TR.maxStep))));
+  }
+  const ffBtn = document.getElementById('trainerFastCp');
+  if (ffBtn && TR.qbCheckpoints && TR.qbCheckpoints.length){
+    const hasCp = TR.qbCheckpoints.some(cp => !cp.shown);
+    ffBtn.style.display = hasCp ? '' : 'none';
+    ffBtn.disabled = !hasCp;
+  }
+  if (TR.marks && TR.marks.length){
+    const bar = curBar();
+    const curMark = TR.marks.find(m => bar && m.t === bar.time);
+    const sigBtn = document.getElementById('trainerSignal');
+    const watBtn = document.getElementById('trainerWatch');
+    if (sigBtn && watBtn){
+      sigBtn.classList.toggle('active', !!curMark && curMark.kind === 'signal');
+      watBtn.classList.toggle('active', !!curMark && curMark.kind === 'watch');
+    }
+  }
+}
+
 function trainerStep(){
   if (!trLocked()) return;
   if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
@@ -872,10 +925,10 @@ function trainerStep(){
   hideQbankPrompt();
   stopPlay();
   TR.step++;
-  stepReplay(1);
+  stepReplay(1, { fromTrainerStep: true });
   if(!trLocked())return;
   recordEquity();
-  prCheckpoint();
+  prCheckpoint({ throttle: true });
   qbCheckCheckpoint();
   if (TR.step >= TR.maxStep){ revealTrainer(true); return; }
   // 分钟级: 距窗口右缘不足60根时静默续载下一分片
@@ -890,12 +943,13 @@ function trainerStep(){
       });
     }
   }
-  updateTrainerUI();
+  updateTrainerStepUI();
   lockViewport();
 }
 
 function revealTrainer(auto, note){
   if (!TR.active || TR.revealed) return;
+  if (typeof prFlushCheckpoint === 'function') prFlushCheckpoint();
   window.closeDrillEntry?.({ force: true });
   hideQbankPrompt();
   prCloseDecision();
@@ -935,18 +989,20 @@ function revealTrainer(auto, note){
     });
   }
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
+  // 先完成所有 DOM 结构显隐（答案横幅/顶部栏/侧栏 Tab），再一次性更新图表与 fitContent，避免双次 ResizeObserver 重绘
+  showAnswerBanner();
+  updateTrainerUI();
+  if (typeof setSideTab === 'function') setSideTab('practice');
   renderJournal();
   refreshAll();
   if (typeof window.syncCasePriceLines === 'function') window.syncCasePriceLines();
   if (typeof window.StructureAnnotator?.onTrainerReveal === 'function') window.StructureAnnotator.onTrainerReveal(TR.archiveId);
   chart.timeScale().fitContent();
-  showAnswerBanner();
-  updateTrainerUI();
-  if (typeof setSideTab === 'function') setSideTab('practice');
   window.PostTradeTagCard?.setDeferred?.(false);
 }
 
 function endTrainer(){
+  if (typeof prFlushCheckpoint === 'function') prFlushCheckpoint();
   window.closeDrillEntry?.({ force: true });
   const wasCaseDataset = !!DATA?._isCaseDataset;
   prCloseDecision();
@@ -957,13 +1013,16 @@ function endTrainer(){
   TR.marks = [];   // 清掉信号K/观察标记, 避免结束后残留到复盘图表
   trainerChartLock(false);
   applyBlind(false);
-  if (inReplay()) exitReplay();
+  if (inReplay()) exitReplay({ deferRender: true });
   document.getElementById('trainerBanner').style.display = 'none';
   if (wasCaseDataset && typeof window.exitCaseDataset === 'function'){
     window.exitCaseDataset();
   } else {
     if (typeof window.clearMainChartCaseOverlay === 'function') window.clearMainChartCaseOverlay();
+    renderJournal();
     refreshAll();
+    if (typeof setSideTab === 'function') setSideTab('logic');
+    chart.timeScale().fitContent();
   }
   updateTrainerUI();
 }
@@ -1167,8 +1226,7 @@ function showAnswerBanner(extra){
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>`;
   el.style.display = 'flex';
   el.classList.remove('banner-in');
-  void el.offsetWidth;
-  el.classList.add('banner-in');
+  requestAnimationFrame(() => el.classList.add('banner-in'));
   document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
   const review = document.getElementById('trReviewBtn');
   if (review) review.onclick = () => {
@@ -1206,9 +1264,11 @@ function showAnswerBanner(extra){
     }
     const pos = locateIdx(TR.startTs);
     if (pos == null){ window.showToast?.('⚠ 定位失败：起点不在当前数据中', 'warn'); return; }
+    const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+    const localPos = Math.max(0, pos - winOff);
     chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, pos - TR.LOOKBACK),
-      to: pos + TR.step + 15,
+      from: Math.max(0, localPos - TR.LOOKBACK),
+      to: localPos + TR.step + 15,
     });
   };
 }
@@ -1300,11 +1360,20 @@ function trSessionRow(cond){
     openPositions:cond==='进行中'?positions:[],
   };
 }
+let _archiveUiTimer = 0, _archiveUiRaf = 0;
 function archiveSession(cond){
   if(!TR.sym)return;
   PracticeStore.put(trSessionRow(cond));
-  renderTrainerSessions();
-  renderTrainerStats();
+  if (_archiveUiRaf){ cancelAnimationFrame(_archiveUiRaf); _archiveUiRaf = 0; }
+  if (_archiveUiTimer){ clearTimeout(_archiveUiTimer); _archiveUiTimer = 0; }
+  _archiveUiRaf = requestAnimationFrame(() => {
+    _archiveUiRaf = 0;
+    _archiveUiTimer = setTimeout(() => {
+      _archiveUiTimer = 0;
+      renderTrainerSessions();
+      renderTrainerStats();
+    }, 0);
+  });
 }
 
 // 工具栏"已练 N 局": 统计全部存档(含放弃), tooltip 展示完成/爆仓/放弃明细, 点击直达战绩 Tab
@@ -1328,7 +1397,7 @@ function updatePracticeCount(){
   if (clrBtn) clrBtn.disabled = arr.length === 0;
   const expBtn = document.getElementById('prExport');
   if (expBtn) expBtn.disabled = arr.length === 0;
-  window.CoverageUI?.refresh?.();
+  window.CoverageUI?.scheduleRefresh?.();
 }
 let prHistoryLimit=40;
 function renderTrainerSessions(){

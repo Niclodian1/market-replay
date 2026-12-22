@@ -187,26 +187,27 @@
   // O(N) 单调队列预计算 252 根滚动高低点并 WeakMap 缓存: mousemove 悬停从 252 次循环降为 O(1) 查表!
   const _cycleCache = new WeakMap();
   function _ensureCycle52w(bars) {
-    let c = _cycleCache.get(bars);
-    if (c && c.len === bars.length) return c;
-    const n = bars.length, w = 253; // [barIdx - 252 .. barIdx] 共 253 根
+    const src = (bars && bars._fullBars) || bars;
+    let c = _cycleCache.get(src);
+    if (c && c.len === src.length) return c;
+    const n = src.length, w = 253; // [barIdx - 252 .. barIdx] 共 253 根
     const hiArr = new Float64Array(n), loArr = new Float64Array(n);
     const dqH = new Int32Array(n), dqL = new Int32Array(n);
     let hH = 0, tH = 0, hL = 0, tL = 0;
     for (let i = 0; i < n; i++) {
-      const hi = bars[i].high, lo = bars[i].low;
-      while (tH > hH && bars[dqH[tH - 1]].high <= hi) tH--;
+      const hi = src[i].high, lo = src[i].low;
+      while (tH > hH && src[dqH[tH - 1]].high <= hi) tH--;
       dqH[tH++] = i;
       if (i >= w && dqH[hH] <= i - w) hH++;
-      hiArr[i] = bars[dqH[hH]].high;
+      hiArr[i] = src[dqH[hH]].high;
 
-      while (tL > hL && bars[dqL[tL - 1]].low >= lo) tL--;
+      while (tL > hL && src[dqL[tL - 1]].low >= lo) tL--;
       dqL[tL++] = i;
       if (i >= w && dqL[hL] <= i - w) hL++;
-      loArr[i] = bars[dqL[hL]].low;
+      loArr[i] = src[dqL[hL]].low;
     }
     c = { len: n, hiArr, loArr };
-    _cycleCache.set(bars, c);
+    _cycleCache.set(src, c);
     return c;
   }
 
@@ -233,19 +234,49 @@
     return row[0] <= ymd;
   }
 
+  const _earnEpochCache = new WeakMap();
+  function _getEarningsIndex(list) {
+    let idx = _earnEpochCache.get(list);
+    if (idx && idx.len === list.length) return idx;
+    const n = list.length;
+    const dates = new Array(n);
+    const epochs = new Float64Array(n);
+    const amc = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const d = list[i][0];
+      dates[i] = d;
+      epochs[i] = ymdToEpoch(d);
+      amc[i] = list[i][4] === 'AMC' ? 1 : 0;
+    }
+    idx = { len: n, dates, epochs, amc };
+    _earnEpochCache.set(list, idx);
+    return idx;
+  }
+
   function earningsAt(sym, ts, ctxData) {
     const data = ctxData || root.MARKET_CONTEXT;
     const list = data?.earnings?.[sym];
     if (!Array.isArray(list) || !list.length || ts == null) return null;
-    const ymd = typeof ts === 'string' ? ts : tsToYmd(ts);
-    const curEpoch = ymdToEpoch(ymd);
-    let last = null, next = null;
-    for (const row of list) {
-      if (isReportPublicOnDay(row, ymd)) last = row;
-      else { next = row; break; }
+    const idx = _getEarningsIndex(list);
+    let curEpoch;
+    if (typeof ts === 'number') {
+      curEpoch = Math.floor(ts / 86400) * 86400;
+    } else {
+      curEpoch = ymdToEpoch(ts);
     }
-    const daysSinceLast = last ? Math.round((curEpoch - ymdToEpoch(last[0])) / 86400) : null;
-    const daysToNext = next ? Math.round((ymdToEpoch(next[0]) - curEpoch) / 86400) : null;
+    // Binary search last public report: row is public if (amc ? epoch < curEpoch : epoch <= curEpoch)
+    let lo = 0, hi = list.length - 1, lastIdx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const e = idx.epochs[mid];
+      const pub = idx.amc[mid] ? (e < curEpoch) : (e <= curEpoch);
+      if (pub) { lastIdx = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    const last = lastIdx >= 0 ? list[lastIdx] : null;
+    const next = (lastIdx + 1 < list.length) ? list[lastIdx + 1] : null;
+    const daysSinceLast = last ? Math.round((curEpoch - idx.epochs[lastIdx]) / 86400) : null;
+    const daysToNext = next ? Math.round((idx.epochs[lastIdx + 1] - curEpoch) / 86400) : null;
     const nextIsTonightAmc = !!(next && daysToNext === 0 && next[4] === 'AMC');
     return {
       last: last ? { date: last[0], surprise: last[1], reported: last[2], estimate: last[3], timing: last[4] || null, daysAgo: daysSinceLast } : null,
@@ -255,15 +286,17 @@
     };
   }
 
-  function snapshotFor(sym, ts, bars, barIdx, ctxData) {
+  function snapshotFor(sym, ts, bars, barIdx, ctxData, opts) {
     const idx = barIdx != null ? barIdx : (Array.isArray(bars) ? bars.length - 1 : -1);
     const useTs = ts ?? (bars?.[idx]?.time ?? null);
+    const skipMacro = !!(opts && opts.skipMacro);
+    const skipRs = !!(opts && opts.skipRs);
     return {
       sym,
       tier: TIER_MAP[sym] || 'B',
       isCore: CORE_SET.has(sym),
-      macro: macroAt(useTs, ctxData),
-      rs: rsAt(sym, useTs, bars, idx, ctxData),
+      macro: skipMacro ? null : macroAt(useTs, ctxData),
+      rs: skipRs ? null : rsAt(sym, useTs, bars, idx, ctxData),
       cycle: cycleAt(bars, idx),
       earnings: earningsAt(sym, useTs, ctxData),
     };
@@ -291,6 +324,41 @@
   }
   function toggleEarnOverlay() { setEarnOverlay(!earnOverlayOn); }
 
+  const _earnIdxCache = new WeakMap();
+  function _getEarnMarkerIndex(fullBars, list) {
+    let byList = _earnIdxCache.get(fullBars);
+    if (!byList) { byList = new WeakMap(); _earnIdxCache.set(fullBars, byList); }
+    let indexed = byList.get(list);
+    if (indexed && indexed.barLen === fullBars.length) return indexed;
+    const minTs = fullBars[0].time;
+    const maxTs = fullBars[fullBars.length - 1].time;
+    const items = [];
+    const used = new Set();
+    for (const row of list) {
+      const eTs = ymdToEpoch(row[0]);
+      const isAmc = row[4] === 'AMC';
+      const minShowTs = isAmc ? (eTs + 1) : eTs;
+      if (minShowTs < minTs || minShowTs > maxTs) continue;
+      let lo = 0, hi = fullBars.length - 1, hit = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (fullBars[mid].time >= minShowTs) { hit = mid; hi = mid - 1; }
+        else lo = mid + 1;
+      }
+      if (hit < 0 || fullBars[hit].time - eTs > 86400 * 5) continue;
+      const barT = fullBars[hit].time;
+      if (used.has(barT)) continue;
+      used.add(barT);
+      const surp = row[1];
+      const color = surp == null ? '#64748b' : (surp >= 0 ? '#089981' : '#f23645');
+      const text = surp == null ? 'E' : (surp >= 0 ? 'E+' : 'E-');
+      items.push({ barIdx: hit, marker: { time: barT, position: 'belowBar', color, shape: 'circle', text, size: 0.6 } });
+    }
+    indexed = { barLen: fullBars.length, items };
+    byList.set(list, indexed);
+    return indexed;
+  }
+
   function earningsMarkers(v) {
     if (!earnOverlayOn) return [];
     if (typeof trLocked === 'function' && trLocked()) return [];
@@ -298,32 +366,19 @@
     const sym = typeof currentSym !== 'undefined' ? currentSym : 'BTC';
     const list = root.MARKET_CONTEXT?.earnings?.[sym];
     if (!Array.isArray(list) || !list.length) return [];
-    const cs = typeof candlesFor === 'function' ? candlesFor(v || 'raw') : [];
-    if (!cs.length) return [];
-    const maxTs = cs[cs.length - 1].time;
-    const minTs = cs[0].time;
+    const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(v || 'raw') : null;
+    const fullBars = vf ? vf.bars : (typeof candlesFor === 'function' ? candlesFor(v || 'raw') : []);
+    const visLen = vf ? vf.len : fullBars.length;
+    if (!visLen) return [];
+    const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+    const winEndRaw = typeof chartWinEnd === 'function' ? chartWinEnd() : visLen;
+    const maxIdx = (winEndRaw > winOff && winEndRaw <= visLen) ? winEndRaw : visLen;
+    const { items } = _getEarnMarkerIndex(fullBars, list);
     const out = [];
-    const used = new Set();
-    for (const row of list) {
-      const eTs = ymdToEpoch(row[0]);
-      const isAmc = row[4] === 'AMC';
-      // 盘后 (AMC) 财报结果仅在财报日之后的下一交易日才已公开，避免复盘在当日收盘前提前看到业绩
-      const minShowTs = isAmc ? (eTs + 1) : eTs;
-      if (minShowTs < minTs || minShowTs > maxTs) continue;
-      let lo = 0, hi = cs.length - 1, hit = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >>> 1;
-        if (cs[mid].time >= minShowTs) { hit = mid; hi = mid - 1; }
-        else lo = mid + 1;
-      }
-      if (hit < 0 || cs[hit].time - eTs > 86400 * 5) continue;
-      const barT = cs[hit].time;
-      if (used.has(barT)) continue;
-      used.add(barT);
-      const surp = row[1];
-      const color = surp == null ? '#64748b' : (surp >= 0 ? '#089981' : '#f23645');
-      const text = surp == null ? 'E' : (surp >= 0 ? 'E+' : 'E-');
-      out.push({ time: barT, position: 'belowBar', color, shape: 'circle', text, size: 0.6 });
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.barIdx >= maxIdx) break;
+      if (it.barIdx >= winOff) out.push(it.marker);
     }
     return out;
   }
@@ -341,43 +396,76 @@
     return Array.isArray(list) && list.length > 0;
   }
 
+  let _earnBtnEl = null, _lastEarnBtnSig = null;
   function syncEarnButton() {
-    const btn = root.document?.querySelector('#overlayToggle button[data-ov="earn"]');
-    if (!btn) return;
     const tfOk = typeof activeTF === 'undefined' || activeTF === '1D';
     const avail = hasEarnings() && tfOk;
+    const sig = `${avail ? 1 : 0}|${earnOverlayOn ? 1 : 0}`;
+    if (_earnBtnEl && _earnBtnEl.isConnected && _lastEarnBtnSig === sig) return;
+    const btn = (_earnBtnEl && _earnBtnEl.isConnected) ? _earnBtnEl
+      : (_earnBtnEl = root.document?.querySelector('#overlayToggle button[data-ov="earn"]') || null);
+    if (!btn) return;
+    _lastEarnBtnSig = sig;
     btn.hidden = !avail;
     btn.classList.toggle('active', earnOverlayOn);
     btn.setAttribute('aria-pressed', String(earnOverlayOn));
+  }
+
+  const _dailyObjCache = new WeakMap();
+  function _getCachedDailyObjBars(dailyLv) {
+    if (!dailyLv) return null;
+    if (dailyLv._kbin && typeof dailyLv._getAllObjBars === 'function') {
+      let cached = _dailyObjCache.get(dailyLv._kbin);
+      if (!cached) { cached = dailyLv._getAllObjBars(); _dailyObjCache.set(dailyLv._kbin, cached); }
+      return cached;
+    }
+    const raw = dailyLv.candles;
+    if (!Array.isArray(raw) || !raw.length) return null;
+    let cached = _dailyObjCache.get(raw);
+    if (!cached) {
+      cached = new Array(raw.length);
+      for (let i = 0; i < raw.length; i++) {
+        const c = raw[i];
+        cached[i] = { time: c[0], open: c[1], high: c[2], low: c[3], close: c[4] };
+      }
+      _dailyObjCache.set(raw, cached);
+    }
+    return cached;
   }
 
   function renderStrip(hoverTs) {
     const el = root.document?.getElementById('ctxStrip');
     if (!el) return;
     syncEarnButton();
-    if (typeof candlesFor !== 'function') { el.innerHTML = ''; return; }
-    const cs = candlesFor(typeof activeView !== 'undefined' ? activeView : 'raw');
-    if (!cs.length) { el.innerHTML = ''; return; }
+    if (typeof candlesFor !== 'function' && typeof visibleFrameInfo !== 'function') { el.innerHTML = ''; return; }
+    const v = typeof activeView !== 'undefined' ? activeView : 'raw';
+    const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(v) : null;
+    const cs = vf ? vf.bars : candlesFor(v);
+    const len = vf ? vf.len : cs.length;
+    if (!len) { el._lastCtxHtml = ''; el.innerHTML = ''; return; }
     const locked = typeof trLocked === 'function' && trLocked();
     const sym = typeof currentSym !== 'undefined' ? currentSym : 'BTC';
-    let idx = cs.length - 1;
+    let idx = len - 1;
     if (hoverTs != null && typeof idxMap !== 'undefined' && idxMap[hoverTs] != null) {
-      idx = idxMap[hoverTs];
+      idx = Math.min(len - 1, idxMap[hoverTs]);
     }
     const bar = cs[idx];
-    if (!bar) { el.innerHTML = ''; return; }
+    if (!bar) { el._lastCtxHtml = ''; el.innerHTML = ''; return; }
     let snapBars = cs, snapIdx = idx, snapTs = bar.time;
-    if (typeof activeTF !== 'undefined' && activeTF === '1W' && typeof DATA !== 'undefined' && DATA.levels?.['1D']?.candles) {
+    if (typeof activeTF !== 'undefined' && activeTF === '1W' && typeof DATA !== 'undefined' && DATA.levels?.['1D']) {
       const cutoff = typeof barAvailTs === 'function' ? barAvailTs(bar.time, '1W') : bar.time;
       const cap = (typeof inReplay === 'function' && inReplay() && replayT != null) ? Math.min(cutoff, replayT) : cutoff;
-      const daily = [];
-      for (const c of DATA.levels['1D'].candles) {
-        if (c[0] > cap) break;
-        daily.push({ time: c[0], open: c[1], high: c[2], low: c[3], close: c[4] });
+      const daily = _getCachedDailyObjBars(DATA.levels['1D']);
+      if (daily && daily.length) {
+        let lo = 0, hi = daily.length - 1, pos = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1;
+          if (daily[mid].time <= cap) { pos = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        if (pos >= 0) { snapBars = daily; snapIdx = pos; snapTs = daily[pos].time; }
       }
-      if (daily.length) { snapBars = daily; snapIdx = daily.length - 1; snapTs = daily[snapIdx].time; }
     }
-    const snap = snapshotFor(sym, snapTs, snapBars, snapIdx);
+    const snap = snapshotFor(sym, snapTs, snapBars, snapIdx, null, { skipMacro: locked, skipRs: locked });
     const pills = [];
 
     if (!locked && snap.macro) {
@@ -439,8 +527,11 @@
       }
     }
 
+    const html = pills.join('');
+    if (el._lastCtxHtml === html && el.hidden === (pills.length === 0)) return;
     if (typeof root.closeCtxTip === 'function') root.closeCtxTip();
-    el.innerHTML = pills.join('');
+    el._lastCtxHtml = html;
+    el.innerHTML = html;
     el.hidden = pills.length === 0;
   }
 

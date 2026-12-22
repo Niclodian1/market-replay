@@ -204,39 +204,52 @@ function macdLocal(closes){
 let replayT = null;   // 复盘截止 epoch(null=完整数据)。墙钟时刻，不强制对齐K线 time。
                       // 周线 K 线标签仍是周一，但可见性按该周最后一根日线(avail)截断。
 const WEEK_SEC = 7 * 86400;
-let _weekAvail = { data: null, map: null };
-function weekAvailMap(){
-  if (_weekAvail.data === DATA && _weekAvail.map) return _weekAvail.map;
+let _weekAvail = { data: null, map: null, starts: null, avails: null };
+function _buildWeekAvailIndex(){
+  if (_weekAvail.data === DATA && _weekAvail.map) return _weekAvail;
   const map = Object.create(null);
   const wLv = DATA?.levels?.['1W'];
   if (wLv?._kbin?.avail && wLv._kbin.times){
     const wt = wLv._kbin.times, wa = wLv._kbin.avail;
     for (let i = 0; i < wt.length; i++) map[wt[i]] = wa[i];
-    _weekAvail = { data: DATA, map };
-    return map;
+    _weekAvail = { data: DATA, map, starts: wt, avails: wa };
+    return _weekAvail;
   }
   const weekly = wLv?.candles || [];
   const daily = DATA?.levels?.['1D']?.candles || [];
+  const starts = new Float64Array(weekly.length);
+  const avails = new Float64Array(weekly.length);
   let di = 0;
-  for (const w of weekly){
-    const t0 = w[0];
+  for (let wi = 0; wi < weekly.length; wi++){
+    const t0 = weekly[wi][0];
     const t1 = t0 + WEEK_SEC;
     while (di < daily.length && daily[di][0] < t0) di++;
     let last = t0;
     let j = di;
     while (j < daily.length && daily[j][0] < t1){ last = daily[j][0]; j++; }
     map[t0] = last;
+    starts[wi] = t0;
+    avails[wi] = last;
   }
-  _weekAvail = { data: DATA, map };
-  return map;
+  _weekAvail = { data: DATA, map, starts, avails };
+  return _weekAvail;
+}
+function weekAvailMap(){
+  return _buildWeekAvailIndex().map;
 }
 function barAvailTs(ts, tf = (typeof activeTF !== 'undefined' ? activeTF : '1D')){
   if (ts == null || tf !== '1W') return ts;
-  const map = weekAvailMap();
-  if (map[ts] != null) return map[ts];
-  for (const k in map){
-    const ik = +k;
-    if (ts >= ik && ts < ik + WEEK_SEC) return map[ik];
+  const idx = _buildWeekAvailIndex();
+  const hit = idx.map[ts];
+  if (hit != null) return hit;
+  const starts = idx.starts;
+  if (starts && starts.length){
+    let lo = 0, hi = starts.length - 1, pos = -1;
+    while (lo <= hi){
+      const mid = (lo + hi) >>> 1;
+      if (starts[mid] <= ts){ pos = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (pos >= 0 && ts < starts[pos] + WEEK_SEC) return idx.avails[pos];
   }
   return ts;
 }
@@ -256,7 +269,7 @@ function candleFrame(v){
     if (!source) return null;
     let frame = chartCandleCache.get(source);
     if (!frame){
-      frame = { bars: source, through: undefined, prefix: null, volumes: null };
+      frame = { bars: source, through: undefined, prefix: null, prefixLen: 0, volumes: null };
       chartCandleCache.set(source, frame);
     }
     return frame;
@@ -268,7 +281,7 @@ function candleFrame(v){
     let frame = chartCandleCache.get(lv._kbin);
     if (!frame){
       const bars = lv._getAllObjBars();
-      frame = { bars, through: undefined, prefix: null, volumes: null };
+      frame = { bars, through: undefined, prefix: null, prefixLen: 0, volumes: null };
       chartCandleCache.set(lv._kbin, frame);
     }
     return frame;
@@ -282,41 +295,90 @@ function candleFrame(v){
       const hi = Math.max(o, cl, c[2], c[3]), lo = Math.min(o, cl, c[2], c[3]);
       return { time:c[0], open:o, high:hi, low:lo, close:cl };
     });
-    frame = { bars, through:undefined, prefix:null, volumes:null };
+    frame = { bars, through:undefined, prefix:null, prefixLen: 0, volumes:null };
     chartCandleCache.set(source,frame);
   }
   return frame;
 }
 
-// ---- 图表视口窗口化 (盲测练习模式仅喂可见 ~240~460 根给 LW Charts, 省 30× 内存与 setData 耗时) ----
-// 指标(MA120/MACD)仍从全量 TypedArray 预热计算, 数值 100% 精确; 非盲测模式保持偏移 0, 保证全站定位跳转下标严格一致。
+// ---- 图表视口窗口化 (阶段2: 练习锁定/揭晓与手动回放仅喂可见窗口给 LW Charts, 省 20~30× setData 耗时) ----
+// 指标(MA/MACD/52W)仍从全量 TypedArray 预热计算, 数值 100% 逐位一致。
 let _activeChartWinOffset = 0;
-function resetChartWindow(){ _activeChartWinOffset = 0; }
+let _activeChartWinEnd = 0;
+let _manualReplayWinAnchor = -1;
+let _manualReplayWinKey = '';
+function resetChartWindow(){
+  _activeChartWinOffset = 0;
+  _activeChartWinEnd = 0;
+  _manualReplayWinAnchor = -1;
+  _manualReplayWinKey = '';
+}
 function chartWinOffset(){ return _activeChartWinOffset; }
+function chartWinEnd(){ return _activeChartWinEnd; }
 function chartSliceRange(totalLen){
-  if (totalLen <= 0){ _activeChartWinOffset = 0; return { start: 0, end: 0 }; }
-  if (typeof trLocked === 'function' && trLocked() && typeof TR !== 'undefined' && !chunkedActive()){
-    const start = Math.max(0, (TR.startIdx || 0) - (TR.LOOKBACK || 200) - 20);
+  if (totalLen <= 0){ _activeChartWinOffset = 0; _activeChartWinEnd = 0; return { start: 0, end: 0 }; }
+  if (!chunkedActive() && typeof TR !== 'undefined' && TR.active){
+    if (!TR.revealed){
+      const start = Math.max(0, (TR.startIdx || 0) - (TR.LOOKBACK || 200) - 20);
+      _activeChartWinOffset = Math.min(start, Math.max(0, totalLen - 1));
+      _activeChartWinEnd = totalLen;
+      return { start: _activeChartWinOffset, end: totalLen };
+    }
+    // 揭晓态：保留完整练习区间 + 前后充足背景（~420 根），避免瞬间灌入过多 K 线拖慢揭晓首帧
+    const start = Math.max(0, (TR.startIdx || 0) - (TR.LOOKBACK || 200) - 40);
+    const end = Math.min(totalLen, (TR.startIdx || 0) + Math.max(TR.step || 0, 60) + 120);
     _activeChartWinOffset = Math.min(start, Math.max(0, totalLen - 1));
+    _activeChartWinEnd = Math.max(_activeChartWinOffset + 1, end);
+    return { start: _activeChartWinOffset, end: _activeChartWinEnd };
+  }
+  // 手动回放模式：粘性窗口锚点（~600~1600 根），步进时 winStart 恒定，保持 100% O(1) update/pop 路径
+  if (!chunkedActive() && inReplay() && totalLen > 1200){
+    const key = `${typeof currentSym === 'string' ? currentSym : ''}|${typeof activeTF === 'string' ? activeTF : ''}|${typeof activeView === 'string' ? activeView : ''}`;
+    if (_manualReplayWinKey !== key || _manualReplayWinAnchor < 0
+        || totalLen < _manualReplayWinAnchor + 40
+        || totalLen - _manualReplayWinAnchor > 1600){
+      _manualReplayWinKey = key;
+      _manualReplayWinAnchor = Math.max(0, totalLen - 600);
+    }
+    _activeChartWinOffset = Math.min(_manualReplayWinAnchor, Math.max(0, totalLen - 1));
+    _activeChartWinEnd = totalLen;
     return { start: _activeChartWinOffset, end: totalLen };
   }
   _activeChartWinOffset = 0;
+  _activeChartWinEnd = totalLen;
   return { start: 0, end: totalLen };
+}
+function _resolveVisibleLen(frame){
+  if (!inReplay()) return frame.bars.length;
+  if (frame.through !== replayT){
+    const tf = typeof activeTF !== 'undefined' ? activeTF : '1D';
+    let lo = 0, hi = frame.bars.length;
+    while (lo < hi){
+      const mid = (lo + hi) >>> 1;
+      if (barAvailTs(frame.bars[mid].time, tf) <= replayT) lo = mid + 1;
+      else hi = mid;
+    }
+    frame.through = replayT;
+    frame.prefixLen = lo;
+    frame.prefix = null;
+    frame.volumes = null;
+  }
+  return frame.prefixLen;
+}
+function visibleFrameInfo(v){
+  const frame = candleFrame(v);
+  if (!frame) return { bars: [], len: 0 };
+  return { bars: frame.bars, len: _resolveVisibleLen(frame) };
 }
 function candlesFor(v){
   const frame = candleFrame(v);
   if (!frame) return [];
   if (!inReplay()) return frame.bars;
-  if (frame.through !== replayT){
-    const tf = typeof activeTF !== 'undefined' ? activeTF : '1D';
-    let lo=0, hi=frame.bars.length;
-    while(lo<hi){
-      const mid=(lo+hi)>>>1;
-      if(barAvailTs(frame.bars[mid].time, tf)<=replayT)lo=mid+1;else hi=mid;
-    }
-    frame.prefix=frame.bars.slice(0,lo);
-    frame.through=replayT;
-    frame.volumes=null;
+  const lo = _resolveVisibleLen(frame);
+  if (!frame.prefix){
+    const pref = frame.bars.slice(0, lo);
+    Object.defineProperty(pref, '_fullBars', { value: frame.bars, configurable: true });
+    frame.prefix = pref;
   }
   return frame.prefix;
 }
@@ -329,7 +391,11 @@ function volArrFor(v){
     return frame.volumes ??= cs.map(c=>c.volume);
   }
   const arr = v === 'raw' ? L().volume : L().mergedVolume;
-  return inReplay() ? arr.slice(0,candlesFor(v).length) : arr;
+  return inReplay() ? arr.slice(0, visibleFrameInfo(v).len) : arr;
+}
+function rawVolArrFor(v){
+  if (chunkedActive()) return volArrFor(v);
+  return v === 'raw' ? L().volume : L().mergedVolume;
 }
 function topMarks(v){ if (chunkedActive()) return []; return (v === 'raw' ? L().topMarkers : L().topMergedMarkers).filter(x => before(x.time)); }
 function botMarks(v){ if (chunkedActive()) return []; return (v === 'raw' ? L().bottomMarkers : L().bottomMergedMarkers).filter(x => before(x.time)); }
@@ -368,23 +434,26 @@ function panbeiFor(v, m){
   const base = m === 'seg' ? 'panbeiPointsSegment' : 'panbeiPoints';
   return (((v === 'raw' ? L()[PK(base + 'Raw')] : L()[PK(base + 'Merged')]) || [])).filter(x => before(x.confirmedT));
 }
-function macdFor(v){
+function rawMacdFor(v){
   if (chunkedActive()){
     const w = ChunkStore.win;
     if (!w) return { diff: [], dea: [], hist: [] };
+    if (w._macdCache) return w._macdCache;
     const closes = [...w.preCloses, ...w.candles.map(c => c.close)];
     const m = macdLocal(closes);
     const cut = w.preCloses.length;   // 预热段只喂指标不显示
-    return { diff: m.diff.slice(cut), dea: m.dea.slice(cut), hist: m.hist.slice(cut) };
+    w._macdCache = { diff: m.diff.slice(cut), dea: m.dea.slice(cut), hist: m.hist.slice(cut) };
+    return w._macdCache;
   }
-  if (!inReplay()) return v === 'raw'
-    ? { diff:L().macdDiff, dea:L().macdDea, hist:L().macdHist }
-    : { diff:L().macdMergedDiff, dea:L().macdMergedDea, hist:L().macdMergedHist };
-  const n = candlesFor(v).length;
-  const [diff, dea, hist] = v === 'raw'
-    ? [L().macdDiff, L().macdDea, L().macdHist]
-    : [L().macdMergedDiff, L().macdMergedDea, L().macdMergedHist];
-  return { diff: diff.slice(0, n), dea: dea.slice(0, n), hist: hist.slice(0, n) };
+  return v === 'raw'
+    ? { diff: L().macdDiff, dea: L().macdDea, hist: L().macdHist }
+    : { diff: L().macdMergedDiff, dea: L().macdMergedDea, hist: L().macdMergedHist };
+}
+function macdFor(v){
+  const m = rawMacdFor(v);
+  if (!inReplay() || chunkedActive()) return m;
+  const n = visibleFrameInfo(v).len;
+  return { diff: m.diff.slice(0, n), dea: m.dea.slice(0, n), hist: m.hist.slice(0, n) };
 }
 const kindColor = k => {
   const th = themeKey();
