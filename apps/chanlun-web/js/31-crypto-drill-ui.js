@@ -4550,19 +4550,53 @@
         }
       }
       const wr = ordCnt ? `${((winCnt / ordCnt) * 100).toFixed(1)}%` : '—';
+      const chronoFin = finished.slice().reverse();
+      let cumPnl = 0;
+      const totalPts = [{ x: 0, y: 0, delta: 0, label: '起点', meta: '' }];
+      for (let i = 0; i < chronoFin.length; i++) {
+        const s = chronoFin[i];
+        const p = Number(s.pnl) || 0;
+        cumPnl = +(cumPnl + p).toFixed(2);
+        const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : `#${i + 1}`;
+        const symsStr = (s.symbols || String(s.sym || '').split('+')).join('+');
+        totalPts.push({
+          x: i + 1,
+          y: cumPnl,
+          delta: p,
+          label: `第${i + 1}局`,
+          meta: `${dt} · ${symsStr} ${s.tf || ''} · ${s.cond || ''}`,
+          flagged: !!s.flag,
+        });
+      }
+      const totalCurveHtml = totalPts.length > 1
+        ? `<button type="button" class="tr-total-curve-card" id="cdHistTotalCurveBtn" style="margin-top:8px;width:100%" title="点击放大查看加密演练累计资金曲线">
+             <div class="tr-total-curve-meta">
+               <b>加密累计资金曲线 ⤢</b>
+               <span>${chronoFin.length} 局累计 ${fmtU(cumPnl)} · 点击放大</span>
+             </div>
+             ${buildEquitySparkSvg(totalPts.map(pt => ({ eq: pt.y, cf: pt.y })), 0)}
+           </button>`
+        : '';
 
       const listHtml = filtered.length
         ? filtered.slice(0, 60).map(s => {
             const dt = new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
             const symsStr = (s.symbols || String(s.sym || '').split('+')).join('+');
+            const condCls = s.cond === '爆仓' ? 'is-bad' : (s.cond === '放弃' || s.cond === '中断') ? 'is-muted' : 'is-ok';
+            const hasCurve = Array.isArray(s.curve) && s.curve.length >= 2;
+            const hasTrades = Array.isArray(s.trades) && s.trades.length > 0;
             return `<div class="cd-hist-item">
               <div class="cd-hi-top">
-                <span><b>${esc(symsStr)}</b> · <span class="cd-tag">${esc(s.tf)}</span> <span class="cd-cond ${s.cond === '爆仓' ? 'is-bad' : s.cond === '放弃' ? 'is-muted' : 'is-ok'}">${esc(s.cond)}</span></span>
+                <span><b>${esc(symsStr)}</b> · <span class="cd-tag">${esc(s.tf)}</span> <span class="cd-cond ${condCls}">${esc(s.cond)}</span></span>
                 <b class="tnum ${(s.pnl || 0) >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(s.pnl || 0)}</b>
               </div>
               <div class="cd-hi-meta">${esc(s.drill || '')} · ${s.steps}/${s.maxSteps}根 · ${dt}</div>
-              <div class="cd-hi-acts">
-                <button type="button" class="cd-mini-btn" data-replay-sid="${s.id}">📼 载入回看</button>
+              <div class="cd-hi-acts" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="cd-mini-btn" data-replay-sid="${s.id}" title="载入揭示态完整回看">📼 回看</button>
+                <button type="button" class="cd-mini-btn" data-retry-sid="${s.id}" title="用同一品种与起点重新盲练一局">🔄 重练</button>
+                ${hasCurve ? `<button type="button" class="cd-mini-btn" data-curve-sid="${s.id}" title="放大查看本局资金曲线">📈 曲线</button>` : ''}
+                ${hasTrades ? `<button type="button" class="cd-mini-btn" data-curate-sid="${s.id}" title="将本局交易核对收入题库">📥 入题库</button>` : ''}
+                <button type="button" class="cd-mini-btn" data-del-sid="${s.id}" style="margin-left:auto" title="删除本局记录（6 秒内可撤销）">🗑</button>
               </div>
             </div>`;
           }).join('')
@@ -4591,6 +4625,7 @@
               return `<span class="cd-ss-pill"><i class="cd-sym-dot" style="background:${C().SYMBOLS[s].color}"></i>${s}: ${x.n}单 <b class="${x.pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(x.pnl)}</b></span>`;
             }).join('')}
           </div>
+          ${totalCurveHtml}
         </div>
         <div class="cd-dr-sec">
           <div class="cd-dr-sec-t">历史记录 (${filtered.length})</div>
@@ -4623,6 +4658,32 @@
 
     document.getElementById('cdHistTf')?.addEventListener('change', e => { ST.historyTfFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdHistSym')?.addEventListener('change', e => { ST.historySymFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistTotalCurveBtn')?.addEventListener('click', () => {
+      const allH = getCryptoHistory().filter(s => {
+        if (ST.historyTfFilter !== 'ALL' && s.tf !== ST.historyTfFilter) return false;
+        if (ST.historySymFilter !== 'ALL' && !(s.symbols || String(s.sym).split('+')).includes(ST.historySymFilter)) return false;
+        return s.cond === '完成' || s.cond === '爆仓';
+      }).slice().reverse();
+      let cSum = 0;
+      const pts = [{ x: 0, y: 0, delta: 0, label: '起点', meta: '' }];
+      for (let i = 0; i < allH.length; i++) {
+        const s = allH[i];
+        const p = Number(s.pnl) || 0;
+        cSum = +(cSum + p).toFixed(2);
+        const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : `#${i + 1}`;
+        const symsStr = (s.symbols || String(s.sym || '').split('+')).join('+');
+        pts.push({ x: i + 1, y: cSum, delta: p, label: `第${i + 1}局`, meta: `${dt} · ${symsStr} ${s.tf || ''} · ${s.cond || ''}`, flagged: !!s.flag });
+      }
+      const scope = `${ST.historyTfFilter === 'ALL' ? '全部周期' : ST.historyTfFilter} · ${ST.historySymFilter === 'ALL' ? '全部品种' : ST.historySymFilter}`;
+      root.openEquityCurveModal?.({
+        title: '加密短线演练 · 累计资金曲线',
+        subtitle: `${scope} · 共 ${allH.length} 局`,
+        mode: 'pnl',
+        base: 0,
+        xUnit: '局',
+        points: pts,
+      });
+    });
     el.querySelectorAll('[data-replay-sid]').forEach(b => b.addEventListener('click', () => {
       const sid = Number(b.dataset.replaySid);
       const row = getCryptoHistory().find(x => x.id === sid);
@@ -4637,6 +4698,79 @@
         targetStartSec: row.startTs,
         startRevealed: true,
         reviewSession: row,
+      });
+    }));
+    el.querySelectorAll('[data-retry-sid]').forEach(b => b.addEventListener('click', () => {
+      const sid = Number(b.dataset.retrySid);
+      const row = getCryptoHistory().find(x => x.id === sid);
+      if (!row || !Number.isFinite(row.startTs)) return;
+      ST.drawerOpen = false;
+      renderDrawer();
+      startNewDrill({
+        symbols: row.symbols || String(row.sym || 'BTC').split('+'),
+        tf: row.tf || '1H',
+        mode: 'blind',
+        forward: row.maxSteps || 200,
+        targetStartSec: row.startTs,
+        startRevealed: false,
+      });
+      root.showToast?.('🔄 已载入同区间盲测重练', 'info', 2000);
+    }));
+    el.querySelectorAll('[data-curve-sid]').forEach(b => b.addEventListener('click', () => {
+      const sid = Number(b.dataset.curveSid);
+      const row = getCryptoHistory().find(x => x.id === sid);
+      if (!row || !Array.isArray(row.curve) || row.curve.length < 2) return;
+      const cap0 = Number(row.capital0 || row.capital) || 100000;
+      const symsStr = (row.symbols || String(row.sym || '').split('+')).join('+');
+      const dt = row.ts ? new Date(row.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+      root.openEquityCurveModal?.({
+        title: `加密演练资金曲线 · ${symsStr} ${row.tf || ''}`,
+        subtitle: `${dt} · ${row.cond || ''} · 本金 ${cap0.toLocaleString('en-US')}U · ${row.steps || 0}/${row.maxSteps || 200} 根`,
+        mode: 'equity',
+        base: cap0,
+        xUnit: '根',
+        points: row.curve.map((pt, i) => ({
+          x: pt.step ?? i,
+          y: pt.eq,
+          cf: pt.cf,
+          label: `T+${pt.step ?? i}`,
+        })),
+      });
+    }));
+    el.querySelectorAll('[data-curate-sid]').forEach(b => b.addEventListener('click', () => {
+      const sid = Number(b.dataset.curateSid);
+      if (!Number.isFinite(sid)) return;
+      if (typeof root.LazyFeatures !== 'undefined') root.LazyFeatures.ensure('qbank').then(() => root.QBankUI?.curateSession?.(sid));
+      else root.QBankUI?.curateSession?.(sid);
+    }));
+    el.querySelectorAll('[data-del-sid]').forEach(b => b.addEventListener('click', async () => {
+      const sid = Number(b.dataset.delSid);
+      const psStore = getPracticeStore();
+      const row = getCryptoHistory().find(x => x.id === sid);
+      if (!row || typeof psStore?.remove !== 'function') return;
+      const full = typeof psStore.getFull === 'function' ? ((await psStore.getFull(sid)) || row) : row;
+      await psStore.remove(sid);
+      renderDrawer();
+      renderHeader();
+      try {
+        if (typeof root.renderTrainerSessions === 'function') root.renderTrainerSessions();
+        if (typeof root.renderTrainerStats === 'function') root.renderTrainerStats();
+      } catch {}
+      root.showToast?.(`🗑 已删除 ${row.sym || ''} ${row.tf || ''} 记录`, 'info', {
+        ms: 6000,
+        action: {
+          label: '撤销',
+          onClick: async () => {
+            await psStore.put(full);
+            renderDrawer();
+            renderHeader();
+            try {
+              if (typeof root.renderTrainerSessions === 'function') root.renderTrainerSessions();
+              if (typeof root.renderTrainerStats === 'function') root.renderTrainerStats();
+            } catch {}
+            root.showToast?.('✓ 已撤销删除', 'ok', 1800);
+          },
+        },
       });
     }));
   }
