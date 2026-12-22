@@ -43,7 +43,8 @@
     const { market, openPositions, ...rest } = s;
     const out = { ...rest, savedAt: Number.isFinite(s.savedAt) ? s.savedAt : (Number.isFinite(s.ts) ? s.ts : Date.now()) };
     if (out.research && typeof out.research === 'object') {
-      out.research = { ...out.research, bars: [] };
+      const { barsBySym: _dropBbs, ...rRest } = out.research;
+      out.research = { ...rRest, bars: [] };
     }
     return out;
   }

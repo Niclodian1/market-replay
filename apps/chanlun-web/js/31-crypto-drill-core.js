@@ -2077,9 +2077,14 @@
         pnl_pct: pnlPct,
         adds: Math.max(0, pos.entries.length - 1),
         add_pnl: addPnl,
+        initial_stop: pos.stop ?? null,
+        r0: r0 != null ? +r0.toFixed(6) : null,
         r_final: rFinal,
         max_r: maxR,
         reason: String(reason || '手动平仓'),
+        exit_reason: String(reason || '手动平仓'),
+        entry_ts_list: pos.entries.map(e => e.t),
+        entry_prices: pos.entries.map(e => e.price),
         tags: {
           entry: (pos.tags?.entry || []).slice(),
           exit: cleanExitTags.length ? cleanExitTags : [String(reason || '手动平仓')],
@@ -2299,7 +2304,7 @@
         flag: false,
         perSymbol: perSymbolSummary(syms),
         trades: closedTrades.slice(),
-        research: null,
+        research: meta.research || null,
       };
     }
 

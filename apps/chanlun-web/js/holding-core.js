@@ -42,45 +42,110 @@ function normalize(c, opts = {}){
     delete out.barsError;
     return out;
   }
-  if(c.source !== 'practice' || !validBars(c.bars) || !c.bars.some(b=>b[0]===c.opened) ||
-     !c.bars.some(b=>b[0]===c.closed) || typeof c.id !== 'string' || !c.id.startsWith('pr-'))
+  const allowPracticeNoBars = !!opts.allowNoBars || c.barsStatus === 'none';
+  if(c.source !== 'practice' || typeof c.id !== 'string' || !c.id.startsWith('pr-'))
     throw Error('练习行情不完整');
-  return c;
+  if(!validBars(c.bars)){
+    if(!allowPracticeNoBars) throw Error('练习行情不完整');
+    return {...c, bars:[], barsStatus:'none'};
+  }
+  const hasExact = c.bars.some(b=>b[0]===c.opened) && c.bars.some(b=>b[0]===c.closed);
+  if(!hasExact) throw Error('练习行情不完整');
+  return {...c, barsStatus:'ready'};
+}
+function _nearestBarIdx(bars, ts){
+  if(!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return -1;
+  let lo = 0, hi = bars.length - 1, hit = -1;
+  while(lo <= hi){
+    const mid = (lo + hi) >>> 1;
+    if(bars[mid][0] === ts) return mid;
+    if(bars[mid][0] < ts){ hit = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  if(hit >= 0) return hit;
+  return ts >= bars[0][0] - 86400 ? 0 : -1;
 }
 function fromSessions(sessions){
   const result = [];
-  for(const s of sessions){
-    if(!['完成','爆仓'].includes(s.cond) || !validBars(s.research?.bars)) continue;
+  for(const s of sessions || []){
+    if(!s || !['完成','爆仓'].includes(s.cond)) continue;
+    const isCrypto = s.mode === 'crypto_intraday';
+    const hasSingleBars = validBars(s.research?.bars);
+    const barsBySym = s.research?.barsBySym && typeof s.research.barsBySym === 'object' ? s.research.barsBySym : null;
+    if(!hasSingleBars && !barsBySym && !isCrypto) continue;
     const groups = new Map();
     for(const t of s.trades || []){
       if(t.pid == null) continue;
-      const key = [t.pid,t.entry_ts,t.side].join('-');
+      const tSym = String(t.symbol || s.sym || '').trim();
+      const key = isCrypto
+        ? [t.pid, tSym, t.entry_ts, t.side].join('-')
+        : [t.pid, t.entry_ts, t.side].join('-');
       if(!groups.has(key)) groups.set(key,[]);
       groups.get(key).push(t);
     }
     for(const [key,rows] of groups){
       const t = rows[0], end = rows.at(-1);
       if(end.partial || !['多','空'].includes(t.side)) continue;
-      const i = s.research.bars.findIndex(b=>b[0]===t.entry_ts);
-      const j = s.research.bars.findIndex(b=>b[0]===end.exit_ts);
-      if(i<0 || j<i || !validPrice(t.entry_prices?.[0]) || !validPrice(end.exit_price)) continue;
-      const legs = (end.entry_ts_list||[]).map((time,k)=>({t:time,price:end.entry_prices[k],role:k?'加':'开'}));
-      for(const r of rows) legs.push({t:r.exit_ts,price:r.exit_price,role:r.partial?'减':'平'});
-      const pnl = rows.reduce((a,r)=>a+r.pnl_u,0);
-      const plan = t.initial_stop ? t.r0 : null;
+      const sym = String(t.symbol || s.sym || '').trim();
+      if(!sym) continue;
+      const tf = String(t.tf || s.tf || '1D').trim();
+      const avgPx = Number(t.entry_prices?.[0] ?? t.entries?.[0]?.price ?? t.entry);
+      const exitPx = Number(end.exit_price);
+      if(!validPrice(avgPx) || !validPrice(exitPx)) continue;
+      const rawOpenTs = Number(t.entry_ts);
+      const rawCloseTs = Number(end.exit_ts);
+      if(!Number.isSafeInteger(rawOpenTs) || !Number.isSafeInteger(rawCloseTs) || rawCloseTs < rawOpenTs) continue;
+      const srcBars = (barsBySym && validBars(barsBySym[sym]))
+        ? barsBySym[sym]
+        : (hasSingleBars ? s.research.bars : null);
+      const pnl = rows.reduce((a,r)=>a+(Number(r.pnl_u)||0),0);
+      const stopPx = Number(t.initial_stop ?? t.stop);
+      const stopVal = validPrice(stopPx) ? stopPx : null;
+      const plan = stopVal && Number.isFinite(Number(t.r0)) && Number(t.r0) > 0 ? Number(t.r0) : null;
       const rVals = rows.map(r=>r.max_r).filter(Number.isFinite);
       const maxR = rVals.length ? Math.max(...rVals) : null;
       const rFinal = Number.isFinite(end.r_final) ? end.r_final : (plan > 0 ? pnl / plan : null);
       const entryTags = Array.isArray(t.tags?.entry) ? t.tags.entry.filter(Boolean) : [];
       const marketTags = Array.isArray(t.tags?.market) ? t.tags.market.filter(Boolean) : [];
-      result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym:s.sym,tf:s.tf,
-        opened:t.entry_ts,closed:end.exit_ts,avg:t.entry_prices[0],exit:end.exit_price,
-        dir:t.side==='多'?1:-1,stop:t.initial_stop,plan,pnl,rFinal,maxR,
-        flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
-        exitReason:end.exit_reason||'',sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
-        legs,tag:'历史练习',
-        note:[entryTags.join('、'),end.exit_reason,end.exit_logic].filter(Boolean).join(' · '),
-        bars:s.research.bars.slice(Math.max(0,i-130),Math.max(i+61,j+8)).map(b=>b.slice(0,5))}));
+      const exitReason = end.exit_reason || end.reason || '';
+      const rawLegs = [];
+      if(Array.isArray(end.entry_ts_list) && end.entry_ts_list.length && Array.isArray(end.entry_prices)){
+        end.entry_ts_list.forEach((time,k)=>{ if(validPrice(end.entry_prices[k])) rawLegs.push({t:Math.round(time),price:end.entry_prices[k],role:k?'加':'开'}); });
+      } else if(Array.isArray(end.entries) && end.entries.length){
+        end.entries.forEach((e,k)=>{ if(e && validPrice(e.price) && Number.isFinite(e.t)) rawLegs.push({t:Math.round(e.t),price:e.price,role:k?'加':'开'}); });
+      } else {
+        rawLegs.push({t:rawOpenTs,price:avgPx,role:'开'});
+      }
+      for(const r of rows){
+        if(validPrice(r.exit_price) && Number.isFinite(r.exit_ts)) rawLegs.push({t:Math.round(r.exit_ts),price:r.exit_price,role:r.partial?'减':'平'});
+      }
+      if(srcBars){
+        let i = srcBars.findIndex(b=>b[0]===rawOpenTs);
+        let j = srcBars.findIndex(b=>b[0]===rawCloseTs);
+        if(i < 0 && isCrypto) i = _nearestBarIdx(srcBars, rawOpenTs);
+        if(j < 0 && isCrypto) j = _nearestBarIdx(srcBars, rawCloseTs);
+        if(i < 0 || j < i) continue;
+        const opened = srcBars[i][0];
+        const closed = srcBars[j][0];
+        const legs = rawLegs.map(l=>({...l, t: Math.min(closed, Math.max(opened, l.t))}));
+        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym,tf,
+          opened,closed,avg:avgPx,exit:exitPx,
+          dir:t.side==='多'?1:-1,stop:stopVal,plan,pnl,rFinal,maxR,
+          flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
+          exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
+          legs,tag:isCrypto?'加密盲测':'历史练习',cryptoDrill:isCrypto,
+          note:[entryTags.join('、'),exitReason,end.exit_logic].filter(Boolean).join(' · '),
+          bars:srcBars.slice(Math.max(0,i-130),Math.max(i+61,j+8)).map(b=>b.slice(0,5))}));
+      } else if(isCrypto){
+        const legs = rawLegs.map(l=>({...l, t: Math.min(rawCloseTs, Math.max(rawOpenTs, l.t))}));
+        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym,tf,
+          opened:rawOpenTs,closed:rawCloseTs,avg:avgPx,exit:exitPx,
+          dir:t.side==='多'?1:-1,stop:stopVal,plan,pnl,rFinal,maxR,
+          flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
+          exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
+          legs,tag:'加密盲测',cryptoDrill:true,barsStatus:'none',
+          note:[entryTags.join('、'),exitReason,end.exit_logic].filter(Boolean).join(' · '),
+          bars:[]}, { allowNoBars: true }));
+      }
     }
   }
   return result;

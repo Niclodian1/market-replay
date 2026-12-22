@@ -1124,6 +1124,34 @@
       const endDateStr = C().fmtBjt(endTs, true);
       const archiveId = Date.now();
       ST.archivedId = archiveId;
+      let research = null;
+      if (ST.portfolio.closedTrades.length) {
+        const barsBySym = Object.create(null);
+        const tradedSyms = [...new Set(ST.portfolio.closedTrades.map(t => t.symbol).filter(Boolean))];
+        const tfSec = d.baseTfSec || C().H1_SEC;
+        for (const sym of tradedSyms) {
+          const srcBars = d.tfStore?.[d.baseTf]?.barsBySym?.[sym] || d.aligned?.[sym] || [];
+          if (srcBars.length > 1) {
+            const symTrades = ST.portfolio.closedTrades.filter(t => t.symbol === sym);
+            const minEntry = Math.min(...symTrades.map(t => Number(t.entry_ts) || Infinity));
+            const maxExit = Math.max(...symTrades.map(t => Number(t.exit_ts) || 0), endTs);
+            const loT = Number.isFinite(minEntry) ? minEntry - 140 * tfSec : -Infinity;
+            const hiT = maxExit + 40 * tfSec;
+            const sliced = [];
+            for (const b of srcBars) {
+              if (!b || !Number.isFinite(b.time) || b.time < loT || b.time > hiT) continue;
+              const o = Number(b.open), h = Number(b.high), l = Number(b.low), c = Number(b.close);
+              if (!(o > 0 && h > 0 && l > 0 && c > 0)) continue;
+              const hi = Math.max(h, o, c, l), lo = Math.min(l, o, c, h);
+              sliced.push([Math.round(b.time), o, hi, lo, c]);
+            }
+            if (sliced.length > 1) barsBySym[sym] = sliced;
+          }
+        }
+        if (Object.keys(barsBySym).length) {
+          research = { schema: 2, mode: 'crypto_intraday', tf: d.baseTf, barsBySym };
+        }
+      }
       const row = ST.portfolio.buildArchiveRow({
         id: archiveId,
         startWallTs: ST.startWallTs,
@@ -1143,6 +1171,7 @@
         durSec: ST.durSec,
         marks: ST.marks,
         drawings: ST.drawings,
+        research,
       });
       psStore.put(row);
       try {

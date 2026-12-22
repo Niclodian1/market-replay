@@ -115,7 +115,13 @@
       } catch {}
     }
     if (typeof PracticeStore !== 'undefined') {
-      try { await PracticeStore.ready; for (const c of H.fromSessions(PracticeStore.list())) if (!cases.has(c.id)) cases.set(c.id, c); } catch {}
+      try {
+        await PracticeStore.ready;
+        for (const c of H.fromSessions(PracticeStore.list())) {
+          const prev = cases.get(c.id);
+          if (!prev || (!hasBars(prev) && hasBars(c))) cases.set(c.id, c);
+        }
+      } catch {}
     }
     try {
       const stored = await dbAll();
@@ -214,23 +220,25 @@
   }
   async function launchMainPractice(c, opts = {}) {
     if (!c) return;
-    if (c.source === 'live' && !hasBars(c)) {
-      root.showToast?.(`☁ 正在拉取 ${c.sym} 前后 200 根 15m K 线…`, 'info', 2200);
+    if (!hasBars(c)) {
+      root.showToast?.(`☁ 正在拉取 ${c.sym} 历史 K 线…`, 'info', 2200);
       try { c = await hydrateCaseBars(c); }
       catch (e) { root.showToast?.('⚠ ' + e.message, 'warn', 3200); return; }
     }
     closeModal(); closeStudio();
+    if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
     const question = opts.question !== undefined ? opts.question : primaryQuestion(c);
     if (typeof root.enterCaseTrainer === 'function') await root.enterCaseTrainer(c, { ...opts, question });
   }
   async function launchMainReplay(c, opts = {}) {
     if (!c) return;
-    if (c.source === 'live' && !hasBars(c)) {
-      root.showToast?.(`☁ 正在拉取 ${c.sym} 前后 200 根 15m K 线…`, 'info', 2200);
+    if (!hasBars(c)) {
+      root.showToast?.(`☁ 正在拉取 ${c.sym} 历史 K 线…`, 'info', 2200);
       try { c = await hydrateCaseBars(c); }
       catch (e) { root.showToast?.('⚠ ' + e.message, 'warn', 3200); return; }
     }
     closeModal(); closeStudio();
+    if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
     if (typeof root.openCaseOnMainChart === 'function') await root.openCaseOnMainChart(c, opts);
   }
   function recordMainTrainerRun(caseId, info = {}) {
@@ -318,7 +326,42 @@
   async function hydrateCaseBars(c, opts = {}) {
     if (!c || hasBars(c)) return c;
     try {
-      const mk = await fetchLiveCandles(c.sym, c.opened, c.closed, opts.onStatus, { preferOnline: true, refPrice: c.avg });
+      let mk;
+      if (c.source === 'practice' && (c.cryptoDrill || ['15m', '1H', '4H'].includes(c.tf))) {
+        const cdCore = root.CryptoDrillCore;
+        const baseSym = String(c.sym || '').replace(/(USDT|BUSD|USDC)$/i, '').toUpperCase();
+        const tfSec = cdCore?.TF_SEC?.[c.tf] || 3600;
+        if (cdCore?.SYMBOLS?.[baseSym] && typeof cdCore.fetchSymbolRange === 'function') {
+          opts.onStatus?.(`在线补拉 ${baseSym} ${c.tf || '1H'} K 线…`);
+          const res = await cdCore.fetchSymbolRange(baseSym, c.tf || '1H', c.opened - 140 * tfSec, c.closed + 40 * tfSec);
+          const arr = (res?.bars || [])
+            .filter(b => b && Number.isFinite(b.time) && b.open > 0 && b.high > 0 && b.low > 0 && b.close > 0)
+            .map(b => [Math.round(b.time), +b.open, Math.max(+b.high, +b.open, +b.close, +b.low), Math.min(+b.low, +b.open, +b.close, +b.high), +b.close]);
+          if (arr.length > 1) mk = { bars: arr, dataSource: res?.source || 'crypto-online' };
+        }
+        if (!mk) {
+          const fetchSym = /^[A-Z0-9]{2,24}(USDT|BUSD|USDC)$/.test(c.sym) ? c.sym : `${baseSym}USDT`;
+          mk = await fetchLiveCandles(fetchSym, c.opened, c.closed, opts.onStatus, { preferOnline: true, refPrice: c.avg });
+        }
+        const bars = mk.bars || [];
+        if (bars.length > 1) {
+          const snap = ts => {
+            let best = bars[0][0], bestD = Math.abs(best - ts);
+            for (const b of bars) {
+              if (b[0] === ts) return ts;
+              const d = Math.abs(b[0] - ts);
+              if (d < bestD) { bestD = d; best = b[0]; }
+            }
+            return best;
+          };
+          const opened = snap(c.opened);
+          const closed = Math.max(opened, snap(c.closed));
+          const legs = Array.isArray(c.legs) ? c.legs.map(l => ({ ...l, t: Math.min(closed, Math.max(opened, l.t)) })) : c.legs;
+          mk = { ...mk, opened, closed, legs };
+        }
+      } else {
+        mk = await fetchLiveCandles(c.sym, c.opened, c.closed, opts.onStatus, { preferOnline: true, refPrice: c.avg });
+      }
       const updated = Hc().normalize({ ...c, ...mk, barsStatus: 'ready', _editedAt: Date.now() });
       cases.set(updated.id, updated);
       await dbPut([updated]).catch(() => {});
@@ -1358,11 +1401,11 @@
     const box = document.getElementById('ibDetail');
     if (!box) return;
     if (!c) { box.innerHTML = '<div class="qbs-panel qb-dim">没有待处理的练习。完成新的盲测练习后会自动出现在这里。</div>'; return; }
-    const Q = Qc(), p = pathOf(c), pt = Q.classifyPath(p), f = featOf(c), meta = noteOf(c);
+    const Q = Qc(), hasB = hasBars(c), p = pathOf(c), pt = Q.classifyPath(p, { hasBars: hasB }), f = featOf(c), meta = noteOf(c);
     if (!S.inboxKinds[c.id]) S.inboxKinds[c.id] = new Set(Q.suggestedKinds(c, p, []).filter(k => k !== 'reentry'));
     const kinds = S.inboxKinds[c.id];
     // 相似提示：只比入场前盘面；相似 ≥85% 且走势类型相同才标「可能重复」
-    const res = Q.searchSimilar(Q.extractEntryBars(c), [...cases.values()], { dir: c.dir, topK: 1, minScore: 60, progress, excludeId: c.id, featureCache: featCache, onlyApproved: true });
+    const res = hasB ? Q.searchSimilar(Q.extractEntryBars(c), [...cases.values()], { dir: c.dir, topK: 1, minScore: 60, progress, excludeId: c.id, featureCache: featCache, onlyApproved: true }) : { matches: [] };
     const top = res.matches[0];
     const dup = top && Q.isLikelyDuplicate(top.score, pt.id, Q.classifyPath(pathOf(top.case)).id);
     box.innerHTML = `
@@ -1378,7 +1421,7 @@
           ${kpi('浮盈回吐', p && p.mfeR > 0.3 ? pct(Math.min(1, p.giveback)) : '—', p?.giveback >= 0.3 ? 'qb-warn' : '')}
           ${kpi('离场后同向', p?.postBars ? fmt(p.postFavR, 1) + 'R' : '—')}
         </div>
-        <div style="margin-top:10px">${thumbSvg(c, p)}</div>
+        <div style="margin-top:10px">${hasBars(c) ? thumbSvg(c, p) : `<div class="qb-alert" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>☁ 旧版加密盲测记录未附带 K 线快照，可补拉 K 线以查看走势缩略图并生成训练题。</span><button type="button" class="qb-btn sm primary" id="ibHydrate">☁ 补拉 K 线</button></div>`}</div>
         <div class="qb-dim" style="margin-top:5px">${esc(pt.problem)} · 入场前：${esc(f?.envKey || '—')}${f?.allLabels?.length ? ' · ' + f.allLabels.map(esc).join('、') : ''}</div>
         ${top ? `<div class="${dup ? 'qb-alert' : 'qb-dim'}" style="margin-top:8px">${dup ? '⚠ 可能重复：' : '题库已有相似题：'}${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)} · 入场前相似 ${top.score}% · ${esc(Q.classifyPath(pathOf(top.case)).label)}</div>` : ''}
       </div>
@@ -1399,6 +1442,18 @@
         </div>
       </div>`;
     box.querySelectorAll('[data-ik]').forEach(b => b.onclick = () => { kinds.has(b.dataset.ik) ? kinds.delete(b.dataset.ik) : kinds.add(b.dataset.ik); b.classList.toggle('on'); });
+    document.getElementById('ibHydrate')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '拉取中…';
+      try {
+        await hydrateCaseBars(c);
+        renderInbox();
+        root.showToast?.(`✓ 已补拉 ${c.sym} K 线`, 'ok', 1800);
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '☁ 补拉 K 线';
+        root.showToast?.('⚠ ' + (err?.message || 'K 线拉取失败'), 'warn', 2800);
+      }
+    });
     document.getElementById('ibPreview').onclick = () => launchMainReplay(c);
     document.getElementById('ibOk').onclick = () => inboxApprove(c);
     document.getElementById('ibSkip')?.addEventListener('click', () => inboxSkip(c));
@@ -1412,16 +1467,19 @@
   }
   async function inboxApprove(c, opts = {}) {
     const nextId = opts.silent ? null : moveCursorAfter(c);
+    if (!hasBars(c)) {
+      try { c = await hydrateCaseBars(c); } catch {}
+    }
     await dbPut([c]).catch(() => {});
     const kinds = [...(S.inboxKinds[c.id] || ['entry'])];
     progress.curation[c.id] = 'approved';
     setNote(c.id, { tag: document.getElementById('ibTag')?.value || noteOf(c).tag || '精选练习', text: opts.silent ? noteOf(c).text : (document.getElementById('ibNote')?.value.trim() ?? '') });
     bumpTriage(); saveProgress();
-    const n = addQuestions(c, kinds.length ? kinds : ['entry']);
+    const n = hasBars(c) ? addQuestions(c, kinds.length ? kinds : ['entry']) : 0;
     if (!opts.silent) {
       const env = featOf(c)?.envKey || '';
       const same = [...questions.values()].filter(q => { const cc = cases.get(q.caseId); return cc && featOf(cc)?.envKey === env; }).length;
-      root.showToast?.(`✓ 已收入 ${n} 道题 ·「${env}」类题目现有 ${same} 道`, 'ok', 2200);
+      root.showToast?.(n > 0 ? `✓ 已收入 ${n} 道题 ·「${env}」类题目现有 ${same} 道` : '✓ 已收入题库档案（联网后点预览可自动补齐 K 线出题）', 'ok', 2400);
       S.inboxCursor = nextId; renderInbox(); updateGlobalBadges();
     }
   }
