@@ -1261,7 +1261,6 @@ function openJournalPosition(opts = {}){
     if (!(margin > 0)) return fail('风险预算不足，无法按此止损开仓。');
     if (opts.quick) opts.quick.sizing = {...opts.quick.sizing, margin, capPct};
   }
-  acctAdj(-margin);
   const expectRaw = opts.expect || document.getElementById('jExpect')?.value || '中线';
   const expect = POS_EXPECTS.includes(expectRaw) ? expectRaw : '中线';
   const entryDayT = opts.barTime != null ? opts.barTime : bar.time;
@@ -1291,11 +1290,32 @@ function openJournalPosition(opts = {}){
     quick: opts.quick ?? (autoMarket.length ? { version:'quick-order/1', via:'form',
       tagSource:Object.fromEntries(autoMarket.map(v => [v, 'auto'])) } : null),
   };
-  positions.push(np);
+  const prevDecLen = (typeof TR !== 'undefined' && TR.research?.decisions) ? TR.research.decisions.length : 0;
+  const prevEvtLen = (typeof TR !== 'undefined' && TR.research?.events) ? TR.research.events.length : 0;
+  let balDeducted = false;
+  let posPushed = false;
+  try {
+    acctAdj(-margin);
+    balDeducted = true;
+    positions.push(np);
+    posPushed = true;
+    ensureRisk(np);
+    prRecordOrder(np, opts.barTime != null ? { ...bar, time: entryDayT, close: price } : bar, opts.details ?? (research?{reason:logic,basis:'signal_close_and_extreme',invalid:side==='空'?'价格触及当前 K 线高点':'价格触及当前 K 线低点'}:null),logic);
+    prCheckpoint();
+  } catch (err) {
+    if (posPushed){
+      const idx = positions.indexOf(np);
+      if (idx >= 0) positions.splice(idx, 1);
+    }
+    if (typeof TR !== 'undefined' && TR.research){
+      if (Array.isArray(TR.research.decisions) && TR.research.decisions.length > prevDecLen) TR.research.decisions.length = prevDecLen;
+      if (Array.isArray(TR.research.events) && TR.research.events.length > prevEvtLen) TR.research.events.length = prevEvtLen;
+    }
+    if (balDeducted) acctAdj(margin);
+    console.error('[openJournalPosition] 开仓异常已回滚保证金:', err);
+    return fail('开仓失败（保证金已自动退回）：' + (err?.message || '未知错误'));
+  }
   clearAuto(); if (typeof updateLtCounts === 'function') updateLtCounts();
-  ensureRisk(np);
-  prRecordOrder(np, opts.barTime != null ? { ...bar, time: entryDayT, close: price } : bar, opts.details ?? (research?{reason:logic,basis:'signal_close_and_extreme',invalid:side==='空'?'价格触及当前 K 线高点':'价格触及当前 K 线低点'}:null),logic);
-  prCheckpoint();
   renderJournal();
   if (!opts.skipRefresh) refreshAll({ light: true });
   window.MobileUX?.sync?.();

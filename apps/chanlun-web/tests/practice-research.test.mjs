@@ -64,3 +64,45 @@ test('等待接续只形成一个机会，批次按来源隔离并按入场位�
   assert.equal(Core.batchRows([s,{...s,ts:3},repeat],20,{cohort:'random'}).length,1);
   assert.equal(Core.batchRows([s,repeat],20,{cohort:'repeat'}).length,1);
 });
+
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+test('06-practice.js 定义 prVisibleContext 且 prAddDecision 可安全记录开仓决策上下文', () => {
+  const src = fs.readFileSync(new URL('../js/06-practice.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({
+    document: {
+      getElementById: id => (id === 'maPeriods' ? { value: '20,60,120' } : null),
+      querySelectorAll: () => [{ dataset: { ov: 'ma' } }, { dataset: { ov: 'macd' } }],
+      addEventListener: () => {},
+    },
+    window: { addEventListener: () => {} },
+    activeView: 'raw',
+    strokeStd: 'new',
+    pivotMode: 'seg',
+    layers: { buys: false, sells: false },
+    MACD3SEG: { on: false },
+    TR: { active: true, revealed: false, archiveId: 1001, step: 2, research: { visibleFrom: 1, visibleThrough: 2, rule: 'MA20-v1', bars: [[1, 10, 12, 9, 11, 100], [2, 11, 13, 10, 12, 120]], decisions: [], events: [] } },
+    PracticeCore: Core,
+    ltSelected: () => [],
+    trLocked: () => true,
+    L: () => ({ candles: [[1, 10, 12, 9, 11], [2, 11, 13, 10, 12]], volume: [100, 120] }),
+    Date, Math, Number, Array, Object, Set, String, JSON,
+  });
+  vm.runInContext(src, ctx);
+  assert.equal(typeof ctx.prVisibleContext, 'function');
+  const vis = ctx.prVisibleContext();
+  assert.equal(vis.view, 'raw');
+  assert.equal(vis.maPeriods, '20,60,120');
+  assert.deepEqual([...vis.overlays], ['ma', 'macd']);
+  const dec = ctx.prAddDecision('buy', { reason: '突破买点', basis: 'quick_order' }, { time: 2, close: 12 }, '多', 12, 10);
+  assert.equal(dec.visible.view, 'raw');
+  assert.equal(dec.visible.revealed, false);
+  assert.equal(ctx.TR.research.decisions.length, 1);
+});
+
+test('05-journal.js openJournalPosition 具备原子回滚，异常时不扣保证金', () => {
+  const src = fs.readFileSync(new URL('../js/05-journal.js', import.meta.url), 'utf8');
+  assert.match(src, /let balDeducted = false;[\s\S]*?acctAdj\(-margin\);[\s\S]*?catch \(err\)[\s\S]*?if \(balDeducted\) acctAdj\(margin\);/);
+});
+

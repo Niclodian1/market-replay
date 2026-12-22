@@ -30,9 +30,15 @@
     if (typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:')) {
       bases.push('data-bin/');
     }
-    // 公开 GitHub Pages 远端兜底（本地仅保留纯前端目录时自动拉取云端列存数据）
+    // 公开 GitHub Pages 远端兜底（本地仅保留纯前端目录时自动拉取云端列存数据；已在 GitHub Pages 同源时不重复追加）
     const ghFallback = 'https://niclodian1.github.io/market-replay/data-bin/';
-    if (!bases.includes(ghFallback)) bases.push(ghFallback);
+    let resolvedLocal = '';
+    try {
+      if (typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:')) {
+        resolvedLocal = new URL('data-bin/', location.href).href;
+      }
+    } catch {}
+    if (!bases.includes(ghFallback) && resolvedLocal !== ghFallback) bases.push(ghFallback);
     return bases;
   }
 
@@ -405,6 +411,20 @@
           // 尝试下一个数据源（如本地同源缺失时自动回退 GitHub Pages CDN）
         }
       }
+      if (cacheAvailable) {
+        try {
+          const cache = await caches.open(CACHE_NAME);
+          const keys = await cache.keys();
+          const tail = '/' + relPath;
+          const matchReq = keys.find(k => {
+            try { return new URL(k.url).pathname.endsWith(tail); } catch { return false; }
+          });
+          if (matchReq) {
+            const hit = await cache.match(matchReq);
+            if (hit && hit.ok) return asType === 'json' ? hit.json() : hit.arrayBuffer();
+          }
+        } catch {}
+      }
       throw new Error(`无法加载数据资源: ${relPath}`);
     },
 
@@ -416,8 +436,14 @@
           ? [this._activeBase, ...this.bases().filter(b => b !== this._activeBase)]
           : this.bases();
         for (const base of candidates) {
+          let ac = null, timer = null;
           try {
-            const resp = await fetch(base + 'manifest.json', { cache: 'no-cache', mode: 'cors' });
+            if (typeof AbortController !== 'undefined') {
+              ac = new AbortController();
+              timer = setTimeout(() => ac.abort(), 8000);
+            }
+            const resp = await fetch(base + 'manifest.json', { cache: 'no-cache', mode: 'cors', signal: ac?.signal });
+            if (timer) clearTimeout(timer);
             if (!resp.ok) continue;
             const json = await resp.json();
             if (json && json.symbols) {
@@ -425,7 +451,9 @@
               this._manifest = json;
               return json;
             }
-          } catch {}
+          } catch {
+            if (timer) clearTimeout(timer);
+          }
         }
         return null;
       })();

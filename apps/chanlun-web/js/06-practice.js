@@ -107,6 +107,20 @@ function prCheckpoint(opts){
   _prCkDirty = false;
   PracticeStore.put(trSessionRow('进行中'));
 }
+function prVisibleContext(){
+  return {
+    view: typeof activeView !== 'undefined' ? activeView : 'raw',
+    stroke: typeof strokeStd !== 'undefined' ? strokeStd : 'new',
+    pivot: typeof pivotMode !== 'undefined' ? pivotMode : 'seg',
+    layers: typeof layers !== 'undefined' ? { ...layers } : {},
+    maPeriods: prEl('maPeriods')?.value || '',
+    overlays: [...document.querySelectorAll('button.active[data-ov]')].map(el => el.dataset.ov),
+    algorithmMarkers: {
+      maBreakout: prEl('cover67IndicatorToggle')?.getAttribute('aria-pressed') === 'true',
+      macd3Seg: typeof MACD3SEG !== 'undefined' && !!MACD3SEG.on,
+    },
+  };
+}
 function prDefaultStop(bar,side,entry=bar.close){
   const stop=side==='空'?bar.high:bar.low;
   return stop>0&&(side==='空'?stop>entry:stop<entry)?stop:null;
