@@ -654,8 +654,7 @@ function setSideTab(tab){
     p.classList.toggle('side-pane-hidden', !show);
     p.classList.remove('pane-enter-left', 'pane-enter-right');
     if (show && changed && !window.uiMotion?.prefersReduced?.()) {
-      void p.offsetWidth;
-      p.classList.add(dirCls);
+      requestAnimationFrame(() => p.classList.add(dirCls));
     }
   });
   const tabsEl = document.getElementById('sideTabs');

@@ -9,14 +9,30 @@ let prDraft=null, prPick=null, prSuppressPick=0;
 const prChartPicking=()=>prPick!==null||Date.now()<prSuppressPick;
 function prBars(from=-Infinity,to=Infinity,opts){
   const byAvail = !!(opts && opts.byAvail);
+  const tailLimit = Number.isFinite(opts?.tailLimit) && opts.tailLimit > 0 ? Math.floor(opts.tailLimit) : 0;
   const availOf = ts => (byAvail && typeof barAvailTs === 'function') ? barAvailTs(ts) : ts;
-  if(chunkedActive())return (ChunkStore.win?.candles||[]).filter(b=>b.time>=from&&availOf(b.time)<=to)
-    .map(b=>[b.time,b.open,b.high,b.low,b.close,b.volume??null]);
-  const level=L(), result=[];
-  for(let i=0;i<(level.candles||[]).length;i++){
-    const b=level.candles[i];
-    if(b[0]<from)continue;
-    if(availOf(b[0])>to)break;
+  if(chunkedActive()){
+    const filtered = (ChunkStore.win?.candles||[]).filter(b=>b.time>=from&&availOf(b.time)<=to)
+      .map(b=>[b.time,b.open,b.high,b.low,b.close,b.volume??null]);
+    return tailLimit ? filtered.slice(-tailLimit) : filtered;
+  }
+  const level=L(), candles=level.candles||[], len=candles.length, result=[];
+  if(!len) return result;
+  // Binary search start index >= from
+  let lo=0, hi=len;
+  if(Number.isFinite(from)){
+    while(lo<hi){ const mid=(lo+hi)>>>1; if(candles[mid][0]<from) lo=mid+1; else hi=mid; }
+  }
+  // Binary search upper bound where availOf(time) <= to (monotonic)
+  let end=len;
+  if(Number.isFinite(to)){
+    let l2=lo, r2=len;
+    while(l2<r2){ const mid=(l2+r2)>>>1; if(availOf(candles[mid][0])<=to) l2=mid+1; else r2=mid; }
+    end=l2;
+  }
+  const start = tailLimit ? Math.max(lo, end - tailLimit) : lo;
+  for(let i=start;i<end;i++){
+    const b=candles[i];
     const high=Math.max(b[2],b[3]),low=Math.min(b[2],b[3]);
     const clamp=v=>Math.max(low,Math.min(high,v));
     const vol=level.volume?.[i];
@@ -25,7 +41,7 @@ function prBars(from=-Infinity,to=Infinity,opts){
   return result;
 }
 function prBegin(rep, drill, avoid){
-  const visible=prBars(-Infinity,replayT,{byAvail:true}).slice(-TR.LOOKBACK-1);
+  const visible=prBars(-Infinity,replayT,{byAvail:true,tailLimit:TR.LOOKBACK+1});
   const meta=DATA.meta;
   const prior=PracticeStore.list().find(s=>s.sym===TR.sym&&s.tf===TR.tf&&Number.isFinite(s.startTs)
     &&s.startTs>=visible[0]?.[0] && s.startTs<=TR.startTs);

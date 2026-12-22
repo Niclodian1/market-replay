@@ -636,7 +636,8 @@ async function enterTrainer(opts = {}){
   if (rep && rep.steps) TR.maxStep = Math.min(500, Math.max(20, +rep.steps || TR.maxStep));
   const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : alert(msg));
   if (positions.length){ notifyErr('当前有未平仓持仓，请先平仓再开始练习'); return; }
-  if (inReplay()) exitReplay();
+  let deferredRender = false;
+  if (inReplay()){ exitReplay({ deferRender: true }); deferredRender = true; }
   stopPlay();
   const btn = document.getElementById('trainerBtn');
   btn.disabled = true; btn.textContent = rep ? '重练定位中…' : '随机定位中…';
@@ -651,12 +652,14 @@ async function enterTrainer(opts = {}){
     const tfSel = rep ? rep.tf : (rangeHint?.tf || document.getElementById('trTfSel')?.value || '');
     if (rep && (typeof RETIRED_TFS !== 'undefined' ? RETIRED_TFS.has(rep.tf) : !['1D', '1W'].includes(rep.tf))){
       notifyErr(`该练习记录是 ${rep.tf} 周期，系统已改为日线/周线，无法重练原局。记录仍保留，可导出。`);
+      if (deferredRender) refreshAll();
       updateTrainerUI();
       return;
     }
     if (tfSel && ((typeof RETIRED_TFS !== 'undefined' && RETIRED_TFS.has(tfSel))
         || (typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tfSel)))){
       notifyErr(`${tfSel} 已从系统周期移除，请改用日线或周线。记录仍保留，可导出。`);
+      if (deferredRender) refreshAll();
       updateTrainerUI();
       return;
     }
@@ -678,6 +681,7 @@ async function enterTrainer(opts = {}){
       notifyErr(symSel
         ? `${symSel} 没有可用的${tfSel ? ' ' + tfSel + ' ' : ' '}练习数据`
         : '该「市场 × 级别」组合暂无可用数据');
+      if (deferredRender) refreshAll();
       updateTrainerUI();
       return;
     }
@@ -686,7 +690,8 @@ async function enterTrainer(opts = {}){
     for (let tries = 0; tries < 30; tries++){
       drillClampMsg = '';
       const sym = rep ? rep.sym : pool[randInt(pool.length)];
-      await switchSymbol(sym, true);
+      await switchSymbol(sym, true, { deferRender: true });
+      deferredRender = true;
       if (currentSym !== sym) continue;   // 加载失败(switchSymbol 内部已 alert), 重抽
       let tfs = (DATA.meta.timeframes && DATA.meta.timeframes.length) ? [...DATA.meta.timeframes] : ['1D'];
       if (tfSel && !tfs.includes(tfSel)) continue;   // 该品种没有所选级别, 换一个
@@ -741,13 +746,13 @@ async function enterTrainer(opts = {}){
         // 对齐到 ≥ tStart 的第一根真实K线(消除缺口导致的索引→时间漂移)
         const startTsReal = t0[di];
         const startIdxReal = w0.baseIdx + di;
-        await setTF(tf);   // 视觉切换(检测到窗口已就绪不会重复加载)
+        await setTF(tf, { deferRender: true });   // 视觉切换(检测到窗口已就绪不会重复加载)
         TR.sym = sym; TR.tf = activeTF;
         TR.startIdx = startIdxReal;
         TR.startTs = startTsReal;
         enterReplay(startTsReal);
       } else {
-        setTF(tf);
+        await setTF(tf, { deferRender: true });
         const arr = DATA.levels[activeTF].candles;
         const len = arr.length;
         let startIdx;
@@ -807,6 +812,7 @@ async function enterTrainer(opts = {}){
         TR.startTs = arr[startIdx][0];
         enterReplay(arr[startIdx][0]);
       }
+      deferredRender = false;
       applyBlind(true);
       trainerChartLock(true);
       document.getElementById('trainerBanner').style.display = 'none';
@@ -817,8 +823,14 @@ async function enterTrainer(opts = {}){
       startTrainerTimer();
       updateTrainerUI();
       lockViewport(true);
+      if (typeof alignPanes === 'function') alignPanes();
       if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
       if (typeof setSideTab === 'function') setSideTab('trade');
+      if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
+      requestAnimationFrame(() => {
+        window.CoverageUI?.refresh?.();
+        if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();
+      });
       if (drillClampMsg){
         window.showToast?.('ℹ ' + drillClampMsg, 'info', 4200);
       } else {
@@ -835,11 +847,13 @@ async function enterTrainer(opts = {}){
       ? '重练定位失败：该区间已不在当前数据范围内'
       : (drillShortMsg || '随机定位失败，请调整筛选范围后重试'));
     TR.active = false;   // 失败路径恢复按钮态(避免卡在"练习中")
+    if (deferredRender) refreshAll();
     if (typeof shelfDetectorRefresh === 'function') shelfDetectorRefresh();
-  if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
+    if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
     updateTrainerUI();
   } catch (e){
     TR.active=false; applyBlind(false); trainerChartLock(false);
+    if (deferredRender) try { refreshAll(); } catch {}
     notifyErr('练习器启动失败：' + e.message);
     console.error(e);
     updateTrainerUI();

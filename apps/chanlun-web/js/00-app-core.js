@@ -173,11 +173,13 @@ async function switchSymbol(sym, force, opts = {}){
   const reqId = ++_switchSymSeq;
   stopPlay();
   document.body.classList.add('sym-loading');
+  const reloadData = !!(opts && opts.reloadData);
+  const deferRender = !!(opts && opts.deferRender);
   try {
     let loadedData = null;
     if (typeof KbinStore !== 'undefined' && !_needsChanlunOverlay()){
       try {
-        loadedData = await KbinStore.loadSymbol(sym, !!force);
+        loadedData = await KbinStore.loadSymbol(sym, reloadData);
       } catch (kbinErr) {
         console.warn('[KBIN] 切换回退旧格式:', sym, kbinErr?.message || kbinErr);
       }
@@ -186,7 +188,7 @@ async function switchSymbol(sym, force, opts = {}){
       // 若需要缠论图层且 KBIN 可用, 先加载 KBIN 再按需叠加 /api/chanlun; 仅当离线或静态旧页才回退 .js
       if (typeof KbinStore !== 'undefined'){
         try {
-          loadedData = await KbinStore.loadSymbol(sym, !!force);
+          loadedData = await KbinStore.loadSymbol(sym, reloadData);
           const ov = await KbinStore.loadChanlunOverlay(sym, typeof activeTF !== 'undefined' ? activeTF : '1D', typeof strokeStd !== 'undefined' && strokeStd === 'old');
           if (ov && loadedData.levels?.[activeTF || '1D']){
             Object.assign(loadedData.levels[activeTF || '1D'], ov);
@@ -217,10 +219,10 @@ async function switchSymbol(sym, force, opts = {}){
     const sel = document.getElementById('symSelect');
     if (sel && sel.value !== sym) sel.value = sym;
     const explicitReplayTs = (opts && Number.isFinite(opts.replayTs)) ? opts.replayTs : null;
-    const canResume = !(typeof TR !== 'undefined' && TR.active) && !(opts && opts.exitReplay);
+    const canResume = !deferRender && !(typeof TR !== 'undefined' && TR.active) && !(opts && opts.exitReplay);
     const savedCur = (canResume && explicitReplayTs == null && prevManualReplay)
       ? window.ReplayProgress?.getCursor?.(sym, typeof activeTF !== 'undefined' ? activeTF : '1D') : null;
-    const targetTimes = typeof allTimes === 'function' ? allTimes() : [];
+    const targetTimes = (canResume && typeof allTimes === 'function') ? allTimes() : [];
     let resumeTs = null;
     if (canResume && targetTimes.length){
       const cand = explicitReplayTs != null ? explicitReplayTs : savedCur?.ts;
@@ -266,17 +268,19 @@ async function switchSymbol(sym, force, opts = {}){
     const ls = document.querySelector('.legend-symbol');
     if (ls) ls.textContent = DATA.meta.symbol;
     if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
+    if (typeof window.onDrawSymbolChange === 'function') window.onDrawSymbolChange(prevSym, sym);
+    window.closeDrillEntry?.({ force: true });
+    window.updateReplayDrillUI?.();
+    window.ReplayCoverage?.newPass?.();
+    if (deferRender) return;
     refreshAll();
     if (typeof window.renderLegendBar === 'function') window.renderLegendBar(null);
     // 默认展示最近约 180 根高清晰视角（或短历史全量），比把 64 年压成 1px 竖线清晰 100 倍
     if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
     else chart.timeScale().fitContent();
     if (typeof alignPanes === 'function') alignPanes();
-    if (typeof window.onDrawSymbolChange === 'function') window.onDrawSymbolChange(prevSym, sym);
     if (typeof window.syncWeeklySplitChart === 'function') window.syncWeeklySplitChart();
     renderJournal();   // 切品种重建持仓卡与图表侧持仓线
-    window.closeDrillEntry?.({ force: true });
-    window.updateReplayDrillUI?.();
     if (resumeTs != null){
       window.ReplayProgress?.saveCurrentNow?.();
       if (!(opts && opts.silent)){
@@ -285,7 +289,6 @@ async function switchSymbol(sym, force, opts = {}){
       }
     }
     window.updateReplayResumeUI?.();
-    window.ReplayCoverage?.newPass?.();
     window.CoverageUI?.refresh?.();
     if (typeof window.syncSBgHud === 'function') window.syncSBgHud();
     if (typeof window.renderLogicSidebar === 'function') window.renderLogicSidebar();

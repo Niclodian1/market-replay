@@ -701,6 +701,168 @@
 
   // ==================== 4. 严格因果指标与 1D 实时背景合成 ====================
 
+  const _rawBarCache = new WeakMap();
+  const _dailyTimesCache = new WeakMap();
+
+  function _getRawBarCache(rawBars) {
+    if (!Array.isArray(rawBars) || !rawBars.length) return null;
+    const n = rawBars.length;
+    const t0 = rawBars[0]?.time;
+    const tN = rawBars[n - 1]?.time;
+    let c = _rawBarCache.get(rawBars);
+    if (c && c.len === n && c.t0 === t0 && c.tN === tN) return c;
+    const clean = [];
+    for (let i = 0; i < n; i++) {
+      const b = rawBars[i];
+      if (!b || !Number.isFinite(b.time)) continue;
+      clean.push({
+        time: b.time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume || 0,
+        forming: false,
+      });
+    }
+    const m = clean.length;
+    const times = new Float64Array(m);
+    for (let i = 0; i < m; i++) times[i] = clean[i].time;
+    c = { len: n, t0, tN, clean, times, sma: Object.create(null), macd: null };
+    _rawBarCache.set(rawBars, c);
+    return c;
+  }
+
+  function _upperBoundClosed(times, targetTfSec, cEnd) {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (times[mid] + targetTfSec <= cEnd) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function _lowerBoundTime(times, target) {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (times[mid] < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function _getCachedSma(cache, period) {
+    const p = Number(period);
+    if (cache.sma[p]) return cache.sma[p];
+    const bars = cache.clean;
+    const n = bars.length;
+    const sums = new Float64Array(n);
+    const pts = new Array(n);
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      sum += bars[i].close;
+      if (i >= p) sum -= bars[i - p].close;
+      sums[i] = sum;
+      if (i >= p - 1) {
+        pts[i] = { time: bars[i].time, value: +(sum / p).toFixed(6) };
+      }
+    }
+    const entry = { period: p, sums, pts };
+    cache.sma[p] = entry;
+    return entry;
+  }
+
+  function _getCachedMacd(cache) {
+    if (cache.macd) return cache.macd;
+    const bars = cache.clean;
+    const n = bars.length;
+    const ema12Arr = new Float64Array(n);
+    const ema26Arr = new Float64Array(n);
+    const deaRawArr = new Float64Array(n);
+    const difPts = new Array(n);
+    const deaPts = new Array(n);
+    const histPts = new Array(n);
+    if (n > 0) {
+      let ema12 = bars[0].close;
+      let ema26 = bars[0].close;
+      let dea = 0;
+      const k12 = 2 / 13;
+      const k26 = 2 / 27;
+      const k9 = 2 / 10;
+      for (let i = 0; i < n; i++) {
+        const c = bars[i].close;
+        if (i > 0) {
+          ema12 += (c - ema12) * k12;
+          ema26 += (c - ema26) * k26;
+        }
+        const dif = ema12 - ema26;
+        dea = i === 0 ? dif : dea + (dif - dea) * k9;
+        const hist = (dif - dea) * 2;
+        ema12Arr[i] = ema12;
+        ema26Arr[i] = ema26;
+        deaRawArr[i] = dea;
+        const t = bars[i].time;
+        difPts[i] = { time: t, value: +dif.toFixed(6) };
+        deaPts[i] = { time: t, value: +dea.toFixed(6) };
+        histPts[i] = { time: t, value: +hist.toFixed(6) };
+      }
+    }
+    cache.macd = { ema12: ema12Arr, ema26: ema26Arr, deaRaw: deaRawArr, difPts, deaPts, histPts };
+    return cache.macd;
+  }
+
+  function _formingSmaPoint(cache, closedCount, formingBar, period) {
+    if (!formingBar || closedCount < period - 1) return null;
+    const entry = _getCachedSma(cache, period);
+    const prevSum = closedCount > 0 ? entry.sums[closedCount - 1] : 0;
+    const drop = closedCount >= period ? cache.clean[closedCount - period].close : 0;
+    const sum = prevSum + formingBar.close - drop;
+    return { time: formingBar.time, value: +(sum / period).toFixed(6) };
+  }
+
+  function _formingMacdPoint(cache, closedCount, formingBar) {
+    if (!formingBar) return null;
+    const m = _getCachedMacd(cache);
+    const k12 = 2 / 13;
+    const k26 = 2 / 27;
+    const k9 = 2 / 10;
+    const c = formingBar.close;
+    let ema12 = c;
+    let ema26 = c;
+    let dif = 0;
+    let dea = 0;
+    if (closedCount > 0) {
+      ema12 = m.ema12[closedCount - 1] + (c - m.ema12[closedCount - 1]) * k12;
+      ema26 = m.ema26[closedCount - 1] + (c - m.ema26[closedCount - 1]) * k26;
+      dif = ema12 - ema26;
+      dea = m.deaRaw[closedCount - 1] + (dif - m.deaRaw[closedCount - 1]) * k9;
+    }
+    const hist = (dif - dea) * 2;
+    const t = formingBar.time;
+    return {
+      dif: { time: t, value: +dif.toFixed(6) },
+      dea: { time: t, value: +dea.toFixed(6) },
+      hist: { time: t, value: +hist.toFixed(6) },
+    };
+  }
+
+  function _getDailyTimes(dailyBars) {
+    if (!Array.isArray(dailyBars) || !dailyBars.length) return null;
+    const n = dailyBars.length;
+    const t0 = dailyBars[0]?.time;
+    const tN = dailyBars[n - 1]?.time;
+    let c = _dailyTimesCache.get(dailyBars);
+    if (c && c.len === n && c.t0 === t0 && c.tN === tN) return c.times;
+    const times = new Float64Array(n);
+    for (let i = 0; i < n; i++) times[i] = dailyBars[i]?.time ?? 0;
+    _dailyTimesCache.set(dailyBars, { len: n, t0, tN, times });
+    return times;
+  }
+
   function computeCausalSMA(bars, cutIdx, visStartIdx, period) {
     const out = [];
     let sum = 0;
@@ -769,67 +931,31 @@
     return { high, low };
   }
 
-  /**
-   * 严格因果 1D 背景合成器：
-   * - 昨日及更早的 1D 柱取自 dailyBars（严格过滤 time < curDayOpen）；
-   * - 今日（curDayOpen）未收盘的 Forming 1D 柱，严格只由 intradayBars[0..cutIdx] 中 time >= curDayOpen 的已揭示小周期实时聚合，
-   *   绝不读取 dailyBars 中当日的收盘/高低价，确保 100% 零未来函数。
-   */
-  function buildCausalDailyContext(intradayBars, cutIdx, dailyBars) {
-    if (!Array.isArray(intradayBars) || cutIdx < 0 || !intradayBars[cutIdx]) return null;
-    const curBar = intradayBars[cutIdx];
-    const curDayOpen = Math.floor(curBar.time / DAY_SEC) * DAY_SEC;
-
-    // 聚合今日已揭示部分
-    let fOpen = null;
-    let fHigh = -Infinity;
-    let fLow = Infinity;
-    let fClose = curBar.close;
-    let fVol = 0;
-    for (let i = cutIdx; i >= 0; i--) {
-      const b = intradayBars[i];
-      if (b.time < curDayOpen) break;
-      fOpen = b.open;
-      if (b.high > fHigh) fHigh = b.high;
-      if (b.low < fLow) fLow = b.low;
-      fVol += b.volume || 0;
-    }
-    const forming = {
-      time: curDayOpen,
-      open: fOpen ?? curBar.open,
-      high: Number.isFinite(fHigh) ? fHigh : curBar.high,
-      low: Number.isFinite(fLow) ? fLow : curBar.low,
-      close: fClose,
-      volume: fVol,
-      forming: true,
-    };
-
-    const prior = [];
-    if (Array.isArray(dailyBars) && dailyBars.length) {
-      for (let i = 0; i < dailyBars.length; i++) {
-        if (dailyBars[i].time < curDayOpen) prior.push(dailyBars[i]);
-        else break;
-      }
-    }
-    const seq = prior.concat([forming]);
-    const n = seq.length;
+  function _finalizeDailyContext(forming, dailyBars) {
+    const curDayOpen = forming.time;
+    const dTimes = _getDailyTimes(dailyBars);
+    const priorCount = dTimes ? _lowerBoundTime(dTimes, curDayOpen) : 0;
+    const n = priorCount + 1;
     const smaAt = p => {
       if (n < p) return null;
       let s = 0;
-      for (let i = n - p; i < n; i++) s += seq[i].close;
+      const start = priorCount - (p - 1);
+      for (let i = start; i < priorCount; i++) s += dailyBars[i].close;
+      s += forming.close;
       return s / p;
     };
     const ma20 = smaAt(20);
     const ma60 = smaAt(60);
     const ma120 = smaAt(120);
-    const prevClose = n >= 2 ? seq[n - 2].close : forming.open;
+    const prevClose = priorCount >= 1 ? dailyBars[priorCount - 1].close : forming.open;
     const dayChgPct = prevClose > 0 ? ((forming.close - prevClose) / prevClose) * 100 : 0;
 
-    // 近 20 日高低位百分位
-    const recent = seq.slice(Math.max(0, n - 20));
-    let hi20 = -Infinity;
-    let lo20 = Infinity;
-    for (const d of recent) {
+    // 近 20 日高低位百分位（零切片分配）
+    const rStart = Math.max(0, priorCount - 19);
+    let hi20 = forming.high;
+    let lo20 = forming.low;
+    for (let i = rStart; i < priorCount; i++) {
+      const d = dailyBars[i];
       if (d.high > hi20) hi20 = d.high;
       if (d.low < lo20) lo20 = d.low;
     }
@@ -859,18 +985,91 @@
         alignTone = 'flat';
       }
     }
-
     return {
       dayOpenSec: curDayOpen,
       forming,
-      ma20, ma60, ma120,
+      ma20,
+      ma60,
+      ma120,
       dayChgPct: +dayChgPct.toFixed(2),
       pos20Pct: +pos20Pct.toFixed(1),
       distHi20Pct: +distHi20Pct.toFixed(2),
       alignLabel,
       alignTone,
-      hasDailyHistory: prior.length >= 20,
+      hasDailyHistory: priorCount >= 20,
     };
+  }
+
+  /**
+   * 严格因果 1D 背景合成器：
+   * - 昨日及更早的 1D 柱取自 dailyBars（严格过滤 time < curDayOpen）；
+   * - 今日（curDayOpen）未收盘的 Forming 1D 柱，严格只由 intradayBars[0..cutIdx] 中 time >= curDayOpen 的已揭示小周期实时聚合，
+   *   绝不读取 dailyBars 中当日的收盘/高低价，确保 100% 零未来函数。
+   */
+  function buildCausalDailyContext(intradayBars, cutIdx, dailyBars) {
+    if (!Array.isArray(intradayBars) || cutIdx < 0 || !intradayBars[cutIdx]) return null;
+    const curBar = intradayBars[cutIdx];
+    const curDayOpen = Math.floor(curBar.time / DAY_SEC) * DAY_SEC;
+
+    // 聚合今日已揭示部分
+    let fOpen = null;
+    let fHigh = -Infinity;
+    let fLow = Infinity;
+    const fClose = curBar.close;
+    let fVol = 0;
+    for (let i = cutIdx; i >= 0; i--) {
+      const b = intradayBars[i];
+      if (b.time < curDayOpen) break;
+      fOpen = b.open;
+      if (b.high > fHigh) fHigh = b.high;
+      if (b.low < fLow) fLow = b.low;
+      fVol += b.volume || 0;
+    }
+    const forming = {
+      time: curDayOpen,
+      open: fOpen ?? curBar.open,
+      high: Number.isFinite(fHigh) ? fHigh : curBar.high,
+      low: Number.isFinite(fLow) ? fLow : curBar.low,
+      close: fClose,
+      volume: fVol,
+      forming: true,
+    };
+    return _finalizeDailyContext(forming, dailyBars);
+  }
+
+  function _buildCausalDailyContextFromParts(clean, closedCount, formingBar, dailyBars) {
+    const curBar = formingBar || (closedCount > 0 ? clean[closedCount - 1] : null);
+    if (!curBar) return null;
+    const curDayOpen = Math.floor(curBar.time / DAY_SEC) * DAY_SEC;
+    let fOpen = null;
+    let fHigh = -Infinity;
+    let fLow = Infinity;
+    const fClose = curBar.close;
+    let fVol = 0;
+    if (formingBar && formingBar.time >= curDayOpen) {
+      fOpen = formingBar.open;
+      fHigh = formingBar.high;
+      fLow = formingBar.low;
+      fVol = formingBar.volume || 0;
+    }
+    for (let i = closedCount - 1; i >= 0; i--) {
+      const b = clean[i];
+      if (b.time < curDayOpen) break;
+      fOpen = b.open;
+      if (b.high > fHigh) fHigh = b.high;
+      if (b.low < fLow) fLow = b.low;
+      fVol += b.volume || 0;
+    }
+    const forming = {
+      time: curDayOpen,
+      open: fOpen ?? curBar.open,
+      high: Number.isFinite(fHigh) ? fHigh : curBar.high,
+      low: Number.isFinite(fLow) ? fLow : curBar.low,
+      close: fClose,
+      volume: fVol,
+      forming: true,
+    };
+    return _finalizeDailyContext(forming, dailyBars);
   }
 
   function buildCausalFrame(drill, cursorIdx, opts = {}) {
@@ -1211,6 +1410,98 @@
     return slices;
   }
 
+  function _resolveFastSeries(tfStore, sym, targetTf, targetTfSec, cEnd) {
+    const rawTarget = readTfBars(tfStore, targetTf, sym);
+    const cache = _getRawBarCache(rawTarget);
+    if (!cache || !cache.clean.length) return null;
+    const closedCount = _upperBoundClosed(cache.times, targetTfSec, cEnd);
+    if (closedCount <= 0) return null;
+    const lastClosedBar = cache.clean[closedCount - 1];
+    const lastClosedEnd = lastClosedBar.time + targetTfSec;
+    let formingBar = null;
+    if (cEnd > lastClosedEnd && targetTfSec > M15_SEC) {
+      const finerOrder = targetTf === '4H' ? ['1H', '15m'] : ['15m'];
+      const tailItems = [];
+      let coveredEnd = lastClosedEnd;
+      for (const ftf of finerOrder) {
+        const fSec = TF_SEC[ftf];
+        const fRaw = readTfBars(tfStore, ftf, sym);
+        const fCache = _getRawBarCache(fRaw);
+        if (!fCache || !fCache.clean.length) continue;
+        const fClean = fCache.clean;
+        const startI = _lowerBoundTime(fCache.times, coveredEnd);
+        for (let i = startI; i < fClean.length; i++) {
+          const b = fClean[i];
+          if (b.time + fSec > cEnd) break;
+          if (b.time < coveredEnd) continue;
+          tailItems.push({
+            time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+            volume: b.volume || 0, stepSec: fSec,
+          });
+          coveredEnd = b.time + fSec;
+        }
+      }
+      if (tailItems.length) {
+        const folded = foldTailIntoTfBuckets(tailItems, targetTfSec, cEnd);
+        if (folded.length > 1) return null;
+        if (folded.length === 1) {
+          if (folded[0].time === lastClosedBar.time) return null;
+          formingBar = folded[0];
+        }
+      }
+    }
+    return { cache, closedCount, formingBar, totalLen: closedCount + (formingBar ? 1 : 0) };
+  }
+
+  function _mapTsFast(ts, clean, times, closedCount, formingBar, tfSec) {
+    const t = Number(ts);
+    const step = Number(tfSec) || H1_SEC;
+    const totalLen = closedCount + (formingBar ? 1 : 0);
+    if (!Number.isFinite(t) || totalLen <= 0) return -1;
+    const firstT = clean[0].time;
+    const lastBar = formingBar || clean[closedCount - 1];
+    if (t < firstT || t >= lastBar.time + step) return -1;
+    if (formingBar && t >= formingBar.time) return closedCount;
+    let lo = 0;
+    let hi = closedCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (times[mid] <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return times[lo] <= t ? lo : -1;
+  }
+
+  function _atrFast(clean, closedCount, formingBar, cutIdx, period = 14) {
+    if (cutIdx < 1) {
+      const b0 = closedCount > 0 ? clean[0] : formingBar;
+      return b0 ? Math.max(1e-9, b0.high - b0.low) : 0;
+    }
+    const start = Math.max(1, cutIdx - period + 1);
+    let sum = 0;
+    let cnt = 0;
+    for (let i = start; i <= cutIdx; i++) {
+      const b = i < closedCount ? clean[i] : formingBar;
+      const prev = (i - 1) < closedCount ? clean[i - 1] : formingBar;
+      const prevC = prev.close;
+      sum += Math.max(b.high - b.low, Math.abs(b.high - prevC), Math.abs(b.low - prevC));
+      cnt++;
+    }
+    return cnt > 0 ? sum / cnt : 0;
+  }
+
+  function _swingFast(clean, closedCount, formingBar, cutIdx, lookback = 12) {
+    const from = Math.max(0, cutIdx - lookback + 1);
+    let high = -Infinity;
+    let low = Infinity;
+    for (let i = from; i <= cutIdx; i++) {
+      const b = i < closedCount ? clean[i] : formingBar;
+      if (b.high > high) high = b.high;
+      if (b.low < low) low = b.low;
+    }
+    return { high, low };
+  }
+
   /**
    * 局中多周期统一因果帧构建器：
    * 支持在 4H / 1H / 15m 间任意切换并严格以 cursorEndSec 为截止时钟，保证全图/均线/MACD/ATR/Swing/1D 100% 零未来函数。
@@ -1225,6 +1516,16 @@
     const maPeriods = parseMaPeriods(opts.maPeriods || DEFAULT_MA_PERIODS);
     const showDailyCtx = opts.showDailyCtx !== false;
     const includeMacd = !!opts.includeMacd;
+    const includeMa = opts.includeMa !== false;
+    const includeSpark = opts.includeSpark !== false;
+    const tailOnlyOpt = !!opts.tailOnly;
+    const withIncInfo = !!(opts.withIncInfo || tailOnlyOpt);
+    const visSet = opts.visibleSymbols
+      ? (opts.visibleSymbols instanceof Set ? opts.visibleSymbols : new Set(opts.visibleSymbols))
+      : null;
+    const priceSet = opts.priceSymbols
+      ? (opts.priceSymbols instanceof Set ? opts.priceSymbols : new Set(opts.priceSymbols))
+      : null;
     const lookback = Number.isFinite(opts.lookback) ? opts.lookback : (drill.lookback || DEFAULT_LOOKBACK);
     const warmup = Number.isFinite(opts.warmup) ? opts.warmup : (drill.warmup || DEFAULT_WARMUP);
 
@@ -1257,6 +1558,217 @@
     let anchorCursorTime = anchorT0BarTime;
 
     for (const s of symbols) {
+      const isVis = !visSet || visSet.has(s);
+      if (!isVis && priceSet && !priceSet.has(s) && s !== anchorSym) {
+        const fallbackPx = drill.t0CloseBySym?.[s] || 0;
+        perSym[s] = {
+          sym: s, skippedFull: true, candles: null, causalBars: null, causalCutIdx: -1,
+          ma: null, macd: null, atr14: null, swing: null,
+          curBar: { time: anchorCursorTime, open: fallbackPx, high: fallbackPx, low: fallbackPx, close: fallbackPx, volume: 0, forming: false },
+          clockClose: fallbackPx, t0Close: fallbackPx, pctFromT0: 0, rsVsAnchor: 0, sparkPct: [],
+          dailyCtx: null, t0Idx: -1, visStartIdx: 0, t0BarTime: anchorT0BarTime,
+        };
+        continue;
+      }
+      const fast = _resolveFastSeries(tfStore, s, viewTf, viewTfSec, evalClock);
+
+      if (fast) {
+        const { cache, closedCount, formingBar, totalLen } = fast;
+        const clean = cache.clean;
+        const cutIdx = totalLen - 1;
+        const barAt = idx => (idx < closedCount ? clean[idx] : formingBar);
+        const t0Idx = _mapTsFast(startEndSec - 1, clean, cache.times, closedCount, formingBar, viewTfSec);
+        const clockIdx = revealed
+          ? Math.max(0, _mapTsFast(clampedClock - 1, clean, cache.times, closedCount, formingBar, viewTfSec))
+          : cutIdx;
+        const visStartIdx = t0Idx >= 0
+          ? Math.max(0, t0Idx - lookback)
+          : Math.max(0, Math.min(warmup, totalLen - lookback));
+
+        const curBar = barAt(cutIdx);
+        const clockBar = barAt(clockIdx) || curBar;
+        const t0Close = Number.isFinite(drill.t0CloseBySym?.[s])
+          ? drill.t0CloseBySym[s]
+          : (t0Idx >= 0 ? barAt(t0Idx).close : curBar.close);
+        const pctFromT0 = (evalClock >= startEndSec && t0Close > 0)
+          ? ((curBar.close - t0Close) / t0Close) * 100
+          : 0;
+
+        const sparkPct = [];
+        if (includeSpark && t0Close > 0 && evalClock >= startEndSec) {
+          if (t0Idx >= 0 && cutIdx >= t0Idx) {
+            for (let i = t0Idx; i <= cutIdx; i++) {
+              sparkPct.push(+(((barAt(i).close - t0Close) / t0Close) * 100).toFixed(3));
+            }
+          } else {
+            const baseFast = _resolveFastSeries(tfStore, s, baseTf, baseTfSec, evalClock);
+            if (baseFast) {
+              const bT0 = _mapTsFast(startEndSec - 1, baseFast.cache.clean, baseFast.cache.times, baseFast.closedCount, baseFast.formingBar, baseTfSec);
+              if (bT0 >= 0) {
+                for (let i = bT0; i < baseFast.totalLen; i++) {
+                  const bb = i < baseFast.closedCount ? baseFast.cache.clean[i] : baseFast.formingBar;
+                  sparkPct.push(+(((bb.close - t0Close) / t0Close) * 100).toFixed(3));
+                }
+              }
+            } else {
+              const baseBars = synthesizeCausalTfSeries(tfStore, s, baseTf, evalClock);
+              const bT0 = mapTimestampToBarIdx(startEndSec - 1, baseBars, baseTfSec);
+              if (bT0 >= 0) {
+                for (let i = bT0; i < baseBars.length; i++) {
+                  sparkPct.push(+(((baseBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
+                }
+              }
+            }
+          }
+        }
+
+        const t0BarTime = t0Idx >= 0 ? barAt(t0Idx).time : Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
+        if (s === anchorSym) {
+          anchorStartIdx = t0Idx >= 0 ? t0Idx : visStartIdx;
+          anchorVisStartIdx = visStartIdx;
+          anchorCutIdx = cutIdx;
+          anchorT0BarTime = t0BarTime;
+          anchorCursorTime = curBar.time;
+        }
+
+        if (!isVis) {
+          perSym[s] = {
+            sym: s,
+            skippedFull: true,
+            candles: null,
+            causalBars: null,
+            causalCutIdx: cutIdx,
+            ma: null,
+            macd: null,
+            atr14: null,
+            swing: null,
+            curBar: { ...curBar },
+            clockClose: clockBar.close,
+            t0Close,
+            pctFromT0: +pctFromT0.toFixed(2),
+            rsVsAnchor: 0,
+            sparkPct,
+            dailyCtx: null,
+            t0Idx,
+            visStartIdx,
+            t0BarTime,
+          };
+          continue;
+        }
+
+        // Precompute/reuse cached SMA & MACD once per raw bar array
+        const formingMa = {};
+        if (includeMa) {
+          for (const p of maPeriods) {
+            _getCachedSma(cache, p);
+            if (formingBar) formingMa[p] = _formingSmaPoint(cache, closedCount, formingBar, p);
+          }
+        }
+        let formingMacd = null;
+        if (includeMacd) {
+          _getCachedMacd(cache);
+          if (formingBar) formingMacd = _formingMacdPoint(cache, closedCount, formingBar);
+        }
+
+        const incInfo = {
+          cache,
+          viewTf,
+          visStartIdx,
+          barCount: cutIdx - visStartIdx + 1,
+          closedCount,
+          hasForming: !!formingBar,
+          formingBar,
+          formingMa,
+          formingMacd,
+        };
+
+        const atr14 = _atrFast(clean, closedCount, formingBar, cutIdx, 14);
+        const swing = _swingFast(clean, closedCount, formingBar, cutIdx, 12);
+        const dailyCtx = showDailyCtx
+          ? _buildCausalDailyContextFromParts(clean, closedCount, formingBar, drill.dailyBySym?.[s])
+          : null;
+
+        if (tailOnlyOpt) {
+          perSym[s] = {
+            sym: s,
+            tailOnly: true,
+            incInfo,
+            candles: null,
+            causalBars: null,
+            causalCutIdx: cutIdx,
+            ma: null,
+            macd: null,
+            atr14,
+            swing,
+            curBar: { ...curBar },
+            clockClose: clockBar.close,
+            t0Close,
+            pctFromT0: +pctFromT0.toFixed(2),
+            rsVsAnchor: 0,
+            sparkPct,
+            dailyCtx,
+            t0Idx,
+            visStartIdx,
+            t0BarTime,
+          };
+          continue;
+        }
+
+        // Full arrays requested (initial render, TF switch, reveal, newly shown pane, unit tests)
+        const candles = clean.slice(visStartIdx, closedCount);
+        if (formingBar) candles.push(formingBar);
+        const causalBars = formingBar ? clean.slice(0, closedCount).concat([formingBar]) : clean.slice(0, closedCount);
+
+        const ma = {};
+        if (includeMa) {
+          for (const p of maPeriods) {
+            const entry = _getCachedSma(cache, p);
+            const fromI = Math.max(p - 1, visStartIdx);
+            const arr = fromI < closedCount ? entry.pts.slice(fromI, closedCount) : [];
+            if (formingBar && formingMa[p]) arr.push(formingMa[p]);
+            ma[p] = arr;
+          }
+        }
+        let macd = null;
+        if (includeMacd) {
+          const m = _getCachedMacd(cache);
+          const dif = visStartIdx < closedCount ? m.difPts.slice(visStartIdx, closedCount) : [];
+          const dea = visStartIdx < closedCount ? m.deaPts.slice(visStartIdx, closedCount) : [];
+          const hist = visStartIdx < closedCount ? m.histPts.slice(visStartIdx, closedCount) : [];
+          if (formingMacd) {
+            dif.push(formingMacd.dif);
+            dea.push(formingMacd.dea);
+            hist.push(formingMacd.hist);
+          }
+          macd = { dif, dea, hist };
+        }
+
+        const entryObj = {
+          sym: s,
+          candles,
+          causalBars,
+          causalCutIdx: cutIdx,
+          ma,
+          macd,
+          atr14,
+          swing,
+          curBar: { ...curBar },
+          clockClose: clockBar.close,
+          t0Close,
+          pctFromT0: +pctFromT0.toFixed(2),
+          rsVsAnchor: 0,
+          sparkPct,
+          dailyCtx,
+          t0Idx,
+          visStartIdx,
+          t0BarTime,
+        };
+        if (withIncInfo) entryObj.incInfo = incInfo;
+        perSym[s] = entryObj;
+        continue;
+      }
+
+      // Fallback path (rare: closedCount===0 or multi-bucket synthetic gap fill)
       const causalBars = synthesizeCausalTfSeries(tfStore, s, viewTf, evalClock);
       const cutIdx = causalBars.length - 1;
       if (cutIdx < 0) {
@@ -1295,7 +1807,9 @@
       }
 
       const ma = {};
-      for (const p of maPeriods) ma[p] = computeCausalSMA(causalBars, cutIdx, visStartIdx, p);
+      if (includeMa) {
+        for (const p of maPeriods) ma[p] = computeCausalSMA(causalBars, cutIdx, visStartIdx, p);
+      }
       const macd = includeMacd ? computeCausalMACD(causalBars, cutIdx, visStartIdx) : null;
       const atr14 = computeCausalATR(causalBars, cutIdx, 14);
       const swing = computeCausalSwing(causalBars, cutIdx, 12);
@@ -1311,7 +1825,7 @@
 
       // 归一化走势 Sparkline：当前周期覆盖 T0 时直接采样，否则回退到 baseTf 因果序列保证完整 T0 → 当前轨迹
       const sparkPct = [];
-      if (t0Close > 0 && evalClock >= startEndSec) {
+      if (includeSpark && t0Close > 0 && evalClock >= startEndSec) {
         if (t0Idx >= 0 && cutIdx >= t0Idx) {
           for (let i = t0Idx; i <= cutIdx; i++) {
             sparkPct.push(+(((causalBars[i].close - t0Close) / t0Close) * 100).toFixed(3));

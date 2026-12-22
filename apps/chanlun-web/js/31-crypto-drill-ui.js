@@ -41,11 +41,30 @@
     };
   }
 
+  function _fastFmtNum(n, digits) {
+    const neg = n < 0;
+    const d = digits > 0 ? digits : 0;
+    const s = (neg ? -n : n).toFixed(d);
+    const dot = s.indexOf('.');
+    const intLen = dot < 0 ? s.length : dot;
+    if (intLen <= 3) return neg ? '-' + s : s;
+    let i = intLen % 3;
+    let out = i > 0 ? s.slice(0, i) : '';
+    for (; i < intLen; i += 3) out += (out ? ',' : '') + s.slice(i, i + 3);
+    return (neg ? '-' : '') + out + (dot < 0 ? '' : s.slice(dot));
+  }
+
+  function fmtInt(v) {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return '—';
+    return _fastFmtNum(n, 0);
+  }
+
   function fmtPx(px, prec) {
     const n = Number(px);
     if (!Number.isFinite(n)) return '—';
     const d = prec != null ? prec : C().calcPrecision(n);
-    return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+    return _fastFmtNum(n, d);
   }
 
   function fmtU(v, signed = true) {
@@ -53,7 +72,7 @@
     if (!Number.isFinite(n)) return '—';
     const abs = Math.abs(n);
     const digits = abs >= 1000 ? 0 : 1;
-    return `${signed && n > 0 ? '+' : ''}${n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}U`;
+    return `${signed && n > 0 ? '+' : ''}${_fastFmtNum(n, digits)}U`;
   }
 
   function fmtPct(v, signed = true, d = 2) {
@@ -784,20 +803,22 @@
       if (ST.drill !== drillRef || ST.tfSwitchSeq !== seq) return;
 
       ST.tf = targetTf;
-      ST.tfSwitching = false;
-      setTfBtnLoading(null);
+      if (!alreadyCovered) {
+        ST.tfSwitching = false;
+        setTfBtnLoading(null);
+      }
       if (drillRef.visitedTfs?.add) drillRef.visitedTfs.add(targetTf);
       ST.trendDraft = null;
       for (const s of Object.keys(ST.charts)) {
         if (ST.charts[s]) ST.charts[s].hoverBar = null;
       }
-      savePrefs();
       updateTimeAxisMode();
-      renderHeader();
+      renderHeader({ skipMob: true, skipCov: alreadyCovered });
       renderFrame({ fitMode: ST.revealed ? 'reveal' : 'start' });
       if (ST.qo.open) qoSyncBar(true);
       if (ST.revealed) renderRevealBanner();
       if (ST.isCompact && ST.mobSheet === 'setup') closeMobSheets();
+      requestAnimationFrame(() => savePrefs());
     } catch (err) {
       if (ST.drill !== drillRef || ST.tfSwitchSeq !== seq) return;
       ST.tf = prevTf;
@@ -1235,10 +1256,16 @@
     return C().fmtBjtAxis(n, compact);
   }
 
-  function updateTimeAxisMode() {
+  function updateTimeAxisMode(onlySyms = null) {
+    const visSet = onlySyms ? new Set(onlySyms) : _getVisibleSymSet();
     for (const sym of Object.keys(ST.charts)) {
       const inst = ST.charts[sym];
       if (!inst?.chart) continue;
+      if (!visSet.has(sym)) {
+        inst._dirtyTimeAxis = true;
+        continue;
+      }
+      inst._dirtyTimeAxis = false;
       inst.chart.applyOptions({
         timeScale: { tickMarkFormatter: ts => formatChartTime(ts, true) },
         localization: { timeFormatter: ts => formatChartTime(ts, false) },
@@ -1667,41 +1694,106 @@
       });
   }
 
+  function _ensureHudRefs(inst, compact) {
+    if (inst._hudRefs && inst._hudRefs.compact === compact) return inst._hudRefs;
+    if (compact) {
+      inst.hud.innerHTML =
+        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span></span>` +
+        `<span>H<b></b></span><span>L<b></b></span><span>C<b></b> <i></i></span>`;
+      const spans = inst.hud.children;
+      inst._hudRefs = {
+        compact: true,
+        tText: spans[0].firstChild,
+        formEl: spans[0].lastChild,
+        oEl: null,
+        hEl: spans[1].lastChild,
+        lEl: spans[2].lastChild,
+        cEl: spans[3].querySelector('b'),
+        pctEl: spans[3].querySelector('i'),
+      };
+    } else {
+      inst.hud.innerHTML =
+        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span></span>` +
+        `<span>O <b></b></span><span>H <b></b></span><span>L <b></b></span><span>C <b></b> <i></i></span>`;
+      const spans = inst.hud.children;
+      inst._hudRefs = {
+        compact: false,
+        tText: spans[0].firstChild,
+        formEl: spans[0].lastChild,
+        oEl: spans[1].lastChild,
+        hEl: spans[2].lastChild,
+        lEl: spans[3].lastChild,
+        cEl: spans[4].querySelector('b'),
+        pctEl: spans[4].querySelector('i'),
+      };
+    }
+    if (inst._hudRefs.pctEl) inst._hudRefs.pctEl.style.fontStyle = 'normal';
+    return inst._hudRefs;
+  }
+
   function renderPaneHud(sym) {
     const inst = ST.charts[sym];
     if (!inst?.hud) return;
     const isHover = !!inst.hoverBar;
-    inst.hud.classList.toggle('is-hover', isHover);
+    if (inst._lastHudHover !== isHover) {
+      inst.hud.classList.toggle('is-hover', isHover);
+      inst._lastHudHover = isHover;
+    }
     const b = inst.hoverBar || (inst.bars.length ? inst.bars[inst.bars.length - 1] : null);
-    if (!b) { inst.hud.innerHTML = ''; return; }
-    const chg = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
-    const tLabel = formatChartTime(b.time, false);
-    const formTag = (!ST.revealed && b.forming) ? ' <span class="cd-hud-forming">[未收盘]</span>' : '';
-    if (ST.isCompact) {
-      inst.hud.innerHTML =
-        `<span class="cd-hud-t">${esc(tLabel)}${formTag}</span>` +
-        `<span>H<b>${fmtPx(b.high, inst.prec)}</b></span>` +
-        `<span>L<b>${fmtPx(b.low, inst.prec)}</b></span>` +
-        `<span>C<b class="${chg >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPx(b.close, inst.prec)}</b> (${fmtPct(chg)})</span>`;
+    if (!b) {
+      if (inst._hudRefs) { inst.hud.innerHTML = ''; inst._hudRefs = null; }
       return;
     }
-    inst.hud.innerHTML =
-      `<span class="cd-hud-t">${esc(tLabel)}${formTag}</span>` +
-      `<span>O <b>${fmtPx(b.open, inst.prec)}</b></span>` +
-      `<span>H <b>${fmtPx(b.high, inst.prec)}</b></span>` +
-      `<span>L <b>${fmtPx(b.low, inst.prec)}</b></span>` +
-      `<span>C <b class="${chg >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPx(b.close, inst.prec)}</b> (${fmtPct(chg)})</span>`;
+    const refs = _ensureHudRefs(inst, !!ST.isCompact);
+    const chg = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
+    const tLabel = formatChartTime(b.time, false);
+    const showForm = !ST.revealed && !!b.forming;
+    if (refs.tText.textContent !== tLabel) refs.tText.textContent = tLabel;
+    if (refs.formEl.hidden !== !showForm) refs.formEl.hidden = !showForm;
+    if (refs.oEl) refs.oEl.textContent = fmtPx(b.open, inst.prec);
+    refs.hEl.textContent = fmtPx(b.high, inst.prec);
+    refs.lEl.textContent = fmtPx(b.low, inst.prec);
+    refs.cEl.textContent = fmtPx(b.close, inst.prec);
+    const cCls = chg >= 0 ? 'cd-up' : 'cd-dn';
+    if (refs.cEl.className !== cCls) refs.cEl.className = cCls;
+    refs.pctEl.textContent = `(${fmtPct(chg)})`;
   }
 
-  function renderPriceLinesAndDrawings() {
+  function _getVisibleSymSet() {
+    if (ST._visibleSymSet) return ST._visibleSymSet;
+    const lay = computeViewportLayout();
+    ST._visibleSymSet = new Set(lay.visibleSymbols || ST.symbols);
+    return ST._visibleSymSet;
+  }
+
+  function renderPriceLinesAndDrawings(onlySyms = null) {
     if (!ST.drill) return;
     const pal = chartPalette();
     const L = root.LightweightCharts;
     const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill.baseTfSec || C().H1_SEC;
+    const visSet = onlySyms ? new Set(onlySyms) : _getVisibleSymSet();
+    const allPos = ST.portfolio?.positions || [];
+    const allDraw = ST.drawings || [];
 
     for (const sym of ST.drill.symbols) {
+      if (!visSet.has(sym)) continue;
       const inst = ST.charts[sym];
       if (!inst?.candle) continue;
+
+      const openPos = allPos.length ? allPos.filter(p => p.sym === sym) : [];
+      const hlines = allDraw.length ? allDraw.filter(x => x.sym === sym && x.type === 'hline') : [];
+      const tlines = allDraw.length ? allDraw.filter(x => x.sym === sym && x.type === 'trend') : [];
+
+      // Cheap signature check: skip remove+recreate when nothing affecting lines/drawings changed
+      let sig = `${ST.tf}|${pal.entry}|${pal.stop}|${pal.tp}|${pal.refLine}|${pal.trendLine}`;
+      for (const p of openPos) sig += `|P:${p.id}:${p.entries.length}:${p.stop}:${p.tp}`;
+      for (const hl of hlines) sig += `|H:${hl.price}`;
+      if (tlines.length) {
+        sig += `|T:${inst.bars.length}`;
+        for (const tl of tlines) sig += `:${tl.p1.time},${tl.p1.price},${tl.p2.time},${tl.p2.price}`;
+      }
+      if (inst._lastLinesSig === sig) continue;
+      inst._lastLinesSig = sig;
 
       // 清理旧价格线
       for (const pl of inst.priceLines) {
@@ -1718,7 +1810,6 @@
       };
 
       // 持仓入场线 / 止损线 / 止盈线
-      const openPos = (ST.portfolio?.positions || []).filter(p => p.sym === sym);
       for (const p of openPos) {
         const avg = C().posAvgEntryOf(p);
         addLine(avg, pal.entry, `${p.side}#${p.id} ${fmtPx(avg, inst.prec)}`, 2, 1.5);
@@ -1727,7 +1818,6 @@
       }
 
       // 用户水平参考线
-      const hlines = ST.drawings.filter(x => x.sym === sym && x.type === 'hline');
       hlines.forEach((hl, i) => addLine(hl.price, pal.refLine, `S/R#${i + 1}`, 0, 1));
 
       // 清理并重绘两点趋势线（跨周期自动映射到对应时间桶）
@@ -1735,8 +1825,7 @@
         try { inst.chart.removeSeries(ts); } catch {}
       }
       inst.trendSeries = [];
-      if (L && inst.bars.length) {
-        const tlines = ST.drawings.filter(x => x.sym === sym && x.type === 'trend');
+      if (L && inst.bars.length && tlines.length) {
         for (const tl of tlines) {
           const t1 = C().mapTimestampToBarTime(tl.p1.time, inst.bars, viewTfSec);
           const t2 = C().mapTimestampToBarTime(tl.p2.time, inst.bars, viewTfSec);
@@ -1761,17 +1850,29 @@
     }
   }
 
-  function renderMarkers() {
+  function renderMarkers(onlySyms = null) {
     if (!ST.drill) return;
     const d = ST.drill;
     const pal = chartPalette();
     const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || d.baseTfSec || C().H1_SEC;
     const tradesToMark = ST.replayReviewSession?.trades || ST.portfolio?.closedTrades || [];
     const openPos = ST.portfolio?.positions || [];
+    const visSet = onlySyms ? new Set(onlySyms) : _getVisibleSymSet();
 
     for (const sym of d.symbols) {
+      if (!visSet.has(sym)) continue;
       const inst = ST.charts[sym];
       if (!inst?.markersApi || !inst.bars.length) continue;
+
+      // Signature check: avoid rebuilding & setting identical markers every step
+      let sig = `${ST.tf}|${ST.revealed ? 1 : 0}|${d.startEndSec}|${pal.up}|${pal.down}|${pal.refLine}`;
+      if (ST.revealed) sig += `|R:${ST.cursorEndSec}`;
+      for (const m of ST.marks) if (m.sym === sym) sig += `|M:${m.time}:${m.kind}`;
+      for (const p of openPos) if (p.sym === sym) sig += `|O:${p.id}:${p.entries.length}`;
+      for (const tr of tradesToMark) if (tr.symbol === sym) sig += `|C:${tr.exit_ts}:${tr.pnl_u}`;
+      if (inst._lastMarkersSig === sig) continue;
+      inst._lastMarkersSig = sig;
+
       const snap = (ts, clockEndSec) => {
         const target = Number.isFinite(clockEndSec) ? (clockEndSec - 1) : ts;
         return C().mapTimestampToBarTime(target, inst.bars, viewTfSec);
@@ -1862,15 +1963,275 @@
     }
   }
 
-  function renderFrame({ fitMode = 'none' } = {}) {
+  function _applyFullSeriesToChart(inst, fs, pal, feedMeta) {
+    let candles = fs.candles;
+    let maMap = fs.ma;
+    let macd = fs.macd;
+
+    // If frame was built with tailOnly, materialize arrays directly from cached incInfo
+    if (!candles && fs.incInfo) {
+      const inc = fs.incInfo;
+      const clean = inc.cache.clean;
+      candles = clean.slice(inc.visStartIdx, inc.closedCount);
+      if (inc.formingBar) candles.push(inc.formingBar);
+      maMap = {};
+      if (ST.maOn) {
+        for (const m of inst.maSeries) {
+          const entry = inc.cache.sma[m.period];
+          const fromI = Math.max(m.period - 1, inc.visStartIdx);
+          const arr = (entry && fromI < inc.closedCount) ? entry.pts.slice(fromI, inc.closedCount) : [];
+          if (inc.formingBar && inc.formingMa?.[m.period]) arr.push(inc.formingMa[m.period]);
+          maMap[m.period] = arr;
+        }
+      }
+      if (ST.macdOn && inc.cache.macd) {
+        const mc = inc.cache.macd;
+        const dif = inc.visStartIdx < inc.closedCount ? mc.difPts.slice(inc.visStartIdx, inc.closedCount) : [];
+        const dea = inc.visStartIdx < inc.closedCount ? mc.deaPts.slice(inc.visStartIdx, inc.closedCount) : [];
+        const hist = inc.visStartIdx < inc.closedCount ? mc.histPts.slice(inc.visStartIdx, inc.closedCount) : [];
+        if (inc.formingMacd) {
+          dif.push(inc.formingMacd.dif);
+          dea.push(inc.formingMacd.dea);
+          hist.push(inc.formingMacd.hist);
+        }
+        macd = { dif, dea, hist };
+      }
+    }
+
+    const barsArr = candles || [];
+    inst.bars = barsArr.slice();
+    inst.candle.setData(barsArr.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    inst.vol.setData(ST.volOn
+      ? barsArr.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol }))
+      : []);
+
+    const maVis = !!ST.maOn;
+    const visChanged = inst._lastMaVis !== maVis;
+    inst._lastMaVis = maVis;
+    for (const m of inst.maSeries) {
+      if (visChanged) m.series.applyOptions({ visible: maVis });
+      m.series.setData(maVis ? (maMap?.[m.period] || []) : []);
+    }
+
+    if (ST.macdOn && macd) {
+      inst.macd.hist.setData(macd.hist.map(h => ({ time: h.time, value: h.value, color: h.value >= 0 ? pal.macdUp : pal.macdDn })));
+      inst.macd.diff.setData(macd.dif);
+      inst.macd.dea.setData(macd.dea);
+    } else {
+      inst.macd.hist.setData([]);
+      inst.macd.diff.setData([]);
+      inst.macd.dea.setData([]);
+    }
+
+    const lastB = inst.bars.length ? inst.bars[inst.bars.length - 1] : null;
+    inst._dirtyFrame = false;
+    inst._feedState = fs.incInfo ? {
+      ...feedMeta,
+      rawCache: fs.incInfo.cache,
+      visStartIdx: fs.incInfo.visStartIdx,
+      barCount: inst.bars.length,
+      lastTime: lastB ? lastB.time : null,
+      lastClose: lastB ? lastB.close : null,
+      lastHigh: lastB ? lastB.high : null,
+      lastLow: lastB ? lastB.low : null,
+      lastVol: lastB ? lastB.volume : null,
+      lastForming: !!(lastB && lastB.forming),
+    } : null;
+  }
+
+  function _tryIncrementalUpdateChart(inst, fs, pal, feedMeta) {
+    const prev = inst._feedState;
+    const inc = fs.incInfo;
+    if (!prev || !inc || inst._dirtyFrame) return false;
+    if (prev.drill !== feedMeta.drill || prev.tf !== feedMeta.tf || prev.revealed !== feedMeta.revealed
+        || prev.volOn !== feedMeta.volOn || prev.maOn !== feedMeta.maOn || prev.maKey !== feedMeta.maKey
+        || prev.macdOn !== feedMeta.macdOn || prev.palKey !== feedMeta.palKey) {
+      return false;
+    }
+    if (prev.rawCache !== inc.cache || prev.visStartIdx !== inc.visStartIdx) return false;
+
+    const oldLen = prev.barCount;
+    const newLen = inc.barCount;
+    if (oldLen <= 0 || newLen < oldLen || newLen - oldLen > 6) return false;
+
+    const clean = inc.cache.clean;
+    const pushOrUpdate = visIdx => {
+      const absIdx = inc.visStartIdx + visIdx;
+      const isF = inc.hasForming && absIdx === inc.closedCount;
+      const b = isF ? inc.formingBar : clean[absIdx];
+      if (!b) return;
+      if (visIdx < inst.bars.length) inst.bars[visIdx] = b;
+      else inst.bars.push(b);
+
+      inst.candle.update({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+      if (ST.volOn) {
+        inst.vol.update({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol });
+      }
+      if (ST.maOn) {
+        for (const m of inst.maSeries) {
+          const pt = isF ? inc.formingMa?.[m.period] : inc.cache.sma[m.period]?.pts?.[absIdx];
+          if (pt) m.series.update(pt);
+        }
+      }
+      if (ST.macdOn) {
+        let difPt = null;
+        let deaPt = null;
+        let histPt = null;
+        if (isF && inc.formingMacd) {
+          difPt = inc.formingMacd.dif;
+          deaPt = inc.formingMacd.dea;
+          histPt = inc.formingMacd.hist;
+        } else if (inc.cache.macd) {
+          difPt = inc.cache.macd.difPts[absIdx];
+          deaPt = inc.cache.macd.deaPts[absIdx];
+          histPt = inc.cache.macd.histPts[absIdx];
+        }
+        if (histPt) {
+          inst.macd.hist.update({ time: histPt.time, value: histPt.value, color: histPt.value >= 0 ? pal.macdUp : pal.macdDn });
+        }
+        if (difPt) inst.macd.diff.update(difPt);
+        if (deaPt) inst.macd.dea.update(deaPt);
+      }
+    };
+
+    const lastAbs = inc.visStartIdx + newLen - 1;
+    const curLast = (inc.hasForming && lastAbs === inc.closedCount) ? inc.formingBar : clean[lastAbs];
+    if (!curLast) return false;
+
+    if (newLen === oldLen) {
+      if (prev.lastTime !== curLast.time) return false;
+      if (prev.lastClose !== curLast.close || prev.lastHigh !== curLast.high
+          || prev.lastLow !== curLast.low || prev.lastVol !== curLast.volume
+          || prev.lastForming !== !!curLast.forming) {
+        pushOrUpdate(oldLen - 1);
+      }
+    } else {
+      // If previous bar was forming, refresh it once with its final closed OHLCV/MA/MACD
+      if (prev.lastForming) pushOrUpdate(oldLen - 1);
+      for (let v = oldLen; v < newLen; v++) pushOrUpdate(v);
+    }
+
+    prev.barCount = newLen;
+    prev.lastTime = curLast.time;
+    prev.lastClose = curLast.close;
+    prev.lastHigh = curLast.high;
+    prev.lastLow = curLast.low;
+    prev.lastVol = curLast.volume;
+    prev.lastForming = !!curLast.forming;
+    return true;
+  }
+
+  function flushDirtyVisibleCharts() {
     if (!ST.drill) return;
+    const visSet = _getVisibleSymSet();
+    const dirty = [];
+    for (const sym of visSet) {
+      const inst = ST.charts[sym];
+      if (inst?.candle && inst._dirtyFrame) dirty.push(sym);
+    }
+    if (!dirty.length) return;
     const pal = chartPalette();
+    const feedMeta = {
+      drill: ST.drill,
+      tf: ST.tf,
+      revealed: !!ST.revealed,
+      volOn: !!ST.volOn,
+      maOn: !!ST.maOn,
+      maKey: ST.maPeriods.join(','),
+      macdOn: !!ST.macdOn,
+      palKey: `${pal.upVol}|${pal.downVol}|${pal.macdUp}|${pal.macdDn}`,
+    };
     const frame = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
       viewTf: ST.tf,
       maPeriods: ST.maPeriods,
       revealed: ST.revealed,
       showDailyCtx: ST.showDailyCtx,
+      includeMa: ST.maOn,
       includeMacd: ST.macdOn,
+      includeSpark: false,
+      visibleSymbols: dirty,
+      withIncInfo: true,
+      tailOnly: false,
+    });
+    if (ST.lastFrame) {
+      for (const sym of dirty) {
+        if (frame.perSym[sym]) ST.lastFrame.perSym[sym] = frame.perSym[sym];
+      }
+    } else {
+      ST.lastFrame = frame;
+    }
+    ST.syncingRange = true;
+    try {
+      for (const sym of dirty) {
+        const inst = ST.charts[sym];
+        const fs = frame.perSym[sym];
+        if (!inst?.candle || !fs) continue;
+        if (inst._dirtyTimeAxis) updateTimeAxisMode([sym]);
+        _applyFullSeriesToChart(inst, fs, pal, feedMeta);
+        inst.needsRangeSync = true;
+        renderPaneHeader(sym, fs, frame.anchorSym);
+        renderPaneHud(sym);
+      }
+    } finally {
+      ST.syncingRange = false;
+    }
+    renderPriceLinesAndDrawings(dirty);
+    renderMarkers(dirty);
+  }
+
+  function renderFrame({ fitMode = 'none' } = {}) {
+    if (!ST.drill) return;
+    const pal = chartPalette();
+    const visSet = _getVisibleSymSet();
+    const feedMeta = {
+      drill: ST.drill,
+      tf: ST.tf,
+      revealed: !!ST.revealed,
+      volOn: !!ST.volOn,
+      maOn: !!ST.maOn,
+      maKey: ST.maPeriods.join(','),
+      macdOn: !!ST.macdOn,
+      palKey: `${pal.upVol}|${pal.downVol}|${pal.macdUp}|${pal.macdDn}`,
+    };
+
+    // Use zero-copy tailOnly frame when all visible charts are already primed and eligible for incremental update
+    let allVisCanInc = fitMode !== 'start' && fitMode !== 'reveal';
+    if (allVisCanInc) {
+      for (const sym of visSet) {
+        const inst = ST.charts[sym];
+        const prev = inst?._feedState;
+        if (!inst?.candle || inst._dirtyFrame || !prev
+            || prev.drill !== feedMeta.drill || prev.tf !== feedMeta.tf || prev.revealed !== feedMeta.revealed
+            || prev.volOn !== feedMeta.volOn || prev.maOn !== feedMeta.maOn || prev.maKey !== feedMeta.maKey
+            || prev.macdOn !== feedMeta.macdOn || prev.palKey !== feedMeta.palKey) {
+          allVisCanInc = false;
+          break;
+        }
+      }
+    }
+
+    // Only compute prices for hidden symbols that have open positions (or when sparkline needs all symbols on desktop)
+    let priceSyms = null;
+    if (ST.isCompact) {
+      priceSyms = new Set(visSet);
+      const openPos = ST.portfolio?.positions;
+      if (openPos && openPos.length) {
+        for (const p of openPos) priceSyms.add(p.sym);
+      }
+    }
+
+    const frame = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
+      viewTf: ST.tf,
+      maPeriods: ST.maPeriods,
+      revealed: ST.revealed,
+      showDailyCtx: ST.showDailyCtx,
+      includeMa: ST.maOn,
+      includeMacd: ST.macdOn,
+      includeSpark: !ST.isCompact,
+      visibleSymbols: visSet,
+      priceSymbols: priceSyms,
+      withIncInfo: true,
+      tailOnly: allVisCanInc,
     });
     ST.lastFrame = frame;
 
@@ -1881,28 +2242,18 @@
         const fs = frame.perSym[sym];
         if (!inst?.candle || !fs) continue;
 
-        inst.bars = fs.candles;
-        inst.candle.setData(fs.candles.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
-        inst.vol.setData(ST.volOn
-          ? fs.candles.map(b => ({ time: b.time, value: b.volume || 0, color: b.close >= b.open ? pal.upVol : pal.downVol }))
-          : []);
-
-        for (const m of inst.maSeries) {
-          m.series.applyOptions({ visible: !!ST.maOn });
-          m.series.setData(ST.maOn ? (fs.ma[m.period] || []) : []);
+        if (!visSet.has(sym)) {
+          inst._dirtyFrame = true;
+          continue;
         }
 
-        if (ST.macdOn && fs.macd) {
-          inst.macd.hist.setData(fs.macd.hist.map(h => ({ time: h.time, value: h.value, color: h.value >= 0 ? pal.macdUp : pal.macdDn })));
-          inst.macd.diff.setData(fs.macd.dif);
-          inst.macd.dea.setData(fs.macd.dea);
-        } else {
-          inst.macd.hist.setData([]);
-          inst.macd.diff.setData([]);
-          inst.macd.dea.setData([]);
+        const didInc = (fitMode !== 'start' && fitMode !== 'reveal')
+          && _tryIncrementalUpdateChart(inst, fs, pal, feedMeta);
+        if (!didInc) {
+          _applyFullSeriesToChart(inst, fs, pal, feedMeta);
         }
 
-        const len = fs.candles.length;
+        const len = inst.bars.length;
         if (len > 0) {
           if (fitMode === 'start') {
             const visN = ST.symbols.length;
@@ -1930,8 +2281,8 @@
       ST.syncingRange = false;
     }
 
-    renderPriceLinesAndDrawings();
-    renderMarkers();
+    renderPriceLinesAndDrawings(visSet);
+    renderMarkers(visSet);
     renderTransport();
     if (ST.qo.open) qoDrawLines();
     if (ST.drawerOpen) renderDrawer();
@@ -1943,6 +2294,9 @@
     for (const sym of Object.keys(ST.charts)) {
       const inst = ST.charts[sym];
       if (!inst?.chart) continue;
+      inst._lastLinesSig = '';
+      inst._lastMarkersSig = '';
+      inst._dirtyFrame = true;
       inst.chart.applyOptions({
         layout: { background: { color: pal.bg }, textColor: pal.ink },
         grid: { vertLines: { color: pal.grid }, horzLines: { color: pal.grid } },
@@ -1966,11 +2320,19 @@
 
   // ==================== 移动端极简纯图模式与视口自适应 ====================
 
+  let _coarseMql = null;
+  let _cachedLayoutKey = '';
+  let _cachedLayoutVal = null;
+
   function computeViewportLayout() {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
-    const coarse = !!window.matchMedia?.('(pointer: coarse)')?.matches;
-    return C().resolveCompactLayout({
+    if (_coarseMql === null) _coarseMql = window.matchMedia ? window.matchMedia('(pointer: coarse)') : false;
+    const coarse = _coarseMql ? !!_coarseMql.matches : false;
+    const key = `${w}|${h}|${coarse ? 1 : 0}|${ST.symbols.join(',')}|${ST.focusSym}|${ST.compareSym || ''}|${ST.zoomSym || ''}|${ST.mobileLayout}|${ST.layout2}|${ST.layout3}`;
+    if (_cachedLayoutKey === key && _cachedLayoutVal) return _cachedLayoutVal;
+    _cachedLayoutKey = key;
+    _cachedLayoutVal = C().resolveCompactLayout({
       width: w,
       height: h,
       coarsePointer: coarse,
@@ -1982,6 +2344,7 @@
       layout2: ST.layout2,
       layout3: ST.layout3,
     });
+    return _cachedLayoutVal;
   }
 
   function captureVisibleRange() {
@@ -2163,67 +2526,87 @@
     const effLay = lay.mobileLayout || 'single';
     const visSet = new Set(lay.visibleSymbols || [ST.focusSym]);
 
-    // 1) 顶部极简品种切换（双图模式下用蓝框区分在屏对比品种）+ 进度状态 + 1图/2图/3图切换
+    // 1) 顶部极简品种切换（仅当品种/焦点/布局/持仓状态变更时重建 DOM）
     const symsHost = document.getElementById('cdMobSyms');
     if (symsHost) {
-      if (ST.symbols.length <= 1) {
-        const s = ST.symbols[0];
-        const col = C().SYMBOLS[s]?.color || '#3b82f6';
-        symsHost.innerHTML = `<span class="cd-ms-one"><i class="cd-sym-dot" style="background:${col}"></i><b>${esc(displaySymLabel(s))}</b>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</span>`;
-      } else {
-        symsHost.innerHTML = ST.symbols.map(s => {
+      const symsSig = `${ST.symbols.join(',')}|${ST.focusSym}|${effLay}|${lay.compareSym || ''}|${ST.anonSyms ? 1 : 0}|${[...posSyms].sort().join(',')}`;
+      if (ST._mobSymsSig !== symsSig) {
+        ST._mobSymsSig = symsSig;
+        if (ST.symbols.length <= 1) {
+          const s = ST.symbols[0];
           const col = C().SYMBOLS[s]?.color || '#3b82f6';
-          const active = s === ST.focusSym;
-          const isCompare = effLay === 'dual' && visSet.has(s) && !active;
-          return `<button type="button" class="cd-ms-tab${active ? ' is-active' : ''}${isCompare ? ' is-compare' : ''}${posSyms.has(s) ? ' has-pos' : ''}" data-mob-sym="${s}"><i class="cd-sym-dot" style="background:${col}"></i><span>${esc(displaySymLabel(s))}</span>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</button>`;
-        }).join('');
+          symsHost.innerHTML = `<span class="cd-ms-one"><i class="cd-sym-dot" style="background:${col}"></i><b>${esc(displaySymLabel(s))}</b>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</span>`;
+        } else {
+          symsHost.innerHTML = ST.symbols.map(s => {
+            const col = C().SYMBOLS[s]?.color || '#3b82f6';
+            const active = s === ST.focusSym;
+            const isCompare = effLay === 'dual' && visSet.has(s) && !active;
+            return `<button type="button" class="cd-ms-tab${active ? ' is-active' : ''}${isCompare ? ' is-compare' : ''}${posSyms.has(s) ? ' has-pos' : ''}" data-mob-sym="${s}"><i class="cd-sym-dot" style="background:${col}"></i><span>${esc(displaySymLabel(s))}</span>${posSyms.has(s) ? '<i class="cd-ms-posdot"></i>' : ''}</button>`;
+          }).join('');
+        }
       }
     }
+
+    let cachedEq = null;
+    const getEq = () => {
+      if (cachedEq !== null) return cachedEq;
+      if (!ST.portfolio || !f) return (cachedEq = false);
+      const prices = {};
+      for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+      const { eq } = ST.portfolio.equityAt(prices);
+      const pct = ((eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100;
+      return (cachedEq = { eq, pct });
+    };
 
     const statusEl = document.getElementById('cdMobStatus');
     if (statusEl) {
       const step = f ? f.step : (d ? getBaseStep(d, ST.cursorEndSec) : 0);
       const maxS = f ? f.maxStep : (d ? d.forward : ST.forward);
       let extra = '';
-      if (ST.portfolio && f) {
-        const prices = {};
-        for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
-        const { eq } = ST.portfolio.equityAt(prices);
-        const pct = ((eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100;
-        if (Math.abs(pct) >= 0.05) {
-          extra = ` <b class="${pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(pct, true, 1)}</b>`;
+      const eqInfo = getEq();
+      if (eqInfo) {
+        if (Math.abs(eqInfo.pct) >= 0.05) {
+          extra = ` <b class="${eqInfo.pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(eqInfo.pct, true, 1)}</b>`;
         } else if (openPos.length > 0) {
           extra = ` <b class="cd-ms-cnt">仓${openPos.length}</b>`;
         }
       }
-      statusEl.innerHTML = `${esc(ST.tf)}·T+${step}/${maxS}${extra}`;
+      const nextHtml = `${esc(ST.tf)}·T+${step}/${maxS}${extra}`;
+      if (ST._mobStatusHtml !== nextHtml) {
+        ST._mobStatusHtml = nextHtml;
+        statusEl.innerHTML = nextHtml;
+      }
     }
 
     const multiBtn = document.getElementById('cdMobMultiBtn');
     if (multiBtn) {
-      multiBtn.hidden = ST.symbols.length <= 1;
-      multiBtn.classList.toggle('is-active', effLay !== 'single');
-      multiBtn.textContent = effLay === 'dual' ? '2图' : effLay === 'all' ? '3图' : '1图';
-      const nextLay = C().nextMobileLayout(effLay, ST.symbols.length);
-      multiBtn.title = nextLay === 'dual' ? '切换双图同屏对比' : nextLay === 'all' ? '切换三图同屏' : '切回单图专注';
-      multiBtn.setAttribute('aria-pressed', effLay !== 'single' ? 'true' : 'false');
+      const multiSig = `${ST.symbols.length}|${effLay}`;
+      if (ST._mobMultiSig !== multiSig) {
+        ST._mobMultiSig = multiSig;
+        multiBtn.hidden = ST.symbols.length <= 1;
+        multiBtn.classList.toggle('is-active', effLay !== 'single');
+        multiBtn.textContent = effLay === 'dual' ? '2图' : effLay === 'all' ? '3图' : '1图';
+        const nextLay = C().nextMobileLayout(effLay, ST.symbols.length);
+        multiBtn.title = nextLay === 'dual' ? '切换双图同屏对比' : nextLay === 'all' ? '切换三图同屏' : '切回单图专注';
+        multiBtn.setAttribute('aria-pressed', effLay !== 'single' ? 'true' : 'false');
+      }
     }
 
-    // 2) 设置抽屉内账户净值摘要
-    const setupEq = document.getElementById('cdMobSetupEq');
-    if (setupEq && ST.portfolio && f) {
-      const prices = {};
-      for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
-      const { eq } = ST.portfolio.equityAt(prices);
-      const pct = ((eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100;
-      setupEq.innerHTML = `${Math.round(eq).toLocaleString('en-US')}U <b class="${pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(pct, true, 1)}</b>`;
+    // 2) 设置抽屉内账户净值摘要（仅在设置抽屉打开时更新）
+    if (ST.mobSheet === 'setup') {
+      const setupEq = document.getElementById('cdMobSetupEq');
+      const eqInfo = getEq();
+      if (setupEq && eqInfo) {
+        setupEq.innerHTML = `${fmtInt(eqInfo.eq)}U <b class="${eqInfo.pct >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(eqInfo.pct, true, 1)}</b>`;
+      }
     }
 
     // 3) 画线中提示条
     const drawBar = document.getElementById('cdMobDrawBar');
     if (drawBar) {
-      drawBar.hidden = !ST.drawTool;
-      if (ST.drawTool) {
+      const hideDraw = !ST.drawTool;
+      if (drawBar.hidden !== hideDraw) drawBar.hidden = hideDraw;
+      if (!hideDraw) {
         const lbl = document.getElementById('cdMobDrawLbl');
         if (lbl) lbl.textContent = ST.drawTool === 'hline' ? '― 点击图表放水平线' : '╱ 在图表依次点两点画趋势线';
         const clr = document.getElementById('cdMobDrawClear');
@@ -2243,30 +2626,38 @@
     const moreB = document.getElementById('cdMobMoreBtn');
 
     if (symB) {
-      symB.hidden = ST.symbols.length <= 1;
-      if (ST.symbols.length > 1) {
-        const col = C().SYMBOLS[ST.focusSym]?.color || '#3b82f6';
-        const lbl = displaySymLabel(ST.focusSym);
-        const hasOtherPos = openPos.some(p => p.sym !== ST.focusSym);
-        symB.innerHTML = `<i class="cd-sym-dot" style="background:${col}"></i><span class="cd-mt-sym-lbl">${esc(lbl)}</span><span class="cd-mt-swap" aria-hidden="true">⇄</span>`;
-        symB.classList.toggle('has-other-pos', hasOtherPos);
-        symB.title = `当前 ${lbl} · 单手点击轮切品种`;
+      const hasOtherPos = openPos.some(p => p.sym !== ST.focusSym);
+      const symBSig = `${ST.symbols.length}|${ST.focusSym}|${ST.anonSyms ? 1 : 0}|${hasOtherPos ? 1 : 0}`;
+      if (ST._mobSymBSig !== symBSig) {
+        ST._mobSymBSig = symBSig;
+        symB.hidden = ST.symbols.length <= 1;
+        if (ST.symbols.length > 1) {
+          const col = C().SYMBOLS[ST.focusSym]?.color || '#3b82f6';
+          const lbl = displaySymLabel(ST.focusSym);
+          symB.innerHTML = `<i class="cd-sym-dot" style="background:${col}"></i><span class="cd-mt-sym-lbl">${esc(lbl)}</span><span class="cd-mt-swap" aria-hidden="true">⇄</span>`;
+          symB.classList.toggle('has-other-pos', hasOtherPos);
+          symB.title = `当前 ${lbl} · 单手点击轮切品种`;
+        }
       }
     }
-    if (longB) { longB.hidden = isRevealedBlind; longB.disabled = !inRun; }
-    if (shortB) { shortB.hidden = isRevealedBlind; shortB.disabled = !inRun; }
-    if (nextB) {
-      nextB.hidden = isRevealedBlind;
-      nextB.disabled = !inRun;
-      nextB.textContent = ST.playTimer ? '⏸ 暂停' : '▶ 下一根';
-      nextB.classList.toggle('is-playing', !!ST.playTimer);
-    }
-    if (next5B) { next5B.hidden = isRevealedBlind; next5B.disabled = !inRun; }
-    if (revHistB) revHistB.hidden = !isRevealedBlind;
-    if (revAgainB) revAgainB.hidden = !isRevealedBlind;
-    if (moreB) {
-      const hasDot = !!ST.playTimer || !!ST.drawTool || openPos.length > 0;
-      moreB.classList.toggle('has-dot', hasDot);
+    const ctrlSig = `${isRevealedBlind ? 1 : 0}|${inRun ? 1 : 0}|${ST.playTimer ? 1 : 0}|${ST.drawTool ? 1 : 0}|${openPos.length > 0 ? 1 : 0}`;
+    if (ST._mobCtrlSig !== ctrlSig) {
+      ST._mobCtrlSig = ctrlSig;
+      if (longB) { longB.hidden = isRevealedBlind; longB.disabled = !inRun; }
+      if (shortB) { shortB.hidden = isRevealedBlind; shortB.disabled = !inRun; }
+      if (nextB) {
+        nextB.hidden = isRevealedBlind;
+        nextB.disabled = !inRun;
+        nextB.textContent = ST.playTimer ? '⏸ 暂停' : '▶ 下一根';
+        nextB.classList.toggle('is-playing', !!ST.playTimer);
+      }
+      if (next5B) { next5B.hidden = isRevealedBlind; next5B.disabled = !inRun; }
+      if (revHistB) revHistB.hidden = !isRevealedBlind;
+      if (revAgainB) revAgainB.hidden = !isRevealedBlind;
+      if (moreB) {
+        const hasDot = !!ST.playTimer || !!ST.drawTool || openPos.length > 0;
+        moreB.classList.toggle('has-dot', hasDot);
+      }
     }
 
     if (ST.mobSheet === 'more') renderMobMoreSheet();
@@ -2399,8 +2790,10 @@
     stage.classList.add(lay.gridClass);
 
     const visSet = new Set(lay.visibleSymbols);
+    ST._visibleSymSet = visSet;
     const n = ST.symbols.length;
     const showDualSwap = lay.isCompact && lay.mobileLayout === 'dual' && n >= 3;
+    let hasNewlyVisibleDirty = false;
     stage.querySelectorAll('.cd-pane').forEach(el => {
       const s = el.dataset.sym;
       const wasHidden = el.hidden;
@@ -2411,6 +2804,7 @@
       }
       if (wasHidden && !nextHidden && ST.charts[s]) {
         ST.charts[s].needsRangeSync = true;
+        if (ST.charts[s]._dirtyFrame) hasNewlyVisibleDirty = true;
       }
       const activeIdx = ST.symbols.indexOf(s);
       const kbdEl = el.querySelector('.cd-idx-kbd');
@@ -2425,6 +2819,7 @@
       const zBtn = el.querySelector('.cd-zoom-btn');
       if (zBtn) zBtn.textContent = (!lay.isCompact && ST.zoomSym === s) ? '↩ 还原' : '⛶';
     });
+    if (hasNewlyVisibleDirty) flushDirtyVisibleCharts();
   }
 
   function buildPaneHtml(sym, idx) {
@@ -2646,89 +3041,129 @@
     }
   }
 
+  function _getPaneHeaderRefs(inst, sym) {
+    if (inst?._hdrRefs && inst._hdrRefs.nameEl?.isConnected) return inst._hdrRefs;
+    const posEl = document.getElementById(`cdPos_${sym}`);
+    if (posEl && !posEl._cdDelegated) {
+      posEl._cdDelegated = true;
+      posEl.addEventListener('click', e => {
+        const beB = e.target.closest('[data-pos-be]');
+        if (beB) { e.stopPropagation(); quickBeOne(Number(beB.dataset.posBe)); return; }
+        const halfB = e.target.closest('[data-pos-half]');
+        if (halfB) { e.stopPropagation(); quickCloseOne(Number(halfB.dataset.posHalf), 0.5, '快捷减半'); return; }
+        const closeB = e.target.closest('[data-pos-close]');
+        if (closeB) { e.stopPropagation(); quickCloseOne(Number(closeB.dataset.posClose), 1, '快捷全平'); }
+      });
+    }
+    const refs = {
+      nameEl: document.getElementById(`cdSymName_${sym}`),
+      pxEl: document.getElementById(`cdPx_${sym}`),
+      formEl: document.getElementById(`cdForm_${sym}`),
+      chgEl: document.getElementById(`cdChg_${sym}`),
+      rsEl: document.getElementById(`cdRs_${sym}`),
+      d1El: document.getElementById(`cd1d_${sym}`),
+      posEl,
+      paneHead: posEl?.closest('.cd-pane-head') || null,
+      hadPos: null,
+      posHtml: '',
+    };
+    if (inst) inst._hdrRefs = refs;
+    return refs;
+  }
+
   function renderPaneHeader(sym, fs, anchorSym) {
-    const nameEl = document.getElementById(`cdSymName_${sym}`);
-    if (nameEl) nameEl.textContent = displaySymLabel(sym);
     const inst = ST.charts[sym];
+    const r = _getPaneHeaderRefs(inst, sym);
+    const lbl = displaySymLabel(sym);
+    if (r.nameEl && r.nameEl.textContent !== lbl) r.nameEl.textContent = lbl;
     const prec = inst?.prec ?? C().calcPrecision(fs.curBar.close);
 
-    const pxEl = document.getElementById(`cdPx_${sym}`);
-    if (pxEl) pxEl.textContent = fmtPx(fs.curBar.close, prec);
+    if (r.pxEl) {
+      const pxTxt = fmtPx(fs.curBar.close, prec);
+      if (r.pxEl.textContent !== pxTxt) r.pxEl.textContent = pxTxt;
+    }
 
-    const formEl = document.getElementById(`cdForm_${sym}`);
-    if (formEl) {
+    if (r.formEl) {
       const isForming = !ST.revealed && !!fs.curBar?.forming;
-      formEl.hidden = !isForming;
+      if (r.formEl.hidden !== !isForming) r.formEl.hidden = !isForming;
       if (isForming) {
-        formEl.title = `当前 ${ST.tf} 柱尚未收盘，由已揭示细周期实时因果聚合（100% 零未来函数）`;
+        const fTitle = `当前 ${ST.tf} 柱尚未收盘，由已揭示细周期实时因果聚合（100% 零未来函数）`;
+        if (r.formEl.title !== fTitle) r.formEl.title = fTitle;
       }
     }
 
-    const chgEl = document.getElementById(`cdChg_${sym}`);
-    if (chgEl) {
-      chgEl.textContent = `T0 ${fmtPct(fs.pctFromT0)}`;
-      chgEl.className = `cd-ph-chg tnum ${fs.pctFromT0 >= 0 ? 'cd-up' : 'cd-dn'}`;
+    if (r.chgEl) {
+      const chgTxt = `T0 ${fmtPct(fs.pctFromT0)}`;
+      if (r.chgEl.textContent !== chgTxt) r.chgEl.textContent = chgTxt;
+      const chgCls = `cd-ph-chg tnum ${fs.pctFromT0 >= 0 ? 'cd-up' : 'cd-dn'}`;
+      if (r.chgEl.className !== chgCls) r.chgEl.className = chgCls;
     }
 
-    const rsEl = document.getElementById(`cdRs_${sym}`);
-    if (rsEl) {
+    if (r.rsEl) {
       if (ST.symbols.length >= 2 && sym !== anchorSym) {
         const rs = fs.rsVsAnchor;
         const tag = rs >= 0.4 ? '强' : rs <= -0.4 ? '弱' : '平';
-        rsEl.textContent = `RS ${fmtPct(rs)} ${tag}`;
-        rsEl.title = `相对 ${displaySymLabel(anchorSym)} 强弱差: ${fmtPct(rs)}`;
-        rsEl.className = `cd-ph-rs tnum ${rs >= 0.4 ? 'is-strong' : rs <= -0.4 ? 'is-weak' : ''}`;
-        rsEl.hidden = false;
-      } else {
-        rsEl.hidden = true;
+        const rsTxt = `RS ${fmtPct(rs)} ${tag}`;
+        const changed = r.rsEl.textContent !== rsTxt;
+        if (changed) r.rsEl.textContent = rsTxt;
+        const rsCls = `cd-ph-rs tnum ${rs >= 0.4 ? 'is-strong' : rs <= -0.4 ? 'is-weak' : ''}`;
+        if (r.rsEl.className !== rsCls) r.rsEl.className = rsCls;
+        if (r.rsEl.hidden) r.rsEl.hidden = false;
+        if (changed && !ST.isCompact) r.rsEl.title = `相对 ${displaySymLabel(anchorSym)} 强弱差: ${fmtPct(rs)}`;
+      } else if (!r.rsEl.hidden) {
+        r.rsEl.hidden = true;
       }
     }
 
-    const d1El = document.getElementById(`cd1d_${sym}`);
-    if (d1El) {
+    if (r.d1El) {
       if (ST.showDailyCtx && fs.dailyCtx) {
         const dc = fs.dailyCtx;
         const shortAlign = dc.alignLabel.replace('排列', '').replace('均线', '');
-        d1El.hidden = false;
-        d1El.className = `cd-ph-1d is-${dc.alignTone}`;
-        d1El.textContent = `${shortAlign} ${fmtPct(dc.dayChgPct, true, 1)}`;
-        d1El.title = `严格因果 1D 背景（当日未收盘日线仅由已步进 ${ST.tf} 聚合）· ${dc.alignLabel} · 日内 ${fmtPct(dc.dayChgPct, true, 1)} · 近20日位 ${Math.round(dc.pos20Pct)}% · 距20日高 ${fmtPct(dc.distHi20Pct, true, 1)}`;
-      } else {
-        d1El.hidden = true;
+        if (r.d1El.hidden) r.d1El.hidden = false;
+        const d1Cls = `cd-ph-1d is-${dc.alignTone}`;
+        if (r.d1El.className !== d1Cls) r.d1El.className = d1Cls;
+        const d1Txt = `${shortAlign} ${fmtPct(dc.dayChgPct, true, 1)}`;
+        const changed = r.d1El.textContent !== d1Txt;
+        if (changed) {
+          r.d1El.textContent = d1Txt;
+          if (!ST.isCompact) {
+            r.d1El.title = `严格因果 1D 背景（当日未收盘日线仅由已步进 ${ST.tf} 聚合）· ${dc.alignLabel} · 日内 ${fmtPct(dc.dayChgPct, true, 1)} · 近20日位 ${Math.round(dc.pos20Pct)}% · 距20日高 ${fmtPct(dc.distHi20Pct, true, 1)}`;
+          }
+        }
+      } else if (!r.d1El.hidden) {
+        r.d1El.hidden = true;
       }
     }
 
-    const posEl = document.getElementById(`cdPos_${sym}`);
-    if (posEl) {
-      const openPos = (ST.portfolio?.positions || []).filter(p => p.sym === sym);
-      const paneHead = posEl.closest('.cd-pane-head');
-      if (paneHead) paneHead.classList.toggle('has-pos', openPos.length > 0);
-      if (!openPos.length) {
-        posEl.innerHTML = '';
+    if (r.posEl) {
+      const allPos = ST.portfolio?.positions;
+      const openPos = allPos && allPos.length ? allPos.filter(p => p.sym === sym) : [];
+      const hasPos = openPos.length > 0;
+      if (r.paneHead && r.hadPos !== hasPos) {
+        r.paneHead.classList.toggle('has-pos', hasPos);
+        r.hadPos = hasPos;
+      }
+      if (!hasPos) {
+        if (r.posHtml !== '') {
+          r.posEl.innerHTML = '';
+          r.posHtml = '';
+        }
       } else {
-        posEl.innerHTML = openPos.map(p => {
+        const html = openPos.map(p => {
           const pnl = C().posPnlAt(p, fs.curBar.close);
-          const r = C().posRAt(p, fs.curBar.close);
+          const rVal = C().posRAt(p, fs.curBar.close);
           const be = C().posBeState(p, fs.curBar.close);
           return `<span class="cd-pos-chip ${pnl >= 0 ? 'is-up' : 'is-dn'}">
-            <b>${p.side}${p.entries[0].leverage}x</b> ${fmtU(pnl)}${r != null ? ` (${r >= 0 ? '+' : ''}${r.toFixed(1)}R)` : ''}
+            <b>${p.side}${p.entries[0].leverage}x</b> ${fmtU(pnl)}${rVal != null ? ` (${rVal >= 0 ? '+' : ''}${rVal.toFixed(1)}R)` : ''}
             ${be.canBe ? `<button type="button" class="cd-chip-act${be.ready ? ' is-ready' : ''}" data-pos-be="${p.id}" title="一键推保本">🛡</button>` : ''}
             <button type="button" class="cd-chip-act" data-pos-half="${p.id}" title="平半仓 50%">½</button>
             <button type="button" class="cd-chip-act is-close" data-pos-close="${p.id}" title="市价全平">平</button>
           </span>`;
         }).join('');
-        posEl.querySelectorAll('[data-pos-be]').forEach(b => b.addEventListener('click', e => {
-          e.stopPropagation();
-          quickBeOne(Number(b.dataset.posBe));
-        }));
-        posEl.querySelectorAll('[data-pos-half]').forEach(b => b.addEventListener('click', e => {
-          e.stopPropagation();
-          quickCloseOne(Number(b.dataset.posHalf), 0.5, '快捷减半');
-        }));
-        posEl.querySelectorAll('[data-pos-close]').forEach(b => b.addEventListener('click', e => {
-          e.stopPropagation();
-          quickCloseOne(Number(b.dataset.posClose), 1, '快捷全平');
-        }));
+        if (r.posHtml !== html) {
+          r.posEl.innerHTML = html;
+          r.posHtml = html;
+        }
       }
     }
   }
@@ -2786,7 +3221,7 @@
     </svg>`;
   }
 
-  function renderHeader() {
+  function renderHeader(opts = {}) {
     const rootEl = document.getElementById('cryptoDrillModal');
     if (!rootEl) return;
 
@@ -2849,25 +3284,27 @@
       anonBtn.classList.toggle('is-active', !!ST.anonSyms);
     }
 
-    // 统计历史加密局数与覆盖率微胶囊
-    const histCount = getCryptoHistory().length;
-    const histBtn = document.getElementById('cdHistBtn');
-    if (histBtn) histBtn.innerHTML = `📊 战绩${histCount ? ` <b>${histCount}</b>` : ''}`;
-    const covPill = document.getElementById('cdCovPill');
-    if (covPill && root.CoverageUI?.renderCryptoPill) {
-      root.CoverageUI.renderCryptoPill(covPill, {
-        tf: ST.tf,
-        symbols: ST.symbols,
-        blindMasked: isBlindMasked(),
-      });
+    if (!opts.skipCov) {
+      // 统计历史加密局数与覆盖率微胶囊
+      const histCount = getCryptoHistory().length;
+      const histBtn = document.getElementById('cdHistBtn');
+      if (histBtn) histBtn.innerHTML = `📊 战绩${histCount ? ` <b>${histCount}</b>` : ''}`;
+      const covPill = document.getElementById('cdCovPill');
+      if (covPill && root.CoverageUI?.renderCryptoPill) {
+        root.CoverageUI.renderCryptoPill(covPill, {
+          tf: ST.tf,
+          symbols: ST.symbols,
+          blindMasked: isBlindMasked(),
+        });
+      }
     }
-    renderMobChrome();
+    if (!opts.skipMob) renderMobChrome();
   }
 
-  function syncDrawButtons() {
+  function syncDrawButtons(skipMob = false) {
     document.getElementById('cdHlineBtn')?.classList.toggle('is-active', ST.drawTool === 'hline');
     document.getElementById('cdTrendBtn')?.classList.toggle('is-active', ST.drawTool === 'trend');
-    renderMobChrome();
+    if (!skipMob) renderMobChrome();
   }
 
   function renderTransport() {
@@ -2875,13 +3312,28 @@
     const f = ST.lastFrame;
     const inRun = !!d && !(ST.mode === 'blind' && ST.revealed);
 
+    const nextBtn = document.getElementById('cdNextBtn');
+    const next5Btn = document.getElementById('cdNext5Btn');
+    const playBtn = document.getElementById('cdPlayBtn');
+    if (nextBtn && nextBtn.disabled !== !inRun) nextBtn.disabled = !inRun;
+    if (next5Btn && next5Btn.disabled !== !inRun) next5Btn.disabled = !inRun;
+    if (playBtn && playBtn.disabled !== !inRun) playBtn.disabled = !inRun;
+
+    // 移动端隐藏桌面底部条：直接走精简 renderMobChrome，避免每步重建不可见的桌面 DOM 与 SVG
+    if (ST.isCompact) {
+      renderMobChrome();
+      return;
+    }
+
     const progEl = document.getElementById('cdProg');
     if (progEl) {
       const step = f ? f.step : (d ? getBaseStep(d, ST.cursorEndSec) : 0);
       const maxS = f ? f.maxStep : (d ? d.forward : ST.forward);
       const frac = f ? f.progressFrac : Math.min(1, step / Math.max(1, maxS));
-      progEl.textContent = `T+${step} / ${maxS}`;
-      progEl.style.setProperty('--p', String(frac));
+      const pTxt = `T+${step} / ${maxS}`;
+      if (progEl.textContent !== pTxt) progEl.textContent = pTxt;
+      const pVal = String(frac);
+      if (ST._trProgVal !== pVal) { ST._trProgVal = pVal; progEl.style.setProperty('--p', pVal); }
       if (d && ST.tf !== d.baseTf && f) {
         progEl.title = `当前 ${ST.tf} 视角：T+${step}/${maxS} · 原题 ${d.baseTf} 进度：${f.baseStep}/${f.baseMaxStep} 根 (${Math.round(frac * 100)}%)`;
       } else {
@@ -2891,101 +3343,137 @@
 
     const dateBadge = document.getElementById('cdDateBadge');
     if (dateBadge) {
+      let dTxt;
       if (!d) {
-        dateBadge.textContent = '等待出题';
+        dTxt = '等待出题';
       } else if (isBlindMasked()) {
         const baseNote = ST.tf !== d.baseTf ? ` (原题${d.baseTf})` : '';
         const formNote = f?.isForming ? ' · 未收盘' : '';
-        dateBadge.textContent = `盲测中 · ${ST.tf}${baseNote}${formNote} · 日期隐藏`;
+        dTxt = `盲测中 · ${ST.tf}${baseNote}${formNote} · 日期隐藏`;
       } else if (ST.revealed) {
         const endTs = Math.max(d.startEndSec - d.baseTfSec, Math.floor((ST.cursorEndSec - 1) / d.baseTfSec) * d.baseTfSec);
-        dateBadge.textContent = `已揭示 · ${C().fmtBjt(endTs, true)} · ${ST.tf}`;
+        dTxt = `已揭示 · ${C().fmtBjt(endTs, true)} · ${ST.tf}`;
       } else {
         const viewTfSec = f?.tfSec || C().TF_SEC[ST.tf] || d.baseTfSec;
         const dispTs = f?.isForming ? ST.cursorEndSec : (ST.cursorEndSec - viewTfSec);
-        dateBadge.textContent = `${C().fmtBjt(dispTs, true)} · ${ST.tf}${f?.isForming ? ' [未收盘]' : ''}`;
+        dTxt = `${C().fmtBjt(dispTs, true)} · ${ST.tf}${f?.isForming ? ' [未收盘]' : ''}`;
       }
+      if (dateBadge.textContent !== dTxt) dateBadge.textContent = dTxt;
     }
 
     const timerEl = document.getElementById('cdTimer');
     if (timerEl) {
-      timerEl.hidden = ST.mode !== 'blind';
-      timerEl.textContent = fmtDur(ST.durSec);
+      const hideT = ST.mode !== 'blind';
+      if (timerEl.hidden !== hideT) timerEl.hidden = hideT;
+      if (!hideT) {
+        const tTxt = fmtDur(ST.durSec);
+        if (timerEl.textContent !== tTxt) timerEl.textContent = tTxt;
+      }
     }
 
-    const nextBtn = document.getElementById('cdNextBtn');
-    const next5Btn = document.getElementById('cdNext5Btn');
-    const playBtn = document.getElementById('cdPlayBtn');
-    if (nextBtn) nextBtn.disabled = !inRun;
-    if (next5Btn) next5Btn.disabled = !inRun;
-    if (playBtn) playBtn.disabled = !inRun;
-
     const extBtn = document.getElementById('cdExtendBtn');
-    if (extBtn) extBtn.hidden = !(ST.mode === 'free' && !!d);
+    if (extBtn) {
+      const hideExt = !(ST.mode === 'free' && !!d);
+      if (extBtn.hidden !== hideExt) extBtn.hidden = hideExt;
+    }
 
     const focusLbl = displaySymLabel(ST.focusSym);
     const longBtn = document.getElementById('cdLongBtn');
     const shortBtn = document.getElementById('cdShortBtn');
-    if (longBtn) { longBtn.disabled = !inRun; longBtn.innerHTML = `做多 ${esc(focusLbl)} <kbd>B</kbd>`; }
-    if (shortBtn) { shortBtn.disabled = !inRun; shortBtn.innerHTML = `做空 ${esc(focusLbl)} <kbd>S</kbd>`; }
+    const lsSig = `${inRun ? 1 : 0}|${focusLbl}`;
+    if (ST._trLsSig !== lsSig) {
+      ST._trLsSig = lsSig;
+      if (longBtn) { longBtn.disabled = !inRun; longBtn.innerHTML = `做多 ${esc(focusLbl)} <kbd>B</kbd>`; }
+      if (shortBtn) { shortBtn.disabled = !inRun; shortBtn.innerHTML = `做空 ${esc(focusLbl)} <kbd>S</kbd>`; }
+    }
 
     // 推保本按钮状态
     const beBtn = document.getElementById('cdBeBtn');
     if (beBtn) {
       const openPos = ST.portfolio?.positions || [];
-      const prices = {};
-      if (f) for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
-      const canBeList = openPos.filter(p => C().posBeState(p, prices[p.sym]).canBe);
-      const readyList = openPos.filter(p => C().posBeState(p, prices[p.sym]).ready);
-      beBtn.hidden = !inRun || openPos.length === 0;
-      beBtn.disabled = canBeList.length === 0;
-      beBtn.classList.toggle('is-ready', readyList.length > 0);
-      beBtn.innerHTML = `🛡 推保本${canBeList.length > 1 ? `(${canBeList.length})` : ''} <kbd>E</kbd>`;
+      if (!inRun || openPos.length === 0) {
+        if (!beBtn.hidden) beBtn.hidden = true;
+      } else {
+        const prices = {};
+        if (f) for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+        const canBeList = openPos.filter(p => C().posBeState(p, prices[p.sym]).canBe);
+        const readyList = openPos.filter(p => C().posBeState(p, prices[p.sym]).ready);
+        const beSig = `${canBeList.length}|${readyList.length > 0 ? 1 : 0}`;
+        beBtn.hidden = false;
+        if (ST._trBeSig !== beSig) {
+          ST._trBeSig = beSig;
+          beBtn.disabled = canBeList.length === 0;
+          beBtn.classList.toggle('is-ready', readyList.length > 0);
+          beBtn.innerHTML = `🛡 推保本${canBeList.length > 1 ? `(${canBeList.length})` : ''} <kbd>E</kbd>`;
+        }
+      }
     }
 
     // 信号K / 观察
     const curBarT = f?.perSym?.[ST.focusSym]?.curBar?.time ?? null;
-    const curMark = d ? ST.marks.find(m => m.sym === ST.focusSym && (m.clockEndSec === ST.cursorEndSec || (curBarT != null && m.time === curBarT))) : null;
+    const curMark = (d && ST.marks.length)
+      ? ST.marks.find(m => m.sym === ST.focusSym && (m.clockEndSec === ST.cursorEndSec || (curBarT != null && m.time === curBarT)))
+      : null;
     const sigBtn = document.getElementById('cdSigBtn');
     const watBtn = document.getElementById('cdWatBtn');
     if (sigBtn) { sigBtn.disabled = !d; sigBtn.classList.toggle('is-active', curMark?.kind === 'signal'); }
     if (watBtn) { watBtn.disabled = !d; watBtn.classList.toggle('is-active', curMark?.kind === 'watch'); }
-    syncDrawButtons();
+    syncDrawButtons(true);
 
-    // 账户净值与多币对比 Sparkline
+    // 账户净值与多币对比 Sparkline（事件委托仅绑定一次）
     const eqEl = document.getElementById('cdEqBox');
     if (eqEl && ST.portfolio && f) {
-      const prices = {};
-      for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
-      const { eq } = ST.portfolio.equityAt(prices);
-      const pnl = eq - ST.portfolio.capital0;
-      const pct = (pnl / ST.portfolio.capital0) * 100;
+      if (!eqEl._cdDelegated) {
+        eqEl._cdDelegated = true;
+        eqEl.addEventListener('click', e => {
+          if (e.target.closest('#cdPosDrawerBtn')) {
+            ST.drawerTab = 'positions';
+            ST.drawerOpen = !ST.drawerOpen;
+            renderDrawer();
+          }
+        });
+      }
       const posCnt = ST.portfolio.positions.length;
       const trCnt = ST.portfolio.closedTrades.length;
-      eqEl.innerHTML =
-        `<span class="cd-eq-val tnum" title="可用保证金 ${Math.round(ST.portfolio.balance).toLocaleString('en-US')}U">净值 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${Math.round(eq).toLocaleString('en-US')}U</b> (${fmtPct(pct)})</span>` +
-        `<button type="button" class="cd-btn cd-pos-drawer-btn${posCnt ? ' has-pos' : ''}" id="cdPosDrawerBtn" title="在仓 ${posCnt} 笔 · 本局已平仓 ${trCnt} 笔">仓 <b>${posCnt}</b>/${trCnt}</button>`;
-      document.getElementById('cdPosDrawerBtn')?.addEventListener('click', () => {
-        ST.drawerTab = 'positions';
-        ST.drawerOpen = !ST.drawerOpen;
-        renderDrawer();
-      });
+      let eq = ST.portfolio.balance;
+      if (posCnt > 0) {
+        const prices = {};
+        for (const s of f.symbols) prices[s] = f.perSym[s]?.curBar?.close;
+        eq = ST.portfolio.equityAt(prices).eq;
+      }
+      const pnl = eq - ST.portfolio.capital0;
+      const pct = (pnl / ST.portfolio.capital0) * 100;
+      const eqRounded = Math.round(eq);
+      const balRounded = Math.round(ST.portfolio.balance);
+      const pctStr = fmtPct(pct);
+      const eqSig = `${eqRounded}|${balRounded}|${pctStr}|${posCnt}|${trCnt}`;
+      if (ST._trEqSig !== eqSig) {
+        ST._trEqSig = eqSig;
+        eqEl.innerHTML =
+          `<span class="cd-eq-val tnum" title="可用保证金 ${fmtInt(balRounded)}U">净值 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtInt(eqRounded)}U</b> (${pctStr})</span>` +
+          `<button type="button" class="cd-btn cd-pos-drawer-btn${posCnt ? ' has-pos' : ''}" id="cdPosDrawerBtn" title="在仓 ${posCnt} 笔 · 本局已平仓 ${trCnt} 笔">仓 <b>${posCnt}</b>/${trCnt}</button>`;
+      }
     }
 
     const sparkHost = document.getElementById('cdMultiSpark');
-    if (sparkHost) sparkHost.innerHTML = buildMultiSparkSvg(f);
+    if (sparkHost) {
+      const sparkHtml = buildMultiSparkSvg(f);
+      if (ST._trSparkHtml !== sparkHtml) {
+        ST._trSparkHtml = sparkHtml;
+        sparkHost.innerHTML = sparkHtml;
+      }
+    }
 
     // 揭示 / 放弃 / 下一题按钮
     const revBtn = document.getElementById('cdRevealBtn');
     const quitBtn = document.getElementById('cdQuitBtn');
     const nextDrillBtn = document.getElementById('cdAgainBtn');
-    if (revBtn) revBtn.hidden = !(ST.mode === 'blind' && !!d && !ST.revealed);
-    if (quitBtn) quitBtn.hidden = !(ST.mode === 'blind' && !!d && !ST.revealed);
-    if (nextDrillBtn) nextDrillBtn.hidden = !(ST.mode === 'blind' && !!d && ST.revealed);
+    if (revBtn) { const h = !(ST.mode === 'blind' && !!d && !ST.revealed); if (revBtn.hidden !== h) revBtn.hidden = h; }
+    if (quitBtn) { const h = !(ST.mode === 'blind' && !!d && !ST.revealed); if (quitBtn.hidden !== h) quitBtn.hidden = h; }
+    if (nextDrillBtn) { const h = !(ST.mode === 'blind' && !!d && ST.revealed); if (nextDrillBtn.hidden !== h) nextDrillBtn.hidden = h; }
 
     const clearDrawBtn = document.getElementById('cdClearDrawBtn');
-    if (clearDrawBtn) clearDrawBtn.hidden = ST.drawings.length === 0;
-    renderMobChrome();
+    if (clearDrawBtn) { const h = ST.drawings.length === 0; if (clearDrawBtn.hidden !== h) clearDrawBtn.hidden = h; }
   }
 
   function renderRevealBanner(reason = '') {
@@ -3099,6 +3587,13 @@
     const fs = ST.lastFrame?.perSym?.[ST.qo.sym];
     if (fs && Array.isArray(fs.causalBars) && fs.causalBars.length) {
       return { bars: fs.causalBars, cutIdx: fs.causalCutIdx };
+    }
+    if (fs && fs.incInfo) {
+      const inc = fs.incInfo;
+      const bars = inc.hasForming
+        ? inc.cache.clean.slice(0, inc.closedCount).concat([inc.formingBar])
+        : inc.cache.clean;
+      return { bars, cutIdx: fs.causalCutIdx };
     }
     const bars = ST.drill.aligned[ST.qo.sym] || [];
     const cutIdx = Math.min(bars.length - 1, ST.cursorIdx);

@@ -304,7 +304,8 @@ function setStd(s){
   refreshAll();
 }
 
-async function setTF(tf){
+async function setTF(tf, opts = {}){
+  const deferRender = !!(opts && opts.deferRender);
   const isCaseTf = !!(DATA?._isCaseDataset && DATA.levels?.[tf]);
   if (!isCaseTf && typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tf)
       && !(typeof CHUNK_TFS !== 'undefined' && CHUNK_TFS.includes(tf))){
@@ -338,8 +339,10 @@ async function setTF(tf){
       document.getElementById('replayDate').type = 'date';
       document.body.classList.remove('tf-chunked');
       if (typeof window.StructureAnnotator?.setLoading === 'function') window.StructureAnnotator.setLoading(false);
-      refreshAll();
-      chart.timeScale().fitContent();
+      if (!deferRender){
+        refreshAll();
+        chart.timeScale().fitContent();
+      }
       return;
     }
   } else {
@@ -347,6 +350,7 @@ async function setTF(tf){
   }
   if (inReplay()) rebaseReplayCursor();
   if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
+  if (deferRender) return;
   refreshAll();
   updateReplayResumeUI();
   if (inReplay()){
@@ -860,6 +864,7 @@ function enterReplay(ts, opts = {}){
   }
 }
 function exitReplay(opts = {}){
+  const deferRender = !!(opts && opts.deferRender);
   const wasManual = isManualReplayActive();
   stopPlay();
   if (wasManual) ReplayProgress.saveCurrentNow();
@@ -874,12 +879,16 @@ function exitReplay(opts = {}){
   document.getElementById('replayInfo').textContent = '';
   updateModeBadge();
   if (typeof syncCapitalToAvailMargin === 'function') syncCapitalToAvailMargin();
-  renderJournal();   // 退出复盘: 刷新模式显示与按钮可用态
-  refreshAll();
+  if (!deferRender){
+    renderJournal();   // 退出复盘: 刷新模式显示与按钮可用态
+    refreshAll();
+  }
   window.updateReplayDrillUI?.();
   updateReplayResumeUI();
-  if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
-  chart.timeScale().fitContent();
+  if (!deferRender){
+    if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
+    chart.timeScale().fitContent();
+  }
   if (wasManual && openMine > 0 && !opts.silent){
     window.showToast?.(`ℹ 已保存断点与 ${openMine} 笔未平仓持仓，下次点击「继续复盘」可继续`, 'info', 2800);
   }
