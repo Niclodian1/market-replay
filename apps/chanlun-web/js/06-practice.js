@@ -11,19 +11,12 @@ function prBars(from=-Infinity,to=Infinity,opts){
   const byAvail = !!(opts && opts.byAvail);
   const tailLimit = Number.isFinite(opts?.tailLimit) && opts.tailLimit > 0 ? Math.floor(opts.tailLimit) : 0;
   const availOf = ts => (byAvail && typeof barAvailTs === 'function') ? barAvailTs(ts) : ts;
-  if(chunkedActive()){
-    const filtered = (ChunkStore.win?.candles||[]).filter(b=>b.time>=from&&availOf(b.time)<=to)
-      .map(b=>[b.time,b.open,b.high,b.low,b.close,b.volume??null]);
-    return tailLimit ? filtered.slice(-tailLimit) : filtered;
-  }
   const level=L(), candles=level.candles||[], len=candles.length, result=[];
   if(!len) return result;
-  // Binary search start index >= from
   let lo=0, hi=len;
   if(Number.isFinite(from)){
     while(lo<hi){ const mid=(lo+hi)>>>1; if(candles[mid][0]<from) lo=mid+1; else hi=mid; }
   }
-  // Binary search upper bound where availOf(time) <= to (monotonic)
   let end=len;
   if(Number.isFinite(to)){
     let l2=lo, r2=len;
@@ -76,36 +69,30 @@ function prCheckpoint(opts){
     if(replayT>r.visibleThrough){
       const lastCaptured = r.bars.length ? r.bars[r.bars.length - 1][0] : -Infinity;
       let fastDone = false;
-      if (!chunkedActive()){
-        const level = L();
-        const candles = level?.candles;
-        if (candles && candles.length){
-          let idx = r._lastBarIdx;
-          if (idx == null || idx < 0 || idx >= candles.length || candles[idx][0] !== lastCaptured){
-            // Locate lastCaptured once via binary search
-            let lo = 0, hi = candles.length - 1, hit = -1;
-            while (lo <= hi){
-              const mid = (lo + hi) >>> 1;
-              if (candles[mid][0] <= lastCaptured){ hit = mid; lo = mid + 1; } else hi = mid - 1;
-            }
-            idx = hit;
+      const level = L(), candles = level?.candles;
+      if (candles && candles.length){
+        let idx = r._lastBarIdx;
+        if (idx == null || idx < 0 || idx >= candles.length || candles[idx][0] !== lastCaptured){
+          let lo = 0, hi = candles.length - 1, hit = -1;
+          while (lo <= hi){
+            const mid = (lo + hi) >>> 1;
+            if (candles[mid][0] <= lastCaptured){ hit = mid; lo = mid + 1; } else hi = mid - 1;
           }
-          const isW = typeof activeTF !== 'undefined' && activeTF === '1W';
-          let ni = idx + 1;
-          while (ni < candles.length){
-            const b = candles[ni];
-            const av = isW && typeof barAvailTs === 'function' ? barAvailTs(b[0]) : b[0];
-            if (av > replayT) break;
-            const high = Math.max(b[2], b[3]), low = Math.min(b[2], b[3]);
-            const clamp = v => Math.max(low, Math.min(high, v));
-            const vol = level.volume?.[ni];
-            r.bars.push([b[0], clamp(b[1]), high, low, clamp(b[4]), Number.isFinite(vol) && vol >= 0 ? vol : null]);
-            idx = ni;
-            ni++;
-          }
-          r._lastBarIdx = idx;
-          fastDone = true;
+          idx = hit;
         }
+        const isW = typeof activeTF !== 'undefined' && activeTF === '1W';
+        for (let ni = idx + 1; ni < candles.length; ni++){
+          const b = candles[ni];
+          const av = isW && typeof barAvailTs === 'function' ? barAvailTs(b[0]) : b[0];
+          if (av > replayT) break;
+          const high = Math.max(b[2], b[3]), low = Math.min(b[2], b[3]);
+          const clamp = v => Math.max(low, Math.min(high, v));
+          const vol = level.volume?.[ni];
+          r.bars.push([b[0], clamp(b[1]), high, low, clamp(b[4]), Number.isFinite(vol) && vol >= 0 ? vol : null]);
+          idx = ni;
+        }
+        r._lastBarIdx = idx;
+        fastDone = true;
       }
       if (!fastDone) r.bars.push(...prBars(lastCaptured + 1, replayT, { byAvail: true }));
     }
@@ -119,12 +106,6 @@ function prCheckpoint(opts){
   if (_prCkTimer){ clearTimeout(_prCkTimer); _prCkTimer = null; }
   _prCkDirty = false;
   PracticeStore.put(trSessionRow('进行中'));
-}
-function prVisibleContext(){
-  return { view:activeView, stroke:strokeStd, pivot:pivotMode, layers:{...layers},
-    maPeriods:prEl('maPeriods')?.value||'', overlays:[...document.querySelectorAll('button.active[data-ov]')].map(el=>el.dataset.ov),
-    algorithmMarkers:{ maBreakout:prEl('cover67IndicatorToggle')?.getAttribute('aria-pressed')==='true',
-      macd3Seg:typeof MACD3SEG!=='undefined'&&!!MACD3SEG.on } };
 }
 function prDefaultStop(bar,side,entry=bar.close){
   const stop=side==='空'?bar.high:bar.low;

@@ -291,12 +291,6 @@
     return sym;
   }
 
-  function displaySymFull(sym) {
-    if (ST.mode === 'blind' && !ST.revealed && ST.anonSyms) return displaySymLabel(sym);
-    const meta = C().SYMBOLS[sym];
-    return meta ? `${sym} · ${meta.name}` : sym;
-  }
-
   function isBlindMasked() {
     return ST.mode === 'blind' && !ST.revealed;
   }

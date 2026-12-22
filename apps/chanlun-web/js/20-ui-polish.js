@@ -645,7 +645,7 @@
   }
 
   function setupIndicatorCount() {
-    const IND_TOGGLES = ['cover67IndicatorToggle', 'ma20StructureToggle', 'aiMa20AlgoToggle', 'macd3segToggle', 'ma20AIToggle'];
+    const IND_TOGGLES = ['cover67IndicatorToggle', 'ma20StructureToggle', 'macd3segToggle'];
     const indBox = document.getElementById('indicatorToggle');
     const indCount = document.getElementById('indicatorCount');
     const setCount = (el, n) => {

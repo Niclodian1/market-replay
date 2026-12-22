@@ -37,11 +37,6 @@ const qoPractice = () => trLocked() && !!TR.research;
 const qoEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const qoTemplates = () => { try { return JSON.parse(localStorage.getItem(QO_TPL_KEY)) || []; } catch { return []; } };
 const qoSaveTemplates = arr => { try { localStorage.setItem(QO_TPL_KEY, JSON.stringify(arr.slice(0, 9))); } catch {} window.PracticeSync?.markPrefsDirty?.('templates'); };
-// 右侧表单里的全部标签定义(唯一来源, 两边永远一致)
-function qoTagDefs(cat){
-  return [...document.querySelectorAll(`#jLogicTags .logic-tag[data-cat="${cat}"]`)]
-    .map(b => ({ val:b.dataset.val, group:b.dataset.group || '' }));
-}
 function qoBars(){
   const bar = curBar();
   if (!bar || typeof prBars !== 'function') return [];

@@ -445,14 +445,7 @@ function applyBlind(on){
         macd3seg: typeof MACD3SEG !== 'undefined' && !!MACD3SEG.on,
         cover67: typeof COVER67_INDICATOR !== 'undefined' && !!COVER67_INDICATOR.on,
         v3: typeof MA20_V3 !== 'undefined' && !!MA20_V3.on,
-        ai: typeof MA20_AI !== 'undefined' && !!MA20_AI.on,
       };
-      if (TR._blindAlgoSnap.aiMa20 && typeof AI_MA20_STATE !== 'undefined'){
-        AI_MA20_STATE.on = false;
-        if (typeof aiMa20HideHoverCard === 'function') aiMa20HideHoverCard(true);
-        if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
-        algoChanged = true;
-      }
       if (TR._blindAlgoSnap.macd3seg && typeof MACD3SEG !== 'undefined'){
         MACD3SEG.on = false; MACD3SEG.open = false; MACD3SEG.pinned = false;
         if (MACD3SEG.popup) MACD3SEG.popup.hidden = true;
@@ -470,19 +463,9 @@ function applyBlind(on){
         if (typeof ma20StructureRefresh === 'function') ma20StructureRefresh();
         algoChanged = true;
       }
-      if (TR._blindAlgoSnap.ai && typeof MA20_AI !== 'undefined'){
-        MA20_AI.on = false; MA20_AI.open = false;
-        if (typeof ma20AIRefresh === 'function') ma20AIRefresh();
-        algoChanged = true;
-      }
     }
   } else if (TR._blindAlgoSnap){
     const snap = TR._blindAlgoSnap; TR._blindAlgoSnap = null;
-    if (snap.aiMa20 && typeof AI_MA20_STATE !== 'undefined'){
-      AI_MA20_STATE.on = true;
-      if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
-      algoChanged = true;
-    }
     if (snap.macd3seg && typeof MACD3SEG !== 'undefined'){
       MACD3SEG.on = true;
       if (typeof macd3segRefresh === 'function') macd3segRefresh();
@@ -496,11 +479,6 @@ function applyBlind(on){
     if (snap.v3 && typeof MA20_V3 !== 'undefined'){
       MA20_V3.on = true;
       if (typeof ma20StructureRefresh === 'function') ma20StructureRefresh();
-      algoChanged = true;
-    }
-    if (snap.ai && typeof MA20_AI !== 'undefined'){
-      MA20_AI.on = true;
-      if (typeof ma20AIRefresh === 'function') ma20AIRefresh();
       algoChanged = true;
     }
   }
@@ -579,7 +557,6 @@ function lockViewport(resetZoom = false){
 
 // 练习窗口左边界(逻辑下标): 相对当前喂入图表的窗口偏移计算
 function practiceWindowStart(){
-  if (CHUNK_TFS.includes(activeTF)) return 0;
   const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
   return Math.max(0, (TR.startIdx - TR.LOOKBACK) - winOff);
 }
@@ -749,41 +726,8 @@ async function enterTrainer(opts = {}){
       TR.marks = []; TR.desc = ''; TR.transition = ''; TR.durSec = 0;
       TR.curve = []; TR.addPnlRealized = 0; TR.hadAdds = false;
       acctResetTo(cap0);   // 每局独立初始本金(可在练习设置里配置, 默认10万U)
-      if (CHUNK_TFS.includes(tf)){
-        // 分钟级: 只装载练习窗口(前200+后205根); 重练=按原起点时间定位, 否则随机后按专项挑
-        const man = ChunkStore.manifests[`${sym}/${TF_DIR[tf]}`];
-        const tStart = rep ? rep.startTs
-          : manifestIndexAt(man, TR.LOOKBACK + randInt(man.total - TR.LOOKBACK - TR.maxStep - 2));
-        // 专项需要更多候选窗口: 多载一些未来K线供窗口打分(盲测仍只显示到当前步)
-        const fwdBars = (!rep && drill) ? TR.maxStep * 3 + 65 : TR.maxStep + 65;
-        const okL = await ChunkStore.loadWindow(sym, tf,
-          tStart - TR.LOOKBACK * man.sec, tStart + fwdBars * man.sec);
-        if (!okL) continue;
-        // 质量门控: 缺口数据(交易所维护等)不适合练习 —— 窗口内大缺口/回看不足/右侧余量不足 → 重抽
-        const w0 = ChunkStore.win;
-        const t0 = w0.times;
-        let di = lowerBoundTime(t0, tStart);
-        let maxGap = 0;
-        for (let i = 1; i < t0.length; i++){ const g = t0[i] - t0[i-1]; if (g > maxGap) maxGap = g; }
-        const lookOk = di >= TR.LOOKBACK;                        // 回看足 200 根
-        const fwdOk = t0.length - 1 - di >= TR.maxStep;          // 右侧余量足 maxStep 根
-        const gapOk = maxGap <= 15 * man.sec;                    // 窗口内无 ≥15 根当量的缺口
-        if (!lookOk || !fwdOk || !gapOk) continue;
-        if (!rep && drill){   // 专项: 在已装载窗口内按形态挑起点
-          di = pickStartByDrill(w0.candles, TR.LOOKBACK, t0.length - 1 - TR.maxStep,
-            TR.maxStep, drill, avoid ? trRecentLoad() : null);
-        }
-        // 对齐到 ≥ tStart 的第一根真实K线(消除缺口导致的索引→时间漂移)
-        const startTsReal = t0[di];
-        const startIdxReal = w0.baseIdx + di;
-        await setTF(tf, { deferRender: true });   // 视觉切换(检测到窗口已就绪不会重复加载)
-        TR.sym = sym; TR.tf = activeTF;
-        TR.startIdx = startIdxReal;
-        TR.startTs = startTsReal;
-        enterReplay(startTsReal);
-      } else {
-        await setTF(tf, { deferRender: true });
-        const arr = DATA.levels[activeTF].candles;
+      await setTF(tf, { deferRender: true });
+      const arr = DATA.levels[activeTF].candles;
         const len = arr.length;
         let startIdx;
         if (rep){
@@ -841,7 +785,6 @@ async function enterTrainer(opts = {}){
         TR.startIdx = startIdx;
         TR.startTs = arr[startIdx][0];
         enterReplay(arr[startIdx][0]);
-      }
       deferredRender = false;
       applyBlind(true);
       trainerChartLock(true);
@@ -932,18 +875,6 @@ function trainerStep(){
   prCheckpoint({ throttle: true });
   qbCheckCheckpoint();
   if (TR.step >= TR.maxStep){ revealTrainer(true); return; }
-  // 分钟级: 距窗口右缘不足60根时静默续载下一分片
-  if (chunkedActive() && ChunkStore.win && !ChunkStore._extending){
-    const ts = allTimes(), i = ts.indexOf(replayT);
-    if (ts.length - 1 - i < 60){
-      ChunkStore._extending = true;
-      ChunkStore.extend(1).finally(() => {
-        ChunkStore._extending = false;
-        refreshAll();
-        lockViewport();
-      });
-    }
-  }
   updateTrainerStepUI();
   lockViewport();
 }

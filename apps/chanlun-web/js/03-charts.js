@@ -1,5 +1,5 @@
 // js/03-charts.js — Lightweight Charts v5 单实例原生 Multi-Pane / HiDPI 对齐 / MA / overlay原语 / 测距 / 1D+1W联动分屏
-const IS_LWC_V5 = typeof LightweightCharts !== 'undefined' && typeof LightweightCharts.CandlestickSeries !== 'undefined';
+const IS_LWC_V5 = true;
 
 function chartOptions(){
   const T = t();
@@ -7,13 +7,7 @@ function chartOptions(){
     layout: {
       background: { type: LightweightCharts.ColorType.Solid, color: T.plane },
       textColor: T.muted, fontSize: 11, fontFamily: FONT, attributionLogo: false,
-      ...(IS_LWC_V5 ? {
-        panes: {
-          separatorColor: T.border,
-          separatorHoverColor: T.accent || '#3b82f6',
-          enableResize: true,
-        },
-      } : {}),
+      panes: { separatorColor: T.border, separatorHoverColor: T.accent || '#3b82f6', enableResize: true },
     },
     localization: { timeFormatter: fmtTime },
     grid: {
@@ -31,24 +25,12 @@ function chartOptions(){
   };
 }
 
-if (!IS_LWC_V5 && typeof document !== 'undefined') {
-  document.body.classList.remove('lwc-v5-multipane');
-  document.querySelectorAll('#volume, #macd, .pane-resizer').forEach(el => { el.hidden = false; });
-} else if (IS_LWC_V5 && typeof document !== 'undefined') {
-  document.body.classList.add('lwc-v5-multipane');
-}
+if (typeof document !== 'undefined') document.body.classList.add('lwc-v5-multipane');
 
 const chart = LightweightCharts.createChart(document.getElementById('chart'), chartOptions());
-
-function _addCandleSeries(c, opts, paneIdx){
-  return IS_LWC_V5 ? c.addSeries(LightweightCharts.CandlestickSeries, opts, paneIdx) : c.addCandlestickSeries(opts);
-}
-function _addHistSeries(c, opts, paneIdx){
-  return IS_LWC_V5 ? c.addSeries(LightweightCharts.HistogramSeries, opts, paneIdx) : c.addHistogramSeries(opts);
-}
-function _addLineSeries(c, opts, paneIdx){
-  return IS_LWC_V5 ? c.addSeries(LightweightCharts.LineSeries, opts, paneIdx) : c.addLineSeries(opts);
-}
+const _addCandleSeries = (c, opts, paneIdx) => c.addSeries(LightweightCharts.CandlestickSeries, opts, paneIdx);
+const _addHistSeries = (c, opts, paneIdx) => c.addSeries(LightweightCharts.HistogramSeries, opts, paneIdx);
+const _addLineSeries = (c, opts, paneIdx) => c.addSeries(LightweightCharts.LineSeries, opts, paneIdx);
 
 const candleSeries = _addCandleSeries(chart, {
   upColor: t().up, downColor: t().down,
@@ -57,100 +39,48 @@ const candleSeries = _addCandleSeries(chart, {
 }, 0);
 
 // LW v5 markers 插件适配: 全站继续透明调用 candleSeries.setMarkers(arr)
-const _candleMarkersPlugin = (IS_LWC_V5 && typeof LightweightCharts.createSeriesMarkers === 'function')
-  ? LightweightCharts.createSeriesMarkers(candleSeries, [])
-  : null;
-if (_candleMarkersPlugin){
-  candleSeries.setMarkers = m => _candleMarkersPlugin.setMarkers(Array.isArray(m) ? m : []);
-}
+const _candleMarkersPlugin = typeof LightweightCharts.createSeriesMarkers === 'function'
+  ? LightweightCharts.createSeriesMarkers(candleSeries, []) : null;
+if (_candleMarkersPlugin) candleSeries.setMarkers = m => _candleMarkersPlugin.setMarkers(Array.isArray(m) ? m : []);
 
-let volumeChart, volumeSeries, macdChart, macdHistSeries, macdLineSeries, macdSignalSeries;
+// ---- LW v5 原生 Multi-Pane: 单引擎统一渲染主图(0) + 成交量(1) + MACD(2) ----
+const volumeSeries = _addHistSeries(chart, {
+  priceFormat: { type: 'volume' }, priceScaleId: 'right',
+  lastValueVisible: false, priceLineVisible: false,
+}, 1);
+volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.16, bottom: 0.12 } });
 
-if (IS_LWC_V5){
-  // ---- LW v5 原生 Multi-Pane: 单引擎统一渲染主图(0) + 成交量(1) + MACD(2) ----
-  // 物理级 0 帧延迟时间轴与十字光标同步, 彻底消灭 3 图错位/微抖动并省去 2 套引擎内存。
-  volumeSeries = _addHistSeries(chart, {
-    priceFormat: { type: 'volume' }, priceScaleId: 'right',
-    lastValueVisible: false, priceLineVisible: false,
-  }, 1);
-  volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.16, bottom: 0.12 } });
+const macdHistSeries = _addHistSeries(chart, { priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false }, 2);
+const macdLineSeries = _addLineSeries(chart, { color: t().ink2, lineWidth: 1.2, priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }, 2);
+const macdSignalSeries = _addLineSeries(chart, { color: t().muted, lineWidth: 1.2, priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }, 2);
+macdHistSeries.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0.10 } });
 
-  macdHistSeries = _addHistSeries(chart, {
-    priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false,
-  }, 2);
-  macdLineSeries = _addLineSeries(chart, {
-    color: t().ink2, lineWidth: 1.2, priceScaleId: 'right',
-    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-  }, 2);
-  macdSignalSeries = _addLineSeries(chart, {
-    color: t().muted, lineWidth: 1.2, priceScaleId: 'right',
-    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-  }, 2);
-  macdHistSeries.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0.10 } });
+try {
+  let initV = 0.42, initM = 0.58;
+  const savedSt = JSON.parse(localStorage.getItem('chanlun.pane.stretch.v2') || 'null');
+  if (savedSt && typeof savedSt === 'object') {
+    const sv = Number(savedSt.volume), sm = Number(savedSt.macd);
+    if (Number.isFinite(sv) && sv >= 0.12 && sv <= 1.8) initV = sv;
+    if (Number.isFinite(sm) && sm >= 0.12 && sm <= 1.8) initM = sm;
+  }
+  const initPanes = chart.panes();
+  if (initPanes[0]) initPanes[0].setStretchFactor?.(3.0);
+  if (initPanes[1]) initPanes[1].setStretchFactor?.(initV);
+  if (initPanes[2]) initPanes[2].setStretchFactor?.(initM);
+  chart._initV5Stretch = { volOn: true, macdOn: true, main: 3.0, volume: initV, macd: initM };
+} catch {}
 
-  // 首帧前直接写入最终 stretchFactor（含已保存自定义比例），避免 setupPaneLayout 再次触发全窗格重绘
-  try {
-    let initV = 0.42, initM = 0.58;
-    const savedSt = JSON.parse(localStorage.getItem('chanlun.pane.stretch.v2') || 'null');
-    if (savedSt && typeof savedSt === 'object') {
-      const sv = Number(savedSt.volume), sm = Number(savedSt.macd);
-      if (Number.isFinite(sv) && sv >= 0.12 && sv <= 1.8) initV = sv;
-      if (Number.isFinite(sm) && sm >= 0.12 && sm <= 1.8) initM = sm;
-    }
-    const initPanes = chart.panes();
-    if (initPanes[0]) initPanes[0].setStretchFactor?.(3.0);
-    if (initPanes[1]) initPanes[1].setStretchFactor?.(initV);
-    if (initPanes[2]) initPanes[2].setStretchFactor?.(initM);
-    chart._initV5Stretch = { volOn: true, macdOn: true, main: 3.0, volume: initV, macd: initM };
-  } catch {}
-
-  // 向下兼容代理: 所有读取 volumeChart/macdChart 的旧模块与插件零修改无缝运行
-  const makePaneFacade = paneIdx => ({
-    _isFacade: true,
-    _paneIdx: paneIdx,
-    timeScale: () => chart.timeScale(),
-    priceScale: (id) => chart.priceScale(id || 'right', paneIdx),
-    options: () => chart.options(),
-    applyOptions: () => {},
-    subscribeCrosshairMove: () => {},
-    subscribeVisibleLogicalRangeChange: () => {},
-    subscribeClick: () => {},
-    panes: () => chart.panes(),
-  });
-  volumeChart = makePaneFacade(1);
-  macdChart = makePaneFacade(2);
-} else {
-  // v4.2 回退路径
-  const subChartOptions = () => ({ ...chartOptions(), autoSize: false, width: 800, height: 90 });
-  volumeChart = LightweightCharts.createChart(document.getElementById('volume'), {
-    ...subChartOptions(),
-    grid: { vertLines: { visible: false }, horzLines: { color: t().grid } },
-    timeScale: { ...chartOptions().timeScale, visible: false },
-  });
-  volumeSeries = volumeChart.addHistogramSeries({
-    priceFormat: { type: 'volume' }, priceScaleId: '',
-    lastValueVisible: false, priceLineVisible: false,
-  });
-  volumeSeries.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.04 } });
-
-  macdChart = LightweightCharts.createChart(document.getElementById('macd'), {
-    ...subChartOptions(),
-    grid: { vertLines: { visible: false }, horzLines: { color: t().grid } },
-    timeScale: { ...chartOptions().timeScale, visible: false },
-  });
-  macdHistSeries = macdChart.addHistogramSeries({
-    priceScaleId: '', lastValueVisible: false, priceLineVisible: false,
-  });
-  macdLineSeries = macdChart.addLineSeries({
-    color: t().ink2, lineWidth: 1, priceScaleId: '',
-    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-  });
-  macdSignalSeries = macdChart.addLineSeries({
-    color: t().muted, lineWidth: 1, priceScaleId: '',
-    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-  });
-  macdHistSeries.priceScale().applyOptions({ scaleMargins: { top: 0.25, bottom: 0.05 } });
-}
+const makePaneFacade = paneIdx => ({
+  _isFacade: true, _paneIdx: paneIdx,
+  timeScale: () => chart.timeScale(),
+  priceScale: id => chart.priceScale(id || 'right', paneIdx),
+  options: () => chart.options(),
+  applyOptions: () => {}, subscribeCrosshairMove: () => {},
+  subscribeVisibleLogicalRangeChange: () => {}, subscribeClick: () => {},
+  panes: () => chart.panes(),
+});
+const volumeChart = makePaneFacade(1);
+const macdChart = makePaneFacade(2);
 
 // ---- 快速下单 Y 轴自动聚焦: 确保当前入场价 + 选中止损 + 合理候选止损永远处于主图可见范围内 ----
 let _qoPriceFocus = null;
@@ -435,13 +365,10 @@ function rebuildMA(mode = false, prevLen = 0){
     renderMaLegend();
   }
   // 均线重建后同步斜率高亮(数据/周期/复盘位置变了)
-  if (typeof maSlopeRefresh === 'function') maSlopeRefresh();
-  if (typeof maTrendRefresh === 'function') maTrendRefresh();
   if (typeof maDualRefresh === 'function') maDualRefresh();
   if (typeof annRefresh === 'function') annRefresh();
   if (typeof cover67IndicatorRefresh === 'function') cover67IndicatorRefresh();
   if (typeof ma20StructureRefresh === 'function') ma20StructureRefresh();
-  if (typeof ma20AIRefresh === 'function') ma20AIRefresh();
 }
 // 左上角 MA 图例: 颜色色块 + 周期, 与 MA_COLORS 顺序一致; MA 关闭或留空时隐藏
 let _lastMaLegendSig = null;
@@ -504,59 +431,10 @@ const holdSyncLock = () => {
   });
 };
 
-const paneReady = id => {
-  if (IS_LWC_V5) return true;
-  const el = document.getElementById(id);
-  return !!el && !el.classList.contains('pane-off') && el.clientWidth >= 10 && el.clientHeight >= 10;
-};
-const syncAll = (r, source = 'chart') => {
-  if (IS_LWC_V5) return;
-  if (!r || _syncingRange || _applyingSeries || !paneReady(source)) return;
-  if (source !== 'chart' && _activeSubPane !== source) return;
-  if (!Number.isFinite(r.from) || !Number.isFinite(r.to) || r.to - r.from <= 0) return;
-  holdSyncLock();
-  for (const [c, id] of [[chart, 'chart'], [volumeChart, 'volume'], [macdChart, 'macd']]) {
-    if (id === source || !paneReady(id)) continue;
-    const cur = c.timeScale().getVisibleLogicalRange();
-    if (cur && Math.abs(cur.from - r.from) < 1e-4 && Math.abs(cur.to - r.to) < 1e-4) continue;
-    c.timeScale().setVisibleLogicalRange(r);
-  }
-};
-if (!IS_LWC_V5){
-  for (const subId of ['volume', 'macd']) {
-    const el = document.getElementById(subId);
-    if (!el) continue;
-    el.addEventListener('pointerenter', () => { _activeSubPane = subId; }, { passive: true });
-    el.addEventListener('pointerleave', () => { if (_activeSubPane === subId) _activeSubPane = null; }, { passive: true });
-    el.addEventListener('wheel', () => { _activeSubPane = subId; }, { passive: true });
-  }
-  document.getElementById('chart')?.addEventListener('pointerenter', () => { _activeSubPane = null; }, { passive: true });
-  chart.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(r, 'chart'));
-  volumeChart.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(r, 'volume'));
-  macdChart.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(r, 'macd'));
-}
-// 分钟级复盘(非练习): 向左滚近窗口左缘自动前插上一分片, 并平移视口保持画面不跳
-// 练习模式(trLocked)不走此漫游——练习视口有硬边界, 只展示本次练习窗口
-chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
-  if (!chunkedActive() || trLocked() || _applyingSeries || _syncingRange || !r || !ChunkStore.win || ChunkStore._extending) return;
-  if (ChunkStore.win.loIdx <= 0) return;
-  if (r.from < 30){
-    ChunkStore._extending = true;
-    ChunkStore.extend(-1).then(added => {
-      if (added > 0){
-        const cur = chart.timeScale().getVisibleLogicalRange() || r;
-        refreshAll();
-        chart.timeScale().setVisibleLogicalRange({ from: cur.from + added, to: cur.to + added });
-      }
-      requestAnimationFrame(() => { ChunkStore._extending = false; });
-    });
-  }
-});
-
 // 阶段3: 日线/周线窗口化平滑漫游 — 向左滚近左缘自动前插历史，向右滚近右缘自动续载，保持像素级零跳动
 let _winExtending = false;
 chart.timeScale().subscribeVisibleLogicalRangeChange(r => {
-  if (chunkedActive() || (typeof trLocked === 'function' && trLocked()) || _applyingSeries || _syncingRange || _winExtending || !r) return;
+  if ((typeof trLocked === 'function' && trLocked()) || _applyingSeries || _syncingRange || _winExtending || !r) return;
   if (typeof extendChartWindow !== 'function' || typeof visibleFrameInfo !== 'function') return;
   const winOff = chartWinOffset(), winEnd = chartWinEnd();
   const visLen = visibleFrameInfo(activeView).len;
@@ -915,54 +793,5 @@ class TradeOverlayPrimitive {
 const tradeOverlay = new TradeOverlayPrimitive(candleSeries, chart);
 candleSeries.attachPrimitive(tradeOverlay);
 const refreshTrades = () => { if (tradeOverlay._req) tradeOverlay._req(); };
-
-// ---- 三面板纵向虚线联动 ----
-// LW v5 单实例 Multi-Pane 已内置原生跨窗格十字光标虚线, 零额外绘制开销; 仅在 v4.2 回退时挂载 VLinePrimitive。
 let syncT = null;
-let refreshVLine = () => {};
-if (!IS_LWC_V5){
-  class VLineRenderer {
-    constructor(prim){ this._prim = prim; }
-    draw(target){
-      if (syncT == null) return;
-      const x = this._prim._chart.timeScale().timeToCoordinate(syncT);
-      if (x == null) return;
-      target.useMediaCoordinateSpace(scope => {
-        const ctx = scope.context;
-        ctx.save();
-        ctx.lineCap = 'butt';
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = t().muted;
-        ctx.globalAlpha = 0.75;
-        ctx.setLineDash([3, 4]);
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, scope.mediaSize.height);
-        ctx.stroke();
-        ctx.restore();
-      });
-    }
-  }
-  class VLineView {
-    constructor(prim){ this._prim = prim; this._renderer = new VLineRenderer(prim); }
-    update(){}
-    renderer(){ return this._renderer; }
-  }
-  class VLinePrimitive {
-    constructor(series, chart){ this._series = series; this._chart = chart; this._view = new VLineView(this); this._req = null; }
-    attached(p){ this._req = p.requestUpdate; }
-    updateAllViews(){}
-    paneViews(){ return [this._view]; }
-  }
-  const vlineMain = new VLinePrimitive(candleSeries, chart);
-  const vlineVolume = new VLinePrimitive(volumeSeries, volumeChart);
-  const vlineMacd = new VLinePrimitive(macdHistSeries, macdChart);
-  candleSeries.attachPrimitive(vlineMain);
-  volumeSeries.attachPrimitive(vlineVolume);
-  macdHistSeries.attachPrimitive(vlineMacd);
-  refreshVLine = () => {
-    if (vlineMain._req) vlineMain._req();
-    if (vlineVolume._req) vlineVolume._req();
-    if (vlineMacd._req) vlineMacd._req();
-  };
-}
+const refreshVLine = () => {};

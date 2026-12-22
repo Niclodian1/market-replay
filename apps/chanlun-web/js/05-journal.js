@@ -270,32 +270,7 @@ const acctEquity = () => {
   const floatPnl = bar ? cur.reduce((a,p) => a + pnlOf(p, bar.close), 0) : 0;
   return acctBal() + used + floatPnl;
 };
-// ---- 练习标记: 开仓/加仓/出场在图表K线上的位置 ----
 const posColorById = pid => POS_COLORS[(pid - 1) % POS_COLORS.length];
-// 汇总本局全部入场事件: 在仓的逐笔 + 已平仓记录里的逐笔(平仓后仍可回看入场位)
-function practiceEntries(){
-  const out = [];
-  for (const pos of positions){
-    pos.entries.forEach((e, i) => out.push({
-      time: e.t, price: e.price, side: pos.side, isAdd: i > 0, pid: pos.id, color: posColor(pos),
-    }));
-  }
-  for (const r of TR.session){
-    const live = positions.find(p => p.id === r.pid);
-    if (!live){
-      // 已完全离场的仓位: 入场事件由记录补(部分平仓的在仓持仓已在上面提供, 不重复计)
-      (r.entry_ts_list || []).forEach((t, i) => out.push({
-        time: t, price: (r.entry_prices || [])[i] ?? r.entry, side: r.side, isAdd: i > 0,
-        pid: r.pid, color: posColorById(r.pid), closed: true,
-      }));
-    }
-    if (r.exit_ts != null) out.push({
-      time: r.exit_ts, price: r.exit_price, side: r.side, isExit: true, pid: r.pid,
-      color: r.pnl_u >= 0 ? t().up : t().down,
-    });
-  }
-  return out.sort((a,b) => a.time - b.time);
-}
 const POS_EXPECTS = ['短线', '中线', '长线'];
 const POS_EXP_CLS = { '短线': 'exp-short', '中线': 'exp-mid', '长线': 'exp-long' };
 const EXIT_PRESETS = [
@@ -305,7 +280,6 @@ const EXIT_PRESETS = [
 ];
 const ADD_PRESETS = ['突破', '回踩', '顺势'];
 
-const fmtLogic = (s, n=16) => { s = String(s||''); return s.length > n ? s.slice(0, n) + '…' : s; };
 // ---- 乖离档位行(持仓卡): 精简单行, 详释放悬浮 tooltip ----
 const BIAS_TIP = '乖离档位: MA20乖离=收盘对MA20的偏离%。'
   + '一档 ≥+20% 或滚动分位≥P97 → 减1/3(MA60乖离≥+30%可减半); '

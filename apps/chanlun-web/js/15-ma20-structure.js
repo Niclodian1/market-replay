@@ -6,7 +6,7 @@ var MA20_V3={on:false,open:false,mode:'diff',time:null,market:'',cache:null};
 const ma20V3Escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ma20StructureActive=()=>Object.values(MA20_V3_SOURCES).includes(ANN.source);
 function ma20StructureData(){
-  const cs=candlesFor('raw'),volumes=volArrFor('raw'),ref=chunkedActive()?ChunkStore.win:L().candles;
+  const cs=candlesFor('raw'),volumes=volArrFor('raw'),ref=L().candles;
   const key=`${currentSym}|${activeTF}|${cs.length}|${JSON.stringify(cs.at(-1))}|${volumes.at(-1)}`;
   if(!MA20_V3.cache||MA20_V3.cache.ref!==ref||MA20_V3.cache.key!==key)MA20_V3.cache={ref,key,data:MA20Structure.compute(cs,volumes)};
   return MA20_V3.cache.data;

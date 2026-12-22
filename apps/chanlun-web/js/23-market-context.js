@@ -226,14 +226,6 @@
     return { dd52w, pos52w, hi52w: hi, lo52w: lo, stage, tone };
   }
 
-  function isReportPublicOnDay(row, ymd) {
-    // 盘后 (AMC) 财报在当日收盘后才公布，复盘当日收盘 K 线尚未公开，需严格 > 财报日才可见；
-    // 盘前/盘中 (BMO) 或旧版无时段字段的记录按 <= 财报日可见。
-    const timing = row[4];
-    if (timing === 'AMC') return row[0] < ymd;
-    return row[0] <= ymd;
-  }
-
   const _earnEpochCache = new WeakMap();
   function _getEarningsIndex(list) {
     let idx = _earnEpochCache.get(list);

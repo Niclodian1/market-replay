@@ -133,7 +133,7 @@ function annZzyBuild() {
 let annCoverCache = null;
 function annCoverContext() {
   const cs = candlesFor('raw'), volumes = volArrFor('raw');
-  const rawRef = chunkedActive() ? ChunkStore.win : L().candles;
+  const rawRef = L().candles;
   if (!annCoverCache || annCoverCache.rawRef !== rawRef || annCoverCache.sym !== currentSym || annCoverCache.tf !== activeTF
       || annCoverCache.lastTime !== cs.at(-1)?.time || annCoverCache.n !== cs.length) {
     annCoverCache = { sym: currentSym, tf: activeTF, rawRef, lastTime: cs.at(-1)?.time, n: cs.length,
@@ -149,8 +149,7 @@ function annCoverBuild(all) {
 }
 function annCoverActive() { return ['ma20_simple_v2','ma20_simple_check_v2'].includes(ANN.source); }
 function annV3Active(){return typeof ma20StructureActive==='function'&&ma20StructureActive();}
-function annAIActive(){return typeof ma20AIActive==='function'&&ma20AIActive();}
-function annAssessmentActive(){return annCoverActive()||annV3Active()||annAIActive();}
+function annAssessmentActive(){return annCoverActive()||annV3Active();}
 function annCoverMeta(i) {
   const r = annCoverContext().rows[i];
   return r ? { version: Cover67.VERSION, selected: r.selected, volumeGrade: r.grade,
@@ -1896,8 +1895,6 @@ function annGo(k) {
 function annDraw() {
   if (typeof cover67IndicatorRefresh === 'function') cover67IndicatorRefresh();
   if (typeof ma20StructureRefresh === 'function') ma20StructureRefresh();
-  if (typeof ma20AIRefresh === 'function') ma20AIRefresh();
-  if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
   if (typeof macd3segRefresh === 'function') macd3segRefresh();
   for (const pr of (ANN._prims || [])) if (pr) pr.requestUpdate();
 }
@@ -2214,7 +2211,7 @@ function annMark(d) {
   }
   ANN.decisions[k] = { ...prev, d, ts: Date.now(), source: ANN.source, tag: s.tag, kind: s.kind || '',
                        time: annDate(candlesFor('raw')[s.i].time),
-                       features: annFeatures(s.i), ...(s.evidence ? { signalEvidence: s.evidence } : {}), ...(annCoverActive() ? { algorithm: annCoverMeta(s.i) } : annV3Active()?{algorithm:ma20StructureMeta(s.i)}:annAIActive()?{algorithm:ma20AIMeta(s.i,d)}:{}) };
+                       features: annFeatures(s.i), ...(s.evidence ? { signalEvidence: s.evidence } : {}), ...(annCoverActive() ? { algorithm: annCoverMeta(s.i) } : annV3Active()?{algorithm:ma20StructureMeta(s.i)}:{}) };
   annSave();
   annRender();
 }
@@ -2543,7 +2540,7 @@ function annRender() {
       </div>
     </section>`;
   })() : '';
-  body.innerHTML = thin + mybuyV5Card + mybuyMetaCard + mybuyCdCard + annCoverCard(s.i) + (annV3Active()?ma20StructureCard(s.i):'') + (annAIActive()?ma20AICard(s.i):'') + (annAssessmentActive()?`<details class="ann-optional-assessment"><summary>复核补充描述（可选）</summary>${annAssessmentCard(d)}</details>`:'') + signalCard + `
+  body.innerHTML = thin + mybuyV5Card + mybuyMetaCard + mybuyCdCard + annCoverCard(s.i) + (annV3Active()?ma20StructureCard(s.i):'') + (annAssessmentActive()?`<details class="ann-optional-assessment"><summary>复核补充描述（可选）</summary>${annAssessmentCard(d)}</details>`:'') + signalCard + `
     <div class="ann-date"><b>${annDate(snap.time)}</b><span class="ann-tag">${s.tag}</span>
       <span style="flex:1"></span><span style="color:var(--muted)">收</span><b>${snap.close.toLocaleString()}</b></div>
 

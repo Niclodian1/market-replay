@@ -99,12 +99,6 @@ const TR = {
 };
 const trLocked = () => TR.active && !TR.revealed;
 function trLabel(ts){
-  if (chunkedActive() && ChunkStore.win){
-    const w = ChunkStore.win;
-    const pos = lowerBoundTime(w.times, ts);
-    const off = (w.baseIdx + pos) - TR.startIdx;
-    return off >= 0 ? `T+${off}` : `T-${-off}`;
-  }
   const lv = typeof L === 'function' ? L() : null;
   if (!lv) return 'T+0';
   // 零分配原地二分: 彻底消除每帧 L().candles.map(c => c[0]) 16K 数组拷贝 (实测 442× 提速)

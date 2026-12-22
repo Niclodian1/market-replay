@@ -23,9 +23,7 @@ function setupFullscreen(){
       fb.title = document.fullscreenElement ? '退出全屏 (Esc)' : '图表全屏';
       window.uiMotion?.animateIconSwap?.(fb);
     }
-    // 全屏后重算三面板尺寸
-    setTimeout(() => { alignPanes(); chart.applyOptions({ width: undefined, height: undefined }); }, 120);
-    setTimeout(alignPanes, 400);
+    setTimeout(() => chart.applyOptions({ width: undefined, height: undefined }), 120);
   });
 }
 
@@ -36,12 +34,6 @@ function applyTheme(){
     borderUpColor: t().up, borderDownColor: t().down,
     wickUpColor: t().up, wickDownColor: t().down,
   });
-  if (!volumeChart?._isFacade){
-    volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
-  if (!macdChart?._isFacade){
-    macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
   macdLineSeries.applyOptions({ color: t().ink2 });
   macdSignalSeries.applyOptions({ color: t().muted });
   const winStart = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
@@ -53,8 +45,7 @@ function applyTheme(){
     if (typeof buildMacdHistData === 'function'){
       macdHistSeries.setData(buildMacdHistData(activeView, winStart, winEnd));
     } else {
-      const md = buildMacdData(activeView, winStart, winEnd);
-      macdHistSeries.setData(md.hist);
+      macdHistSeries.setData(buildMacdData(activeView, winStart, winEnd).hist);
     }
     if (typeof window._syncRenderedTheme === 'function') window._syncRenderedTheme();
     buildMaps(activeView);
@@ -65,7 +56,6 @@ function applyTheme(){
     if (typeof refreshChanOverlay === 'function') refreshChanOverlay();
     if (typeof refreshPositionLines === 'function') refreshPositionLines();
     if (typeof macd3segRefresh === 'function') macd3segRefresh();
-    if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
     if (typeof shelfDetectorRefresh === 'function') shelfDetectorRefresh();
     if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
     if (typeof window.syncWeeklySplitChart === 'function') window.syncWeeklySplitChart();
@@ -77,35 +67,6 @@ function applyTheme(){
   else candleSeries.setMarkers(markers);
 }
 
-// ---- 三面板十字光标同步 + 时间刻度对齐 ----
-// 主图右侧价格轴占 psM 宽, 量/MACD 面板各自空价格轴占 psV/psD 宽, 导致三面板同 bar
-// 的像素 x 不同(约 25~50px 错位)。alignPanes() 收窄量/MACD 面板宽度, 使
-// (面板宽 - 自身价格轴宽) 三面板一致 → 时间刻度像素一致, 虚线真正贯穿同 bar。
-// 注: autoSize 按 clientWidth(含 padding) 自适应, 故必须改元素实际宽度而非 padding。
-// alignPanes 与显示/高度控制统一在 03-pane-layout.js，隐藏的副图保留有效画布尺寸。
-// 副图自检: 容器无 canvas 或高度为 0 时提示(定位"副图空白")
-function assertSubPanes(){
-  const v = document.getElementById('volume'), m = document.getElementById('macd');
-  const volOk = !!(v && v.querySelector('canvas')) && v.clientHeight > 20;
-  const macdOk = !!(m && m.querySelector('canvas')) && m.clientHeight > 20;
-  if (!volOk || !macdOk){
-    console.warn('[副图自检] volume=', volOk, 'macd=', macdOk,
-      ' clientH=', v && v.clientHeight, '/', m && m.clientHeight);
-    flashBtn('snapshotBtn', '⚠ 副图异常 重试中…');
-    return false;
-  }
-  return true;
-}
-// 十字光标: LW v5 已原生贯穿所有窗格; 仅 v4.2 回退时订阅副图并手画虚线
-if (typeof IS_LWC_V5 === 'undefined' || !IS_LWC_V5){
-  const onCrossSync = param => {
-    syncT = param.time == null ? null : param.time;
-    refreshVLine();
-  };
-  chart.subscribeCrosshairMove(onCrossSync);
-  volumeChart.subscribeCrosshairMove(onCrossSync);
-  macdChart.subscribeCrosshairMove(onCrossSync);
-}
 // 价格格式化: 自适应精度(PEPE 等微价币 ≥0.01 显示4位, 否则8位; 常规价格1位)
 const fmt = n => {
   n = Number(n);
@@ -340,27 +301,6 @@ chart.subscribeCrosshairMove(param => {
 // ---- 统计面板 (简化界面移除统计卡片时安全跳过) ----
 function computeStats(){
   if (!document.getElementById('statsGrid')) return;
-  if (chunkedActive()){
-    // 分钟级裸K模式: 无结构统计, 只展示行情概览
-    const cs = candlesFor('raw');
-    if (!cs.length){
-      document.getElementById('statsGrid').innerHTML = '<span class="k">暂无数据</span><span class="v">—</span>';
-      return;
-    }
-    const hi = cs.reduce((a,c) => c.high > a.high ? c : a, cs[0]);
-    const lo = cs.reduce((a,c) => c.low  < a.low  ? c : a, cs[0]);
-    const lastC = cs[cs.length - 1];
-    document.getElementById('statsGrid').innerHTML = [
-      ['周期 / 模式', `<strong>${activeTF}</strong> · 裸K指标级（不做笔计算）`],
-      ['已加载 / 全集', `<strong>${(ChunkStore.win ? ChunkStore.win.candles.length : 0).toLocaleString()}</strong> / ${(ChunkStore.win?.total || 0).toLocaleString()} 根`],
-      ['区间最高/最低', `${fmt(hi.high)} / ${fmt(lo.low)}`],
-      ['最新收盘', `${fmt(lastC.close)} (${fmtTime(lastC.time)})`],
-      ['说明', '分钟级仅用于复盘/练习; 笔/中枢请看 1D/1W'],
-    ].map(r => `<span class="k">${r[0]}</span><span class="v">${r[1]}</span>`).join('');
-    document.getElementById('dataNote').textContent =
-      `数据源: Binance ${currentSym}USDT ${TF_DIR[activeTF]} 分片按需加载(intraday/${currentSym}/${TF_DIR[activeTF]}) · 裸K+MA/MACD`;
-    return;
-  }
   const m = L().meta;
   const cs = candlesFor('raw');
   const ridx = {}; cs.forEach((c,i) => ridx[c.time] = i);
@@ -895,21 +835,6 @@ if (QP.get('fast') === '1'){
   document.querySelectorAll('#layerToggle button').forEach(b => {
     if (b.dataset.layer === 'fast') b.classList.add('active');
   });
-}
-if (QP.get('detail')){
-  const all = buysFor(activeView, pivotMode).concat(sellsFor(activeView, pivotMode));
-  let target = null;
-  if (QP.get('t')) target = all.find(x => String(x.t) === QP.get('t'));
-  if (!target) target = all.find(x => x.k === '一买') || all[0];
-  if (target){
-    showDetail(target);
-    const i = idxMap[target.t];
-    if (i != null){
-      const half = Math.max(60, Math.floor((typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw').len : candlesFor('raw').length) * 0.08));
-      if (typeof setVisibleAbsLogicalRange === 'function') setVisibleAbsLogicalRange(Math.max(0, i - half), i + half);
-      else chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, i - half), to: i + half });
-    }
-  }
 }
 setSideTab('logic');
 if (typeof window.setupUiPolish === 'function') window.setupUiPolish();

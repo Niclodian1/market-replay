@@ -176,7 +176,7 @@
 
   function getRawBarsAndVols(fullHistory = false) {
     if (typeof candlesFor !== 'function') return { bars: [], vols: [] };
-    if (fullHistory && !isBlind() && typeof L === 'function' && !chunkedActive?.()) {
+    if (fullHistory && !isBlind() && typeof L === 'function') {
       const lv = L();
       if (lv && Array.isArray(lv.candles)) {
         return { bars: lv.candles, vols: lv.volume || [] };

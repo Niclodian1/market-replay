@@ -52,7 +52,6 @@ function buildMarkers(v){
   //     避免同一位置双重圆点; 悬停提示走 markerMap(见 buildMaps)。
   if (typeof cover67IndicatorMarkers === 'function') out.push(...cover67IndicatorMarkers(v));
   if (typeof ma20StructureMarkers === 'function') out.push(...ma20StructureMarkers(v));
-  if (typeof ma20AIMarkers === 'function') out.push(...ma20AIMarkers(v));
   if (typeof macd3segMarkers === 'function') out.push(...macd3segMarkers(v));
   if (typeof window.MarketContext?.earningsMarkers === 'function') out.push(...window.MarketContext.earningsMarkers(v));
   // 真题主图标记（实盘/精选原开平点位：盲测锁定期间严格隐藏，揭示答案或主图复盘时显示）
@@ -292,7 +291,6 @@ function applySeries(opts = {}){
     if (!incMode && typeof applyPriceFormats === 'function'){
       applyPriceFormats(bar ? [bar] : [], md);
     }
-    if (typeof aiMa20AlgoRefresh === 'function') aiMa20AlgoRefresh();
     if (typeof macd3segRefresh === 'function') macd3segRefresh();
     if (typeof shelfDetectorRefresh === 'function') shelfDetectorRefresh();
     if (typeof structureAnnotatorRefresh === 'function') structureAnnotatorRefresh();
@@ -338,17 +336,9 @@ function refreshAll(opts = {}){
   } else {
     refreshPanels();
   }
-  // LW v5 原生 Multi-Pane 不再需要每帧 alignPanes + 80ms 补算回流
-  if (typeof IS_LWC_V5 === 'undefined' || !IS_LWC_V5){
-    requestAnimationFrame(alignPanes);
-    setTimeout(alignPanes, 80);
-  }
   if (typeof window.syncWeeklySplitChart === 'function' && !opts.light) window.syncWeeklySplitChart();
   // 练习视口锁定: 任何刷新(fitContent/切视图/步进)后都把可视范围拉回锁定窗口(trainerStep 内部已同步调用一次 lockViewport，避免同帧双调用)
   if (trLocked() && !opts.fromTrainerStep) requestAnimationFrame(lockViewport);
-}
-if (typeof IS_LWC_V5 === 'undefined' || !IS_LWC_V5){
-  window.addEventListener('resize', () => requestAnimationFrame(alignPanes));
 }
 
 function setView(v){
@@ -378,15 +368,12 @@ function setStd(s){
 async function setTF(tf, opts = {}){
   const deferRender = !!(opts && opts.deferRender);
   const isCaseTf = !!(DATA?._isCaseDataset && DATA.levels?.[tf]);
-  if (!isCaseTf && typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tf)
-      && !(typeof CHUNK_TFS !== 'undefined' && CHUNK_TFS.includes(tf))){
+  if (!isCaseTf && typeof SYSTEM_TFS !== 'undefined' && SYSTEM_TFS.length && !SYSTEM_TFS.includes(tf)){
     tf = '1D';
   }
-  const switching = tf !== activeTF;
-  const needChunkLoad = CHUNK_TFS.includes(tf) && !(ChunkStore.win && ChunkStore.win.key === `${currentSym}/${TF_DIR[tf]}`);
-  if (!switching && !needChunkLoad) return;
+  if (tf === activeTF) return;
   stopPlay();
-  if (switching) window.closeDrillEntry?.({ force: true });
+  window.closeDrillEntry?.({ force: true });
   if (typeof resetChartWindow === 'function') resetChartWindow();
   _activeSubPane = null;
   activeTF = tf;
@@ -395,73 +382,15 @@ async function setTF(tf, opts = {}){
   document.querySelectorAll('#tfToggle button').forEach(b => b.classList.toggle('active', b.dataset.tf === tf));
   document.getElementById('symbolBadge').textContent = `${DATA.meta.symbol} · ${tf}`;
   chart.applyOptions(chartOptions());
-  // 副图必须保持 autoSize: false，由 alignPanes() 统一管理尺寸，避免开启内部 ResizeObserver 与主图抢占尺寸导致抖动
-  if (!volumeChart?._isFacade){
-    volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
-  if (!macdChart?._isFacade){
-    macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
-  // 分片或真题分钟级: 复盘日期输入升级到分钟精度
-  document.getElementById('replayDate').type = (chunkedActive() || (typeof isDateTf === 'function' && !isDateTf())) ? 'datetime-local' : 'date';
-  document.body.classList.toggle('tf-chunked', chunkedActive());
-  if (chunkedActive()){
-    if (typeof window.ShelfDetector?.setLoading === 'function') window.ShelfDetector.setLoading(true);
-    if (typeof window.StructureAnnotator?.setLoading === 'function') window.StructureAnnotator.setLoading(true, { sym: currentSym, tf });
-    if (!(await ensureChunkWindow())){
-      activeTF = '1D';   // 无分片数据回退日线
-      document.querySelectorAll('#tfToggle button').forEach(b => b.classList.toggle('active', b.dataset.tf === '1D'));
-      document.getElementById('symbolBadge').textContent = `${DATA.meta.symbol} · 1D`;
-      document.getElementById('replayDate').type = 'date';
-      document.body.classList.remove('tf-chunked');
-      if (typeof window.StructureAnnotator?.setLoading === 'function') window.StructureAnnotator.setLoading(false);
-      if (!deferRender){
-        refreshAll();
-        if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
-        else chart.timeScale().fitContent();
-      }
-      return;
-    }
-  } else {
-    ChunkStore.win = null;   // 离开分钟级释放窗口内存
-  }
+  document.getElementById('replayDate').type = (typeof isDateTf === 'function' && !isDateTf()) ? 'datetime-local' : 'date';
   if (inReplay()) rebaseReplayCursor();
   if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
   if (deferRender) return;
   refreshAll();
   updateReplayResumeUI();
-  if (inReplay()){
-    requestAnimationFrame(alignPanes);
-    return;
-  }
-  if (chunkedActive() && ChunkStore.win && ChunkStore.win.candles.length > 60) {
-    // 分钟级分片周期默认锚定右侧最新窗口 (预留左缘 > 30 根，避免切入瞬间触发左缘 <30 的自动前插分片死循环)
-    const n = ChunkStore.win.candles.length;
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(35, n - 240), to: n + 5 });
-  } else if (typeof setDefaultReadableRange === 'function') {
-    setDefaultReadableRange();
-  } else {
-    chart.timeScale().fitContent();
-  }
-  requestAnimationFrame(alignPanes);
-}
-
-// ---- 分钟级分片窗口装载 ----
-function chunkWindowReady(){
-  const w = ChunkStore.win;
-  return !!w && w.key === `${currentSym}/${TF_DIR[activeTF]}`;
-}
-async function ensureChunkWindow(){
-  if (chunkWindowReady()) return true;
-  const man = await ChunkStore.manifest(currentSym, activeTF);
-  if (!man || !man.total){ window.showToast?.(`⚠ ${currentSym} 暂无 ${activeTF} 分钟级分片数据`, 'warn', 2800); return false; }
-  const sec = man.sec;
-  const lastT = man.chunks[man.chunks.length - 1].t1;
-  const span = (TR.LOOKBACK * 2 + 20) * sec;   // 默认展示最近 LOOKBACK*2 根
-  const ok = await ChunkStore.loadWindow(currentSym, activeTF,
-    Math.max(man.chunks[0].t0, lastT - span), lastT + sec);
-  if (!ok){ window.showToast?.('✗ 分片加载失败，请稍后重试', 'err', 2800); return false; }
-  return true;
+  if (inReplay()) return;
+  if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
+  else chart.timeScale().fitContent();
 }
 
 // ---- 复盘模式: 截断到任意K线 + 向后逐根回放 ----
@@ -688,10 +617,7 @@ function applyReplayChrome(tsWall){
   const inp = document.getElementById('replayDate');
   if (inp && Number.isFinite(tsWall)){
     const d = new Date(tsWall * 1000);
-    const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-    inp.value = chunkedActive()
-      ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
-      : ymd;
+    inp.value = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
   }
   const info = document.getElementById('replayInfo');
   if (info && Number.isFinite(tsWall)){
@@ -839,7 +765,6 @@ window.getReplaySpeed = () => replaySpeed;
 
 const _allTimesCache = new WeakMap();
 function allTimes(){
-  if (chunkedActive()) return ChunkStore.win ? ChunkStore.win.times : [];
   const lv = L();
   if (!lv) return [];
   if (lv._kbin?.times) return lv._kbin.times;
@@ -884,10 +809,7 @@ function setReplayT(ts, opts = {}){
     const inp = document.getElementById('replayDate');
     if (inp){
       const d = new Date(replayT * 1000);
-      const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-      inp.value = chunkedActive()
-        ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
-        : ymd;
+      inp.value = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
     }
   }
   checkStopAndLiquidate();   // 新K线: 检查止损/爆仓
@@ -934,11 +856,8 @@ function rebaseReplayCursor(){
   const wall = replayT;
   setReplayT(wall);
   const d = new Date(replayT * 1000);
-  const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
   const inp = document.getElementById('replayDate');
-  if (inp) inp.value = chunkedActive()
-    ? `${ymd}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`
-    : ymd;
+  if (inp) inp.value = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
 }
 function enterReplay(ts, opts = {}){
   stopPlay();
@@ -1016,14 +935,6 @@ function stepReplay(dir, opts = {}){
     window.ReplayCoverage?.onReplayStep?.(currentSym, activeTF, times[i], times[ni], 'manual');
   }
   setReplayT(barAvailTs(times[ni]), opts);
-  // 分钟级: 步进到窗口末尾时自动续载下一分片并补一步(普通复盘向右漫游用)
-  if (chunkedActive() && dir > 0 && ni === times.length - 1 && !ChunkStore._extending){
-    ChunkStore._extending = true;
-    ChunkStore.extend(1).then(added => {
-      ChunkStore._extending = false;
-      if (added > 0){ refreshAll(); stepReplay(1); }
-    });
-  }
 }
 function togglePlay(){
   if (replayTimer){ stopPlay(); return; }

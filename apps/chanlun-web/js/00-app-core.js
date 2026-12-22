@@ -48,35 +48,6 @@ function _needsChanlunOverlay(){
   );
 }
 
-async function ensureChanlunOverlayLoaded(sym = currentSym, tf = (typeof activeTF !== 'undefined' ? activeTF : '1D')){
-  const lv = DATA?.levels?.[tf];
-  if (!lv || !DATA?._isKbin || lv._chanLoaded) return false;
-  if (typeof KbinStore === 'undefined') return false;
-  const includeOld = typeof strokeStd !== 'undefined' && strokeStd === 'old';
-  const overlay = await KbinStore.loadChanlunOverlay(sym, tf, includeOld);
-  if (overlay){
-    Object.assign(lv, overlay);
-    lv._chanLoaded = true;
-    return true;
-  }
-  return false;
-}
-
-async function _loadLegacySymbolScript(sym){
-  const src = (sym === 'BTC' ? 'data-view/data.js' : 'data-view/data_' + sym.toLowerCase() + '.js') + '?v=' + DATA_FILE_V;
-  await new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = src;
-    s.onload = () => { s.remove(); res(); };
-    s.onerror = () => { s.remove(); rej(new Error('加载品种数据失败 (' + src + ')')); };
-    document.head.appendChild(s);
-  });
-  if (!window['MARKET_DATA'] || !window['MARKET_DATA'].levels){
-    throw new Error('品种数据格式异常 (' + src + ')');
-  }
-  return sanitizeMarketData(window['MARKET_DATA']) || window['MARKET_DATA'];
-}
-
 // 周期标签页按品种实际数据动态生成：系统周期为 1D / 1W（真题模式按该题实际周期展示如 15m / 1h / 1m）
 function availableTfsForCurrent() {
   if (DATA?._isCaseDataset && Array.isArray(DATA.meta?.timeframes) && DATA.meta.timeframes.length) {
@@ -84,15 +55,11 @@ function availableTfsForCurrent() {
   }
   const raw = (DATA?.meta?.timeframes && DATA.meta.timeframes.length) ? DATA.meta.timeframes : ['1D'];
   const base = raw.filter(tf => SYSTEM_TFS.includes(tf));
-  const tfs = base.length ? [...base] : ['1D'];
-  const isChunk = typeof CHUNK_TFS !== 'undefined' && CHUNK_TFS.includes(activeTF);
-  if (isChunk && !tfs.includes(activeTF)) tfs.push(activeTF);
-  return tfs;
+  return base.length ? [...base] : ['1D'];
 }
 function syncTfTabs(){
   const tfs = availableTfsForCurrent();
-  const isChunk = typeof CHUNK_TFS !== 'undefined' && CHUNK_TFS.includes(activeTF);
-  if (!isChunk && !tfs.includes(activeTF)) activeTF = tfs[0];
+  if (!tfs.includes(activeTF)) activeTF = tfs[0];
   renderTfTabs(tfs);
 }
 function renderTfTabs(tfs){
@@ -102,21 +69,6 @@ function renderTfTabs(tfs){
   box.classList.toggle('tf-single', list.length <= 1);
   box.innerHTML =
     list.map(tf => `<button data-tf="${tf}"${tf === activeTF ? ' class="active"' : ''}${list.length <= 1 ? ' tabindex="-1" aria-label="当前周期 ' + tf + '"' : ''}>${tf}</button>`).join('');
-}
-async function refreshChunkTabs(){
-  if (typeof CHUNK_SYMBOLS === 'undefined' || !CHUNK_SYMBOLS.includes(currentSym)) return;
-  const sym0 = currentSym;
-  const base = (DATA?.meta?.timeframes && DATA.meta.timeframes.length) ? [...DATA.meta.timeframes] : ['1D'];
-  const extra = [];
-  for (const tf of (typeof CHUNK_TFS !== 'undefined' ? CHUNK_TFS : [])) {
-    if (base.includes(tf)) continue;
-    try {
-      const m = await ChunkStore.manifest(sym0, tf);
-      if (m && m.total) extra.push(tf);
-    } catch {}
-  }
-  if (currentSym !== sym0) return;
-  renderTfTabs([...base, ...extra]);
 }
 
 // 品种代码别名归一化(兼容 URL 参数/外部链接/指数符号 ^NDX、纳指、399006.SZ 等)
@@ -176,31 +128,15 @@ async function switchSymbol(sym, force, opts = {}){
   const reloadData = !!(opts && opts.reloadData);
   const deferRender = !!(opts && opts.deferRender);
   try {
-    let loadedData = null;
-    if (typeof KbinStore !== 'undefined' && !_needsChanlunOverlay()){
+    let loadedData = await KbinStore.loadSymbol(sym, reloadData);
+    if (_needsChanlunOverlay()){
       try {
-        loadedData = await KbinStore.loadSymbol(sym, reloadData);
-      } catch (kbinErr) {
-        console.warn('[KBIN] 切换回退旧格式:', sym, kbinErr?.message || kbinErr);
-      }
-    }
-    if (!loadedData){
-      // 若需要缠论图层且 KBIN 可用, 先加载 KBIN 再按需叠加 /api/chanlun; 仅当离线或静态旧页才回退 .js
-      if (typeof KbinStore !== 'undefined'){
-        try {
-          loadedData = await KbinStore.loadSymbol(sym, reloadData);
-          const ov = await KbinStore.loadChanlunOverlay(sym, typeof activeTF !== 'undefined' ? activeTF : '1D', typeof strokeStd !== 'undefined' && strokeStd === 'old');
-          if (ov && loadedData.levels?.[activeTF || '1D']){
-            Object.assign(loadedData.levels[activeTF || '1D'], ov);
-            loadedData.levels[activeTF || '1D']._chanLoaded = true;
-          } else {
-            loadedData = null; // 本地无 serve.py API 且页面明确要求缠论图层 → 回退 legacy .js
-          }
-        } catch {
-          loadedData = null;
+        const ov = await KbinStore.loadChanlunOverlay(sym, typeof activeTF !== 'undefined' ? activeTF : '1D', typeof strokeStd !== 'undefined' && strokeStd === 'old');
+        if (ov && loadedData.levels?.[activeTF || '1D']){
+          Object.assign(loadedData.levels[activeTF || '1D'], ov);
+          loadedData.levels[activeTF || '1D']._chanLoaded = true;
         }
-      }
-      if (!loadedData) loadedData = await _loadLegacySymbolScript(sym);
+      } catch {}
     }
     if (reqId !== _switchSymSeq) return;
     const prevSym = currentSym;
@@ -212,8 +148,6 @@ async function switchSymbol(sym, force, opts = {}){
       activeTF = opts.replayTf;
     }
     if (typeof resetChartWindow === 'function') resetChartWindow();
-    ChunkStore.win = null;                          // 切品种释放分钟级窗口
-    document.body.classList.remove('tf-chunked');
     document.getElementById('replayDate').type = 'date';
     window.TRADES_DATA = sym === 'BTC' ? window._BTC_TRADES : null;
     const sel = document.getElementById('symSelect');
@@ -231,7 +165,6 @@ async function switchSymbol(sym, force, opts = {}){
       }
     }
     if (resumeTs != null && typeof resolveBarTime === 'function' && typeof barAvailTs === 'function'){
-      // 在 refreshAll 渲染前先截断 replayT，切换品种续刷时零未来剧透
       replayT = resolveBarTime(barAvailTs(resumeTs));
       window.applyReplayChrome?.(replayT);
     } else {
@@ -249,7 +182,6 @@ async function switchSymbol(sym, force, opts = {}){
     window._measure = null;
     if (typeof syncT !== 'undefined') syncT = null;
     if (typeof pointCardEl !== 'undefined' && pointCardEl) pointCardEl.style.display = 'none';
-    if (typeof aiMa20HideHoverCard === 'function') aiMa20HideHoverCard(true);
     for (const id of ['markerTip', 'distTag']){
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
@@ -257,12 +189,6 @@ async function switchSymbol(sym, force, opts = {}){
     if (typeof window.syncSymTrigger === 'function') window.syncSymTrigger();
     syncTfTabs();
     chart.applyOptions(chartOptions());
-    if (typeof volumeChart !== 'undefined' && volumeChart !== chart && !volumeChart._isFacade){
-      volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-    }
-    if (typeof macdChart !== 'undefined' && macdChart !== chart && !macdChart._isFacade){
-      macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-    }
     document.title = DATA.meta.symbol + ' · 行情复盘与逻辑工坊';
     document.getElementById('symbolBadge').textContent = `${DATA.meta.symbol} · ${activeTF}`;
     const ls = document.querySelector('.legend-symbol');
@@ -274,10 +200,8 @@ async function switchSymbol(sym, force, opts = {}){
     window.ReplayCoverage?.newPass?.();
     if (deferRender) return;
     refreshAll();
-    // 默认展示最近约 180 根高清晰视角（或短历史全量），比把 64 年压成 1px 竖线清晰 100 倍
     if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
     else chart.timeScale().fitContent();
-    if (typeof alignPanes === 'function') alignPanes();
     if (typeof window.syncWeeklySplitChart === 'function') window.syncWeeklySplitChart();
     renderJournal();   // 切品种重建持仓卡与图表侧持仓线
     if (resumeTs != null){
@@ -461,8 +385,6 @@ window.loadCaseDatasetOnMainChart = async function loadCaseDatasetOnMainChart(c,
   currentSym = c.sym;
   activeTF = defaultTf;
   if (typeof resetChartWindow === 'function') resetChartWindow();
-  ChunkStore.win = null;
-  document.body.classList.remove('tf-chunked');
   replayT = null;
   document.getElementById('replayCtl').style.display = 'none';
   document.getElementById('replayBtn').textContent = '进入复盘';
@@ -471,12 +393,6 @@ window.loadCaseDatasetOnMainChart = async function loadCaseDatasetOnMainChart(c,
   if (typeof QO !== 'undefined' && QO.open && typeof qoClose === 'function') qoClose();
   syncTfTabs();
   chart.applyOptions(chartOptions());
-  if (typeof volumeChart !== 'undefined' && volumeChart !== chart && !volumeChart._isFacade){
-    volumeChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
-  if (typeof macdChart !== 'undefined' && macdChart !== chart && !macdChart._isFacade){
-    macdChart.applyOptions({ ...chartOptions(), autoSize: false, grid: { vertLines: { visible: false }, horzLines: { color: t().grid } }, timeScale: { ...chartOptions().timeScale, visible: false } });
-  }
   document.title = `${c.sym} (${defaultTf}) · 真题复盘`;
   document.getElementById('symbolBadge').textContent = `${c.sym} · ${defaultTf}`;
   const ls = document.querySelector('.legend-symbol');
