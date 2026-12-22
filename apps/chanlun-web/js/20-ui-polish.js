@@ -1499,6 +1499,23 @@
   window.openEquityCurveModal = openEquityCurveModal;
   window.closeEquityCurveModal = closeEquityCurveModal;
   window.isEquityCurveModalOpen = () => eqmOpen;
+  window.isTopModalBlocking = (opts = {}) => {
+    const qbankOpen = !!(document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden);
+    const base = eqmOpen
+      || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
+      || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+      || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+      || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+      || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+      || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+      || qbankOpen
+      || !!document.getElementById('qbankModalBackdrop');
+    if (base || !opts?.includeOverlays) return base;
+    return paletteOpen
+      || kbdOpen
+      || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())
+      || (typeof window.isTrainerConfigOpen === 'function' && window.isTrainerConfigOpen());
+  };
 
   let _polishReady = false;
   function setupUiPolish() {
@@ -1545,6 +1562,8 @@
     // 全局热键: Cmd/Ctrl+K 搜品种 · G 开关逻辑台 · ? 快捷键帮助 · 逐层 Esc
     window.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (eqmOpen || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())) return;
         e.preventDefault();
         window.toggleSymPalette();
         return;
@@ -1599,46 +1618,61 @@
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
-      const tagModalOpen = (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
-        || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
-        || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
-        || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
-        || !!document.getElementById('qbankModalBackdrop');
+      const topModalOpen = typeof window.isTopModalBlocking === 'function'
+        ? window.isTopModalBlocking()
+        : (eqmOpen
+          || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
+          || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+          || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+          || !!document.getElementById('qbankModalBackdrop'));
+      const anyOverlayOpen = topModalOpen || paletteOpen || kbdOpen
+        || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())
+        || (typeof window.isTrainerConfigOpen === 'function' && window.isTrainerConfigOpen());
       if (e.key === '?') {
-        if (tagModalOpen) return;
+        if (topModalOpen) return;
         e.preventDefault();
         window.toggleKbdModal();
       } else if (e.key.toLowerCase() === 'f') {
-        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
+        if (anyOverlayOpen) return;
         e.preventDefault();
         toggleFocusChart();
       } else if (e.key.toLowerCase() === 'g') {
-        if (tagModalOpen) return;
+        if (topModalOpen || paletteOpen || kbdOpen || (typeof window.isTrainerConfigOpen === 'function' && window.isTrainerConfigOpen())) return;
         e.preventDefault();
         if (typeof window.toggleLogicStudio === 'function') window.toggleLogicStudio();
         else window.LazyFeatures?.ensure('logic').then(() => window.toggleLogicStudio?.());
       } else if (e.key.toLowerCase() === 'd') {
-        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen()) || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
+        if (anyOverlayOpen || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
         const ctlId = (typeof trLocked === 'function' && trLocked()) ? 'trainerCtl' : 'replayCtl';
         const btnId = ctlId === 'trainerCtl' ? 'trainerDrillBtn' : 'replayDrillBtn';
         const ctl = document.getElementById(ctlId);
         const db = document.getElementById(btnId);
         if (ctl && ctl.style.display !== 'none' && db && db.style.display !== 'none' && !db.disabled) { e.preventDefault(); db.click(); }
       } else if (e.key.toLowerCase() === 'm') {
-        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen()) || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
+        if (anyOverlayOpen || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
         if (typeof window.isManualReplayActive === 'function' && window.isManualReplayActive()) {
           e.preventDefault();
           window.openReplayCapture?.();
         }
       } else if (e.key.toLowerCase() === 't') {
-        if (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen()) return;
+        if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+          || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+          || !!document.getElementById('qbankModalBackdrop')) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
         e.preventDefault();
         if (typeof window.toggleTagStudio === 'function') window.toggleTagStudio();
         else window.LazyFeatures?.ensure('tags').then(() => window.toggleTagStudio?.());
       } else if (typeof inReplay === 'function' && inReplay() && !(typeof trLocked === 'function' && trLocked())) {
         // 普通复盘模式键盘控制：← / → 前后步进，Space 播放/暂停（无弹层打开时）
-        if (tagModalOpen || paletteOpen || kbdOpen || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())) return;
+        if (anyOverlayOpen) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
         if (e.key === 'ArrowRight') { e.preventDefault(); stopPlay?.(); stepReplay?.(1); }
         else if (e.key === 'ArrowLeft') { e.preventDefault(); stopPlay?.(); stepReplay?.(-1); }

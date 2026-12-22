@@ -4477,7 +4477,10 @@
 
   function onKeyDown(e) {
     if (!ST.open) return;
-    if (root.isCoverageAtlasOpen?.()) return;
+    if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.()
+      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
+      || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+      || !!document.getElementById('qbankModalBackdrop')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (e.target?.tagName || '').toLowerCase();
     const typing = tag === 'input' || tag === 'textarea' || tag === 'select';

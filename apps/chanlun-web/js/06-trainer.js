@@ -878,7 +878,9 @@ function updateTrainerStepUI(){
 
 function trainerStep(){
   if (!trLocked()) return;
-  if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
+  if (window.isTopModalBlocking?.({ includeOverlays: true })
+    || window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()
+    || window.isTraderReplayOpen?.() || window.isEquityCurveModalOpen?.()) return;
   if(prDraft){
     const hint=prPick?prEl('practicePickHint'):prEl('prDecisionError');
     hint.textContent='请先完成选点并保存判断，或关闭判断面板。';
@@ -1488,7 +1490,7 @@ function renderTrainerStats(){
   const payoffRatio = (avgWin > 0 && avgLoss > 0) ? (avgWin / avgLoss).toFixed(2) : '—';
   const pf = st.grossLoss < 0 ? (st.grossWin / Math.abs(st.grossLoss)).toFixed(2) : '—';
   const cell = (k,v,tip) => `<div class="kpi-cell"${tip ? ` title="${tip}"` : ''}><span class="k">${k}</span><span class="v tnum">${v}</span></div>`;
-  const completed = tsLoad().filter(s => s && s.cond !== '放弃' && s.cond !== '进行中').slice().reverse();
+  const completed = tsLoad().filter(s => s && (s.cond === '完成' || s.cond === '爆仓')).slice().reverse();
   let cum = 0;
   const totalPts = [{ x: 0, y: 0, delta: 0, label: '起点', meta: '' }];
   for (let i = 0; i < completed.length; i++){
@@ -1881,7 +1883,9 @@ function setupTrainer(){
       return;
     }
     if (!trLocked()||prDraft) return;
-    if (window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
+    if (window.isTopModalBlocking?.({ includeOverlays: true })
+      || window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()
+      || window.isTraderReplayOpen?.() || window.isEquityCurveModalOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }

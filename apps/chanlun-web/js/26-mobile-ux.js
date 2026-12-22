@@ -682,7 +682,9 @@
 
     document.getElementById('mobBackdrop')?.addEventListener('click', closeAllSheets);
     window.addEventListener('keydown', e => {
-      if (window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()) return;
+      if (window.isTopModalBlocking?.()
+        || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
+        || window.isEquityCurveModalOpen?.() || window.isCryptoDrillOpen?.() || window.isCoverageAtlasOpen?.()) return;
       if (e.key === 'Escape' && (state.sheetOpen || state.moreOpen)) closeAllSheets();
     });
 
