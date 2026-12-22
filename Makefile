@@ -1,57 +1,35 @@
-# 一条命令跑通常用入口（参数化，不依赖 shell 脚本）
-.PHONY: help install test test-engine test-backend test-frontend lint data audit golden build up down
+# 常用入口命令
+.PHONY: help test test-engine test-chanlun-web test-ops audit build data serve
 
 help:
-	@echo "make install       安装前后端依赖"
-	@echo "make test          引擎 + 后端 pytest + 前端单测"
-	@echo "make lint          ruff + tsc"
-	@echo "make data          生成看盘静态数据（apps/platform-web/public/data）"
-	@echo "make audit         因果审计（BTC 1D 采样）"
-	@echo "make golden        重新生成缠论/指标层 golden 快照"
-	@echo "make build         前端生产构建"
-	@echo "make up / down     docker compose 启停"
+	@echo "make test          缠论引擎 + chanlun-web JS/Python 单测 + ops 单测"
+	@echo "make audit         缠论因果审计"
+	@echo "make build         构建前端生产压缩包 (apps/chanlun-web/dist/)"
+	@echo "make data          重建全品种 KBIN + 宏观 CBIN 二进制"
+	@echo "make serve         启动本地静态预压缩与按需缠论服务 (:8081)"
 
-install:
-	python3 -m pip install -r apps/platform-api/requirements-dev.txt
-	cd apps/platform-web && npm ci
-
-test: test-engine test-backend test-frontend test-chanlun-web
+test: test-engine test-chanlun-web test-ops
 
 test-engine:
-	python3 -m pytest packages/chanlun-core/tests -q
-
-test-backend:
-	cd apps/platform-api && python3 -m pytest -q
-
-test-frontend:
-	cd apps/platform-web && npm test
+	python3 -m unittest discover -s packages/chanlun-core/tests -p 'test_*.py' -q
 
 test-chanlun-web:
+	find apps/chanlun-web/js -name '*.js' -print0 | xargs -0 -r -n1 node --check
 	node --test apps/chanlun-web/tests/*.test.mjs
+	python3 -m unittest discover -s apps/chanlun-web/tests -p 'test_*.py' -q
 
-lint:
-	ruff check apps packages scripts experiments labs
-	cd apps/platform-web && npx tsc --noEmit
-
-data:
-	python3 scripts/build_web_data.py
+test-ops:
+	python3 -m unittest discover -s scripts/ops/tests -p 'test_*.py' -q
 
 audit:
-	python3 scripts/audit_causality.py --symbol BTC-USD --tf 1day --samples 5
-
-golden:
-	python3 scripts/export_chanlun_golden.py --bars 400
-	python3 scripts/export_indicator_golden.py --bars 600
+	python3 scripts/audit_chanlun_causality.py
 
 build:
-	cd apps/platform-web && npm run build
+	node apps/chanlun-web/tools/build_frontend_bundle.mjs
 
-up:
-	docker compose up -d --build
+data:
+	python3 apps/chanlun-web/build_all_symbols.py --mode fast
+	python3 scripts/ops/build_context_data.py --from-cache --no-legacy-js
 
-down:
-	docker compose down
-
-# 浏览器端到端验证（需先起后端 8000 / 前端 3100 / headless Chrome 9222，见 docs/runbooks/BROWSER_VERIFICATION.md）
-verify-browser:
-	node scripts/verify_browser.mjs --base $${BASE:-http://127.0.0.1:3100} --shots reports/browser-verify
+serve:
+	python3 apps/chanlun-web/serve.py --port 8081

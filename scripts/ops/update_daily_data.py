@@ -228,13 +228,12 @@ def _candles_frame(candles: list[dict]) -> pd.DataFrame:
 
 async def _fetch_crypto_full(canonical: str, source: str, interval: str) -> list[dict]:
     """全史K线。Binance 内部自动翻页; Hyperliquid 单次≤5000根, 这里手动向前翻页。"""
-    sys.path.insert(0, str(REPO / "apps" / "platform-api"))
     if source == "binance":
-        from app.providers.binance import BinanceSpotProvider
+        from _providers.binance import BinanceSpotProvider
 
         return await BinanceSpotProvider().get_time_series(canonical, interval, outputsize=10**7)
     if source == "hyperliquid":
-        from app.providers.hyperliquid import get_hyperliquid_provider
+        from _providers.hyperliquid import get_hyperliquid_provider
 
         prov = get_hyperliquid_provider()
         out: list[dict] = []
@@ -441,8 +440,7 @@ def update_metal(panel_id: str) -> None:
     complete = pd.DataFrame()
     source_tag = "dukascopy"
     try:
-        sys.path.insert(0, str(REPO / "apps" / "platform-api"))
-        from app.providers.dukascopy import DukascopyMetalProvider
+        from _providers.dukascopy import DukascopyMetalProvider
 
         candles = asyncio.run(DukascopyMetalProvider(pair, product).get_full_history(product, "1day"))
         frame = pd.DataFrame(candles)[["time", "open", "high", "low", "close", "volume"]]

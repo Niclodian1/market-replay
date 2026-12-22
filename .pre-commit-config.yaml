@@ -3,9 +3,9 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
-        exclude: ^(fenxing/.*\.txt|reports/)
+        exclude: ^reports/
       - id: end-of-file-fixer
-        exclude: ^(fenxing/.*\.txt|reports/)
+        exclude: ^reports/
       - id: check-yaml
       - id: check-added-large-files
         args: ["--maxkb=1024"]
@@ -16,12 +16,3 @@ repos:
     hooks:
       - id: ruff-check
         args: [--fix]
-
-  - repo: local
-    hooks:
-      - id: frontend-typecheck
-        name: frontend tsc --noEmit
-        entry: bash -c 'cd frontend && npx tsc --noEmit'
-        language: system
-        pass_filenames: false
-        files: ^frontend/.*\.(ts|tsx)$
