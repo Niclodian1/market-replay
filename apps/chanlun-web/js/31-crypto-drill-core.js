@@ -959,6 +959,453 @@
     };
   }
 
+  // ==================== 4B. 局中多周期无缝切换（严格零未来函数） ====================
+
+  /**
+   * 将任意 UTC 时间戳映射到目标周期 K 线数组的对应 K 线索引：
+   * - 匹配区间满足 b.time <= ts < b.time + tfSec；
+   * - 若处于相邻两根 K 线之间的交易所停服缺口，则回落到前一根已收盘柱；
+   * - 越界（早于首根或 >= 末根收盘）返回 -1。
+   */
+  function mapTimestampToBarIdx(ts, bars, tfSec) {
+    const t = Number(ts);
+    const step = Number(tfSec) || H1_SEC;
+    if (!Number.isFinite(t) || !Array.isArray(bars) || !bars.length) return -1;
+    const n = bars.length;
+    if (t < bars[0].time || t >= bars[n - 1].time + step) return -1;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (bars[mid].time <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    return bars[lo].time <= t ? lo : -1;
+  }
+
+  function mapTimestampToBarTime(ts, bars, tfSec) {
+    const idx = mapTimestampToBarIdx(ts, bars, tfSec);
+    return idx >= 0 ? bars[idx].time : null;
+  }
+
+  function readTfBars(tfStore, tf, sym) {
+    const bucket = tfStore?.[tf];
+    if (!bucket) return [];
+    if (Array.isArray(bucket.barsBySym?.[sym])) return bucket.barsBySym[sym];
+    if (Array.isArray(bucket.aligned?.[sym])) return bucket.aligned[sym];
+    return [];
+  }
+
+  function findBarAtOpenTime(bars, openSec) {
+    if (!Array.isArray(bars) || !bars.length) return null;
+    let lo = 0;
+    let hi = bars.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const mt = bars[mid].time;
+      if (mt === openSec) return bars[mid];
+      if (mt < openSec) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return null;
+  }
+
+  function foldTailIntoTfBuckets(tailItems, targetTfSec, cursorEndSec) {
+    const out = [];
+    let cur = null;
+    for (let i = 0; i < tailItems.length; i++) {
+      const b = tailItems[i];
+      if (b.time + b.stepSec > cursorEndSec) break;
+      const bk = Math.floor(b.time / targetTfSec) * targetTfSec;
+      if (!cur || cur.time !== bk) {
+        if (cur) out.push(cur);
+        cur = {
+          time: bk,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume || 0,
+          forming: bk + targetTfSec > cursorEndSec,
+        };
+      } else {
+        if (b.high > cur.high) cur.high = b.high;
+        if (b.low < cur.low) cur.low = b.low;
+        cur.close = b.close;
+        cur.volume += b.volume || 0;
+        cur.forming = bk + targetTfSec > cursorEndSec;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  /**
+   * 严格因果多周期序列合成器（100% 零未来函数）：
+   * - 已收盘目标周期 K 线（bar.time + targetTfSec <= cursorEndSec）直接取自缓存；
+   * - 当 cursorEndSec 落在目标大周期桶中间时，严禁读取历史完整大周期 K 线，
+   *   而是仅用 [lastClosedEnd, cursorEndSec) 内已揭示的更细周期（1H → 15m）动态聚合为 forming: true 合成柱。
+   */
+  function synthesizeCausalTfSeries(tfStore, sym, targetTf, cursorEndSec) {
+    const tf = TF_SEC[targetTf] ? targetTf : '1H';
+    const targetTfSec = TF_SEC[tf];
+    const cEnd = Number(cursorEndSec);
+    if (!Number.isFinite(cEnd)) return [];
+
+    const rawTarget = readTfBars(tfStore, tf, sym);
+    const out = [];
+    for (let i = 0; i < rawTarget.length; i++) {
+      const b = rawTarget[i];
+      if (!b || !Number.isFinite(b.time)) continue;
+      if (b.time + targetTfSec > cEnd) break;
+      out.push({
+        time: b.time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume || 0,
+        forming: false,
+      });
+    }
+
+    const lastClosedEnd = out.length ? out[out.length - 1].time + targetTfSec : -Infinity;
+    if (cEnd > lastClosedEnd && targetTfSec > M15_SEC) {
+      const finerOrder = tf === '4H' ? ['1H', '15m'] : ['15m'];
+      const tailItems = [];
+      let coveredEnd = lastClosedEnd;
+      for (const ftf of finerOrder) {
+        const fSec = TF_SEC[ftf];
+        const fBars = readTfBars(tfStore, ftf, sym);
+        if (!fBars.length) continue;
+        // 若尚无已收盘主周期柱（防御回退），允许从更细周期整体聚合；否则只收集 lastClosedEnd 之后的尾段
+        const startGate = Number.isFinite(coveredEnd) ? coveredEnd : -Infinity;
+        for (let i = 0; i < fBars.length; i++) {
+          const b = fBars[i];
+          if (!b || !Number.isFinite(b.time)) continue;
+          if (b.time < startGate) continue;
+          if (b.time + fSec > cEnd) break;
+          if (b.time < coveredEnd) continue;
+          tailItems.push({
+            time: b.time,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume || 0,
+            stepSec: fSec,
+          });
+          coveredEnd = b.time + fSec;
+        }
+      }
+      if (tailItems.length) {
+        const folded = foldTailIntoTfBuckets(tailItems, targetTfSec, cEnd);
+        for (const fb of folded) {
+          if (out.length && out[out.length - 1].time === fb.time) {
+            out[out.length - 1] = fb;
+          } else {
+            out.push(fb);
+          }
+        }
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * 计算当前查看周期推进 1 步后的目标截止时刻：
+   * - 已对齐 viewTfSec 边界时推进 +viewTfSec；
+   * - 处于未收盘大周期柱中间（如 15m 走到 13:15 后切 4H）时，先补齐当前未收盘柱至收盘（16:00）；
+   * - 始终不超过 endCapSec（盲测终点截止时刻）。
+   */
+  function computeNextStepClock(cursorEndSec, viewTfSec, endCapSec = Infinity) {
+    const cEnd = Number(cursorEndSec);
+    const step = Number(viewTfSec) || H1_SEC;
+    const cap = Number.isFinite(endCapSec) ? Number(endCapSec) : Infinity;
+    if (!Number.isFinite(cEnd)) return cap;
+    if (cEnd >= cap) return cap;
+    const rem = ((cEnd % step) + step) % step;
+    const rawNext = rem === 0 ? (cEnd + step) : (cEnd + (step - rem));
+    return Math.min(cap, rawNext);
+  }
+
+  /**
+   * 采集 [prevEndSec, nextEndSec) 严格增量区间的撮合 K 线切片（防幽灵止损/止盈）：
+   * - 若刚好是完整对齐的一根 viewTf 柱，直接取该根 viewTf 柱；
+   * - 若属于未收盘大周期的增量尾段（如 13:15 → 16:00）或盲测终点截断段（如 12:00 → 15:00），
+   *   仅切取 [prevEndSec, nextEndSec) 内的细周期非重叠柱按时间顺序逐根撮合，绝不回测开仓前历史价格。
+   */
+  function collectStepSliceBars(tfStore, symbols, prevEndSec, nextEndSec, viewTf) {
+    const syms = normalizeSelectedSymbols(symbols);
+    const vTf = TF_SEC[viewTf] ? viewTf : '1H';
+    const vSec = TF_SEC[vTf];
+    const pEnd = Number(prevEndSec);
+    const nEnd = Number(nextEndSec);
+    if (!Number.isFinite(pEnd) || !Number.isFinite(nEnd) || nEnd <= pEnd) return [];
+
+    const readAllAt = (tf, openSec) => {
+      const barBySym = {};
+      let found = 0;
+      for (const s of syms) {
+        const b = findBarAtOpenTime(readTfBars(tfStore, tf, s), openSec);
+        if (b) {
+          barBySym[s] = b;
+          found++;
+        }
+      }
+      return found === syms.length ? barBySym : null;
+    };
+
+    // 快路径：完整对齐的一根 viewTf 柱
+    if (pEnd % vSec === 0 && (nEnd - pEnd) === vSec) {
+      const full = readAllAt(vTf, pEnd);
+      if (full) return [{ barEndSec: nEnd, stepTf: vTf, barBySym: full }];
+    }
+
+    // 增量/细粒度铺砖：贪心从大到小选择严格落在 [cur, nEnd] 且对齐 cur 的已缓存周期
+    const candTfs = ['4H', '1H', '15m'].filter(tf => TF_SEC[tf] <= vSec);
+    const slices = [];
+    let cur = pEnd;
+    let guard = 0;
+    while (cur < nEnd && guard < 256) {
+      guard++;
+      let picked = false;
+      for (const ctf of candTfs) {
+        const cSec = TF_SEC[ctf];
+        if (cur % cSec !== 0 || cur + cSec > nEnd) continue;
+        const barBySym = readAllAt(ctf, cur);
+        if (barBySym) {
+          slices.push({ barEndSec: cur + cSec, stepTf: ctf, barBySym });
+          cur += cSec;
+          picked = true;
+          break;
+        }
+      }
+      if (!picked) {
+        // 遇到个别交易所缺口或某品种缺失时，寻找至少部分品种命中的最小粒度，否则跳过当前最小步长
+        let partialPicked = false;
+        for (let i = candTfs.length - 1; i >= 0; i--) {
+          const ctf = candTfs[i];
+          const cSec = TF_SEC[ctf];
+          if (cur % cSec !== 0 || cur + cSec > nEnd) continue;
+          const barBySym = {};
+          let any = false;
+          for (const s of syms) {
+            const b = findBarAtOpenTime(readTfBars(tfStore, ctf, s), cur);
+            if (b) { barBySym[s] = b; any = true; }
+          }
+          if (any) {
+            slices.push({ barEndSec: cur + cSec, stepTf: ctf, barBySym });
+            cur += cSec;
+            partialPicked = true;
+            break;
+          }
+        }
+        if (!partialPicked) {
+          const minStep = candTfs.length ? TF_SEC[candTfs[candTfs.length - 1]] : M15_SEC;
+          cur = Math.min(nEnd, cur + minStep);
+        }
+      }
+    }
+    return slices;
+  }
+
+  /**
+   * 局中多周期统一因果帧构建器：
+   * 支持在 4H / 1H / 15m 间任意切换并严格以 cursorEndSec 为截止时钟，保证全图/均线/MACD/ATR/Swing/1D 100% 零未来函数。
+   */
+  function buildMultiTfCausalFrame(drill, cursorEndSec, opts = {}) {
+    const symbols = normalizeSelectedSymbols(drill.symbols);
+    const baseTf = drill.baseTf || drill.tf || '1H';
+    const baseTfSec = TF_SEC[baseTf] || H1_SEC;
+    const viewTf = (opts.viewTf && TF_SEC[opts.viewTf]) ? opts.viewTf : baseTf;
+    const viewTfSec = TF_SEC[viewTf] || H1_SEC;
+    const revealed = !!opts.revealed;
+    const maPeriods = parseMaPeriods(opts.maPeriods || DEFAULT_MA_PERIODS);
+    const showDailyCtx = opts.showDailyCtx !== false;
+    const includeMacd = !!opts.includeMacd;
+    const lookback = Number.isFinite(opts.lookback) ? opts.lookback : (drill.lookback || DEFAULT_LOOKBACK);
+    const warmup = Number.isFinite(opts.warmup) ? opts.warmup : (drill.warmup || DEFAULT_WARMUP);
+
+    // 兼容仅含旧字段（无 tfStore）的 drill 对象
+    const tfStore = drill.tfStore || {
+      [baseTf]: { tf: baseTf, tfSec: baseTfSec, barsBySym: drill.aligned || {}, timeline: drill.timeline || [], aligned: drill.aligned || {} },
+    };
+
+    const startEndSec = Number.isFinite(drill.startEndSec)
+      ? drill.startEndSec
+      : ((drill.timeline?.[drill.startIdx] ?? 0) + baseTfSec);
+    const maxBlindEnd = Number.isFinite(drill.endCapSec)
+      ? drill.endCapSec
+      : ((drill.timeline?.[Math.min((drill.timeline?.length || 1) - 1, (drill.startIdx || 0) + (drill.forward || DEFAULT_FORWARD))] ?? startEndSec) + baseTfSec);
+    const maxRevealEnd = Number.isFinite(drill.revealEndSec)
+      ? drill.revealEndSec
+      : ((drill.timeline?.[Math.min((drill.timeline?.length || 1) - 1, (drill.startIdx || 0) + (drill.forward || DEFAULT_FORWARD) + (drill.tail ?? DEFAULT_TAIL))] ?? maxBlindEnd) + baseTfSec);
+
+    const clampedClock = Math.max(startEndSec, Math.min(maxBlindEnd, Number(cursorEndSec) || startEndSec));
+    const evalClock = revealed
+      ? Math.max(startEndSec, Math.min(maxRevealEnd, Number.isFinite(opts.revealedEndSec) ? opts.revealedEndSec : maxRevealEnd))
+      : clampedClock;
+
+    const anchorSym = symbols.includes('BTC') ? 'BTC' : symbols[0];
+    const perSym = {};
+    let anchorStartIdx = 0;
+    let anchorVisStartIdx = 0;
+    let anchorCutIdx = 0;
+    let anchorT0BarTime = Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
+    let anchorCursorTime = anchorT0BarTime;
+
+    for (const s of symbols) {
+      const causalBars = synthesizeCausalTfSeries(tfStore, s, viewTf, evalClock);
+      const cutIdx = causalBars.length - 1;
+      if (cutIdx < 0) {
+        const fallbackPx = drill.t0CloseBySym?.[s] || 0;
+        const dummy = { time: anchorT0BarTime, open: fallbackPx, high: fallbackPx, low: fallbackPx, close: fallbackPx, volume: 0, forming: false };
+        perSym[s] = {
+          sym: s, candles: [], causalBars: [], causalCutIdx: -1,
+          ma: {}, macd: null, atr14: null, swing: null,
+          curBar: dummy, clockClose: fallbackPx,
+          t0Close: fallbackPx, pctFromT0: 0, rsVsAnchor: 0, sparkPct: [], dailyCtx: null,
+          t0Idx: -1, visStartIdx: 0, t0BarTime: anchorT0BarTime,
+        };
+        continue;
+      }
+
+      const t0Idx = mapTimestampToBarIdx(startEndSec - 1, causalBars, viewTfSec);
+      const clockIdx = revealed
+        ? Math.max(0, mapTimestampToBarIdx(clampedClock - 1, causalBars, viewTfSec))
+        : cutIdx;
+      const visStartIdx = t0Idx >= 0
+        ? Math.max(0, t0Idx - lookback)
+        : Math.max(0, Math.min(warmup, causalBars.length - lookback));
+
+      const candles = [];
+      for (let i = visStartIdx; i <= cutIdx; i++) {
+        const b = causalBars[i];
+        candles.push({
+          time: b.time,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+          forming: !!b.forming,
+        });
+      }
+
+      const ma = {};
+      for (const p of maPeriods) ma[p] = computeCausalSMA(causalBars, cutIdx, visStartIdx, p);
+      const macd = includeMacd ? computeCausalMACD(causalBars, cutIdx, visStartIdx) : null;
+      const atr14 = computeCausalATR(causalBars, cutIdx, 14);
+      const swing = computeCausalSwing(causalBars, cutIdx, 12);
+
+      const curBar = causalBars[cutIdx];
+      const clockBar = causalBars[clockIdx] || curBar;
+      const t0Close = Number.isFinite(drill.t0CloseBySym?.[s])
+        ? drill.t0CloseBySym[s]
+        : (t0Idx >= 0 ? causalBars[t0Idx].close : curBar.close);
+      const pctFromT0 = (evalClock >= startEndSec && t0Close > 0)
+        ? ((curBar.close - t0Close) / t0Close) * 100
+        : 0;
+
+      // 归一化走势 Sparkline：当前周期覆盖 T0 时直接采样，否则回退到 baseTf 因果序列保证完整 T0 → 当前轨迹
+      const sparkPct = [];
+      if (t0Close > 0 && evalClock >= startEndSec) {
+        if (t0Idx >= 0 && cutIdx >= t0Idx) {
+          for (let i = t0Idx; i <= cutIdx; i++) {
+            sparkPct.push(+(((causalBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
+          }
+        } else {
+          const baseBars = synthesizeCausalTfSeries(tfStore, s, baseTf, evalClock);
+          const bT0 = mapTimestampToBarIdx(startEndSec - 1, baseBars, baseTfSec);
+          if (bT0 >= 0) {
+            for (let i = bT0; i < baseBars.length; i++) {
+              sparkPct.push(+(((baseBars[i].close - t0Close) / t0Close) * 100).toFixed(3));
+            }
+          }
+        }
+      }
+
+      const dailyCtx = showDailyCtx
+        ? buildCausalDailyContext(causalBars, cutIdx, drill.dailyBySym?.[s])
+        : null;
+
+      const t0BarTime = t0Idx >= 0 ? causalBars[t0Idx].time : Math.floor((startEndSec - 1) / viewTfSec) * viewTfSec;
+      if (s === anchorSym) {
+        anchorStartIdx = t0Idx >= 0 ? t0Idx : visStartIdx;
+        anchorVisStartIdx = visStartIdx;
+        anchorCutIdx = cutIdx;
+        anchorT0BarTime = t0BarTime;
+        anchorCursorTime = curBar.time;
+      }
+
+      perSym[s] = {
+        sym: s,
+        candles,
+        causalBars,
+        causalCutIdx: cutIdx,
+        ma,
+        macd,
+        atr14,
+        swing,
+        curBar: { ...curBar },
+        clockClose: clockBar.close,
+        t0Close,
+        pctFromT0: +pctFromT0.toFixed(2),
+        rsVsAnchor: 0,
+        sparkPct,
+        dailyCtx,
+        t0Idx,
+        visStartIdx,
+        t0BarTime,
+      };
+    }
+
+    const anchorPct = perSym[anchorSym]?.pctFromT0 ?? 0;
+    for (const s of symbols) {
+      perSym[s].rsVsAnchor = +(perSym[s].pctFromT0 - anchorPct).toFixed(2);
+    }
+
+    const elapsedSec = Math.max(0, clampedClock - startEndSec);
+    const totalSpanSec = Math.max(baseTfSec, maxBlindEnd - startEndSec);
+    const viewStep = Math.floor(elapsedSec / viewTfSec);
+    const viewMaxStep = Math.max(1, Math.round(totalSpanSec / viewTfSec));
+    const baseStep = Math.round(elapsedSec / baseTfSec);
+    const baseMaxStep = Math.max(1, Math.round(totalSpanSec / baseTfSec));
+    const progressFrac = Math.min(1, elapsedSec / totalSpanSec);
+    const isForming = symbols.some(s => !!perSym[s]?.curBar?.forming);
+
+    return {
+      symbols,
+      anchorSym,
+      tf: viewTf,
+      tfSec: viewTfSec,
+      baseTf,
+      baseTfSec,
+      visStartIdx: anchorVisStartIdx,
+      startIdx: anchorStartIdx,
+      cutIdx: anchorCutIdx,
+      step: viewStep,
+      maxStep: viewMaxStep,
+      baseStep,
+      baseMaxStep,
+      elapsedSec,
+      totalSpanSec,
+      progressFrac,
+      isForming,
+      cursorTime: anchorCursorTime,
+      startTime: anchorT0BarTime,
+      t0BarTime: anchorT0BarTime,
+      startEndSec,
+      clockEndSec: clampedClock,
+      cursorEndSec: evalClock,
+      revealed,
+      perSym,
+    };
+  }
+
+
   // ==================== 5. 多品种并发模拟交易引擎 (Portfolio) ====================
 
   const STOP_TIER_ORDER = ['bar', 'swing', 'atr'];
@@ -1230,7 +1677,7 @@
       return { eq, cf };
     }
 
-    function openPosition({ sym, tf, side, price, t, step = 0, capital, leverage = 5, stop = null, tp = null, tags = [], logic = '' }) {
+    function openPosition({ sym, tf, side, price, t, clockEndSec = null, step = 0, capital, leverage = 5, stop = null, tp = null, tags = [], logic = '' }) {
       const s = String(sym || '').toUpperCase();
       if (!SYMBOLS[s]) return { ok: false, error: '无效品种' };
       const sd = side === '空' ? '空' : '多';
@@ -1257,6 +1704,7 @@
       cfBalance = +(cfBalance - useCap).toFixed(6);
 
       const cleanTags = Array.isArray(tags) ? [...new Set(tags.map(x => String(x).trim()).filter(Boolean))] : [];
+      const openClk = Number.isFinite(clockEndSec) ? Number(clockEndSec) : null;
       const pos = {
         id: posSeq++,
         sym: s,
@@ -1267,16 +1715,17 @@
         r0: null,
         maxR: null,
         openedTs: t,
+        openedClockEndSec: openClk,
         openedStep: step,
         tags: { entry: cleanTags, exit: [] },
-        entries: [{ t, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '').trim() }],
+        entries: [{ t, clockEndSec: openClk, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '').trim() }],
       };
       ensurePosRisk(pos);
       positions.push(pos);
       return { ok: true, pos };
     }
 
-    function addPosition(posId, { price, t, step = 0, capital, leverage, logic = '浮盈加仓' }) {
+    function addPosition(posId, { price, t, clockEndSec = null, step = 0, capital, leverage, logic = '浮盈加仓' }) {
       const pos = positions.find(p => p.id === posId);
       if (!pos) return { ok: false, error: '持仓不存在' };
       const px = Number(price);
@@ -1287,8 +1736,9 @@
       if (cap > budget.avail + 1e-6) return { ok: false, error: `加仓额超出可用浮盈预算（可加 ${budget.avail.toFixed(1)}U）` };
       const lev = Math.max(1, Math.min(50, Number(leverage) || pos.entries[0].leverage));
       const useCap = Math.min(cap, budget.avail);
+      const addClk = Number.isFinite(clockEndSec) ? Number(clockEndSec) : null;
       // 浮盈加仓不从可用余额划扣（与 05-journal.js 口径完全一致）
-      pos.entries.push({ t, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '浮盈加仓').trim() });
+      pos.entries.push({ t, clockEndSec: addClk, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '浮盈加仓').trim() });
       hadAdds = true;
       return { ok: true, pos };
     }
@@ -1326,7 +1776,7 @@
       return moved;
     }
 
-    function closePosition(posId, { price, t, step = 0, ratio = 1, reason = '手动平仓', exitTags = [], capLossAtMargin = false }) {
+    function closePosition(posId, { price, t, clockEndSec = null, step = 0, ratio = 1, reason = '手动平仓', exitTags = [], capLossAtMargin = false }) {
       const idx = positions.findIndex(p => p.id === posId);
       if (idx < 0) return { ok: false, error: '持仓不存在' };
       const pos = positions[idx];
@@ -1359,6 +1809,7 @@
       addPnlRealized = +(addPnlRealized + addPnl).toFixed(2);
 
       const cleanExitTags = Array.isArray(exitTags) ? [...new Set(exitTags.map(x => String(x).trim()).filter(Boolean))] : [];
+      const exitClk = Number.isFinite(clockEndSec) ? Number(clockEndSec) : null;
       const row = {
         pid: pos.id,
         symbol: pos.sym,
@@ -1366,9 +1817,11 @@
         side: pos.side,
         entry: +avgEntry.toFixed(calcPrecision(avgEntry)),
         entry_ts: pos.openedTs,
+        entry_clock_end_sec: pos.openedClockEndSec ?? null,
         entry_time: fmtBjt(pos.openedTs, true),
         exit_price: +px.toFixed(calcPrecision(px)),
         exit_ts: t,
+        exit_clock_end_sec: exitClk,
         exit_time: fmtBjt(t, true),
         step,
         ratio: +frac.toFixed(4),
@@ -1408,7 +1861,8 @@
      * - 单仓盘中浮亏 >= 保证金触发单仓强平；
      * - 账户总净值 <= 0 触发整体爆仓。
      */
-    function onBarAdvance(barBySym, step) {
+    function onBarAdvance(barBySym, step, opts = {}) {
+      const clk = Number.isFinite(opts?.clockEndSec) ? Number(opts.clockEndSec) : null;
       const events = [];
       // 复制 ID 列表，防止遍历中平仓修改原数组
       const ids = positions.map(p => p.id);
@@ -1435,7 +1889,7 @@
           const eps = Math.max(1e-9, avg * 1e-6);
           const isBe = isLong ? pos.stop >= avg - eps : pos.stop <= avg + eps;
           const res = closePosition(pos.id, {
-            price: fillPx, t: bar.time, step, ratio: 1,
+            price: fillPx, t: bar.time, clockEndSec: clk, step, ratio: 1,
             reason: isBe ? '保本/移动止损离场' : '触发止损',
             exitTags: [isBe ? '推保本离场' : '触发止损'],
             capLossAtMargin: true,
@@ -1451,7 +1905,7 @@
           const rBest = posRAt(pos, fillPx);
           if (rBest != null && (pos.maxR == null || rBest > pos.maxR)) pos.maxR = rBest;
           const res = closePosition(pos.id, {
-            price: fillPx, t: bar.time, step, ratio: 1,
+            price: fillPx, t: bar.time, clockEndSec: clk, step, ratio: 1,
             reason: '触发止盈',
             exitTags: ['目标位止盈'],
           });
@@ -1464,7 +1918,7 @@
         const margin = posMarginOf(pos);
         if (posPnlAt(pos, worstPx) <= -margin) {
           const res = closePosition(pos.id, {
-            price: worstPx, t: bar.time, step, ratio: 1,
+            price: worstPx, t: bar.time, clockEndSec: clk, step, ratio: 1,
             reason: '单仓爆仓强平',
             exitTags: ['触发止损'],
             capLossAtMargin: true,
@@ -1490,7 +1944,7 @@
           const b = barBySym?.[p.sym];
           const px = b ? b.close : posAvgEntryOf(p);
           const res = closePosition(p.id, {
-            price: px, t: b?.time ?? p.openedTs, step, ratio: 1,
+            price: px, t: b?.time ?? p.openedTs, clockEndSec: clk, step, ratio: 1,
             reason: '账户爆仓结算', exitTags: ['触发止损'], capLossAtMargin: true,
           });
           if (res.ok) events.push({ kind: 'liq_acct', sym: p.sym, trade: res.trade });
@@ -1502,14 +1956,15 @@
       return { events, equity: pt.eq, cfEquity: pt.cf, liquidated };
     }
 
-    function settleAll(barBySym, step, reason = '练习结束结算') {
+    function settleAll(barBySym, step, reason = '练习结束结算', opts = {}) {
+      const clk = Number.isFinite(opts?.clockEndSec) ? Number(opts.clockEndSec) : null;
       const settled = [];
       while (positions.length) {
         const p = positions[0];
         const b = barBySym?.[p.sym];
         const px = b ? b.close : posAvgEntryOf(p);
         const res = closePosition(p.id, {
-          price: px, t: b?.time ?? p.openedTs, step, ratio: 1, reason,
+          price: px, t: b?.time ?? p.openedTs, clockEndSec: clk, step, ratio: 1, reason,
         });
         if (res.ok) settled.push(res.trade);
       }
@@ -1841,6 +2296,8 @@
     computeEraBounds, pickDailyAnchors, scoreCandidateWindow, pickDrillStartIndex,
     computeCausalSMA, computeCausalMACD, computeCausalATR, computeCausalSwing,
     buildCausalDailyContext, buildCausalFrame,
+    mapTimestampToBarIdx, mapTimestampToBarTime, synthesizeCausalTfSeries,
+    computeNextStepClock, collectStepSliceBars, buildMultiTfCausalFrame,
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio,

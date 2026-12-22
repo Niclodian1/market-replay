@@ -518,3 +518,302 @@ test('15. alignSymbolOntoTimeline: 局中无感叠加品种的对齐、单缺口
   assert.ok(bad.matchedRatio < 0.9);
 });
 
+function aggregateExactBars(finerBars, bucketSec) {
+  const out = [];
+  let cur = null;
+  for (const b of finerBars) {
+    const bk = Math.floor(b.time / bucketSec) * bucketSec;
+    if (!cur || cur.time !== bk) {
+      if (cur) out.push(cur);
+      cur = { time: bk, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume };
+    } else {
+      cur.high = Math.max(cur.high, b.high);
+      cur.low = Math.min(cur.low, b.low);
+      cur.close = b.close;
+      cur.volume += b.volume;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+test('16. synthesizeCausalTfSeries & buildMultiTfCausalFrame: 15m/1H/4H 切换严格零未来函数与未收盘柱精准合成', () => {
+  // 生成 12 天（1152 根 15m），精确聚合出 1H (288 根) 与 4H (72 根)
+  const baseT = Math.floor(Date.UTC(2024, 5, 1, 0, 0, 0) / 1000);
+  const btc15m = genSeries(baseT, 1152, Core.M15_SEC, 68000, 0.00015, 0.004);
+  const eth15m = genSeries(baseT, 1152, Core.M15_SEC, 3800, 0.00012, 0.005);
+  const btc1h = aggregateExactBars(btc15m, Core.H1_SEC);
+  const eth1h = aggregateExactBars(eth15m, Core.H1_SEC);
+  const btc4h = aggregateExactBars(btc15m, Core.H4_SEC);
+  const eth4h = aggregateExactBars(eth15m, Core.H4_SEC);
+  const dailyStart = baseT - 150 * Core.DAY_SEC;
+  const dailyClean = {
+    BTC: genDaily(dailyStart, 180, 62000),
+    ETH: genDaily(dailyStart, 180, 3400),
+  };
+
+  // 选定 mid-4H 且 mid-1H 的模拟时钟：第 8 天 13:15 UTC（12:00 4H 柱与 13:00 1H 柱均未收盘！）
+  const startEndSec = baseT + 6 * Core.DAY_SEC;
+  const cursorEndSec = baseT + 8 * Core.DAY_SEC + 13 * Core.H1_SEC + Core.M15_SEC;
+  const endCapSec = baseT + 10 * Core.DAY_SEC;
+  const revealEndSec = baseT + 11 * Core.DAY_SEC;
+
+  const makeDrill = (b15, b1h, b4h, dailyBySym) => ({
+    symbols: ['BTC', 'ETH'],
+    baseTf: '1H',
+    baseTfSec: Core.H1_SEC,
+    tf: '1H',
+    tfSec: Core.H1_SEC,
+    startEndSec,
+    endCapSec,
+    revealEndSec,
+    t0CloseBySym: { BTC: b1h.BTC[143].close, ETH: b1h.ETH[143].close },
+    tfStore: {
+      '15m': { tf: '15m', tfSec: Core.M15_SEC, barsBySym: b15 },
+      '1H':  { tf: '1H',  tfSec: Core.H1_SEC,  barsBySym: b1h },
+      '4H':  { tf: '4H',  tfSec: Core.H4_SEC,  barsBySym: b4h },
+    },
+    dailyBySym,
+    lookback: 40,
+    forward: 96,
+    tail: 24,
+    warmup: 60,
+  });
+
+  const cleanDrill = makeDrill(
+    { BTC: btc15m, ETH: eth15m },
+    { BTC: btc1h, ETH: eth1h },
+    { BTC: btc4h, ETH: eth4h },
+    dailyClean,
+  );
+
+  // 暴力篡改所有 >= cursorEndSec 的未来 K 线（包括包含未收盘尾段的 13:00 1H 与 12:00 4H 原始完整柱与当日 1D 柱）
+  const poisonAfter = (arr, stepSec) => arr.map(b => (
+    b.time + stepSec > cursorEndSec
+      ? { ...b, open: 123456, high: 999999, low: 1, close: 777777, volume: 9e9 }
+      : { ...b }
+  ));
+  const curDayOpen = Math.floor((cursorEndSec - 1) / Core.DAY_SEC) * Core.DAY_SEC;
+  const dailyPoison = {
+    BTC: dailyClean.BTC.map(b => b.time >= curDayOpen ? { ...b, high: 999999, low: 1, close: 888888 } : { ...b }),
+    ETH: dailyClean.ETH.map(b => b.time >= curDayOpen ? { ...b, high: 999999, low: 1, close: 888888 } : { ...b }),
+  };
+  const poisonDrill = makeDrill(
+    { BTC: poisonAfter(btc15m, Core.M15_SEC), ETH: poisonAfter(eth15m, Core.M15_SEC) },
+    { BTC: poisonAfter(btc1h, Core.H1_SEC),   ETH: poisonAfter(eth1h, Core.H1_SEC) },
+    { BTC: poisonAfter(btc4h, Core.H4_SEC),   ETH: poisonAfter(eth4h, Core.H4_SEC) },
+    dailyPoison,
+  );
+
+  // 验证三个查看周期在暴力篡改未来数据后均比特级完全一致
+  const frames = {};
+  for (const viewTf of ['15m', '1H', '4H']) {
+    const fClean = Core.buildMultiTfCausalFrame(cleanDrill, cursorEndSec, { viewTf, includeMacd: true });
+    const fPoison = Core.buildMultiTfCausalFrame(poisonDrill, cursorEndSec, { viewTf, includeMacd: true });
+    assert.deepEqual(fClean, fPoison, `viewTf=${viewTf} must have ZERO lookahead`);
+    frames[viewTf] = fClean;
+  }
+
+  // 三周期当前最新价必须严格一致
+  assert.equal(frames['15m'].perSym.BTC.curBar.close, frames['1H'].perSym.BTC.curBar.close);
+  assert.equal(frames['15m'].perSym.BTC.curBar.close, frames['4H'].perSym.BTC.curBar.close);
+  assert.equal(frames['15m'].perSym.ETH.curBar.close, frames['4H'].perSym.ETH.curBar.close);
+
+  // forming 标记校验：15m 对齐收盘(false)，1H 与 4H 处于未收盘桶中(true)
+  assert.equal(frames['15m'].perSym.BTC.curBar.forming, false);
+  assert.equal(frames['1H'].perSym.BTC.curBar.forming, true);
+  assert.equal(frames['4H'].perSym.BTC.curBar.forming, true);
+  assert.equal(frames['4H'].isForming, true);
+
+  // 核对 4H 未收盘合成柱的 OHLCV 严格等于 [12:00, 13:15) 的 5 根 15m 柱聚合值
+  const bucket4hOpen = baseT + 8 * Core.DAY_SEC + 12 * Core.H1_SEC;
+  const sub5 = btc15m.filter(b => b.time >= bucket4hOpen && b.time + Core.M15_SEC <= cursorEndSec);
+  assert.equal(sub5.length, 5);
+  const f4 = frames['4H'].perSym.BTC.curBar;
+  assert.equal(f4.time, bucket4hOpen);
+  assert.equal(f4.open, sub5[0].open);
+  assert.equal(f4.high, Math.max(...sub5.map(b => b.high)));
+  assert.equal(f4.low, Math.min(...sub5.map(b => b.low)));
+  assert.equal(f4.close, sub5[sub5.length - 1].close);
+  assert.equal(f4.volume, sub5.reduce((s, b) => s + b.volume, 0));
+
+  // 1D 日内因果背景跨 15m / 1H / 4H 完全一致
+  assert.deepEqual(frames['15m'].perSym.BTC.dailyCtx, frames['1H'].perSym.BTC.dailyCtx);
+  assert.deepEqual(frames['15m'].perSym.BTC.dailyCtx, frames['4H'].perSym.BTC.dailyCtx);
+});
+
+test('17. computeNextStepClock: 推进步长跟随查看周期、半截大周期补齐收盘与盲测终点封顶', () => {
+  const day = Math.floor(Date.UTC(2024, 6, 1, 0, 0, 0) / 1000);
+  const t1200 = day + 12 * Core.H1_SEC;
+  const t1315 = day + 13 * Core.H1_SEC + Core.M15_SEC;
+  const t1400 = day + 14 * Core.H1_SEC;
+  const t1500 = day + 15 * Core.H1_SEC;
+  const t1600 = day + 16 * Core.H1_SEC;
+  const t2000 = day + 20 * Core.H1_SEC;
+
+  // 对齐边界正常按当前查看周期推进
+  assert.equal(Core.computeNextStepClock(t1200, Core.M15_SEC), t1200 + Core.M15_SEC);
+  assert.equal(Core.computeNextStepClock(t1200, Core.H1_SEC), day + 13 * Core.H1_SEC);
+  assert.equal(Core.computeNextStepClock(t1200, Core.H4_SEC), t1600);
+
+  // 未收盘半截柱（13:15）切到 4H 点下一根 -> 先补齐当前 4H 柱至 16:00，再点一次推到 20:00
+  assert.equal(Core.computeNextStepClock(t1315, Core.H4_SEC), t1600);
+  assert.equal(Core.computeNextStepClock(t1600, Core.H4_SEC), t2000);
+
+  // 未收盘半截柱（13:15）切到 1H 点下一根 -> 先补齐当前 1H 柱至 14:00
+  assert.equal(Core.computeNextStepClock(t1315, Core.H1_SEC), t1400);
+
+  // 盲测终点（15:00）封顶，不跨过 endCapSec
+  assert.equal(Core.computeNextStepClock(t1200, Core.H4_SEC, t1500), t1500);
+  assert.equal(Core.computeNextStepClock(t1500, Core.H4_SEC, t1500), t1500);
+});
+
+test('18. collectStepSliceBars + Portfolio: 13:15 开多后切 4H 步进严防 12:15 历史低点触发幽灵止损', () => {
+  const day = Math.floor(Date.UTC(2024, 7, 1, 0, 0, 0) / 1000);
+  const t1200 = day + 12 * Core.H1_SEC;
+  const t1315 = day + 13 * Core.H1_SEC + Core.M15_SEC;
+  const t1600 = day + 16 * Core.H1_SEC;
+
+  // 构造 12:00 ~ 16:00 的 16 根 15m 柱：
+  // - 12:15 (idx=1) 暴跌插针到 58000（发生在开仓前！）
+  // - 13:00 (idx=4, 收盘时刻 13:15) 收在 60000
+  // - 13:15 ~ 16:00 (idx=5..15) 全程维持在 >= 59600 并最终拉升到 61200
+  const bars15m = [];
+  for (let i = 0; i < 16; i++) {
+    const time = t1200 + i * Core.M15_SEC;
+    if (i === 1) {
+      bars15m.push({ time, open: 59800, high: 59900, low: 58000, close: 59500, volume: 500 });
+    } else if (i === 4) {
+      bars15m.push({ time, open: 59900, high: 60100, low: 59850, close: 60000, volume: 300 });
+    } else if (i > 4) {
+      const c = 60000 + (i - 4) * 100 + (i === 15 ? 100 : 0);
+      bars15m.push({ time, open: c - 100, high: c + 80, low: Math.max(59600, c - 150), close: c, volume: 200 });
+    } else {
+      bars15m.push({ time, open: 59800, high: 60000, low: 59600, close: 59850, volume: 200 });
+    }
+  }
+  const bars1h = aggregateExactBars(bars15m, Core.H1_SEC);
+  const bars4h = aggregateExactBars(bars15m, Core.H4_SEC);
+  // 确认整根 4H 柱的 low 确实是 58000（如果直接拿整根 4H 撮合必会误打 59000 止损！）
+  assert.equal(bars4h[0].low, 58000);
+
+  const tfStore = {
+    '15m': { tf: '15m', tfSec: Core.M15_SEC, barsBySym: { BTC: bars15m } },
+    '1H':  { tf: '1H',  tfSec: Core.H1_SEC,  barsBySym: { BTC: bars1h } },
+    '4H':  { tf: '4H',  tfSec: Core.H4_SEC,  barsBySym: { BTC: bars4h } },
+  };
+
+  // 用户在 13:15 开多 @ 60000，止损 59000
+  const pf = Core.createPortfolio({ capital0: 10000 });
+  const openRes = pf.openPosition({
+    sym: 'BTC', tf: '15m', side: '多', price: 60000,
+    t: bars15m[4].time, clockEndSec: t1315, step: 0,
+    capital: 2000, leverage: 5, stop: 59000,
+  });
+  assert.equal(openRes.ok, true);
+
+  // 切到 4H 点下一根：补齐 [13:15, 16:00)
+  const slices = Core.collectStepSliceBars(tfStore, ['BTC'], t1315, t1600, '4H');
+  assert.ok(slices.length >= 3);
+  // 严格校验无任何切片早于 13:15 且无缝衔接至 16:00
+  assert.equal(slices[0].barBySym.BTC.time, t1315);
+  assert.equal(slices[slices.length - 1].barEndSec, t1600);
+
+  for (const sl of slices) {
+    const r = pf.onBarAdvance(sl.barBySym, 1, { clockEndSec: sl.barEndSec });
+    assert.equal(r.events.length, 0, 'Must NOT trigger phantom stop from pre-entry 12:15 dip');
+  }
+  assert.equal(pf.positions.length, 1);
+  assert.equal(pf.closedTrades.length, 0);
+  const finalEq = pf.equityAt({ BTC: bars15m[15].close }).eq;
+  assert.ok(finalEq > 10000);
+
+  // 反向验证：若 14:30 确实跌破 59000，则在增量切片中精准止损并记录准确 exit_clock_end_sec
+  const bars15mHit = bars15m.map((b, idx) => idx === 10 ? { ...b, low: 58900, close: 59100 } : { ...b });
+  const tfStoreHit = {
+    '15m': { tf: '15m', tfSec: Core.M15_SEC, barsBySym: { BTC: bars15mHit } },
+    '4H':  { tf: '4H',  tfSec: Core.H4_SEC,  barsBySym: { BTC: aggregateExactBars(bars15mHit, Core.H4_SEC) } },
+  };
+  const pf2 = Core.createPortfolio({ capital0: 10000 });
+  pf2.openPosition({
+    sym: 'BTC', tf: '15m', side: '多', price: 60000,
+    t: bars15mHit[4].time, clockEndSec: t1315, step: 0,
+    capital: 2000, leverage: 5, stop: 59000,
+  });
+  const hitSlices = Core.collectStepSliceBars(tfStoreHit, ['BTC'], t1315, t1600, '4H');
+  let stopEvent = null;
+  for (const sl of hitSlices) {
+    const r = pf2.onBarAdvance(sl.barBySym, 1, { clockEndSec: sl.barEndSec });
+    if (r.events.length) { stopEvent = r.events[0]; break; }
+  }
+  assert.ok(stopEvent);
+  assert.equal(stopEvent.kind, 'stop');
+  assert.equal(stopEvent.trade.exit_clock_end_sec, bars15mHit[10].time + Core.M15_SEC);
+});
+
+test('19. mapTimestampToBarTime: 交易与标记跨 4H / 1H / 15m 精准映射（避免 4H 开仓切 15m 偏移 3h45m）', () => {
+  const day = Math.floor(Date.UTC(2024, 8, 1, 0, 0, 0) / 1000);
+  const bars15m = genSeries(day, 96, Core.M15_SEC, 50000);
+  const bars1h = aggregateExactBars(bars15m, Core.H1_SEC);
+  const bars4h = aggregateExactBars(bars15m, Core.H4_SEC);
+
+  // 场景 A：在 4H 图上于 12:00 柱收盘时刻（clockEndSec = 16:00）开多
+  const clk1600 = day + 16 * Core.H1_SEC;
+  assert.equal(Core.mapTimestampToBarTime(clk1600 - 1, bars4h, Core.H4_SEC), day + 12 * Core.H1_SEC);
+  assert.equal(Core.mapTimestampToBarTime(clk1600 - 1, bars1h, Core.H1_SEC), day + 15 * Core.H1_SEC);
+  assert.equal(Core.mapTimestampToBarTime(clk1600 - 1, bars15m, Core.M15_SEC), day + 15 * Core.H1_SEC + 3 * Core.M15_SEC);
+
+  // 场景 B：在 15m 图上于 13:15 收盘时刻开多 -> 映射到 15m=13:00, 1H=13:00, 4H=12:00
+  const clk1315 = day + 13 * Core.H1_SEC + Core.M15_SEC;
+  assert.equal(Core.mapTimestampToBarTime(clk1315 - 1, bars15m, Core.M15_SEC), day + 13 * Core.H1_SEC);
+  assert.equal(Core.mapTimestampToBarTime(clk1315 - 1, bars1h, Core.H1_SEC), day + 13 * Core.H1_SEC);
+  assert.equal(Core.mapTimestampToBarTime(clk1315 - 1, bars4h, Core.H4_SEC), day + 12 * Core.H1_SEC);
+
+  // 越界时间戳返回 null
+  assert.equal(Core.mapTimestampToBarTime(day - 60, bars1h, Core.H1_SEC), null);
+  assert.equal(Core.mapTimestampToBarTime(day + 25 * Core.H1_SEC, bars1h, Core.H1_SEC), null);
+});
+
+test('20. buildMultiTfCausalFrame: 揭示后全周期展开赛后走势且保持基准 t0Close 恒定', () => {
+  const baseT = Math.floor(Date.UTC(2024, 9, 1, 0, 0, 0) / 1000);
+  const btc15m = genSeries(baseT, 960, Core.M15_SEC, 63000, 0.0002, 0.003);
+  const btc1h = aggregateExactBars(btc15m, Core.H1_SEC);
+  const btc4h = aggregateExactBars(btc15m, Core.H4_SEC);
+  const startEndSec = baseT + 4 * Core.DAY_SEC;
+  const cursorEndSec = baseT + 6 * Core.DAY_SEC;
+  const endCapSec = baseT + 8 * Core.DAY_SEC;
+  const revealEndSec = baseT + 9 * Core.DAY_SEC;
+  const fixedT0 = btc1h[95].close;
+
+  const drill = {
+    symbols: ['BTC'],
+    baseTf: '1H',
+    baseTfSec: Core.H1_SEC,
+    startEndSec,
+    endCapSec,
+    revealEndSec,
+    t0CloseBySym: { BTC: fixedT0 },
+    tfStore: {
+      '15m': { tf: '15m', tfSec: Core.M15_SEC, barsBySym: { BTC: btc15m } },
+      '1H':  { tf: '1H',  tfSec: Core.H1_SEC,  barsBySym: { BTC: btc1h } },
+      '4H':  { tf: '4H',  tfSec: Core.H4_SEC,  barsBySym: { BTC: btc4h } },
+    },
+    lookback: 40,
+    forward: 96,
+    tail: 24,
+    warmup: 40,
+  };
+
+  const blind4h = Core.buildMultiTfCausalFrame(drill, cursorEndSec, { viewTf: '4H', revealed: false });
+  const rev4h = Core.buildMultiTfCausalFrame(drill, cursorEndSec, { viewTf: '4H', revealed: true });
+  const rev15m = Core.buildMultiTfCausalFrame(drill, cursorEndSec, { viewTf: '15m', revealed: true });
+
+  assert.equal(blind4h.perSym.BTC.curBar.time + Core.H4_SEC, cursorEndSec);
+  assert.equal(rev4h.perSym.BTC.curBar.time + Core.H4_SEC, revealEndSec);
+  assert.equal(rev15m.perSym.BTC.curBar.time + Core.M15_SEC, revealEndSec);
+  assert.equal(rev4h.perSym.BTC.t0Close, fixedT0);
+  assert.equal(rev15m.perSym.BTC.t0Close, fixedT0);
+  assert.equal(rev4h.perSym.BTC.curBar.close, rev15m.perSym.BTC.curBar.close);
+});
+
+

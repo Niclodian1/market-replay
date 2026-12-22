@@ -207,8 +207,11 @@
     dailyMem: Object.create(null), // sym -> daily bars[]
 
     // 当前练习局状态
-    drill: null,            // { symbols, tf, tfSec, timeline, aligned, dailyBySym, startIdx, lookback, forward, tail, warmup, era, topic, mode, source }
+    drill: null,            // { symbols, baseTf, baseTfSec, tf, tfSec, startEndSec, endCapSec, revealEndSec, t0CloseBySym, endCloseBySym, tfStore, visitedTfs, timeline, aligned, dailyBySym, startIdx, lookback, forward, tail, warmup, era, topic, mode, source }
     cursorIdx: 0,
+    cursorEndSec: 0,        // 统一因果模拟时钟（UTC 秒，严格已收盘截止时刻）
+    tfSwitchSeq: 0,         // 局中切周期并发防抖令牌
+    tfSwitching: false,
     revealed: false,
     archivedId: null,
     startWallTs: 0,
@@ -469,17 +472,52 @@
         });
 
         if (pick.ok) {
-          builtDrill = {
-            symbols: syms,
+          const effTail = Math.min(tail, Math.max(0, pick.tailAvail));
+          const tl = alignedData.timeline;
+          const startEndSec = tl[pick.startIdx] + tfSec;
+          const maxBlindIdx = Math.min(tl.length - 1, pick.startIdx + forward);
+          const maxRevealIdx = Math.min(tl.length - 1, pick.startIdx + forward + effTail);
+          const endCapSec = tl[maxBlindIdx] + tfSec;
+          const revealEndSec = tl[maxRevealIdx] + tfSec;
+          const t0CloseBySym = Object.create(null);
+          const barsBySym = Object.create(null);
+          const loadedStartBySym = Object.create(null);
+          const loadedEndBySym = Object.create(null);
+          for (const s of syms) {
+            t0CloseBySym[s] = alignedData.aligned[s][pick.startIdx].close;
+            const bArr = alignedData.aligned[s].slice();
+            barsBySym[s] = bArr;
+            loadedStartBySym[s] = bArr.length ? bArr[0].time : chunkStart;
+            loadedEndBySym[s] = bArr.length ? (bArr[bArr.length - 1].time + tfSec) : chunkEnd;
+          }
+          const tfStore = Object.create(null);
+          tfStore[tf] = {
             tf,
             tfSec,
-            timeline: alignedData.timeline,
+            barsBySym,
+            loadedStartBySym,
+            loadedEndBySym,
+          };
+          builtDrill = {
+            symbols: syms,
+            baseTf: tf,
+            baseTfSec: tfSec,
+            tf,
+            tfSec,
+            startEndSec,
+            endCapSec,
+            revealEndSec,
+            t0CloseBySym,
+            endCloseBySym: null,
+            tfStore,
+            visitedTfs: new Set([tf]),
+            timeline: tl,
             aligned: alignedData.aligned,
             dailyBySym,
             startIdx: pick.startIdx,
             lookback,
             forward,
-            tail: Math.min(tail, Math.max(0, pick.tailAvail)),
+            tail: effTail,
             warmup,
             era: ST.era,
             topic: ST.topic,
@@ -496,13 +534,21 @@
         throw new Error(lastErr || '未能拉取到足够完整的 K 线，请检查网络或切换时段重试');
       }
 
+      ST.tfSwitchSeq++;
+      ST.tfSwitching = false;
       ST.drill = builtDrill;
       ST.lastVisibleRange = null;
       const reviewSteps = Number(opts.reviewSession?.steps);
       ST.cursorIdx = opts.startRevealed && Number.isFinite(reviewSteps)
         ? Math.min(builtDrill.timeline.length - 1, builtDrill.startIdx + Math.max(0, reviewSteps))
         : builtDrill.startIdx;
+      ST.cursorEndSec = builtDrill.timeline[ST.cursorIdx] + builtDrill.baseTfSec;
       ST.revealed = !!opts.startRevealed;
+      if (ST.revealed) {
+        const endMap = Object.create(null);
+        for (const s of syms) endMap[s] = builtDrill.aligned[s][ST.cursorIdx].close;
+        builtDrill.endCloseBySym = endMap;
+      }
       ST.archivedId = opts.reviewSession?.id || null;
       ST.startWallTs = Date.now();
       ST.durSec = Number(opts.reviewSession?.durSec) || 0;
@@ -538,38 +584,298 @@
     }
   }
 
+  // ==================== 局中多周期按需缓存与无感切换 ====================
+
+  function getBaseStep(drill = ST.drill, clockEndSec = ST.cursorEndSec) {
+    if (!drill) return 0;
+    const baseSec = drill.baseTfSec || drill.tfSec || C().H1_SEC;
+    return Math.max(0, Math.round(((Number(clockEndSec) || drill.startEndSec) - drill.startEndSec) / baseSec));
+  }
+
+  function syncBaseCursorIdx() {
+    if (!ST.drill?.symbols?.length) return;
+    const d = ST.drill;
+    const refBars = d.aligned?.[d.symbols[0]] || [];
+    const idx = C().mapTimestampToBarIdx(ST.cursorEndSec - 1, refBars, d.baseTfSec);
+    if (idx >= 0) ST.cursorIdx = idx;
+  }
+
+  function getTfBucket(drill, tf) {
+    if (!drill.tfStore) drill.tfStore = Object.create(null);
+    if (!drill.tfStore[tf]) {
+      drill.tfStore[tf] = {
+        tf,
+        tfSec: C().TF_SEC[tf] || C().H1_SEC,
+        barsBySym: Object.create(null),
+        loadedStartBySym: Object.create(null),
+        loadedEndBySym: Object.create(null),
+      };
+    }
+    return drill.tfStore[tf];
+  }
+
+  function recordBucketBars(bucket, sym, bars, fetchStart, fetchEnd) {
+    const tfSec = bucket.tfSec;
+    const prev = bucket.barsBySym[sym] || [];
+    const merged = C().mergeBars(prev, bars || []);
+    bucket.barsBySym[sym] = merged;
+    const minT = merged.length ? Math.min(fetchStart, merged[0].time) : fetchStart;
+    const maxEnd = merged.length ? Math.max(fetchEnd, merged[merged.length - 1].time + tfSec) : fetchEnd;
+    bucket.loadedStartBySym[sym] = Number.isFinite(bucket.loadedStartBySym[sym])
+      ? Math.min(bucket.loadedStartBySym[sym], minT)
+      : minT;
+    bucket.loadedEndBySym[sym] = Number.isFinite(bucket.loadedEndBySym[sym])
+      ? Math.max(bucket.loadedEndBySym[sym], maxEnd)
+      : maxEnd;
+  }
+
+  function computeTfCoverageNeed(drill, targetTf, centerEndSec, sym, opts = {}) {
+    const tfSec = C().TF_SEC[targetTf] || C().H1_SEC;
+    const warmup = drill.warmup || C().DEFAULT_WARMUP;
+    const lookback = drill.lookback || C().DEFAULT_LOOKBACK;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const latestClosed = Math.floor(nowSec / tfSec) * tfSec;
+    const symInc = C().effectiveInceptionSec([sym]);
+    const maxCap = ST.mode === 'free'
+      ? latestClosed
+      : Math.min(latestClosed, drill.revealEndSec || drill.endCapSec || latestClosed);
+    const targetRightEnd = opts.revealed
+      ? Math.min(maxCap, Math.max(centerEndSec, drill.revealEndSec || centerEndSec))
+      : Math.min(maxCap, centerEndSec + 12 * tfSec);
+    const reqLeft = Math.max(symInc, centerEndSec - (warmup + lookback) * tfSec);
+    const reqRight = Math.max(centerEndSec, targetRightEnd);
+    return { tfSec, warmup, lookback, symInc, maxCap, latestClosed, reqLeft, reqRight };
+  }
+
+  function isTfSymCovered(drill, targetTf, centerEndSec, sym, opts = {}) {
+    const bucket = drill?.tfStore?.[targetTf];
+    if (!bucket || !Array.isArray(bucket.barsBySym?.[sym]) || !bucket.barsBySym[sym].length) return false;
+    const { tfSec, symInc, maxCap, reqLeft, reqRight } = computeTfCoverageNeed(drill, targetTf, centerEndSec, sym, opts);
+    const lStart = bucket.loadedStartBySym?.[sym];
+    const lEnd = bucket.loadedEndBySym?.[sym];
+    if (!Number.isFinite(lStart) || !Number.isFinite(lEnd)) return false;
+    const leftOk = lStart <= reqLeft + 4 * tfSec || lStart <= symInc + 4 * tfSec;
+    const rightOk = lEnd >= reqRight - 2 * tfSec || lEnd >= maxCap - 2 * tfSec;
+    return leftOk && rightOk;
+  }
+
+  function isTfFullyCovered(drill, targetTf, centerEndSec, opts = {}) {
+    if (!drill?.symbols?.length) return false;
+    return drill.symbols.every(s => isTfSymCovered(drill, targetTf, centerEndSec, s, opts));
+  }
+
+  const _prefetchingTfs = new Set();
+
+  /**
+   * 按需补齐目标周期围绕 centerEndSec 的滑窗数据：
+   * - 已覆盖直接返回（0 网络请求）；
+   * - 未覆盖时按单次 <= 950 根窗口向 Binance/IDB 拉取（避免 4H→15m 一次性拉 3200+ 根卡顿）。
+   */
+  async function ensureTfCoverage(drill, targetTf, centerEndSec, opts = {}) {
+    const tfSec = C().TF_SEC[targetTf] || C().H1_SEC;
+    const bucket = getTfBucket(drill, targetTf);
+    const missingSyms = drill.symbols.filter(s => !isTfSymCovered(drill, targetTf, centerEndSec, s, opts));
+    if (!missingSyms.length) return { fetchedAny: false, ok: true };
+
+    const tasks = missingSyms.map(async sym => {
+      const { warmup, lookback, symInc, maxCap, reqLeft, reqRight } = computeTfCoverageNeed(drill, targetTf, centerEndSec, sym, opts);
+      const prevStart = bucket.loadedStartBySym?.[sym];
+      const prevEnd = bucket.loadedEndBySym?.[sym];
+      const hasPrev = Array.isArray(bucket.barsBySym?.[sym]) && bucket.barsBySym[sym].length > 0 && Number.isFinite(prevStart) && Number.isFinite(prevEnd);
+
+      let fetchStart;
+      let fetchEnd;
+      // 1) 已有左半段覆盖、只需向后续载
+      if (hasPrev && (prevStart <= reqLeft + 4 * tfSec || prevStart <= symInc + 4 * tfSec) && prevEnd < reqRight) {
+        fetchStart = Math.max(symInc, prevEnd - 12 * tfSec);
+        fetchEnd = Math.min(maxCap, Math.max(reqRight + 60 * tfSec, fetchStart + 820 * tfSec));
+      } else {
+        // 2) 首次切入或远距离跳转：若整局跨度 <= 940 根直接一次拉全，否则围绕 centerEndSec 取 ~900 根滑窗
+        const fullLeft = Math.max(symInc, drill.startEndSec - (warmup + lookback + 12) * tfSec);
+        const fullSpanBars = Math.ceil((maxCap - fullLeft) / tfSec);
+        if (fullSpanBars <= 940 && centerEndSec >= fullLeft && centerEndSec <= maxCap) {
+          fetchStart = fullLeft;
+          fetchEnd = maxCap;
+        } else {
+          fetchStart = Math.max(symInc, centerEndSec - (warmup + lookback + 16) * tfSec);
+          const wantRight = opts.revealed
+            ? Math.min(maxCap, Math.max(centerEndSec + 180 * tfSec, drill.revealEndSec || centerEndSec))
+            : Math.min(maxCap, centerEndSec + 520 * tfSec);
+          fetchEnd = Math.min(maxCap, Math.max(reqRight + 16 * tfSec, Math.min(wantRight, fetchStart + 920 * tfSec)));
+          // 若揭示后尾部超过 920 根，优先确保包含 centerEndSec 附近并往右延伸
+          if (fetchEnd < reqRight) {
+            fetchEnd = Math.min(maxCap, reqRight + 16 * tfSec);
+            fetchStart = Math.max(symInc, fetchEnd - 920 * tfSec);
+          }
+        }
+      }
+      if (fetchEnd <= fetchStart) fetchEnd = Math.min(maxCap, fetchStart + 400 * tfSec);
+      const res = await fetchChunkCached(sym, targetTf, fetchStart, fetchEnd, opts.signal);
+      if (ST.drill !== drill) return;
+      recordBucketBars(bucket, sym, res?.bars || [], fetchStart, fetchEnd);
+    });
+
+    await Promise.all(tasks);
+    return { fetchedAny: true, ok: true };
+  }
+
+  function prefetchTfAhead(drill, tf, clockEndSec) {
+    if (!drill || !C().TF_SEC[tf]) return;
+    const tfSec = C().TF_SEC[tf];
+    const bucket = drill.tfStore?.[tf];
+    if (!bucket) return;
+    const maxCap = ST.mode === 'free'
+      ? Math.floor(Date.now() / 1000 / tfSec) * tfSec
+      : (drill.revealEndSec || drill.endCapSec || clockEndSec);
+    if (clockEndSec >= maxCap - 2 * tfSec) return;
+    const nearEdge = drill.symbols.some(s => {
+      const lEnd = bucket.loadedEndBySym?.[s];
+      return Number.isFinite(lEnd) && lEnd < maxCap - 2 * tfSec && (lEnd - clockEndSec) <= 28 * tfSec;
+    });
+    if (!nearEdge) return;
+    const key = `${drill.startEndSec}|${tf}`;
+    if (_prefetchingTfs.has(key)) return;
+    _prefetchingTfs.add(key);
+    ensureTfCoverage(drill, tf, Math.min(maxCap, clockEndSec + 60 * tfSec), { revealed: ST.revealed })
+      .catch(() => {})
+      .finally(() => { _prefetchingTfs.delete(key); });
+  }
+
+  function setTfBtnLoading(targetTf) {
+    const rootEl = document.getElementById('cryptoDrillModal');
+    if (!rootEl) return;
+    rootEl.querySelectorAll('[data-cd-tf]').forEach(b => {
+      b.classList.toggle('is-loading', !!targetTf && b.dataset.cdTf === targetTf);
+    });
+  }
+
+  // 局中无感切周期：保留当前模拟时钟、持仓、浮盈亏、画线与标记，绝不重新出题
+  async function switchDrillTimeframe(targetTf) {
+    if (!C().TF_LIST.includes(targetTf)) return;
+    if (ST.tf === targetTf && !ST.tfSwitching) {
+      if (ST.isCompact && ST.mobSheet === 'setup') closeMobSheets();
+      return;
+    }
+
+    // 尚未出题时仅更新偏好
+    if (!ST.drill) {
+      ST.tf = targetTf;
+      savePrefs();
+      renderHeader();
+      return;
+    }
+
+    stopPlay();
+    const drillRef = ST.drill;
+    const prevTf = ST.tf;
+    const seq = ++ST.tfSwitchSeq;
+    const alreadyCovered = isTfFullyCovered(drillRef, targetTf, ST.cursorEndSec, { revealed: ST.revealed });
+
+    if (!alreadyCovered) {
+      ST.tfSwitching = true;
+      setTfBtnLoading(targetTf);
+      root.showToast?.(`正在切换当前题至 ${targetTf} 周期…`, 'info', 1800);
+    }
+
+    try {
+      if (!alreadyCovered) {
+        await ensureTfCoverage(drillRef, targetTf, ST.cursorEndSec, { revealed: ST.revealed });
+      }
+      if (ST.drill !== drillRef || ST.tfSwitchSeq !== seq) return;
+
+      ST.tf = targetTf;
+      ST.tfSwitching = false;
+      setTfBtnLoading(null);
+      if (drillRef.visitedTfs?.add) drillRef.visitedTfs.add(targetTf);
+      ST.trendDraft = null;
+      for (const s of Object.keys(ST.charts)) {
+        if (ST.charts[s]) ST.charts[s].hoverBar = null;
+      }
+      savePrefs();
+      updateTimeAxisMode();
+      renderHeader();
+      renderFrame({ fitMode: ST.revealed ? 'reveal' : 'start' });
+      if (ST.qo.open) qoSyncBar(true);
+      if (ST.revealed) renderRevealBanner();
+      if (ST.isCompact && ST.mobSheet === 'setup') closeMobSheets();
+    } catch (err) {
+      if (ST.drill !== drillRef || ST.tfSwitchSeq !== seq) return;
+      ST.tf = prevTf;
+      ST.tfSwitching = false;
+      setTfBtnLoading(null);
+      renderHeader();
+      root.showToast?.(`⚠ 切换 ${targetTf} 失败：${err?.message || err}`, 'warn', 2600);
+    }
+  }
+
+  function getClockBarBySym(drill, clockEndSec) {
+    const out = {};
+    const viewTf = C().TF_SEC[ST.tf] ? ST.tf : drill.baseTf;
+    for (const s of drill.symbols) {
+      const fromFrame = !ST.revealed ? ST.lastFrame?.perSym?.[s]?.curBar : null;
+      if (fromFrame && Number.isFinite(fromFrame.close)) {
+        out[s] = fromFrame;
+      } else {
+        const seq = C().synthesizeCausalTfSeries(drill.tfStore, s, viewTf, clockEndSec);
+        if (seq.length) {
+          out[s] = seq[seq.length - 1];
+        } else {
+          const baseSeq = C().synthesizeCausalTfSeries(drill.tfStore, s, drill.baseTf, clockEndSec);
+          if (baseSeq.length) out[s] = baseSeq[baseSeq.length - 1];
+        }
+      }
+    }
+    return out;
+  }
+
   async function extendFreeReplay() {
     if (!ST.drill || ST.mode !== 'free' || ST.loading) return;
     const d = ST.drill;
+    const viewTf = ST.tf || d.baseTf;
+    const viewTfSec = C().TF_SEC[viewTf] || d.baseTfSec;
     const addBars = 200;
-    const lastT = d.timeline[d.timeline.length - 1];
+    const bucket = getTfBucket(d, viewTf);
+    let curMaxEnd = d.endCapSec;
+    for (const s of d.symbols) {
+      const lEnd = bucket.loadedEndBySym?.[s];
+      if (Number.isFinite(lEnd) && lEnd > curMaxEnd) curMaxEnd = lEnd;
+    }
     const nowSec = Math.floor(Date.now() / 1000);
-    const latestClosed = Math.floor(nowSec / d.tfSec) * d.tfSec;
-    if (lastT + d.tfSec * 2 >= latestClosed) {
+    const latestClosed = Math.floor(nowSec / viewTfSec) * viewTfSec;
+    if (curMaxEnd + viewTfSec >= latestClosed) {
       root.showToast?.('已到达最新已收盘 K 线', 'info', 2000);
       return;
     }
-    const fetchStart = lastT - 10 * d.tfSec;
-    const fetchEnd = Math.min(latestClosed, lastT + (addBars + 30) * d.tfSec);
+    const fetchStart = Math.max(C().effectiveInceptionSec(d.symbols), curMaxEnd - 12 * viewTfSec);
+    const fetchEnd = Math.min(latestClosed, curMaxEnd + (addBars + 30) * viewTfSec);
 
     ST.loading = true;
-    ST.loadMsg = `正在向后续载 ${d.symbols.join('/')} 后续 200 根 ${d.tf} K 线…`;
+    ST.loadMsg = `正在向后续载 ${d.symbols.join('/')} 后续 200 根 ${viewTf} K 线…`;
     renderOverlay();
     try {
-      const results = await Promise.all(d.symbols.map(s => fetchChunkCached(s, d.tf, fetchStart, fetchEnd)));
-      const mergedBySym = {};
+      const results = await Promise.all(d.symbols.map(s => fetchChunkCached(s, viewTf, fetchStart, fetchEnd)));
+      let newMaxEnd = d.endCapSec;
       for (const r of results) {
-        mergedBySym[r.sym] = C().mergeBars(d.aligned[r.sym], r.bars);
+        recordBucketBars(bucket, r.sym, r.bars, fetchStart, fetchEnd);
+        const arr = bucket.barsBySym[r.sym] || [];
+        if (arr.length) {
+          const lastEnd = arr[arr.length - 1].time + viewTfSec;
+          if (lastEnd > newMaxEnd) newMaxEnd = lastEnd;
+        }
       }
-      const alignedData = C().alignMultiSymbolSeries(mergedBySym, d.symbols, d.tfSec);
-      const added = alignedData.timeline.length - d.timeline.length;
-      if (added <= 0) {
+      const addedBars = Math.max(0, Math.round((newMaxEnd - d.endCapSec) / viewTfSec));
+      if (addedBars <= 0) {
         root.showToast?.('暂无更多后续 K 线可加载', 'info', 2000);
       } else {
-        d.timeline = alignedData.timeline;
-        d.aligned = alignedData.aligned;
-        d.forward = Math.min(d.timeline.length - 1 - d.startIdx, d.forward + added);
-        root.showToast?.(`✓ 已续载 +${added} 根 ${d.tf} K 线`, 'ok', 2000);
+        d.endCapSec = newMaxEnd;
+        d.revealEndSec = Math.max(d.revealEndSec || 0, newMaxEnd);
+        if (viewTf === d.baseTf) {
+          const alignedData = C().alignMultiSymbolSeries(bucket.barsBySym, d.symbols, d.baseTfSec);
+          d.timeline = alignedData.timeline;
+          d.aligned = alignedData.aligned;
+          d.forward = Math.max(d.forward, Math.round((d.endCapSec - d.startEndSec) / d.baseTfSec));
+        }
+        root.showToast?.(`✓ 已续载 +${addedBars} 根 ${viewTf} K 线`, 'ok', 2000);
       }
     } catch (e) {
       root.showToast?.(`⚠ 续载失败：${e?.message || e}`, 'warn', 2600);
@@ -627,14 +933,43 @@
 
   // ==================== 同步逐根步进 & 揭示结算 ====================
 
+  let _steppingLoad = false;
+
   function stepForward(count = 1, opts = {}) {
-    if (!ST.drill || ST.loading) return false;
+    if (!ST.drill || ST.loading || ST.tfSwitching || _steppingLoad) return false;
     if (ST.mode === 'blind' && ST.revealed) return false;
     const d = ST.drill;
-    const maxIdx = Math.min(d.timeline.length - 1, d.startIdx + d.forward);
-    if (ST.cursorIdx >= maxIdx) {
+    const viewTf = C().TF_SEC[ST.tf] ? ST.tf : d.baseTf;
+    const viewTfSec = C().TF_SEC[viewTf];
+
+    if (ST.cursorEndSec >= d.endCapSec) {
       if (ST.mode === 'blind' && !ST.revealed) revealDrill(true);
       else root.showToast?.('已走完当前窗口，可点「+200根」继续向后复盘', 'info', 2200);
+      return false;
+    }
+
+    // 预检所需目标时刻是否已在当前周期缓存内；若滑窗已达右边界则异步续载后自动继续
+    const firstNextEnd = C().computeNextStepClock(ST.cursorEndSec, viewTfSec, d.endCapSec);
+    const needFinerTf = (ST.cursorEndSec % viewTfSec !== 0 || (firstNextEnd - ST.cursorEndSec) < viewTfSec)
+      ? (ST.cursorEndSec % C().H1_SEC !== 0 ? '15m' : '1H')
+      : null;
+    const missingView = !isTfFullyCovered(d, viewTf, firstNextEnd, { revealed: false });
+    const missingFiner = needFinerTf && !isTfFullyCovered(d, needFinerTf, firstNextEnd, { revealed: false });
+    if (missingView || missingFiner) {
+      stopPlay();
+      _steppingLoad = true;
+      const drillRef = d;
+      root.showToast?.(`正在续载 ${missingFiner ? needFinerTf : viewTf} 后续 K 线…`, 'info', 1600);
+      const jobs = [];
+      if (missingView) jobs.push(ensureTfCoverage(d, viewTf, firstNextEnd, { revealed: false }));
+      if (missingFiner) jobs.push(ensureTfCoverage(d, needFinerTf, firstNextEnd, { revealed: false }));
+      Promise.all(jobs).then(() => {
+        _steppingLoad = false;
+        if (ST.drill === drillRef) stepForward(count, { ...opts, fromAuto: false });
+      }).catch(err => {
+        _steppingLoad = false;
+        root.showToast?.(`⚠ 续载失败：${err?.message || err}`, 'warn', 2400);
+      });
       return false;
     }
 
@@ -642,37 +977,54 @@
     let stopLoop = false;
     const allEvents = [];
 
-    for (let k = 0; k < count && ST.cursorIdx < maxIdx; k++) {
-      const prevIdx = ST.cursorIdx;
-      ST.cursorIdx++;
-      moved++;
-      if (ST.mode === 'free' && !ST.replayReviewSession && root.ReplayCoverage?.onReplayStep) {
-        const pTs = d.timeline[prevIdx];
-        const nTs = d.timeline[ST.cursorIdx];
-        const passId = ST.freeCovPassId || (ST.freeCovPassId = root.CoverageCore?.makePassId?.('cp') || `cp-${Date.now()}`);
-        for (const s of ST.symbols) {
-          root.ReplayCoverage.onReplayStep(s, d.tf, pTs, nTs, 'crypto', passId);
-        }
-      }
-      const step = ST.cursorIdx - d.startIdx;
-      const barBySym = {};
-      for (const s of d.symbols) barBySym[s] = d.aligned[s][ST.cursorIdx];
+    for (let k = 0; k < count && ST.cursorEndSec < d.endCapSec; k++) {
+      const prevEndSec = ST.cursorEndSec;
+      const nextEndSec = C().computeNextStepClock(prevEndSec, viewTfSec, d.endCapSec);
+      if (nextEndSec <= prevEndSec) break;
 
-      const res = ST.portfolio.onBarAdvance(barBySym, step);
-      if (res.events.length) {
-        allEvents.push(...res.events);
-        stopLoop = true;
+      const slices = C().collectStepSliceBars(d.tfStore, d.symbols, prevEndSec, nextEndSec, viewTf);
+      if (!slices.length) {
+        ST.cursorEndSec = nextEndSec;
+        moved++;
+        continue;
       }
-      if (res.liquidated) {
-        stopPlay();
-        renderFrame({ fitMode: 'follow' });
-        if (ST.mode === 'blind') revealDrill(true, '账户爆仓');
-        else root.showToast?.('💥 账户净值归零触发爆仓！', 'err', 3500);
-        return false;
+
+      for (const sl of slices) {
+        const slStepSec = C().TF_SEC[sl.stepTf] || viewTfSec;
+        const slPrevEnd = ST.cursorEndSec;
+        ST.cursorEndSec = sl.barEndSec;
+
+        if (ST.mode === 'free' && !ST.replayReviewSession && root.ReplayCoverage?.onReplayStep) {
+          const pTs = slPrevEnd - slStepSec;
+          const nTs = sl.barEndSec - slStepSec;
+          const passId = ST.freeCovPassId || (ST.freeCovPassId = root.CoverageCore?.makePassId?.('cp') || `cp-${Date.now()}`);
+          for (const s of ST.symbols) {
+            root.ReplayCoverage.onReplayStep(s, sl.stepTf, pTs, nTs, 'crypto', passId);
+          }
+        }
+
+        const curveStep = +((ST.cursorEndSec - d.startEndSec) / d.baseTfSec).toFixed(4);
+        const res = ST.portfolio.onBarAdvance(sl.barBySym, curveStep, { clockEndSec: ST.cursorEndSec });
+        if (res.events.length) {
+          allEvents.push(...res.events);
+          stopLoop = true;
+        }
+        if (res.liquidated) {
+          syncBaseCursorIdx();
+          stopPlay();
+          renderFrame({ fitMode: 'follow' });
+          if (ST.mode === 'blind') revealDrill(true, '账户爆仓');
+          else root.showToast?.('💥 账户净值归零触发爆仓！', 'err', 3500);
+          return false;
+        }
+        if (stopLoop) break;
       }
+      moved++;
       if (stopLoop) break;
     }
 
+    syncBaseCursorIdx();
+    prefetchTfAhead(d, viewTf, ST.cursorEndSec);
     renderFrame({ fitMode: 'follow' });
     if (ST.qo.open) qoSyncBar();
     if (ST.mode === 'free' && moved > 0) renderHeader();
@@ -687,7 +1039,7 @@
       root.showToast?.(`⚡ ${summary}`, anyPos ? 'ok' : 'warn', 3200);
     }
 
-    if (ST.cursorIdx >= maxIdx && ST.mode === 'blind' && !ST.revealed) {
+    if (ST.cursorEndSec >= d.endCapSec && ST.mode === 'blind' && !ST.revealed) {
       stopPlay();
       revealDrill(true);
       return false;
@@ -705,12 +1057,22 @@
     ST.trendDraft = null;
 
     const d = ST.drill;
-    const step = Math.max(0, ST.cursorIdx - d.startIdx);
-    const barBySym = {};
-    for (const s of d.symbols) barBySym[s] = d.aligned[s][ST.cursorIdx];
+    syncBaseCursorIdx();
+    const step = getBaseStep(d, ST.cursorEndSec);
+    const barBySym = getClockBarBySym(d, ST.cursorEndSec);
+    const endMap = Object.create(null);
+    for (const s of d.symbols) {
+      endMap[s] = barBySym[s]?.close ?? d.t0CloseBySym?.[s] ?? 0;
+    }
+    d.endCloseBySym = endMap;
 
     const reason = customReason || (auto ? '步数走满' : '手动揭示');
-    const settled = ST.portfolio.settleAll(barBySym, step, auto ? '步数走满按收盘结算' : '主动揭示按收盘结算');
+    const settled = ST.portfolio.settleAll(
+      barBySym,
+      step,
+      auto ? '步数走满按收盘结算' : '主动揭示按收盘结算',
+      { clockEndSec: ST.cursorEndSec },
+    );
     ST.durSec = Math.max(ST.durSec, Math.floor((Date.now() - ST.startWallTs) / 1000));
     ST.revealed = true;
     ST.revealBannerHidden = false;
@@ -718,17 +1080,19 @@
     // 归档到 PracticeStore（仅盲测模式且非历史回看）
     const psStore = getPracticeStore();
     if (ST.mode === 'blind' && !ST.replayReviewSession && typeof psStore?.put === 'function') {
-      const startDateStr = C().fmtBjt(d.timeline[d.startIdx], true);
-      const endDateStr = C().fmtBjt(d.timeline[ST.cursorIdx], true);
+      const startTs = d.startEndSec - d.baseTfSec;
+      const endTs = Math.max(startTs, Math.floor((ST.cursorEndSec - 1) / d.baseTfSec) * d.baseTfSec);
+      const startDateStr = C().fmtBjt(startTs, true);
+      const endDateStr = C().fmtBjt(endTs, true);
       const archiveId = Date.now();
       ST.archivedId = archiveId;
       const row = ST.portfolio.buildArchiveRow({
         id: archiveId,
         startWallTs: ST.startWallTs,
         symbols: d.symbols,
-        tf: d.tf,
-        startTs: d.timeline[d.startIdx],
-        endTs: d.timeline[ST.cursorIdx],
+        tf: d.baseTf,
+        startTs,
+        endTs,
         steps: step,
         maxSteps: d.forward,
         endCapital: settled.endCapital,
@@ -737,7 +1101,7 @@
         topic: d.topic,
         era: d.era,
         replayMode: d.mode,
-        desc: `${d.symbols.join('+')} · ${d.tf} (${startDateStr.slice(0, 10)} ~ ${endDateStr.slice(5, 10)})`,
+        desc: `${d.symbols.join('+')} · ${d.baseTf} (${startDateStr.slice(0, 10)} ~ ${endDateStr.slice(5, 10)})`,
         durSec: ST.durSec,
         marks: ST.marks,
         drawings: ST.drawings,
@@ -749,12 +1113,23 @@
       } catch {}
     }
 
-    // 刷新时间轴为真实时间并展开 +60 根赛后走势
+    // 刷新时间轴为真实时间并展开赛后走势
     updateTimeAxisMode();
     renderHeader();
     renderFrame({ fitMode: 'reveal' });
     renderRevealBanner(reason);
     if (ST.drawerOpen) renderDrawer();
+
+    // 若揭示时处于非主周期且尾部尚未拉满，后台补全赛后 +tail K 线并平滑刷新
+    if (!isTfFullyCovered(d, ST.tf, ST.cursorEndSec, { revealed: true })) {
+      const drillRef = d;
+      const viewTf = ST.tf;
+      ensureTfCoverage(d, viewTf, ST.cursorEndSec, { revealed: true }).then(() => {
+        if (ST.drill === drillRef && ST.tf === viewTf && ST.revealed) {
+          renderFrame({ fitMode: 'reveal' });
+        }
+      }).catch(() => {});
+    }
   }
 
   function quitDrill() {
@@ -763,19 +1138,21 @@
     stopPlay();
     stopTimer();
     const d = ST.drill;
-    const step = Math.max(0, ST.cursorIdx - d.startIdx);
+    const step = getBaseStep(d, ST.cursorEndSec);
     const psStore = getPracticeStore();
     if (ST.mode === 'blind' && !ST.replayReviewSession && typeof psStore?.put === 'function') {
       // 退还未平仓保证金
       let openMargin = 0;
       for (const p of ST.portfolio.positions) openMargin += C().posMarginOf(p);
+      const startTs = d.startEndSec - d.baseTfSec;
+      const endTs = Math.max(startTs, Math.floor((ST.cursorEndSec - 1) / d.baseTfSec) * d.baseTfSec);
       const row = ST.portfolio.buildArchiveRow({
         id: Date.now(),
         startWallTs: ST.startWallTs,
         symbols: d.symbols,
-        tf: d.tf,
-        startTs: d.timeline[d.startIdx],
-        endTs: d.timeline[ST.cursorIdx],
+        tf: d.baseTf,
+        startTs,
+        endTs,
         steps: step,
         maxSteps: d.forward,
         endCapital: +(ST.portfolio.balance + openMargin).toFixed(2),
@@ -843,16 +1220,12 @@
   function timeToRelativeLabel(ts) {
     if (!ST.drill) return '';
     const d = ST.drill;
-    // 二分查找最接近索引
-    const tl = d.timeline;
-    let lo = 0;
-    let hi = tl.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (tl[mid] < ts) lo = mid + 1;
-      else hi = mid;
-    }
-    return C().fmtRelativeStep(lo, d.startIdx);
+    const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || d.baseTfSec || C().H1_SEC;
+    const t0BarTime = Number.isFinite(ST.lastFrame?.t0BarTime)
+      ? ST.lastFrame.t0BarTime
+      : Math.floor((d.startEndSec - 1) / viewTfSec) * viewTfSec;
+    const diff = Math.round((ts - t0BarTime) / viewTfSec);
+    return C().fmtRelativeStep(diff, 0);
   }
 
   function formatChartTime(ts, compact = true) {
@@ -1303,16 +1676,17 @@
     if (!b) { inst.hud.innerHTML = ''; return; }
     const chg = b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0;
     const tLabel = formatChartTime(b.time, false);
+    const formTag = (!ST.revealed && b.forming) ? ' <span class="cd-hud-forming">[未收盘]</span>' : '';
     if (ST.isCompact) {
       inst.hud.innerHTML =
-        `<span class="cd-hud-t">${esc(tLabel)}</span>` +
+        `<span class="cd-hud-t">${esc(tLabel)}${formTag}</span>` +
         `<span>H<b>${fmtPx(b.high, inst.prec)}</b></span>` +
         `<span>L<b>${fmtPx(b.low, inst.prec)}</b></span>` +
         `<span>C<b class="${chg >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPx(b.close, inst.prec)}</b> (${fmtPct(chg)})</span>`;
       return;
     }
     inst.hud.innerHTML =
-      `<span class="cd-hud-t">${esc(tLabel)}</span>` +
+      `<span class="cd-hud-t">${esc(tLabel)}${formTag}</span>` +
       `<span>O <b>${fmtPx(b.open, inst.prec)}</b></span>` +
       `<span>H <b>${fmtPx(b.high, inst.prec)}</b></span>` +
       `<span>L <b>${fmtPx(b.low, inst.prec)}</b></span>` +
@@ -1323,6 +1697,7 @@
     if (!ST.drill) return;
     const pal = chartPalette();
     const L = root.LightweightCharts;
+    const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill.baseTfSec || C().H1_SEC;
 
     for (const sym of ST.drill.symbols) {
       const inst = ST.charts[sym];
@@ -1355,17 +1730,17 @@
       const hlines = ST.drawings.filter(x => x.sym === sym && x.type === 'hline');
       hlines.forEach((hl, i) => addLine(hl.price, pal.refLine, `S/R#${i + 1}`, 0, 1));
 
-      // 清理并重绘两点趋势线
+      // 清理并重绘两点趋势线（跨周期自动映射到对应时间桶）
       for (const ts of inst.trendSeries) {
         try { inst.chart.removeSeries(ts); } catch {}
       }
       inst.trendSeries = [];
       if (L && inst.bars.length) {
-        const minT = inst.bars[0].time;
-        const maxT = inst.bars[inst.bars.length - 1].time;
         const tlines = ST.drawings.filter(x => x.sym === sym && x.type === 'trend');
         for (const tl of tlines) {
-          if (tl.p1.time < minT || tl.p2.time > maxT) continue;
+          const t1 = C().mapTimestampToBarTime(tl.p1.time, inst.bars, viewTfSec);
+          const t2 = C().mapTimestampToBarTime(tl.p2.time, inst.bars, viewTfSec);
+          if (t1 == null || t2 == null || t1 >= t2) continue;
           try {
             const s = inst.chart.addSeries(L.LineSeries, {
               color: pal.trendLine,
@@ -1376,8 +1751,8 @@
               crosshairMarkerVisible: false,
             }, 0);
             s.setData([
-              { time: tl.p1.time, value: tl.p1.price },
-              { time: tl.p2.time, value: tl.p2.price },
+              { time: t1, value: tl.p1.price },
+              { time: t2, value: tl.p2.price },
             ]);
             inst.trendSeries.push(s);
           } catch {}
@@ -1390,29 +1765,32 @@
     if (!ST.drill) return;
     const d = ST.drill;
     const pal = chartPalette();
-    const t0Time = d.timeline[d.startIdx];
+    const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || d.baseTfSec || C().H1_SEC;
     const tradesToMark = ST.replayReviewSession?.trades || ST.portfolio?.closedTrades || [];
     const openPos = ST.portfolio?.positions || [];
 
     for (const sym of d.symbols) {
       const inst = ST.charts[sym];
       if (!inst?.markersApi || !inst.bars.length) continue;
-      const minT = inst.bars[0].time;
-      const maxT = inst.bars[inst.bars.length - 1].time;
+      const snap = (ts, clockEndSec) => {
+        const target = Number.isFinite(clockEndSec) ? (clockEndSec - 1) : ts;
+        return C().mapTimestampToBarTime(target, inst.bars, viewTfSec);
+      };
       const markers = [];
 
       // 起点 T0 标记
-      if (t0Time >= minT && t0Time <= maxT) {
+      const t0Time = snap(d.timeline?.[d.startIdx], d.startEndSec);
+      if (t0Time != null) {
         markers.push({
           time: t0Time, position: 'belowBar', color: pal.refLine,
           shape: 'circle', text: 'T0',
         });
       }
 
-      // 揭示终点标记（揭示后可见，便于一眼分辨练习终点与赛后 +60 根）
+      // 揭示终点标记（揭示后可见，便于一眼分辨练习终点与赛后走势）
       if (ST.revealed) {
-        const endT = d.timeline[ST.cursorIdx];
-        if (endT >= minT && endT <= maxT && endT > t0Time) {
+        const endT = snap(d.timeline?.[ST.cursorIdx], ST.cursorEndSec);
+        if (endT != null && (t0Time == null || endT > t0Time)) {
           markers.push({
             time: endT, position: 'aboveBar', color: '#a855f7',
             shape: 'square', text: '终点',
@@ -1422,9 +1800,11 @@
 
       // 用户信号K / 观察标记
       for (const m of ST.marks) {
-        if (m.sym !== sym || m.time < minT || m.time > maxT) continue;
+        if (m.sym !== sym) continue;
+        const mt = snap(m.time, m.clockEndSec);
+        if (mt == null) continue;
         markers.push({
-          time: m.time,
+          time: mt,
           position: m.kind === 'signal' ? 'belowBar' : 'aboveBar',
           color: m.kind === 'signal' ? '#f59e0b' : '#38bdf8',
           shape: m.kind === 'signal' ? 'arrowUp' : 'circle',
@@ -1436,10 +1816,11 @@
       for (const p of openPos) {
         if (p.sym !== sym) continue;
         p.entries.forEach((e, idx) => {
-          if (e.t < minT || e.t > maxT) return;
+          const et = snap(e.t, e.clockEndSec);
+          if (et == null) return;
           const isLong = p.side !== '空';
           markers.push({
-            time: e.t,
+            time: et,
             position: isLong ? 'belowBar' : 'aboveBar',
             color: isLong ? pal.up : pal.down,
             shape: isLong ? 'arrowUp' : 'arrowDown',
@@ -1452,18 +1833,22 @@
       for (const tr of tradesToMark) {
         if (tr.symbol !== sym) continue;
         const isLong = tr.side !== '空';
-        if (Number.isFinite(tr.entry_ts) && tr.entry_ts >= minT && tr.entry_ts <= maxT && !tr.partial) {
-          markers.push({
-            time: tr.entry_ts,
-            position: isLong ? 'belowBar' : 'aboveBar',
-            color: isLong ? pal.up : pal.down,
-            shape: isLong ? 'arrowUp' : 'arrowDown',
-            text: isLong ? '多' : '空',
-          });
+        if (!tr.partial) {
+          const entT = snap(tr.entry_ts, tr.entry_clock_end_sec);
+          if (entT != null) {
+            markers.push({
+              time: entT,
+              position: isLong ? 'belowBar' : 'aboveBar',
+              color: isLong ? pal.up : pal.down,
+              shape: isLong ? 'arrowUp' : 'arrowDown',
+              text: isLong ? '多' : '空',
+            });
+          }
         }
-        if (Number.isFinite(tr.exit_ts) && tr.exit_ts >= minT && tr.exit_ts <= maxT) {
+        const exT = snap(tr.exit_ts, tr.exit_clock_end_sec);
+        if (exT != null) {
           markers.push({
-            time: tr.exit_ts,
+            time: exT,
             position: isLong ? 'aboveBar' : 'belowBar',
             color: tr.pnl_u >= 0 ? '#10b981' : '#f43f5e',
             shape: isLong ? 'arrowDown' : 'arrowUp',
@@ -1480,7 +1865,8 @@
   function renderFrame({ fitMode = 'none' } = {}) {
     if (!ST.drill) return;
     const pal = chartPalette();
-    const frame = C().buildCausalFrame(ST.drill, ST.cursorIdx, {
+    const frame = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
+      viewTf: ST.tf,
       maPeriods: ST.maPeriods,
       revealed: ST.revealed,
       showDailyCtx: ST.showDailyCtx,
@@ -1519,10 +1905,11 @@
         const len = fs.candles.length;
         if (len > 0) {
           if (fitMode === 'start') {
-            const span = frame.symbols.length === 3 ? 85 : frame.symbols.length === 2 ? 105 : 130;
+            const visN = ST.symbols.length;
+            const span = visN === 3 ? 85 : visN === 2 ? 105 : 130;
             try { inst.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, len - span), to: len + 8 }); } catch {}
           } else if (fitMode === 'reveal') {
-            const from = Math.max(0, frame.startIdx - frame.visStartIdx - 40);
+            const from = Math.max(0, (fs.t0Idx >= 0 ? fs.t0Idx - fs.visStartIdx : 0) - 40);
             try { inst.chart.timeScale().setVisibleLogicalRange({ from, to: len + 6 }); } catch {}
           } else if (fitMode === 'follow') {
             try {
@@ -1728,8 +2115,8 @@
     const eqPct = eqInfo ? ((eqInfo.eq - ST.portfolio.capital0) / ST.portfolio.capital0) * 100 : 0;
     const canBeList = openPos.filter(p => C().posBeState(p, prices[p.sym]).canBe);
     const readyList = openPos.filter(p => C().posBeState(p, prices[p.sym]).ready);
-    const curT = d ? d.timeline[ST.cursorIdx] : null;
-    const curMark = curT != null ? ST.marks.find(m => m.sym === ST.focusSym && m.time === curT) : null;
+    const curBarT = f?.perSym?.[ST.focusSym]?.curBar?.time ?? null;
+    const curMark = d ? ST.marks.find(m => m.sym === ST.focusSym && (m.clockEndSec === ST.cursorEndSec || (curBarT != null && m.time === curBarT))) : null;
     const playing = !!ST.playTimer;
 
     const tile = (act, ico, lbl, opts = {}) =>
@@ -1795,8 +2182,8 @@
 
     const statusEl = document.getElementById('cdMobStatus');
     if (statusEl) {
-      const step = d ? Math.max(0, ST.cursorIdx - d.startIdx) : 0;
-      const maxS = d ? d.forward : ST.forward;
+      const step = f ? f.step : (d ? getBaseStep(d, ST.cursorEndSec) : 0);
+      const maxS = f ? f.maxStep : (d ? d.forward : ST.forward);
       let extra = '';
       if (ST.portfolio && f) {
         const prices = {};
@@ -2050,6 +2437,7 @@
             <span class="cd-sym-dot" style="background:${meta.color}"></span>
             <b class="cd-sym-name" id="cdSymName_${sym}">${esc(displaySymLabel(sym))}</b>
             <span class="cd-ph-px tnum" id="cdPx_${sym}">—</span>
+            <span class="cd-ph-forming" id="cdForm_${sym}" hidden>未收盘</span>
             <span class="cd-ph-chg tnum" id="cdChg_${sym}"></span>
             <span class="cd-ph-rs tnum" id="cdRs_${sym}"></span>
             <span class="cd-ph-1d" id="cd1d_${sym}"></span>
@@ -2154,7 +2542,8 @@
       return;
     }
 
-    const alreadyLoaded = !!ST.drill.aligned?.[sym];
+    const baseTf = ST.drill.baseTf || ST.drill.tf;
+    const alreadyLoaded = !!ST.drill.aligned?.[sym] || !!ST.drill.tfStore?.[baseTf]?.barsBySym?.[sym]?.length;
     if (has || alreadyLoaded) {
       captureVisibleRange();
       const prevFocus = ST.focusSym;
@@ -2200,12 +2589,13 @@
     _attachingSyms.add(sym);
     root.showToast?.(`正在为当前局加载 ${sym} 对齐 K 线…`, 'info', 2200);
     try {
-      const tfSec = drillRef.tfSec || C().TF_SEC[drillRef.tf] || C().H1_SEC;
-      const chunkStart = tl[0] - 4 * tfSec;
-      const chunkEnd = tl[tl.length - 1] + 4 * tfSec;
+      const bTf = drillRef.baseTf || drillRef.tf;
+      const bTfSec = drillRef.baseTfSec || drillRef.tfSec || C().TF_SEC[bTf] || C().H1_SEC;
+      const chunkStart = tl[0] - 4 * bTfSec;
+      const chunkEnd = tl[tl.length - 1] + 4 * bTfSec;
       const [dailyMap, chunkRes] = await Promise.all([
         ensureDailyForSymbols([sym]),
-        fetchChunkCached(sym, drillRef.tf, chunkStart, chunkEnd),
+        fetchChunkCached(sym, bTf, chunkStart, chunkEnd),
       ]);
       // 若等待期间用户已切换或新开了一局，直接放弃写入
       if (ST.drill !== drillRef) return;
@@ -2217,11 +2607,25 @@
       }
 
       drillRef.aligned[sym] = alignedRes.bars;
+      const baseBucket = getTfBucket(drillRef, bTf);
+      recordBucketBars(baseBucket, sym, alignedRes.bars, tl[0], tl[tl.length - 1] + bTfSec);
+      if (!drillRef.t0CloseBySym) drillRef.t0CloseBySym = Object.create(null);
+      drillRef.t0CloseBySym[sym] = alignedRes.bars[drillRef.startIdx]?.close ?? alignedRes.bars[0]?.close ?? 0;
       if (dailyMap?.[sym]) {
         if (!drillRef.dailyBySym) drillRef.dailyBySym = {};
         drillRef.dailyBySym[sym] = dailyMap[sym];
       }
       drillRef.symbols = C().normalizeSelectedSymbols([...drillRef.symbols, sym]);
+
+      // 若当前正查看非主周期，顺带补齐该品种在当前查看周期的数据
+      if (ST.tf && ST.tf !== bTf) {
+        await ensureTfCoverage(drillRef, ST.tf, ST.cursorEndSec, { revealed: ST.revealed });
+        if (ST.drill !== drillRef) return;
+      }
+      if (ST.revealed && drillRef.endCloseBySym) {
+        const endBars = C().synthesizeCausalTfSeries(drillRef.tfStore, sym, ST.tf || bTf, ST.cursorEndSec);
+        if (endBars.length) drillRef.endCloseBySym[sym] = endBars[endBars.length - 1].close;
+      }
 
       captureVisibleRange();
       ST.symbols = C().normalizeSelectedSymbols([...ST.symbols, sym]);
@@ -2232,6 +2636,7 @@
       applyStageGridClasses();
       renderFrame({ fitMode: 'none' });
       renderHeader();
+      if (ST.revealed) renderRevealBanner();
       resizeVisibleCharts({ syncRange: true });
       root.showToast?.(`✓ 已叠加 ${sym} 图表（当前步数与持仓已保留）`, 'ok', 2000);
     } catch (err) {
@@ -2249,6 +2654,15 @@
 
     const pxEl = document.getElementById(`cdPx_${sym}`);
     if (pxEl) pxEl.textContent = fmtPx(fs.curBar.close, prec);
+
+    const formEl = document.getElementById(`cdForm_${sym}`);
+    if (formEl) {
+      const isForming = !ST.revealed && !!fs.curBar?.forming;
+      formEl.hidden = !isForming;
+      if (isForming) {
+        formEl.title = `当前 ${ST.tf} 柱尚未收盘，由已揭示细周期实时因果聚合（100% 零未来函数）`;
+      }
+    }
 
     const chgEl = document.getElementById(`cdChg_${sym}`);
     if (chgEl) {
@@ -2377,7 +2791,15 @@
     if (!rootEl) return;
 
     rootEl.querySelectorAll('[data-cd-mode]').forEach(b => b.classList.toggle('is-active', b.dataset.cdMode === ST.mode));
-    rootEl.querySelectorAll('[data-cd-tf]').forEach(b => b.classList.toggle('is-active', b.dataset.cdTf === ST.tf));
+    rootEl.querySelectorAll('[data-cd-tf]').forEach(b => {
+      const tf = b.dataset.cdTf;
+      const active = tf === ST.tf;
+      b.classList.toggle('is-active', active);
+      b.setAttribute('aria-pressed', String(active));
+      b.title = ST.drill
+        ? `切换当前题至 ${tf} 周期查看（保留进度与持仓，不重新出题；如需新题请点右侧「出题」）`
+        : `选择默认练习周期 ${tf}`;
+    });
     rootEl.querySelectorAll('[data-cd-sym]').forEach(b => {
       const s = b.dataset.cdSym;
       const active = ST.symbols.includes(s);
@@ -2455,10 +2877,16 @@
 
     const progEl = document.getElementById('cdProg');
     if (progEl) {
-      const step = d ? Math.max(0, ST.cursorIdx - d.startIdx) : 0;
-      const maxS = d ? d.forward : ST.forward;
+      const step = f ? f.step : (d ? getBaseStep(d, ST.cursorEndSec) : 0);
+      const maxS = f ? f.maxStep : (d ? d.forward : ST.forward);
+      const frac = f ? f.progressFrac : Math.min(1, step / Math.max(1, maxS));
       progEl.textContent = `T+${step} / ${maxS}`;
-      progEl.style.setProperty('--p', String(Math.min(1, step / Math.max(1, maxS))));
+      progEl.style.setProperty('--p', String(frac));
+      if (d && ST.tf !== d.baseTf && f) {
+        progEl.title = `当前 ${ST.tf} 视角：T+${step}/${maxS} · 原题 ${d.baseTf} 进度：${f.baseStep}/${f.baseMaxStep} 根 (${Math.round(frac * 100)}%)`;
+      } else {
+        progEl.title = `已推进 ${step} / ${maxS} 根`;
+      }
     }
 
     const dateBadge = document.getElementById('cdDateBadge');
@@ -2466,9 +2894,16 @@
       if (!d) {
         dateBadge.textContent = '等待出题';
       } else if (isBlindMasked()) {
-        dateBadge.textContent = `盲测中 · ${ST.tf} · 日期隐藏`;
+        const baseNote = ST.tf !== d.baseTf ? ` (原题${d.baseTf})` : '';
+        const formNote = f?.isForming ? ' · 未收盘' : '';
+        dateBadge.textContent = `盲测中 · ${ST.tf}${baseNote}${formNote} · 日期隐藏`;
+      } else if (ST.revealed) {
+        const endTs = Math.max(d.startEndSec - d.baseTfSec, Math.floor((ST.cursorEndSec - 1) / d.baseTfSec) * d.baseTfSec);
+        dateBadge.textContent = `已揭示 · ${C().fmtBjt(endTs, true)} · ${ST.tf}`;
       } else {
-        dateBadge.textContent = `${C().fmtBjt(d.timeline[ST.cursorIdx], true)} · ${d.tf}`;
+        const viewTfSec = f?.tfSec || C().TF_SEC[ST.tf] || d.baseTfSec;
+        const dispTs = f?.isForming ? ST.cursorEndSec : (ST.cursorEndSec - viewTfSec);
+        dateBadge.textContent = `${C().fmtBjt(dispTs, true)} · ${ST.tf}${f?.isForming ? ' [未收盘]' : ''}`;
       }
     }
 
@@ -2509,8 +2944,8 @@
     }
 
     // 信号K / 观察
-    const curT = d ? d.timeline[ST.cursorIdx] : null;
-    const curMark = curT != null ? ST.marks.find(m => m.sym === ST.focusSym && m.time === curT) : null;
+    const curBarT = f?.perSym?.[ST.focusSym]?.curBar?.time ?? null;
+    const curMark = d ? ST.marks.find(m => m.sym === ST.focusSym && (m.clockEndSec === ST.cursorEndSec || (curBarT != null && m.time === curBarT))) : null;
     const sigBtn = document.getElementById('cdSigBtn');
     const watBtn = document.getElementById('cdWatBtn');
     if (sigBtn) { sigBtn.disabled = !d; sigBtn.classList.toggle('is-active', curMark?.kind === 'signal'); }
@@ -2563,9 +2998,11 @@
     const d = ST.drill;
     const pf = ST.portfolio;
     const rev = ST.replayReviewSession;
-    const step = Math.max(0, ST.cursorIdx - d.startIdx);
-    const startStr = C().fmtBjt(d.timeline[d.startIdx], true);
-    const endStr = C().fmtBjt(d.timeline[ST.cursorIdx], true);
+    const step = getBaseStep(d, ST.cursorEndSec);
+    const startTs = d.startEndSec - d.baseTfSec;
+    const endTs = Math.max(startTs, Math.floor((ST.cursorEndSec - 1) / d.baseTfSec) * d.baseTfSec);
+    const startStr = C().fmtBjt(startTs, true);
+    const endStr = C().fmtBjt(endTs, true);
     const cap0 = rev ? (Number(rev.capital0) || pf.capital0) : pf.capital0;
     const curve = rev && Array.isArray(rev.curve) && rev.curve.length ? rev.curve : pf.curve;
     const endCap = rev ? (Number(rev.endCapital) ?? cap0) : (pf.curve.length ? pf.curve[pf.curve.length - 1].eq : pf.balance);
@@ -2577,23 +3014,24 @@
     const hadAdds = rev ? !!rev.hadAdds : pf.hadAdds;
     const addGain = rev ? (Number(rev.addGain) || 0) : pf.addPnlRealized;
 
-    // 计算各品种在 T0 -> 终点的真实涨跌幅
+    // 计算各品种在 T0 -> 终点的真实涨跌幅（跨周期切换保持恒定）
     const mktChips = d.symbols.map(s => {
-      const c0 = d.aligned[s][d.startIdx].close;
-      const c1 = d.aligned[s][ST.cursorIdx].close;
-      const r = ((c1 - c0) / c0) * 100;
+      const c0 = d.t0CloseBySym?.[s] ?? d.aligned[s]?.[d.startIdx]?.close ?? 0;
+      const c1 = d.endCloseBySym?.[s] ?? ST.lastFrame?.perSym?.[s]?.clockClose ?? c0;
+      const r = c0 > 0 ? ((c1 - c0) / c0) * 100 : 0;
       const ps = perSym.find(x => x.sym === s);
       const tradeStr = ps && ps.orders > 0 ? ` · 战绩 ${ps.wins}/${ps.orders} (${fmtU(ps.pnl)})` : '';
       return `<span class="cd-rev-chip"><i class="cd-sym-dot" style="background:${C().SYMBOLS[s].color}"></i><b>${s}</b> <span class="${r >= 0 ? 'cd-up' : 'cd-dn'}">${fmtPct(r)}</span>${tradeStr}</span>`;
     }).join('');
 
     const canCurate = ((rev?.trades?.length || pf.closedTrades.length) > 0) && ST.archivedId != null;
+    const viewNote = ST.tf !== d.baseTf ? ` · 当前查看 ${ST.tf}` : '';
 
     el.hidden = false;
     el.innerHTML = `
       <div class="cd-rev-main">
-        <span class="cd-rev-title">🎯 ${rev ? '历史回看' : '答案揭晓'} · ${esc(d.tf)}</span>
-        <span class="cd-rev-meta">真实区间 <b>${esc(startStr)} → ${esc(endStr)}</b> · 走了 <b>${step}/${d.forward}</b> 根（已展开赛后 +${d.tail} 根）${reason ? ` · ${esc(reason)}` : ''} · 用时 ${fmtDur(ST.durSec)}</span>
+        <span class="cd-rev-title">🎯 ${rev ? '历史回看' : '答案揭晓'} · ${esc(d.baseTf)}${esc(viewNote)}</span>
+        <span class="cd-rev-meta">真实区间 <b>${esc(startStr)} → ${esc(endStr)}</b> · 走了 <b>${step}/${d.forward}</b> 根 ${esc(d.baseTf)}（已展开赛后 +${d.tail} 根）${reason ? ` · ${esc(reason)}` : ''} · 用时 ${fmtDur(ST.durSec)}</span>
         <span class="cd-rev-pnl">净盈亏 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(pnl)} (${fmtPct(pct)})</b> · 最大回撤 ${ddAct.toFixed(1)}%${hadAdds ? ` · 加仓贡献 <b class="${addGain >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(addGain)}</b> (不加仓回撤 ${ddCf.toFixed(1)}%)` : ''}</span>
         ${buildEquitySparkSvg(curve, cap0)}
       </div>
@@ -2658,6 +3096,10 @@
 
   function qoTargetBars() {
     if (!ST.drill) return { bars: [], cutIdx: -1 };
+    const fs = ST.lastFrame?.perSym?.[ST.qo.sym];
+    if (fs && Array.isArray(fs.causalBars) && fs.causalBars.length) {
+      return { bars: fs.causalBars, cutIdx: fs.causalCutIdx };
+    }
     const bars = ST.drill.aligned[ST.qo.sym] || [];
     const cutIdx = Math.min(bars.length - 1, ST.cursorIdx);
     return { bars, cutIdx };
@@ -2881,11 +3323,11 @@
     qoResetStop();
   }
 
-  function qoSyncBar() {
+  function qoSyncBar(forceRecalc = false) {
     if (!ST.qo.open || !ST.drill || !ST.lastFrame) return;
-    const t = ST.drill.timeline[ST.cursorIdx];
-    if (t === ST.qo.barTime) return;
-    ST.qo.barTime = t;
+    const key = `${ST.tf}|${ST.cursorEndSec}`;
+    if (!forceRecalc && key === ST.qo.barTime) return;
+    ST.qo.barTime = key;
     ST.qo.entry = null;
     ST.qo.tp = null;
     if (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') ST.qo.stopMethod = 'bar';
@@ -2899,15 +3341,15 @@
     if (ST.mode === 'blind' && ST.revealed) return;
     const targetSym = symOverride && ST.symbols.includes(symOverride) ? symOverride : ST.focusSym;
     const targetSide = side === '空' ? '空' : '多';
-    const curT = ST.drill.timeline[ST.cursorIdx];
+    const curKey = `${ST.tf}|${ST.cursorEndSec}`;
 
     // 按下去有回应，再按同方向能收回（与主站完全一致）
-    if (ST.qo.open && ST.qo.sym === targetSym && ST.qo.side === targetSide && ST.qo.barTime === curT) {
+    if (ST.qo.open && ST.qo.sym === targetSym && ST.qo.side === targetSide && ST.qo.barTime === curKey) {
       qoClose();
       return;
     }
 
-    const reopenSame = ST.qo.barTime === curT && ST.qo.sym === targetSym;
+    const reopenSame = ST.qo.barTime === curKey && ST.qo.sym === targetSym;
     ST.qo.sym = targetSym;
     if (ST.focusSym !== targetSym) setFocusSym(targetSym);
     if (!reopenSame) {
@@ -2925,7 +3367,7 @@
     if (ST.mobSheet) closeMobSheets();
     if (ST.isCompact && ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); }
     ST.qo.side = targetSide;
-    ST.qo.barTime = curT;
+    ST.qo.barTime = curKey;
     ST.qo.err = '';
     ST.qo.open = true;
     qoRecalc(!reopenSame);
@@ -3007,9 +3449,10 @@
       ...[...ST.qo.selEntry].map(qoFmtEntry),
       ...[...ST.qo.cryptoTags],
     ];
-    const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
+    const step = getBaseStep(ST.drill, ST.cursorEndSec);
     const res = ST.portfolio.openPosition({
-      sym, tf: ST.drill.tf, side: ST.qo.side, price: entry, t: fs.curBar.time, step,
+      sym, tf: ST.tf || ST.drill.baseTf, side: ST.qo.side, price: entry,
+      t: fs.curBar.time, clockEndSec: ST.cursorEndSec, step,
       capital: margin,
       leverage: lev,
       stop: ST.qo.stop,
@@ -3413,9 +3856,9 @@
     if (!p) return;
     const fs = ST.lastFrame.perSym[p.sym];
     if (!fs) return;
-    const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
+    const step = getBaseStep(ST.drill, ST.cursorEndSec);
     const res = ST.portfolio.closePosition(posId, {
-      price: fs.curBar.close, t: fs.curBar.time, step, ratio, reason,
+      price: fs.curBar.close, t: fs.curBar.time, clockEndSec: ST.cursorEndSec, step, ratio, reason,
     });
     if (res.ok) {
       const prices = {};
@@ -3440,9 +3883,9 @@
     const raw = prompt(`使用本笔浮盈加仓 ${displaySymLabel(p.sym)}（可用浮盈预算 ${b.avail.toFixed(1)}U，默认加满 50%）：`, String(Math.floor(b.avail * 0.5)));
     if (raw == null) return;
     const cap = Number(raw);
-    const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
+    const step = getBaseStep(ST.drill, ST.cursorEndSec);
     const res = ST.portfolio.addPosition(posId, {
-      price: fs.curBar.close, t: fs.curBar.time, step, capital: cap, leverage: p.entries[0].leverage,
+      price: fs.curBar.close, t: fs.curBar.time, clockEndSec: ST.cursorEndSec, step, capital: cap, leverage: p.entries[0].leverage,
     });
     if (!res.ok) {
       root.showToast?.(`⚠ ${res.error}`, 'warn', 2200);
@@ -3455,14 +3898,15 @@
   function toggleMark(kind) {
     if (!ST.drill) return;
     const sym = ST.focusSym;
-    const t = ST.drill.timeline[ST.cursorIdx];
-    const step = Math.max(0, ST.cursorIdx - ST.drill.startIdx);
-    const idx = ST.marks.findIndex(m => m.sym === sym && m.time === t);
+    const curBar = ST.lastFrame?.perSym?.[sym]?.curBar;
+    const t = curBar?.time ?? ST.drill.timeline[ST.cursorIdx];
+    const step = getBaseStep(ST.drill, ST.cursorEndSec);
+    const idx = ST.marks.findIndex(m => m.sym === sym && (m.clockEndSec === ST.cursorEndSec || m.time === t));
     if (idx >= 0) {
       if (ST.marks[idx].kind === kind) ST.marks.splice(idx, 1);
       else ST.marks[idx].kind = kind;
     } else {
-      ST.marks.push({ sym, time: t, step, kind });
+      ST.marks.push({ sym, time: t, clockEndSec: ST.cursorEndSec, tf: ST.tf, step, kind });
     }
     renderMarkers();
     renderTransport();
@@ -3974,6 +4418,21 @@
       }
       .cd-ph-1d.is-bull { background: rgba(16,185,129,.14); color: #10b981; }
       .cd-ph-1d.is-bear { background: rgba(244,63,94,.14); color: #f43f5e; }
+      .cd-ph-forming {
+        font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+        background: rgba(245,158,11,.16); color: #f59e0b; border: 1px solid rgba(245,158,11,.36);
+        line-height: 1.35; flex-shrink: 0;
+      }
+      .cd-hud-forming {
+        color: #f59e0b; font-weight: 600; margin-left: 2px;
+      }
+      #cryptoDrillModal [data-cd-tf].is-loading {
+        opacity: .68; cursor: wait; position: relative;
+      }
+      #cryptoDrillModal [data-cd-tf].is-loading::after {
+        content: '·'; margin-left: 2px; animation: cdPulse .7s ease-in-out infinite;
+      }
+      @keyframes cdPulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 
       .cd-pos-chip {
         display: inline-flex; align-items: center; gap: 4px;
@@ -4587,7 +5046,7 @@
               <button type="button" data-cd-mode="free">自由</button>
             </div>
 
-            <div class="cd-seg" id="cdGrpTf" title="选择练习周期">
+            <div class="cd-seg" id="cdGrpTf" title="局中切换当前题的查看周期（不重新出题；如需新题请点右侧「出题」）">
               ${C().TF_LIST.map(tf => `<button type="button" data-cd-tf="${tf}">${tf}</button>`).join('')}
             </div>
 
@@ -4752,13 +5211,9 @@
       startNewDrill({ mode: m });
     }));
 
+    // 局中多周期无缝切换（保留当前模拟时钟、持仓、浮盈亏与画线，不重新出题；重新出题请点右侧「出题」）
     el.querySelectorAll('[data-cd-tf]').forEach(btn => btn.addEventListener('click', () => {
-      const tf = btn.dataset.cdTf;
-      if (ST.tf === tf) return;
-      ST.tf = tf;
-      savePrefs();
-      renderHeader();
-      startNewDrill({ tf });
+      switchDrillTimeframe(btn.dataset.cdTf);
     }));
 
     // 1~3 个品种多选切换（至少保留 1 个；点击直接收回/展开对应图表，不重拉数据、不重置当前进度）
