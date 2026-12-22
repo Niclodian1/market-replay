@@ -546,5 +546,13 @@
 
   root.KbinStore = KbinStore;
   root.KbinCodec = { decodeKbin, decodeCbin, resample1DTo1W, computeMacdTyped, locateTime };
+  // 首屏抢跑：core.bundle.js 第一段加载即并行拉取 manifest + 首屏品种 KBIN，与剩余模块解析完全重叠
+  if (typeof window !== 'undefined' && typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:') && typeof root.MARKET_DATA === 'undefined') {
+    try {
+      const qp = new URLSearchParams(location.search);
+      const rawSym = (qp.get('sym') || qp.get('symbol') || 'BTC').trim().toUpperCase().replace(/[^A-Z0-9_.-]/g, '').replace(/[.-]/g, '_');
+      if (rawSym) KbinStore.prefetchSymbol(rawSym);
+    } catch {}
+  }
   if (typeof module !== 'undefined') module.exports = { KbinStore, decodeKbin, decodeCbin, resample1DTo1W, computeMacdTyped, locateTime };
 })(typeof window !== 'undefined' ? window : globalThis);

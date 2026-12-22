@@ -5,10 +5,15 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261220t19';
+  const BUNDLE_V = '20261220t20';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
+    coverage: {
+      bundle: `dist/feat-coverage.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/32-coverage-atlas.js'],
+      onReady() {},
+    },
     cryptoDrill: {
       bundle: `dist/feat-crypto-drill.bundle.js?v=${BUNDLE_V}`,
       devFiles: ['js/31-crypto-drill-core.js', 'js/31-crypto-drill-ui.js'],

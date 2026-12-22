@@ -64,3 +64,116 @@ test('CryptoDrillCore: computeCausalSMA & computeCausalMACD remain strictly pref
     }
   }
 });
+
+test('CoverageCore: empty-intervals fast path matches zero-coverage structure', () => {
+  const coreSrc = fs.readFileSync(path.join(WEB, 'js/32-coverage-core.js'), 'utf8');
+  const win = {};
+  new Function('window', 'globalThis', coreSrc)(win, win);
+  const CC = win.CoverageCore;
+
+  const times = new Float64Array(100);
+  for (let i = 0; i < 100; i++) times[i] = 1700000000 + i * 86400;
+  const covExact = CC.computeSymbolCoverage({ sym: 'BTC', tf: '1D', times, intervals: [] });
+  assert.equal(covExact.exactMode, true);
+  assert.equal(covExact.totalBars, 100);
+  assert.equal(covExact.coveredBars, 0);
+  assert.equal(covExact.pct, 0);
+  assert.equal(covExact.maxDepth, 0);
+  assert.deepEqual(covExact.depthHist, { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
+  assert.equal(covExact.barCounts.length, 100);
+  assert.equal(covExact.barCounts[0], 0);
+
+  const covEst = CC.computeSymbolCoverage({
+    sym: 'XOM', tf: '1D',
+    manifestEntry: { nBars: 16352, firstTs: 100000000, lastTs: 1700000000 },
+    intervals: [],
+  });
+  assert.equal(covEst.exactMode, false);
+  assert.equal(covEst.totalBars, 16352);
+  assert.equal(covEst.coveredBars, 0);
+  assert.equal(covEst.barCounts, null);
+  assert.ok(covEst.yearsTotal > 40);
+});
+
+test('CoverageCore: createAnalyticsIndex matches computeSymbolReplayAnalytics bit-exactly at 400/2000/10000 sessions', () => {
+  const coreSrc = fs.readFileSync(path.join(WEB, 'js/32-coverage-core.js'), 'utf8');
+  const win = {};
+  new Function('window', 'globalThis', coreSrc)(win, win);
+  const CC = win.CoverageCore;
+  assert.equal(typeof CC.createAnalyticsIndex, 'function');
+
+  const syms = ['BTC', 'ETH', 'SOL', 'XOM', 'NVDA', 'AAPL', 'MSFT', 'TSLA', 'AMD', 'META'];
+  const buildDataset = (nSessions) => {
+    const sessions = [];
+    const journal = [];
+    const base = 1700000000;
+    for (let i = 0; i < nSessions; i++) {
+      const isMulti = i % 7 === 0;
+      const sym = syms[i % syms.length];
+      const tf = isMulti ? (i % 2 === 0 ? '1H' : '4H') : (i % 3 === 0 ? '1W' : '1D');
+      const s0 = base - i * 86400;
+      const cond = i % 19 === 0 ? '放弃' : (i % 23 === 0 ? '进行中' : '完成');
+      const winFlag = i % 2 === 0;
+      const trades = isMulti
+        ? [
+            { trade_id: `t-${i}-a`, sym: 'BTC', tf, pid: i * 10 + 1, side: '多', entry_ts: s0 + 3600, exit_ts: s0 + 7200, entry: 60000, exit_price: winFlag ? 62000 : 58500, capital: 10000, pnl_u: winFlag ? 333.33 : -250, ratio: 1, r0: 250 },
+            { trade_id: `t-${i}-b`, sym: 'ETH', tf, pid: i * 10 + 2, side: '空', entry_ts: s0 + 3600, exit_ts: s0 + 10800, entry: 3000, exit_price: winFlag ? 2900 : 3120, capital: 10000, pnl_u: winFlag ? 333.33 : -400, ratio: 1, r0: 250 },
+          ]
+        : [
+            { trade_id: `t-${i}-1`, sym, tf, pid: i * 10 + 1, side: i % 4 === 0 ? '空' : '多', entry_ts: s0 + 86400, exit_ts: s0 + 86400 * 3, entry: 100, exit_price: 104, capital: 5000, pnl_u: 200, ratio: 0.5, partial: true, r0: 200 },
+            { trade_id: `t-${i}-2`, sym, tf, pid: i * 10 + 1, side: i % 4 === 0 ? '空' : '多', entry_ts: s0 + 86400, exit_ts: s0 + 86400 * 8, entry: 100, exit_price: winFlag ? 108 : 95, capital: 5000, pnl_u: winFlag ? 400 : -250, ratio: 1, r0: 200 },
+          ];
+      sessions.push({
+        id: 10000 + i,
+        ts: 1710000000000 + i * 1000,
+        mode: isMulti ? 'crypto_intraday' : 'trainer',
+        sym: isMulti ? 'BTC+ETH' : sym,
+        symbols: isMulti ? ['BTC', 'ETH'] : undefined,
+        tf, startTs: s0, endTs: s0 + 86400 * 20, steps: 20, cond,
+        trades,
+      });
+      if (i % 5 === 0) {
+        // Duplicate of session trade (must dedup identically) + standalone manual trade
+        journal.push({ ...trades[0], session_id: 10000 + i, mode: 'trainer' });
+        journal.push({
+          trade_id: `j-${i}`, sym, tf: '1D', pid: 900000 + i, mode: 'manual',
+          side: '多', entry_ts: s0 + 86400 * 2, exit_ts: s0 + 86400 * 9,
+          entry: 50, exit_price: winFlag ? 55 : 47, capital: 4000, pnl_u: winFlag ? 400 : -240, ratio: 1,
+        });
+      }
+    }
+    return { sessions, journal };
+  };
+
+  // Exhaustive parity check at 400 sessions across multiple symbols, TFs, and sourceFilters
+  const ds400 = buildDataset(400);
+  const idx400 = CC.createAnalyticsIndex(ds400.sessions, ds400.journal);
+  for (const sym of ['BTC', 'ETH', 'NVDA', 'XOM', 'UNKNOWN']) {
+    for (const tfFilter of ['ALL', '1D', '1W', '1H', '4H']) {
+      for (const sourceFilter of ['all', 'trainer', 'manual']) {
+        const direct = CC.computeSymbolReplayAnalytics({
+          sym, sessions: ds400.sessions, journal: ds400.journal, tfFilter, sourceFilter,
+        });
+        const indexed = idx400.get(sym, { tfFilter, sourceFilter });
+        assert.deepStrictEqual(indexed, direct, `parity mismatch for ${sym}|${tfFilter}|${sourceFilter}`);
+      }
+    }
+  }
+
+  // Parity + performance check at 2000 and 10000 sessions
+  for (const n of [2000, 10000]) {
+    const ds = buildDataset(n);
+    const idx = CC.createAnalyticsIndex(ds.sessions, ds.journal);
+    for (const sym of ['BTC', 'NVDA']) {
+      const direct = CC.computeSymbolReplayAnalytics({ sym, sessions: ds.sessions, journal: ds.journal, tfFilter: '1D', sourceFilter: 'all' });
+      const indexed = idx.get(sym, { tfFilter: '1D', sourceFilter: 'all' });
+      assert.deepStrictEqual(indexed, direct, `parity mismatch at n=${n} sym=${sym}`);
+    }
+    // Warm 1 lookup, then 100 cached repeat queries must be O(1) (< 5ms total)
+    idx.get('BTC', { tfFilter: 'ALL', sourceFilter: 'all' });
+    const t0 = performance.now();
+    for (let k = 0; k < 100; k++) idx.get('BTC', { tfFilter: 'ALL', sourceFilter: 'all' });
+    const dt = performance.now() - t0;
+    assert.ok(dt < 5, `100 cached analytics lookups at n=${n} took ${dt.toFixed(2)}ms`);
+  }
+});

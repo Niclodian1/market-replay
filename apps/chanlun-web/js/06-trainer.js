@@ -656,6 +656,7 @@ function trainerFit(tf, nBars, userSteps){
 }
 
 async function enterTrainer(opts = {}){
+  window._ensureTrainerDeferredSetup?.();
   const rep = opts.repeat || null;   // 错题重练: 固定品种/级别/起点/步数
   const rangeHint = rep ? null : (opts.rangeHint || null);   // 历史时光图谱盲区补刷: 限定品种/周期/起止时间窗口
   const drill = (rep || rangeHint) ? '' : (document.getElementById('trDrillSel')?.value || '');
@@ -1614,8 +1615,21 @@ function syncTrainerConfigUI(){
     preview.textContent = `${scopeTxt} · ${tfTxt} ${steps} 步${drillTxt}`;
   }
 }
+let _trSymOptsPopulated = false;
+function ensureTrainerSymOptions(){
+  if (_trSymOptsPopulated) return;
+  _trSymOptsPopulated = true;
+  const symSel = document.getElementById('trSymSel');
+  if (symSel){
+    symSel.innerHTML = '<option value="">随机</option>' +
+      [...document.querySelectorAll('#symSelect option')]
+        .map(o => `<option value="${o.value}">${o.textContent}</option>`).join('');
+  }
+}
 function openTrainerConfig(){
   if (TR.active) return;
+  window._ensureTrainerDeferredSetup?.();
+  ensureTrainerSymOptions();
   const cfg = document.getElementById('trainerConfig');
   const bd = document.getElementById('trainerCfgBackdrop');
   if (!cfg) return;
@@ -1676,18 +1690,11 @@ function setupTrainer(){
       document.getElementById('trCfgStart')?.click();
     }
   });
-  // 品种下拉: 从主切换下拉克隆(单一数据源); 与市场、核心主池联动
-  const symSel = document.getElementById('trSymSel');
-  if (symSel){
-    symSel.innerHTML = '<option value="">随机</option>' +
-      [...document.querySelectorAll('#symSelect option')]
-        .map(o => `<option value="${o.value}">${o.textContent}</option>`).join('');
-    symSel.addEventListener('change', syncTrainerConfigUI);
-  }
+  // 品种下拉延后至首次打开配置或首帧后填充，避免首屏同步克隆 58 个 option
+  document.getElementById('trSymSel')?.addEventListener('change', syncTrainerConfigUI);
   ['trMktSel', 'trTfSel', 'trCoreOnly', 'trDrillOnly', 'trStepsInput', 'trDrillSel'].forEach(id =>
     document.getElementById(id)?.addEventListener('change', syncTrainerConfigUI));
   document.getElementById('trStepsInput')?.addEventListener('input', syncTrainerConfigUI);
-  syncTrainerConfigUI();
   // 历史练习明细: 点击行展开/收起; 行内按钮=标记错题 / 同区间重练(委托挂在静态父容器上)
   document.getElementById('trHistory')?.addEventListener('click', async e => {
     if (e.target.closest('[data-start-trainer]')){ openTrainerConfig(); return; }
@@ -1860,12 +1867,26 @@ function setupTrainer(){
     if (trLocked()){ e.preventDefault(); e.returnValue = ''; }   // 防误关丢失本局
   });
   window.refreshPracticeUI = () => { renderTrainerStats(); renderTrainerSessions(); window.TagStore?.refreshTagBadges?.(); };
-  setupPracticeResearch();
-  window.TagStore?.setup?.();
-  window.PracticeSync?.setup?.();
-  renderTrainerStats();
-  renderTrainerSessions();
-  PracticeStore.ready.then(()=>{renderTrainerStats();renderTrainerSessions();window.TagStore?.refreshTagBadges?.();});
+  let _trainerDeferredDone = false;
+  const ensureTrainerDeferredSetup = () => {
+    if (_trainerDeferredDone) return;
+    _trainerDeferredDone = true;
+    ensureTrainerSymOptions();
+    setupPracticeResearch();
+    window.TagStore?.setup?.();
+    window.PracticeSync?.setup?.();
+    renderTrainerStats();
+    renderTrainerSessions();
+  };
+  window._ensureTrainerDeferredSetup = ensureTrainerDeferredSetup;
+  setTimeout(ensureTrainerDeferredSetup, 240);
+  PracticeStore.ready.then(()=>{
+    if (_trainerDeferredDone){
+      renderTrainerStats();
+      renderTrainerSessions();
+      window.TagStore?.refreshTagBadges?.();
+    }
+  });
 }
 
 // ---- 1D 复盘/练习下钻小周期（4H / 1H / 15m）状态、上下文与同步提交 ----

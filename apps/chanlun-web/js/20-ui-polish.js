@@ -101,6 +101,10 @@
 
   function syncTabIndicator(container, activeSelector = '.active', instant = false) {
     if (!container) return;
+    if (container.id === 'sideTabs') {
+      if (document.body.classList.contains('side-collapsed')) return;
+      if (window.innerWidth <= 768 && !document.body.classList.contains('mob-sheet-open')) return;
+    }
     const ind = container.querySelector(':scope > .tab-indicator');
     const act = container.querySelector(activeSelector);
     if (!ind || !act) return;
@@ -617,12 +621,26 @@
     });
     window.addEventListener('resize', () => closeAll(null));
 
-    // 工具栏高度写入 --toolbar-h
+    // 工具栏高度写入 --toolbar-h（复用 ResizeObserver 且跳过与 CSS 默认值 46px 一致的根样式重算）
     const bar = document.querySelector('.toolbar');
     if (bar) {
-      const setH = () => document.documentElement.style.setProperty('--toolbar-h', Math.ceil(bar.getBoundingClientRect().height) + 'px');
-      setH();
-      new ResizeObserver(setH).observe(bar);
+      let lastH = 46;
+      const applyH = h => {
+        const next = Math.ceil(Number(h) || 0);
+        if (next > 0 && Math.abs(next - lastH) >= 2) {
+          lastH = next;
+          document.documentElement.style.setProperty('--toolbar-h', next + 'px');
+        }
+      };
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(entries => {
+          const ent = entries && entries[entries.length - 1];
+          const b = ent?.borderBoxSize?.[0]?.blockSize ?? ent?.contentRect?.height;
+          if (b) applyH(b);
+        }).observe(bar);
+      } else {
+        requestAnimationFrame(() => applyH(bar.getBoundingClientRect().height));
+      }
     }
   }
 
@@ -843,7 +861,10 @@
     const sideTabs = document.getElementById('sideTabs');
     if (sideTabs) {
       requestAnimationFrame(() => syncTabIndicator(sideTabs, '.side-tab.active', true));
-      new ResizeObserver(() => syncTabIndicator(sideTabs, '.side-tab.active', true)).observe(sideTabs);
+      new ResizeObserver(entries => {
+        const w = entries?.[entries.length - 1]?.contentRect?.width;
+        if (w > 0) syncTabIndicator(sideTabs, '.side-tab.active', true);
+      }).observe(sideTabs);
     }
 
     // 全局热键: Cmd/Ctrl+K 搜品种 · G 开关逻辑台 · ? 快捷键帮助 · 逐层 Esc

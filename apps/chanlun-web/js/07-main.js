@@ -669,6 +669,7 @@ const SIDE_TABS = new Set(SIDE_TAB_ORDER);
 let activeSideTab = 'logic';
 function setSideTab(tab){
   if (!SIDE_TABS.has(tab)) tab = 'logic';
+  if (tab === 'practice') window._ensureTrainerDeferredSetup?.();
   const prevIdx = SIDE_TAB_ORDER.indexOf(activeSideTab);
   const nextIdx = SIDE_TAB_ORDER.indexOf(tab);
   const changed = activeSideTab !== tab;
@@ -858,22 +859,25 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
         }
       }
     }
+    // 首屏出图完成后再异步加载宏观/FGI，避免 459KB context.cbin 与首帧抢占主线程和带宽
+    if (typeof KbinStore !== 'undefined'){
+      setTimeout(() => {
+        KbinStore.loadContext().then(() => {
+          if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
+          if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
+          if (typeof buildMarkers === 'function' && typeof candleSeries !== 'undefined' && _hasInitialData){
+            const mk = buildMarkers(activeView);
+            if (typeof window._setMarkersMemo === 'function') window._setMarkersMemo(mk);
+            else candleSeries.setMarkers(mk);
+          }
+        });
+        KbinStore.loadFng().then(() => {
+          if (typeof window.renderLegendBar === 'function' && _hasInitialData) window.renderLegendBar(null);
+          if (typeof window.ReplayHud?.render === 'function' && _hasInitialData) window.ReplayHud.render();
+        });
+      }, 120);
+    }
   });
-  if (typeof KbinStore !== 'undefined'){
-    KbinStore.loadContext().then(() => {
-      if (typeof window.MarketContext?.syncEarnButton === 'function') window.MarketContext.syncEarnButton();
-      if (typeof window.MarketContext?.render === 'function') window.MarketContext.render(null);
-      if (typeof buildMarkers === 'function' && typeof candleSeries !== 'undefined' && _hasInitialData){
-        const mk = buildMarkers(activeView);
-        if (typeof window._setMarkersMemo === 'function') window._setMarkersMemo(mk);
-        else candleSeries.setMarkers(mk);
-      }
-    });
-    KbinStore.loadFng().then(() => {
-      if (typeof window.renderLegendBar === 'function' && _hasInitialData) window.renderLegendBar(null);
-      if (typeof window.ReplayHud?.render === 'function' && _hasInitialData) window.ReplayHud.render();
-    });
-  }
 }
 // 全局错误捕获: 保留最近 5 条完整堆栈, 点快照按钮可查看(避免静默失败且信息丢失)
 globalThis.__ERRS = [];

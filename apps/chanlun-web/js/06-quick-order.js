@@ -116,6 +116,7 @@ function qoResetStop(cs){
 }
 // 打开 / 刷新(换K线或换方向时重算自动部分, 保留你手动加的标签)
 function qoOpen(side){
+  window._ensureTrainerDeferredSetup?.();
   if (!qoAvailable()){ flashBtn('snapshotBtn', '先进入复盘或开始练习，再按 B / S 下单'); return; }
   if (typeof prDraft !== 'undefined' && prDraft) return;   // 「记录判断」弹窗打开时不抢焦点
   const bar = curBar(); if (!bar) return;

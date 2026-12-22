@@ -73,6 +73,9 @@ const BUNDLES = {
     'js/07-main.js',
     'js/26-mobile-ux.js',
   ],
+  'feat-coverage.bundle.js': [
+    'js/32-coverage-atlas.js',
+  ],
   'feat-crypto-drill.bundle.js': [
     'js/31-crypto-drill-core.js',
     'js/31-crypto-drill-ui.js',

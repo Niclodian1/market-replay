@@ -285,6 +285,31 @@
       };
     }
 
+    if (intervals.length === 0) {
+      const yearsTotal = +((Math.max(0, domainEnd - domainStart)) / (365.25 * DAY_SEC)).toFixed(1);
+      return {
+        sym, tf,
+        exactMode,
+        domainStart,
+        domainEnd,
+        totalBars,
+        coveredBars: 0,
+        repeatBars: 0,
+        pct: 0,
+        repeatPct: 0,
+        maxDepth: 0,
+        avgDepth: 0,
+        depthHist: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+        milestone: MILESTONES[0],
+        merged: [],
+        depthSegments: [],
+        barCounts: times ? new Uint16Array(times.length) : null,
+        passCount: 0,
+        yearsCovered: 0,
+        yearsTotal,
+      };
+    }
+
     const domainUpper = domainEnd + barStepSec;
     const sweep = analyzeIntervals(intervals, {
       barStepSec,
@@ -1397,30 +1422,7 @@
    * - 加密多币联练局严格只归集该单品种的交易与盈亏，不混算其他币种；
    * - 跳过「进行中/放弃/中断」局中的交易，且登记去重防经由 journal 回流。
    */
-  function computeSymbolReplayAnalytics({
-    sym,
-    sessions = [],
-    journal = [],
-    tfFilter = 'ALL',
-    sourceFilter = 'all',
-  } = {}) {
-    const targetSym = String(sym || '').trim().toUpperCase();
-    const normTfFilter = (tfFilter && tfFilter !== 'ALL' && TF_SEC[tfFilter]) ? tfFilter : 'ALL';
-    const normSrcFilter = (sourceFilter === 'trainer' || sourceFilter === 'manual') ? sourceFilter : 'all';
-
-    if (!targetSym) {
-      return {
-        sym: '',
-        tfFilter: normTfFilter,
-        sourceFilter: normSrcFilter,
-        tfCounts: {},
-        availableTfs: [],
-        summary: computeMetricsForTrades([], 0, 0),
-        trades: [],
-        sessions: [],
-      };
-    }
-
+  function _buildSymbolAnalyticsBase(targetSym, sessions, journal) {
     const seenTradeIds = new Set();
     const seenRecKeys = new Set();
     const markSeen = (r, fbSym) => {
@@ -1575,6 +1577,12 @@
       if (pos && pos.closed) allCompletedPositions.push(pos);
     }
 
+    return { allCompletedPositions, allSessionRows };
+  }
+
+  function _projectSymbolAnalytics(targetSym, base, normTfFilter, normSrcFilter) {
+    const { allCompletedPositions, allSessionRows } = base;
+
     // 3) 按来源口径过滤（与详情页顶部「全部 / 仅盲测 / 仅手动」严格联动）
     const srcMatch = src => normSrcFilter === 'all' || src === normSrcFilter;
     const srcTrades = allCompletedPositions.filter(p => srcMatch(p.source));
@@ -1623,6 +1631,110 @@
     };
   }
 
+  function computeSymbolReplayAnalytics({
+    sym,
+    sessions = [],
+    journal = [],
+    tfFilter = 'ALL',
+    sourceFilter = 'all',
+  } = {}) {
+    const targetSym = String(sym || '').trim().toUpperCase();
+    const normTfFilter = (tfFilter && tfFilter !== 'ALL' && TF_SEC[tfFilter]) ? tfFilter : 'ALL';
+    const normSrcFilter = (sourceFilter === 'trainer' || sourceFilter === 'manual') ? sourceFilter : 'all';
+
+    if (!targetSym) {
+      return {
+        sym: '',
+        tfFilter: normTfFilter,
+        sourceFilter: normSrcFilter,
+        tfCounts: {},
+        availableTfs: [],
+        summary: computeMetricsForTrades([], 0, 0),
+        trades: [],
+        sessions: [],
+      };
+    }
+
+    const base = _buildSymbolAnalyticsBase(targetSym, sessions, journal);
+    return _projectSymbolAnalytics(targetSym, base, normTfFilter, normSrcFilter);
+  }
+
+  /**
+   * 一次 O(S+J) 预分区索引，按品种懒构建基础仓位并按 (sym, tfFilter, sourceFilter) 缓存战绩聚合结果，
+   * 与 computeSymbolReplayAnalytics 保持 100% 逐字段等价，避免在详情页/切换周期时重复全量扫描 sessions 与 journal。
+   */
+  function createAnalyticsIndex(sessions = [], journal = []) {
+    const sessionsBySym = new Map();
+    for (const s of (sessions || [])) {
+      if (!s || typeof s !== 'object') continue;
+      if (String(s.cond || '完成') === '进行中') continue;
+      const syms = sessionSymbolsOf(s);
+      for (let i = 0; i < syms.length; i++) {
+        const k = syms[i];
+        let arr = sessionsBySym.get(k);
+        if (!arr) { arr = []; sessionsBySym.set(k, arr); }
+        arr.push(s);
+      }
+    }
+
+    const journalBySym = new Map();
+    for (const r of (journal || [])) {
+      if (!r || typeof r !== 'object') continue;
+      const k = normalizeTickerSym(r.sym, r.symbol);
+      if (!k) continue;
+      let arr = journalBySym.get(k);
+      if (!arr) { arr = []; journalBySym.set(k, arr); }
+      arr.push(r);
+    }
+
+    const baseCache = new Map();
+    const resultCache = new Map();
+
+    function get(sym, { tfFilter = 'ALL', sourceFilter = 'all' } = {}) {
+      const targetSym = String(sym || '').trim().toUpperCase();
+      const normTfFilter = (tfFilter && tfFilter !== 'ALL' && TF_SEC[tfFilter]) ? tfFilter : 'ALL';
+      const normSrcFilter = (sourceFilter === 'trainer' || sourceFilter === 'manual') ? sourceFilter : 'all';
+
+      if (!targetSym) {
+        return {
+          sym: '',
+          tfFilter: normTfFilter,
+          sourceFilter: normSrcFilter,
+          tfCounts: {},
+          availableTfs: [],
+          summary: computeMetricsForTrades([], 0, 0),
+          trades: [],
+          sessions: [],
+        };
+      }
+
+      const rk = `${targetSym}|${normTfFilter}|${normSrcFilter}`;
+      const hit = resultCache.get(rk);
+      if (hit) return hit;
+
+      let base = baseCache.get(targetSym);
+      if (!base) {
+        base = _buildSymbolAnalyticsBase(
+          targetSym,
+          sessionsBySym.get(targetSym) || [],
+          journalBySym.get(targetSym) || []
+        );
+        baseCache.set(targetSym, base);
+      }
+      const res = _projectSymbolAnalytics(targetSym, base, normTfFilter, normSrcFilter);
+      resultCache.set(rk, res);
+      return res;
+    }
+
+    function symbols() {
+      const set = new Set(sessionsBySym.keys());
+      for (const k of journalBySym.keys()) set.add(k);
+      return [...set];
+    }
+
+    return { get, symbols };
+  }
+
   return {
     DAY_SEC,
     TF_SEC,
@@ -1656,5 +1768,6 @@
     computeYearTicks,
     checkBackfillSpanRatio,
     computeSymbolReplayAnalytics,
+    createAnalyticsIndex,
   };
 });

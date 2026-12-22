@@ -31,6 +31,13 @@ function chartOptions(){
   };
 }
 
+if (!IS_LWC_V5 && typeof document !== 'undefined') {
+  document.body.classList.remove('lwc-v5-multipane');
+  document.querySelectorAll('#volume, #macd, .pane-resizer').forEach(el => { el.hidden = false; });
+} else if (IS_LWC_V5 && typeof document !== 'undefined') {
+  document.body.classList.add('lwc-v5-multipane');
+}
+
 const chart = LightweightCharts.createChart(document.getElementById('chart'), chartOptions());
 
 function _addCandleSeries(c, opts, paneIdx){
@@ -62,7 +69,6 @@ let volumeChart, volumeSeries, macdChart, macdHistSeries, macdLineSeries, macdSi
 if (IS_LWC_V5){
   // ---- LW v5 原生 Multi-Pane: 单引擎统一渲染主图(0) + 成交量(1) + MACD(2) ----
   // 物理级 0 帧延迟时间轴与十字光标同步, 彻底消灭 3 图错位/微抖动并省去 2 套引擎内存。
-  document.body.classList.add('lwc-v5-multipane');
   volumeSeries = _addHistSeries(chart, {
     priceFormat: { type: 'volume' }, priceScaleId: 'right',
     lastValueVisible: false, priceLineVisible: false,
@@ -81,6 +87,22 @@ if (IS_LWC_V5){
     lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
   }, 2);
   macdHistSeries.priceScale().applyOptions({ scaleMargins: { top: 0.22, bottom: 0.10 } });
+
+  // 首帧前直接写入最终 stretchFactor（含已保存自定义比例），避免 setupPaneLayout 再次触发全窗格重绘
+  try {
+    let initV = 0.42, initM = 0.58;
+    const savedSt = JSON.parse(localStorage.getItem('chanlun.pane.stretch.v2') || 'null');
+    if (savedSt && typeof savedSt === 'object') {
+      const sv = Number(savedSt.volume), sm = Number(savedSt.macd);
+      if (Number.isFinite(sv) && sv >= 0.12 && sv <= 1.8) initV = sv;
+      if (Number.isFinite(sm) && sm >= 0.12 && sm <= 1.8) initM = sm;
+    }
+    const initPanes = chart.panes();
+    if (initPanes[0]) initPanes[0].setStretchFactor?.(3.0);
+    if (initPanes[1]) initPanes[1].setStretchFactor?.(initV);
+    if (initPanes[2]) initPanes[2].setStretchFactor?.(initM);
+    chart._initV5Stretch = { volOn: true, macdOn: true, main: 3.0, volume: initV, macd: initM };
+  } catch {}
 
   // 向下兼容代理: 所有读取 volumeChart/macdChart 的旧模块与插件零修改无缝运行
   const makePaneFacade = paneIdx => ({

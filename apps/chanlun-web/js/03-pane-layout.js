@@ -73,11 +73,28 @@ function _applyV5PaneLayout(){
     const paused = isSubPanePaused();
     const volOn = !paused && subPaneVisible.volume;
     const macdOn = !paused && subPaneVisible.macd;
-    // 动态分配窗格编号: 隐藏的副图移回 Pane 0 并设 visible:false, 依赖 preserveEmptyPane(false) 无缝收起空白区
+    const f = computePaneStretchFactors(volOn, macdOn, paneCustomStretch);
+    const prev = _lastAppliedStretch || (typeof chart !== 'undefined' ? chart._initV5Stretch : null);
     let nextIdx = 1;
     const volPaneIdx = volOn ? nextIdx++ : 0;
     const macdPaneIdx = macdOn ? nextIdx++ : 0;
 
+    if (
+      prev &&
+      prev.volOn === volOn &&
+      prev.macdOn === macdOn &&
+      prev.main === f.main &&
+      prev.volume === f.volume &&
+      prev.macd === f.macd &&
+      chart.panes().length === nextIdx &&
+      (!volumeChart?._isFacade || volumeChart._paneIdx === volPaneIdx) &&
+      (!macdChart?._isFacade || macdChart._paneIdx === macdPaneIdx)
+    ) {
+      _lastAppliedStretch = { volOn, macdOn, ...f };
+      return;
+    }
+
+    // 动态分配窗格编号: 隐藏的副图移回 Pane 0 并设 visible:false, 依赖 preserveEmptyPane(false) 无缝收起空白区
     if (typeof volumeSeries !== 'undefined' && volumeSeries.moveToPane){
       volumeSeries.applyOptions({ visible: volOn });
       volumeSeries.moveToPane(volPaneIdx);
@@ -97,7 +114,6 @@ function _applyV5PaneLayout(){
       try { chart.removePane?.(i); } catch {}
     }
     const curPanes = chart.panes();
-    const f = computePaneStretchFactors(volOn, macdOn, paneCustomStretch);
     if (curPanes[0]) curPanes[0].setStretchFactor?.(f.main);
     if (volOn && curPanes[volPaneIdx]) curPanes[volPaneIdx].setStretchFactor?.(f.volume);
     if (macdOn && curPanes[macdPaneIdx]) curPanes[macdPaneIdx].setStretchFactor?.(f.macd);
