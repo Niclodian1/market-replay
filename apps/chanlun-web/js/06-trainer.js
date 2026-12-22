@@ -900,6 +900,36 @@ function trainerStep(){
   lockViewport();
 }
 
+function trainerStepMany(count = 5){
+  const n = Math.max(1, Math.min(20, Number(count) || 5));
+  if (!trLocked()) return 0;
+  let moved = 0;
+  for (let i = 0; i < n; i++){
+    if (!trLocked() || prDraft) break;
+    if (window.isTopModalBlocking?.({ includeOverlays: true })
+      || window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()
+      || window.isTraderReplayOpen?.() || window.isEquityCurveModalOpen?.()) break;
+    const prevTrades = TR.session.length;
+    const prevPos = positions.length;
+    const prevStep = TR.step;
+    trainerStep();
+    if (TR.step === prevStep && trLocked()) break;
+    moved++;
+    if (!trLocked()) break;
+    if (TR.session.length > prevTrades || positions.length !== prevPos){
+      window.showToast?.(`⏩ 快进 ${moved} 根，遇止损/平仓事件已自动暂停`, 'info', 2200);
+      break;
+    }
+    if (!document.getElementById('qbankPromptBox')?.hidden){
+      window.showToast?.(`⏩ 快进 ${moved} 根，已到达决策点`, 'info', 2000);
+      break;
+    }
+    if (window.isPostTradeTagOpen?.()) break;
+  }
+  return moved;
+}
+window.trainerStepMany = trainerStepMany;
+
 function revealTrainer(auto, note){
   if (!TR.active || TR.revealed) return;
   if (typeof prFlushCheckpoint === 'function') prFlushCheckpoint();
@@ -1248,6 +1278,8 @@ function updateTrainerUI(){
     progEl.style.setProperty('--prog', String(Math.min(1, TR.step / Math.max(1, TR.maxStep))));
   }
   document.getElementById('trainerNext').disabled = !inRun;
+  const n5Btn = document.getElementById('trainerNext5');
+  if (n5Btn){ n5Btn.disabled = !inRun; n5Btn.style.display = inRun ? '' : 'none'; }
   const drillBtn = document.getElementById('trainerDrillBtn');
   if (drillBtn){
     const ds = getTrainerDrillState();
@@ -2101,6 +2133,7 @@ function setupTrainer(){
     closeTrainerConfig();
   });
   document.getElementById('trainerNext').addEventListener('click', trainerStep);
+  document.getElementById('trainerNext5')?.addEventListener('click', () => trainerStepMany(5));
   document.getElementById('trainerFastCp')?.addEventListener('click', qbFastForwardToCheckpoint);
   document.getElementById('trainerSignal').addEventListener('click', () => toggleTrainerMark('signal'));
   document.getElementById('trainerWatch').addEventListener('click', () => toggleTrainerMark('watch'));
@@ -2188,7 +2221,8 @@ function setupTrainer(){
       || window.isTraderReplayOpen?.() || window.isEquityCurveModalOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }
+    if (e.key === 'ArrowRight' && e.shiftKey){ e.preventDefault(); trainerStepMany(5); }
+    else if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); trainerStep(); }
   });
   window.addEventListener('beforeunload', e => {
     if (trLocked()){ e.preventDefault(); e.returnValue = ''; }   // 防误关丢失本局
