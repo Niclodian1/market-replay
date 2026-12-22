@@ -804,6 +804,8 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; margin-left: 2px; 
 .qo-spct { font-style: normal; font-family: var(--font-mono); font-size: 10.5px; opacity: .78; }
 .qo-lev-pills button { min-height: 30px; padding: 3px 8px; font-size: 12px; font-family: var(--font-mono); font-weight: 700; }
 .qo-lev-pills button.active { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.qo-risk-pills button { min-height: 30px; padding: 3px 7px; font-size: 11.5px; font-family: var(--font-mono); font-weight: 700; color: var(--ink-2); }
+.qo-risk-pills button.active { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 62%, transparent); }
 .qo-sdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; border: 1.5px dashed var(--stop-col); opacity: .88; }
 .qo-stopm button.active { color: var(--stop-col); background: color-mix(in srgb, var(--stop-col) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stop-col) 70%, transparent); }
 .qo-stopm button.active .qo-sdot { border-style: solid; background: var(--stop-col); opacity: 1; box-shadow: 0 0 6px color-mix(in srgb, var(--stop-col) 60%, transparent); }
@@ -1785,6 +1787,11 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   .qo-mob-strip { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap; min-width: 0; }
   .qo-mob-strip .qo-lev-pills { flex: 0 0 auto; }
   .qo-mob-strip .qo-lev-pills button { min-height: 28px; padding: 2px 7px; font-size: 11.5px; }
+  .qo-mob-risk-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+  .qo-mob-risk-row .qo-risk-pills { flex: 0 0 auto; }
+  .qo-mob-risk-row .qo-risk-pills button { min-height: 28px; padding: 2px 7px; font-size: 11.5px; }
+  .qo-mob-margin-val { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+  .qo-mob-margin-val b { color: var(--ink); font-family: var(--font-mono); font-weight: 700; }
   .qo-mob-sig-pill { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border-radius: 99px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink-2); font: 600 11.5px/1.2 inherit; white-space: nowrap; overflow: hidden; cursor: pointer; transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease; }
   .qo-mob-sig-pill.has-sig { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
   .qo-mob-sig-pill.is-req { border-style: dashed; border-color: var(--mode-trainer-border); background: var(--mode-trainer-soft); color: var(--mode-trainer); }

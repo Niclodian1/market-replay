@@ -847,6 +847,124 @@
     if (distEl.style.display !== 'block') distEl.style.display = 'block';
   }
 
+  // ==================== 统一止损定仓 / 开仓保证金反算引擎 ====================
+  // 主图快速下单条、加密演练、下钻开单三端共用单一真理：
+  // 1) 目标止损额 = 账户净值 * (riskPct / 100)，名义仓位 = 目标止损额 / 止损距离
+  // 2) 当前杠杆够用（所需保证金 <= 可用保证金且不先于止损爆仓）时保持当前杠杆，仅反算保证金
+  // 3) 当前杠杆不够用时自动提高杠杆至刚好够用（最高不超过 maxLeverage 与防先爆仓上限 safeMaxLev）
+  // 4) 若当前杠杆过高会在触及止损前先爆仓（stopDist * lev >= 1），自动压低至安全杠杆
+  const STOP_RISK_PRESETS = Object.freeze([10, 20, 25]);
+
+  function calcStopRiskSizing({
+    equity,
+    availMargin = null,
+    riskPct,
+    entry,
+    stop,
+    side = '多',
+    currentLeverage = 5,
+    maxLeverage = 50,
+    minMargin = 1,
+    marginDecimals = 0,
+  } = {}) {
+    const eq = Number(equity);
+    const rp = Number(riskPct);
+    const en = Number(entry);
+    const st = Number(stop);
+    const maxLev = Math.max(1, Math.floor(Number(maxLeverage) || 50));
+    const curLev = Math.max(1, Math.min(maxLev, Math.round(Number(currentLeverage) || 1)));
+    const availRaw = availMargin != null && Number.isFinite(Number(availMargin)) ? Number(availMargin) : eq;
+    const dec = Math.max(0, Math.min(2, Math.floor(Number(marginDecimals) || 0)));
+    const pow = Math.pow(10, dec);
+    const floorM = v => Math.floor(v * pow + 1e-9) / pow;
+    const roundM = v => Math.round(v * pow) / pow;
+    const avail = Math.max(0, floorM(availRaw));
+    const minM = Math.max(0.01, Number(minMargin) || 1);
+    const dir = side === '空' ? -1 : 1;
+
+    if (!Number.isFinite(eq) || eq <= 0) return { valid: false, error: '当前账户净值无效' };
+    if (!(avail > 0) || avail < Math.min(minM, 1)) return { valid: false, error: `可用保证金不足（可用 ${avail}U）` };
+    if (!Number.isFinite(en) || en <= 0 || !Number.isFinite(st) || st <= 0) {
+      return { valid: false, error: '请先选择有效止损位再按止损比例算保证金' };
+    }
+    const riskPerUnit = (en - st) * dir;
+    if (riskPerUnit <= 0) {
+      return { valid: false, error: side === '空' ? '空单止损须高于开仓价' : '多单止损须低于开仓价' };
+    }
+    if (!Number.isFinite(rp) || rp <= 0) return { valid: false, error: '止损占比须大于 0%' };
+
+    const stopDist = riskPerUnit / en;
+    const stopDistPct = stopDist * 100;
+    const targetLossU = eq * (rp / 100);
+    const notionalU = targetLossU / stopDist;
+
+    // 逐仓保护：杠杆须满足 stopDist * lev < 1，防止保证金先于止损爆仓
+    const safeMaxLev = Math.min(maxLev, Math.max(1, Math.floor((1 - 1e-6) / stopDist)));
+    let lev = Math.min(curLev, safeMaxLev);
+    const levLoweredForSafety = lev < curLev;
+
+    let rawMargin = notionalU / lev;
+    let levRaised = false;
+    if (rawMargin > avail + 1e-6) {
+      const neededLev = Math.ceil(notionalU / avail - 1e-9);
+      const nextLev = Math.min(safeMaxLev, Math.max(lev, neededLev));
+      if (nextLev > lev) {
+        lev = nextLev;
+        levRaised = true;
+        rawMargin = notionalU / lev;
+      }
+    }
+
+    const cappedByAvail = rawMargin > avail + Math.max(0.5 / pow, 1e-6);
+    let margin = cappedByAvail ? avail : roundM(rawMargin);
+    if (margin > avail) margin = avail;
+    if (margin < minM) margin = Math.min(avail, minM);
+
+    const actualNotionalU = margin * lev;
+    const actualLossU = actualNotionalU * stopDist;
+    const actualRiskPct = eq > 0 ? (actualLossU / eq) * 100 : 0;
+    const liqBeforeStop = stopDist * lev >= 1 - 1e-9;
+
+    return {
+      valid: true,
+      riskPct: rp,
+      stopDistPct: +stopDistPct.toFixed(2),
+      targetLossU: +targetLossU.toFixed(2),
+      notionalU: +actualNotionalU.toFixed(2),
+      leverage: lev,
+      margin,
+      actualLossU: +actualLossU.toFixed(2),
+      actualRiskPct: +actualRiskPct.toFixed(2),
+      levRaised,
+      levLoweredForSafety,
+      levAdjusted: lev !== curLev,
+      cappedByAvail,
+      liqBeforeStop,
+      safeMaxLev,
+    };
+  }
+
+  function fmtCompactMargin(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '0U';
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}kU`;
+    return `${Math.round(n)}U`;
+  }
+
+  function formatStopRiskToast(sz, extra = '') {
+    if (!sz || !sz.valid) return sz?.error || '无法按止损比例算仓';
+    const mTxt = `${sz.margin.toLocaleString('en-US')}U`;
+    const lossTxt = `${Math.round(sz.actualLossU).toLocaleString('en-US')}U (${sz.actualRiskPct.toFixed(1)}%)`;
+    const suffix = extra ? ` · ${extra}` : '';
+    if (sz.cappedByAvail) {
+      return `⚠ 止损 ${sz.riskPct}% 联动：可用保证金封顶 ${mTxt} · ${sz.leverage}x，实际触损约 ${lossTxt}${suffix}`;
+    }
+    const levNote = sz.levRaised
+      ? `自动提至 ${sz.leverage}x`
+      : (sz.levLoweredForSafety ? `防先爆仓调至 ${sz.leverage}x` : `${sz.leverage}x`);
+    return `✓ 止损 ${sz.riskPct}% 联动：保证金 ${mTxt} · ${levNote}（触损约亏 ${lossTxt}）${suffix}`;
+  }
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
@@ -861,5 +979,6 @@
     isLightTheme, chartPalette, createMacdBundle, applyMacdLayout,
     createStandardChart, applyStandardChartTheme, clearPriceLines,
     ensureDistNodes, hideDistTag, updateDistTag,
+    STOP_RISK_PRESETS, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
   };
 });

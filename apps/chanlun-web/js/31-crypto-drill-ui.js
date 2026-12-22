@@ -166,6 +166,8 @@
       stops: { bar: null, swing: null, atr: null },
       margin: null,
       leverage: Math.max(1, Math.min(50, Number(P.defaultLev) || 5)),
+      riskPct: null,
+      riskBaseLev: null,
       autoEntry: new Set(),
       selEntry: new Set(),
       manualEntry: new Set(),
@@ -1300,11 +1302,24 @@
         } catch {}
         const badge = document.getElementById(`cdStopDragBadge_${sym}`);
         if (badge) {
-          const risk = valid ? C().riskAt(stopDrag.entry, stopDrag.price, ST.qo.side, qoCurrentMargin(), ST.qo.leverage) : null;
           const pct = ((stopDrag.price / stopDrag.entry - 1) * 100);
-          badge.textContent = valid
-            ? `↕ 止损 ${fmtPx(stopDrag.price, prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${Math.round(Math.abs(risk))}U` : ''})`
-            : `⚠ 止损须在${ST.qo.side === '空' ? '上方' : '下方'}`;
+          if (!valid) {
+            badge.textContent = `⚠ 止损须在${ST.qo.side === '空' ? '上方' : '下方'}`;
+          } else if (ST.qo.riskPct != null && MS?.calcStopRiskSizing) {
+            const avail = Math.max(0, ST.portfolio?.balance ?? 0);
+            const sz = MS.calcStopRiskSizing({
+              equity: qoAccountEquity(), availMargin: avail, riskPct: ST.qo.riskPct,
+              entry: stopDrag.entry, stop: stopDrag.price, side: ST.qo.side,
+              currentLeverage: ST.qo.riskBaseLev ?? (Number(ST.qo.leverage) || ST.defaultLev || 5),
+              maxLeverage: 50, minMargin: avail >= 10 ? 10 : 1, marginDecimals: 0,
+            });
+            badge.textContent = sz.valid
+              ? `↕ 止损 ${fmtPx(stopDrag.price, prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · 仓 ${MS.fmtCompactMargin(sz.margin)} · ${sz.leverage}x · 亏 ${Math.round(sz.actualLossU)}U)`
+              : `↕ 止损 ${fmtPx(stopDrag.price, prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+          } else {
+            const risk = C().riskAt(stopDrag.entry, stopDrag.price, ST.qo.side, qoCurrentMargin(), ST.qo.leverage);
+            badge.textContent = `↕ 止损 ${fmtPx(stopDrag.price, prec)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${Math.round(Math.abs(risk))}U` : ''})`;
+          }
           badge.style.top = `${Math.round(Math.max(8, Math.min(rc.height - 30, localY - 13)))}px`;
           badge.hidden = false;
         }
@@ -1333,6 +1348,7 @@
         ST.qo.stopMethod = 'chart';
         ST.qo.stopPicked = true;
         ST.qo.err = '';
+        if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
         qoRender();
       };
 
@@ -1368,6 +1384,7 @@
             ST.qo.stopMethod = 'chart';
             ST.qo.stopPicked = true;
             ST.qo.err = '';
+            if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
             qoRender();
           }
           return;
@@ -3454,6 +3471,29 @@
     return best;
   }
 
+  function qoApplyLinkedRiskSizing({ notify = false } = {}) {
+    if (ST.qo.riskPct == null || !MS?.calcStopRiskSizing) return null;
+    const entry = qoEntryPx();
+    const eq = qoAccountEquity();
+    const avail = Math.max(0, ST.portfolio?.balance ?? 0);
+    const curLev = ST.qo.riskBaseLev ?? (Number(ST.qo.leverage) || ST.defaultLev || 5);
+    const sz = MS.calcStopRiskSizing({
+      equity: eq, availMargin: avail, riskPct: ST.qo.riskPct,
+      entry, stop: ST.qo.stop, side: ST.qo.side,
+      currentLeverage: curLev, maxLeverage: 50,
+      minMargin: avail >= 10 ? 10 : 1, marginDecimals: 0,
+    });
+    if (!sz.valid) {
+      if (notify) ST.qo.err = sz.error;
+      return sz;
+    }
+    ST.qo.margin = sz.margin;
+    ST.qo.leverage = sz.leverage;
+    ST.qo.err = '';
+    if (notify) root.showToast?.(MS.formatStopRiskToast(sz), sz.cappedByAvail ? 'warn' : 'ok', 2400);
+    return sz;
+  }
+
   function qoResetStop() {
     const { bars, cutIdx } = qoTargetBars();
     const entry = qoEntryPx();
@@ -3461,18 +3501,21 @@
 
     if (ST.qo.stopMethod === 'chart' || ST.qo.stopMethod === 'manual') {
       const ok = ST.qo.stop != null && entry > 0 && (ST.qo.side === '空' ? ST.qo.stop > entry : ST.qo.stop < entry);
-      if (ok) return;
-      ST.qo.stopMethod = 'bar';
-    }
-    if (ST.qo.stops[ST.qo.stopMethod] != null) {
+      if (!ok) {
+        ST.qo.stopMethod = 'bar';
+        ST.qo.stop = ST.qo.stops.bar ?? null;
+        ST.qo.stopPicked = ST.qo.stop != null;
+      }
+    } else if (ST.qo.stops[ST.qo.stopMethod] != null) {
       ST.qo.stop = ST.qo.stops[ST.qo.stopMethod];
       ST.qo.stopPicked = true;
-      return;
+    } else {
+      const fb = C().STOP_TIER_ORDER.find(m => ST.qo.stops[m] != null) || 'bar';
+      ST.qo.stopMethod = fb;
+      ST.qo.stop = ST.qo.stops[fb] ?? null;
+      ST.qo.stopPicked = ST.qo.stop != null;
     }
-    const fb = C().STOP_TIER_ORDER.find(m => ST.qo.stops[m] != null) || 'bar';
-    ST.qo.stopMethod = fb;
-    ST.qo.stop = ST.qo.stops[fb] ?? null;
-    ST.qo.stopPicked = ST.qo.stop != null;
+    if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
   }
 
   function qoComputeAutoSignals(fresh) {
@@ -3598,6 +3641,7 @@
     ST.qo.stopPicked = true;
     ST.qo.stop = ST.qo.stops[m];
     ST.qo.err = '';
+    if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
     qoRender();
     return true;
   }
@@ -3609,6 +3653,8 @@
   }
 
   function qoSizeByRisk(riskPct = 1.5) {
+    ST.qo.riskPct = null;
+    ST.qo.riskBaseLev = null;
     const entry = qoEntryPx();
     const eq = qoAccountEquity();
     const avail = Math.max(0, ST.portfolio?.balance ?? 0);
@@ -3698,6 +3744,15 @@
       '</div>';
   }
 
+  function qoRiskBtnsHtml() {
+    const presets = MS?.STOP_RISK_PRESETS || [10, 20, 25];
+    return `<div class="cd-qo-seg cd-qo-risks" role="group" aria-label="按账户净值止损比例反算开仓保证金" title="选中后按账户净值止损比例反算开仓保证金（拖止损线/切三档/换杠杆实时联动；再点或手改本金退出）">` +
+      presets.map((p, idx) => {
+        const on = ST.qo.riskPct === p;
+        return `<button type="button" data-cdqo-stop-risk="${p}" class="${on ? 'is-active' : ''}" aria-pressed="${on}">${idx === 0 ? `损${p}%` : `${p}%`}</button>`;
+      }).join('') + '</div>';
+  }
+
   function qoCatRowHtml(key) {
     const cat = qoEntryCatalog().find(c => c.key === key);
     if (!cat) return '';
@@ -3783,10 +3838,14 @@
             <span class="cd-qo-risk">${riskTxt}</span>
           </span>
         </div>
+        <div class="cd-qo-row cd-qo-mob-r2b">
+          ${qoRiskBtnsHtml()}
+          <span class="cd-qo-mob-stat tnum">保证金 <b>${MS.fmtCompactMargin(margin)}</b></span>
+        </div>
         <div class="cd-qo-row cd-qo-mob-r3">
           ${ST.symbols.length > 1 && !ST.isSinglePane
             ? symPills
-            : `<span class="cd-qo-mob-sym tnum"><i class="cd-sym-dot" style="background:${C().SYMBOLS[sym].color}"></i><b>${esc(displaySymLabel(sym))}</b> ${fmtPx(entry, prec)} · ${margin >= 1000 ? `${(margin / 1000).toFixed(1)}k` : margin}U</span>`}
+            : `<span class="cd-qo-mob-sym tnum"><i class="cd-sym-dot" style="background:${C().SYMBOLS[sym].color}"></i><b>${esc(displaySymLabel(sym))}</b> ${fmtPx(entry, prec)} · ${MS.fmtCompactMargin(margin)}</span>`}
           <button type="button" class="cd-btn cd-qo-go ${isLong ? 'is-long-cta' : 'is-short-cta'}" data-cdqo-act="submit">确认${isLong ? '开多' : '开空'} · ${lev}x</button>
         </div>
         <div class="cd-qo-err" role="status">${esc(ST.qo.err)}</div>`;
@@ -3800,12 +3859,13 @@
           </div>
           ${qoStopBtnsHtml(true, entry)}
           ${qoLevBtnsHtml(lev)}
+          ${qoRiskBtnsHtml()}
           <button type="button" class="cd-btn cd-qo-risk-btn" data-cdqo-act="size-risk" data-rp="1.5" title="按账户净值 1.5% 风险以损定仓">🎯 1.5%</button>
           <span class="cd-sep"></span>
           <span class="cd-qo-meta tnum">
             <span class="cd-qo-k">价</span><b>${fmtPx(entry, prec)}</b>
             <span class="cd-qo-k">损</span><b>${ST.qo.stop != null ? fmtPx(ST.qo.stop, prec) : '—'}</b><span class="cd-qo-dim">${stopPct}</span>
-            <span class="cd-qo-k">仓</span><b title="保证金 ${margin.toLocaleString('en-US')}U / 可用 ${avail.toLocaleString('en-US')}U">${margin >= 1000 ? `${(margin / 1000).toFixed(1)}k` : margin}U</b>
+            <span class="cd-qo-k">仓</span><b title="保证金 ${margin.toLocaleString('en-US')}U / 可用 ${avail.toLocaleString('en-US')}U">${MS.fmtCompactMargin(margin)}</b>
             <span class="cd-qo-risk">${riskTxt}</span>
           </span>
           ${sigPreviewHtml}
@@ -3843,6 +3903,7 @@
           <label class="cd-qo-k" title="可用保证金 ${avail.toLocaleString('en-US')}U">本金<input class="cd-inp cd-qo-inp cd-qo-margin tnum" type="number" min="10" max="${avail}" value="${margin}"></label>
           <label class="cd-qo-k">杠杆<input class="cd-inp cd-qo-inp cd-qo-lev tnum" type="number" min="1" max="50" value="${lev}"></label>
           ${qoLevBtnsHtml(lev)}
+          ${qoRiskBtnsHtml()}
           <button type="button" class="cd-btn cd-qo-risk-btn" data-cdqo-act="size-risk" data-rp="1.5" title="按账户净值 1.5% 风险以损定仓">🎯 1.5%</button>
           <label class="cd-qo-k">止盈<input class="cd-inp cd-qo-inp cd-qo-tp tnum" type="number" step="${Math.pow(10, -prec)}" value="${ST.qo.tp ?? ''}" placeholder="可选"></label>
           <button type="button" class="cd-mini-btn" data-cdqo-rr="2" title="按 2R 设置目标止盈">2R</button>
@@ -3899,10 +3960,35 @@
 
       const levB = t.closest('[data-cdqo-lev]');
       if (levB) {
-        ST.qo.leverage = Math.max(1, Math.min(50, Number(levB.dataset.cdqoLev) || 5));
-        ST.defaultLev = ST.qo.leverage;
+        const nextLev = Math.max(1, Math.min(50, Number(levB.dataset.cdqoLev) || 5));
+        ST.qo.leverage = nextLev;
+        ST.defaultLev = nextLev;
+        if (ST.qo.riskPct != null) {
+          ST.qo.riskBaseLev = nextLev;
+          qoApplyLinkedRiskSizing({ notify: true });
+        }
         savePrefs();
         qoRender();
+        return;
+      }
+
+      const srB = t.closest('[data-cdqo-stop-risk]');
+      if (srB) {
+        const pct = Number(srB.dataset.cdqoStopRisk);
+        if (Number.isFinite(pct) && pct > 0) {
+          if (ST.qo.riskPct === pct) {
+            ST.qo.riskPct = null;
+            ST.qo.riskBaseLev = null;
+            qoRender();
+            root.showToast?.(`已关闭 ${pct}% 止损比例联动（保持当前保证金）`, 'info', 1600);
+          } else {
+            if (ST.qo.riskBaseLev == null) ST.qo.riskBaseLev = Number(ST.qo.leverage) || ST.defaultLev || 5;
+            ST.qo.riskPct = pct;
+            const sz = qoApplyLinkedRiskSizing({ notify: true });
+            if (sz && !sz.valid) { ST.qo.riskPct = null; ST.qo.riskBaseLev = null; }
+            qoRender();
+          }
+        }
         return;
       }
 
@@ -3986,6 +4072,12 @@
         const v = Number(t.value);
         ST.qo.entry = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
         qoResetStop();
+        if (ST.qo.riskPct != null) {
+          const mInp = el.querySelector('.cd-qo-margin');
+          const lInp = el.querySelector('.cd-qo-lev');
+          if (mInp && ST.qo.margin != null) mInp.value = String(ST.qo.margin);
+          if (lInp && ST.qo.leverage != null) lInp.value = String(ST.qo.leverage);
+        }
         qoDrawLines();
         return;
       }
@@ -3994,6 +4086,15 @@
         ST.qo.stop = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
         ST.qo.stopMethod = 'manual';
         ST.qo.stopPicked = ST.qo.stop != null;
+        if (ST.qo.riskPct != null) {
+          const sz = qoApplyLinkedRiskSizing();
+          if (sz?.valid) {
+            const mInp = el.querySelector('.cd-qo-margin');
+            const lInp = el.querySelector('.cd-qo-lev');
+            if (mInp) mInp.value = String(sz.margin);
+            if (lInp) lInp.value = String(sz.leverage);
+          }
+        }
         qoDrawLines();
         return;
       }
@@ -4004,19 +4105,37 @@
         return;
       }
       if (t.classList.contains('cd-qo-margin')) {
+        if (ST.qo.riskPct != null) {
+          ST.qo.riskPct = null;
+          ST.qo.riskBaseLev = null;
+          el.querySelectorAll('.cd-qo-risks button.is-active').forEach(b => { b.classList.remove('is-active'); b.setAttribute('aria-pressed', 'false'); });
+        }
         const v = Number(t.value);
         if (Number.isFinite(v) && v > 0) ST.qo.margin = v;
         return;
       }
       if (t.classList.contains('cd-qo-lev')) {
         const v = Number(t.value);
-        if (Number.isFinite(v) && v >= 1) ST.qo.leverage = Math.min(50, v);
+        if (Number.isFinite(v) && v >= 1) {
+          ST.qo.leverage = Math.min(50, v);
+          if (ST.qo.riskPct != null) {
+            ST.qo.riskBaseLev = Math.min(50, Math.max(1, Math.round(v)));
+            const sz = qoApplyLinkedRiskSizing();
+            if (sz?.valid) {
+              const mInp = el.querySelector('.cd-qo-margin');
+              if (mInp) mInp.value = String(sz.margin);
+            }
+          }
+        }
       }
     });
 
     el.addEventListener('change', e => {
       if (e.target.matches('.cd-qo-entry, .cd-qo-stop, .cd-qo-tp, .cd-qo-margin, .cd-qo-lev')) {
         if (e.target.classList.contains('cd-qo-entry')) qoResetStop();
+        else if (e.target.matches('.cd-qo-stop, .cd-qo-lev') && ST.qo.riskPct != null) {
+          qoApplyLinkedRiskSizing({ notify: e.target.classList.contains('cd-qo-lev') });
+        }
         qoRender();
       }
     });
@@ -4604,6 +4723,9 @@
       .cd-qo-lev { width: 48px; }
       .cd-qo-note { flex: 1 1 220px; min-width: 150px; height: 28px; }
       .cd-qo-risk-btn { border-color: rgba(245,158,11,.45); color: #f59e0b; }
+      .cd-qo-risks button { font-family: var(--font-mono, monospace); font-weight: 700; font-size: 11px; padding: 3px 7px; }
+      .cd-qo-risks button.is-active { background: rgba(245,158,11,.2); color: #f59e0b; box-shadow: inset 0 0 0 1px rgba(245,158,11,.62); }
+      html[data-theme="light"] .cd-qo-risks button.is-active { background: #fef3c7; color: #b45309; box-shadow: inset 0 0 0 1px #f59e0b; }
       .cd-qo-go { min-height: 30px; padding: 4px 14px; font-size: 12.5px; font-weight: 700; }
       .cd-qo-err { color: #f59e0b; font-size: 11.5px; }
       .cd-qo-err:empty { display: none; }
@@ -4741,7 +4863,8 @@
       #cryptoDrillModal.is-compact .cd-drawer { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: 100%; max-width: 100%; height: min(76dvh, 600px); z-index: 965; border-left: 0; border-top: 1px solid var(--border, #283246); border-radius: 16px 16px 0 0; box-shadow: 0 -14px 40px rgba(0, 0, 0, .48); padding-bottom: var(--cd-sab); }
       /* 移动端精简 3 行开仓卡 */
       #cryptoDrillModal.is-compact .cd-qo { padding: 7px calc(10px + var(--cd-sar)) calc(8px + var(--cd-sab)) calc(10px + var(--cd-sal)); max-height: min(54dvh, 420px); gap: 6px; }
-      #cryptoDrillModal.is-compact .cd-qo-mob-r1, #cryptoDrillModal.is-compact .cd-qo-mob-r2, #cryptoDrillModal.is-compact .cd-qo-mob-r3 { flex-wrap: nowrap; gap: 5px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r1, #cryptoDrillModal.is-compact .cd-qo-mob-r2, #cryptoDrillModal.is-compact .cd-qo-mob-r2b, #cryptoDrillModal.is-compact .cd-qo-mob-r3 { flex-wrap: nowrap; gap: 5px; }
+      #cryptoDrillModal.is-compact .cd-qo-mob-r2b .cd-qo-risks button { padding: 4px 7px; min-height: 30px; font-size: 11.5px; }
       #cryptoDrillModal.is-compact .cd-qo-mob-r1 .cd-qo-stopm { flex: 1 1 auto; min-width: 0; }
       #cryptoDrillModal.is-compact .cd-qo-mob-r1 .cd-qo-stopm button { flex: 1 1 0; min-width: 0; justify-content: center; padding: 4px 3px; font-size: 11.5px; gap: 4px; min-height: 34px; }
       #cryptoDrillModal.is-compact:not(.is-landscape) .cd-qo-mob-r1 .cd-qo-spct { display: none; }

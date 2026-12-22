@@ -55,6 +55,8 @@
     hostCleanup: null,
     marginStr: '10000',
     levStr: '5',
+    riskPct: null,
+    riskBaseLev: null,
     selectedTags: new Set(),
     tagsExpanded: false,
     pickingStop: null,  // null | 'draft' | posId
@@ -177,6 +179,7 @@
       .de-chip{background:var(--panel,#1b2230);border:1px solid var(--border,#1e2635);color:var(--ink-2,#aeb9cc);border-radius:6px;padding:2px 7px;font-size:11px;cursor:pointer}
       .de-chip:hover{border-color:var(--accent-border,rgba(59,130,246,.42));color:var(--ink,#edf2f9)}
       .de-chip.on{background:var(--accent-soft,rgba(59,130,246,.16));border-color:var(--accent,#3b82f6);color:var(--accent,#3b82f6);font-weight:600}
+      .de-risk-chip.on{background:color-mix(in srgb,var(--warn,#f59e0b) 18%,transparent);border-color:var(--warn,#f59e0b);color:var(--warn,#f59e0b);font-weight:700}
       .de-stop-tiers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
       .de-stop-tiers button{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:0;height:27px;padding:0 4px;border-radius:6px;border:1px solid var(--border,#1e2635);background:var(--panel,#1b2230);color:var(--ink-2,#aeb9cc);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap}
       .de-stop-tiers button:hover:not(:disabled){border-color:var(--stop-col);color:var(--ink,#edf2f9)}
@@ -248,6 +251,7 @@
     el.setAttribute('aria-label', '精细入场下钻');
     el.addEventListener('click', onClick);
     el.addEventListener('input', onInput);
+    el.addEventListener('change', onChange);
     el.addEventListener('keydown', onKeydown);
     ST.rootEl = el;
     return el;
@@ -453,6 +457,34 @@
     return v;
   }
 
+  function applyLinkedRiskSizing({ notify = false } = {}) {
+    if (ST.riskPct == null || !MS?.calcStopRiskSizing) return null;
+    const px = currentPrice();
+    const sp = parseFloat(ST.stopStr);
+    const eq = B()?.getEquity?.(px) || 0;
+    const bal = B()?.getBalance?.() || 0;
+    const curLev = ST.riskBaseLev ?? Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+    const sz = MS.calcStopRiskSizing({
+      equity: eq, availMargin: bal, riskPct: ST.riskPct,
+      entry: px, stop: sp, side: ST.side,
+      currentLeverage: curLev, maxLeverage: 50, minMargin: 1, marginDecimals: 0,
+    });
+    if (!sz.valid) {
+      if (notify) root.showToast?.(`⚠ ${sz.error}`, 'warn', 2000);
+      return sz;
+    }
+    let extra = '';
+    const riskCapEl = document.getElementById('jRiskCap');
+    if (riskCapEl && Number(riskCapEl.value) > 0 && Number(riskCapEl.value) < ST.riskPct) {
+      riskCapEl.value = '0';
+      extra = '已切为手动首仓上限';
+    }
+    ST.marginStr = String(sz.margin);
+    ST.levStr = String(sz.leverage);
+    if (notify) root.showToast?.(MS.formatStopRiskToast(sz, extra), sz.cappedByAvail ? 'warn' : 'ok', 2400);
+    return sz;
+  }
+
   function recomputeStops({ sideFlipped = false } = {}) {
     const px = currentPrice();
     const isShort = ST.side === '空';
@@ -478,6 +510,7 @@
         ST.stopMethod = null;
       }
     }
+    if (ST.riskPct != null) applyLinkedRiskSizing();
   }
 
   function selectStopTier(method, notify = false) {
@@ -491,6 +524,7 @@
     ST.stopMethod = method;
     ST.stopStr = String(px);
     ST.pickingStop = null;
+    if (ST.riskPct != null) applyLinkedRiskSizing();
     renderPickBanner();
     renderPriceLines({ updateFocus: true });
     renderSide();
@@ -619,13 +653,27 @@
       } catch {}
       const badge = document.getElementById('drillDragBadge');
       if (badge) {
-        const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
-        const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
         const pct = ((snapped / d.entry) - 1) * 100;
-        const risk = valid && margin > 0 ? margin * lev * Math.abs(d.entry - snapped) / d.entry : null;
-        badge.textContent = valid
-          ? `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${risk.toFixed(0)}U` : ''})`
-          : `⚠ 止损须在${isShort ? '上方' : '下方'}`;
+        if (!valid) {
+          badge.textContent = `⚠ 止损须在${isShort ? '上方' : '下方'}`;
+        } else if (ST.riskPct != null && MS?.calcStopRiskSizing) {
+          const eq = B()?.getEquity?.(d.entry) || 0;
+          const bal = B()?.getBalance?.() || 0;
+          const sz = MS.calcStopRiskSizing({
+            equity: eq, availMargin: bal, riskPct: ST.riskPct,
+            entry: d.entry, stop: snapped, side: ST.side,
+            currentLeverage: ST.riskBaseLev ?? Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1)),
+            maxLeverage: 50, minMargin: 1, marginDecimals: 0,
+          });
+          badge.textContent = sz.valid
+            ? `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · 仓 ${MS.fmtCompactMargin(sz.margin)} · ${sz.leverage}x · 亏 ${Math.round(sz.actualLossU)}U)`
+            : `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+        } else {
+          const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
+          const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+          const risk = margin > 0 ? margin * lev * Math.abs(d.entry - snapped) / d.entry : null;
+          badge.textContent = `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${risk.toFixed(0)}U` : ''})`;
+        }
         badge.style.right = (Math.max(54, Math.round(ST.chartGeom.rightW)) + 8) + 'px';
         badge.style.top = Math.round(Math.max(8, Math.min(rc.height - 32, localY - 14))) + 'px';
         badge.hidden = false;
@@ -653,6 +701,7 @@
       }
       ST.stopStr = String(d.price);
       ST.stopMethod = 'chart';
+      if (ST.riskPct != null) applyLinkedRiskSizing();
       renderPriceLines({ updateFocus: true });
       renderSide();
     };
@@ -837,6 +886,7 @@
         ST.stopStr = String(snapped);
         ST.stopMethod = 'chart';
         ST.pickingStop = null;
+        if (ST.riskPct != null) applyLinkedRiskSizing();
         renderPriceLines({ updateFocus: true });
         renderSide();
         renderPickBanner();
@@ -1415,6 +1465,10 @@
           <button type="button" class="de-chip" data-de="risk-size" data-pct="0.5" title="按实时净值 0.5% 风险反算保证金">0.5%R</button>
           <button type="button" class="de-chip" data-de="risk-size" data-pct="1" title="按实时净值 1% 风险反算保证金">1%R</button>
           <button type="button" class="de-chip" data-de="risk-size" data-pct="2" title="按实时净值 2% 风险反算保证金">2%R</button>
+        </div>
+        <div class="de-chips" role="group" aria-label="按账户净值止损比例反算开仓保证金">
+          <span class="de-note" style="align-self:center;margin-right:2px">止损定仓</span>
+          ${(MS.STOP_RISK_PRESETS || [10, 20, 25]).map(p => `<button type="button" class="de-chip de-risk-chip${ST.riskPct === p ? ' on' : ''}" data-de="stop-risk" data-pct="${p}" aria-pressed="${ST.riskPct === p}" title="选中后按实时净值 ${p}% 止损额反算开仓保证金（拖止损线/切档位/换杠杆自动联动；再点或手改保证金退出）">${p}%</button>`).join('')}
         </div>
         <div class="de-risk">
           <span>止损距离</span><b>${distPct != null ? distPct.toFixed(2) + '%' : '未设'}</b>
@@ -2053,6 +2107,8 @@
     const bal = B()?.getBalance?.() || ctx.defaultMargin;
     ST.marginStr = String(Math.max(100, Math.min(Math.round(bal), Math.round(ctx.defaultMargin || 10000))));
     ST.levStr = String(Math.min(50, Math.max(1, Math.round(ctx.defaultLeverage || 5))));
+    ST.riskPct = null;
+    ST.riskBaseLev = null;
     ST.selectedTags = new Set();
     ST.tagsExpanded = false;
     ST.events = [];
@@ -2123,27 +2179,53 @@
         const sp = ST.side === '空' ? px * (1 + pct / 100) : px * (1 - pct / 100);
         ST.stopStr = sp.toFixed(ST.precision);
         ST.stopMethod = 'pct';
+        if (ST.riskPct != null) applyLinkedRiskSizing();
         renderPriceLines({ updateFocus: true, autoScaleNow: true });
         renderSide();
       }
     } else if (act === 'stop-bar') {
       selectStopTier('bar', true);
     } else if (act === 'lev') {
-      ST.levStr = String(btn.dataset.val || 5);
+      const nextLev = Math.min(50, Math.max(1, Number(btn.dataset.val) || 5));
+      ST.levStr = String(nextLev);
+      if (ST.riskPct != null) {
+        ST.riskBaseLev = nextLev;
+        applyLinkedRiskSizing({ notify: true });
+      }
       renderSide();
+    } else if (act === 'stop-risk') {
+      const pct = Number(btn.dataset.pct);
+      if (Number.isFinite(pct) && pct > 0) {
+        if (ST.riskPct === pct) {
+          ST.riskPct = null;
+          ST.riskBaseLev = null;
+          renderSide();
+          root.showToast?.(`已关闭 ${pct}% 止损比例联动（保持当前保证金）`, 'info', 1600);
+        } else {
+          if (ST.riskBaseLev == null) ST.riskBaseLev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 5));
+          ST.riskPct = pct;
+          const sz = applyLinkedRiskSizing({ notify: true });
+          if (sz && !sz.valid) { ST.riskPct = null; ST.riskBaseLev = null; }
+          renderSide();
+        }
+      }
     } else if (act === 'risk-size') {
+      ST.riskPct = null;
+      ST.riskBaseLev = null;
       const px = currentPrice();
       const sp = parseFloat(ST.stopStr);
       const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
       const pct = Number(btn.dataset.pct) || 1;
-      const valid = Number.isFinite(sp) && sp > 0 && px > 0 && (ST.side === '空' ? sp > px : sp < px);
-      if (!valid) { root.showToast?.('⚠ 请先设置有效止损价再按风险算仓', 'warn', 2000); return; }
       const eq = B()?.getEquity?.(px) || 0;
       const bal = B()?.getBalance?.() || 0;
-      const budget = eq * pct / 100;
-      const dist = Math.abs(px - sp) / px;
-      const m = Math.min(bal, Math.max(1, Math.floor((budget / (dist * lev)) * 100) / 100));
-      ST.marginStr = String(m);
+      const sz = MS.calcStopRiskSizing({
+        equity: eq, availMargin: bal, riskPct: pct,
+        entry: px, stop: sp, side: ST.side,
+        currentLeverage: lev, maxLeverage: 50, minMargin: 1, marginDecimals: 2,
+      });
+      if (!sz.valid) { root.showToast?.(`⚠ ${sz.error}`, 'warn', 2000); return; }
+      ST.marginStr = String(sz.margin);
+      ST.levStr = String(sz.leverage);
       renderSide();
     } else if (act === 'toggle-tags') {
       ST.tagsExpanded = !ST.tagsExpanded;
@@ -2256,13 +2338,38 @@
       ST.stopStr = t.value;
       ST.stopMethod = t.value.trim() ? 'manual' : null;
       document.querySelectorAll('#drillSide .de-stop-tiers button.active').forEach(b => b.classList.remove('active'));
+      if (ST.riskPct != null) {
+        const sz = applyLinkedRiskSizing();
+        if (sz?.valid) {
+          const mInp = document.getElementById('drillMarginInp');
+          const lInp = document.getElementById('drillLevInp');
+          if (mInp) mInp.value = ST.marginStr;
+          if (lInp) lInp.value = ST.levStr;
+        }
+      }
       renderPriceLines({ updateFocus: true });
       updateRiskSummaryOnly();
     } else if (t.id === 'drillMarginInp') {
       ST.marginStr = t.value;
+      if (ST.riskPct != null) {
+        ST.riskPct = null;
+        ST.riskBaseLev = null;
+        document.querySelectorAll('#drillSide .de-risk-chip.on').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', 'false'); });
+      }
       updateRiskSummaryOnly();
     } else if (t.id === 'drillLevInp') {
       ST.levStr = t.value;
+      if (ST.riskPct != null) {
+        const lv = parseFloat(t.value);
+        if (Number.isFinite(lv) && lv >= 1) {
+          ST.riskBaseLev = Math.min(50, Math.max(1, Math.round(lv)));
+          const sz = applyLinkedRiskSizing();
+          if (sz?.valid) {
+            const mInp = document.getElementById('drillMarginInp');
+            if (mInp) mInp.value = ST.marginStr;
+          }
+        }
+      }
       updateRiskSummaryOnly();
     } else if (t.id === 'drillEditStopInp') {
       ST.editStopStr = t.value;
@@ -2274,6 +2381,14 @@
       updateAddPreviewOnly();
     } else if (t.id === 'drillAddStopInp') {
       ST.addStopStr = t.value;
+    }
+  }
+
+  function onChange(e) {
+    const t = e.target;
+    if ((t.id === 'drillStopInp' || t.id === 'drillLevInp') && ST.riskPct != null) {
+      applyLinkedRiskSizing({ notify: t.id === 'drillLevInp' });
+      renderSide();
     }
   }
 
