@@ -708,4 +708,95 @@ test('18. Legacy overshot endTs clamping and null hold_bars derivation prevent i
   assert.ok(res.sessions[0].endTs - res.sessions[0].startTs < 30 * CC.DAY_SEC);
 });
 
+test('crypto blind walk segments credit coverage strictly to walked TF without leaking 4H skips into 15m', () => {
+  const t0 = utc(2024, 4, 1); // aligned to 4H / 1H / 15m
+  const M15 = 900;
+  const H4 = 14400;
+
+  // 1) Legacy archive without `walk`: keeps exact legacy behavior (whole startTs..endTs under base tf)
+  const legacySession = {
+    id: 101,
+    mode: 'crypto_intraday',
+    symbols: ['BTC'],
+    tf: '15m',
+    startTs: t0,
+    endTs: t0 + 50 * M15,
+    steps: 50,
+    cond: '完成',
+  };
+  const legacyByKey = CC.extractIntervalsFromSessions([legacySession]);
+  assert.equal(legacyByKey['BTC|15m']?.length, 1);
+  assert.equal(legacyByKey['BTC|15m'][0].startTs, t0);
+  assert.equal(legacyByKey['BTC|15m'][0].endTs, t0 + 50 * M15);
+  assert.equal(legacyByKey['BTC|4H'], undefined);
+
+  // 2) New archive with `walk`: walked 40 bars in 15m, then switched to 4H and walked 3 bars (12h)
+  const walk15Start = t0 + M15;
+  const walk15End = walk15Start + 40 * M15;
+  const walk4hStart = t0 + 3 * H4; // aligned 4H boundary
+  const walk4hEnd = walk4hStart + 3 * H4;
+  const walkedSession = {
+    id: 102,
+    mode: 'crypto_intraday',
+    symbols: ['BTC', 'ETH'],
+    tf: '15m',
+    startTs: t0,
+    endTs: walk4hEnd - M15,
+    steps: 88, // passes minSteps=30
+    cond: '完成',
+    walk: {
+      '15m': [[walk15Start, walk15End]],
+      '4H': [[walk4hStart, walk4hEnd]],
+    },
+  };
+
+  const cry = CC.aggregateCryptoCoverage({
+    symbols: ['BTC', 'ETH'],
+    tfs: ['4H', '1H', '15m'],
+    sessions: [walkedSession],
+    nowSec: utc(2025, 1, 1),
+  });
+
+  // BTC & ETH each get exactly 40 bars on 15m, 3 bars on 4H, and 0 on 1H (no leakage across TFs!)
+  assert.equal(cry.matrix['15m'].bySymbol.BTC.coveredBars, 40);
+  assert.equal(cry.matrix['15m'].bySymbol.ETH.coveredBars, 40);
+  assert.equal(cry.matrix['4H'].bySymbol.BTC.coveredBars, 3);
+  assert.equal(cry.matrix['4H'].bySymbol.ETH.coveredBars, 3);
+  assert.equal(cry.matrix['1H'].bySymbol.BTC.coveredBars, 0);
+
+  // 3) Partial forming 4H bar that closes on boundary credits 1 closed 4H bar; mid-bar stop without closing skips
+  const partialClose = CC.extractIntervalsFromSessions([{
+    id: 103,
+    mode: 'crypto_intraday',
+    symbols: ['BTC'],
+    tf: '15m',
+    startTs: t0,
+    steps: 35,
+    cond: '完成',
+    walk: {
+      '4H': [[t0 + 2 * M15, t0 + H4]], // closed forming 4H bar at t0 + 4H
+    },
+  }]);
+  assert.equal(partialClose['BTC|4H']?.length, 1);
+  assert.equal(partialClose['BTC|4H'][0].startTs, t0);
+  assert.equal(partialClose['BTC|4H'][0].endTs, t0);
+  assert.equal(partialClose['BTC|15m'], undefined);
+
+  const midStop = CC.extractIntervalsFromSessions([{
+    id: 104,
+    mode: 'crypto_intraday',
+    symbols: ['BTC'],
+    tf: '15m',
+    startTs: t0,
+    steps: 35,
+    cond: '完成',
+    walk: {
+      '4H': [[t0 + 2 * M15, t0 + 3 * M15]], // stopped mid-forming 4H bar
+    },
+  }]);
+  assert.equal(midStop['BTC|4H'], undefined);
+  assert.equal(midStop['BTC|15m'], undefined);
+});
+
+
 

@@ -499,12 +499,13 @@
       </div>
       <div class="mms-sec">模式与工作台</div>
       <div class="mms-grid">
+        ${tile('today-drill', '🎯', (() => { const p = window.PracticeGoals?.getProgress?.(); return p ? `今日一局 (${p.validSessions}/${p.goals.sessions})` : '今日一局'; })(), false)}
         ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
-        ${tile('trainer', '🎯', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
+        ${tile('trainer', '🧭', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
         ${tile('crypto-drill', '🪙', '加密复盘', !!window.isCryptoDrillOpen?.())}
         ${tile('coverage', '◷', covLbl, false)}
         ${tile('review-calendar', '📅', '复盘日历', !!window.isReviewCalendarOpen?.())}
-        ${tile('logic-studio', '🧭', '逻辑工坊', false)}
+        ${tile('logic-studio', '📐', '逻辑工坊', false)}
         ${tile('tag-studio', '🏷', (() => { const b = document.getElementById('tagStudioBadge')?.textContent?.trim(); return b ? `标签管理 (${b})` : '标签管理'; })(), false)}
       </div>
       <div class="mms-sec">图表叠加层</div>
@@ -593,7 +594,10 @@
         return;
       }
       closeMoreSheet();
-      if (act === 'focus-chart') {
+      if (act === 'today-drill') {
+        await window.LazyFeatures?.ensure('goals');
+        await window.PracticeGoals?.startTodayDrill?.();
+      } else if (act === 'focus-chart') {
         window.toggleFocusChart?.();
       } else if (act === 'replay') {
         document.getElementById(isReplayActiveMode() ? 'replayExit' : 'replayBtn')?.click();

@@ -92,6 +92,10 @@ const BUNDLES = {
     'js/33-review-calendar-core.js',
     'js/33-review-calendar-ui.js',
   ],
+  'feat-goals.bundle.js': [
+    'js/34-practice-goals-core.js',
+    'js/34-practice-goals-ui.js',
+  ],
   'feat-drill.bundle.js': [
     'js/06-drill-core.js',
     'js/29-drill-entry.js',

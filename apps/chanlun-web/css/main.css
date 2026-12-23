@@ -78,6 +78,69 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .seg-mode-primary button:hover { background: var(--mode-trainer); border-color: var(--mode-trainer); color: #fff; }
 .btn-review-cal { height: 29px; padding: 0 9px; gap: 5px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--border); border-radius: 7px; font-weight: 600; display: inline-flex; align-items: center; }
 .btn-review-cal:hover, .btn-review-cal.open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+/* ---- 顶栏每周目标进度环 & 弹层 & 过程分徽章 ---- */
+.btn-goal-chip { position: relative; height: 29px; padding: 0 8px 0 6px; gap: 5px; font-weight: 700; color: var(--ink-2); }
+.btn-goal-chip:hover, .btn-goal-chip.open { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.btn-goal-chip.is-met { color: var(--up); border-color: var(--up-border); background: var(--up-soft); }
+.btn-goal-chip.is-todo::after { content: ''; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--mode-trainer); box-shadow: 0 0 0 2px var(--surface-2); animation: pgPulse 2.4s ease-in-out infinite; }
+@keyframes pgPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
+@media (prefers-reduced-motion: reduce) { .btn-goal-chip.is-todo::after { animation: none; } }
+.goal-ring { width: 16px; height: 16px; flex: 0 0 16px; transform: rotate(-90deg); }
+.goal-ring circle { fill: none; stroke-width: 2.4; stroke-linecap: round; }
+.goal-ring .gr-bg { stroke: var(--border-strong); }
+.goal-ring .gr-fg { stroke: var(--accent); transition: stroke-dasharray .35s ease, stroke .2s ease; }
+.btn-goal-chip.is-met .goal-ring .gr-fg { stroke: var(--up); }
+.goal-txt { font-size: 11.5px; letter-spacing: -.1px; white-space: nowrap; }
+.goal-pop { width: 292px; max-width: calc(100vw - 16px); padding: 12px; gap: 10px; }
+.pg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pg-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
+.pg-scope-tag { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+.pg-ico-btn { width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+.pg-ico-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--panel); }
+.pg-status-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+.pg-today-pill { padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 11px; }
+.pg-today-pill.is-done { background: var(--up-soft); color: var(--up); border: 1px solid var(--up-border); }
+.pg-today-pill.is-todo { background: var(--mode-trainer-soft); color: var(--mode-trainer); border: 1px solid var(--mode-trainer-border); }
+.pg-streak { font-weight: 700; color: var(--mode-trainer); font-size: 11.5px; }
+.pg-streak.is-muted { color: var(--muted); font-weight: 500; }
+.pg-bars { display: flex; flex-direction: column; gap: 8px; }
+.pg-bar-item { display: flex; flex-direction: column; gap: 4px; }
+.pg-bar-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 11.5px; color: var(--ink-2); }
+.pg-bar-top small { color: var(--muted); font-size: 10.5px; margin-left: 3px; }
+.pg-bar-top b { font-size: 12px; color: var(--ink); }
+.pg-bar-item.is-met .pg-bar-top b { color: var(--up); }
+.pg-bar-item.is-warn .pg-bar-top b { color: var(--mode-trainer); }
+.pg-bar-track { height: 6px; border-radius: 999px; background: var(--plane); border: 1px solid var(--border); overflow: hidden; }
+.pg-bar-track > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .35s ease; }
+.pg-bar-item.is-met .pg-bar-track > i { background: var(--up); }
+.pg-bar-item.is-warn .pg-bar-track > i { background: var(--mode-trainer); }
+.pg-today-btn { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 9px 10px; border-radius: 8px; text-align: center; height: auto; }
+.pg-tb-main { font-size: 12.5px; font-weight: 700; }
+.pg-tb-sub { font-size: 10.5px; opacity: .86; font-weight: 500; }
+.pg-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.pg-link-btn { background: transparent; border: none; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 3px 4px; border-radius: 6px; }
+.pg-link-btn:hover { color: var(--accent); background: var(--hover); }
+.pg-form { display: flex; flex-direction: column; gap: 9px; }
+.pg-field { display: flex; flex-direction: column; gap: 4px; }
+.pg-field > label { font-size: 11px; color: var(--muted); font-weight: 600; }
+.pg-seg { display: flex; width: 100%; }
+.pg-seg button { flex: 1; justify-content: center; }
+.pg-num-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.pg-num-item { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--muted); }
+.pg-num-item input { width: 100%; height: 28px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--plane); color: var(--ink); font-family: var(--font-mono); font-size: 12px; font-weight: 600; }
+.pg-form-hint { font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+.pg-form-acts { display: flex; gap: 6px; }
+.pg-save-btn { flex: 1; justify-content: center; }
+/* 过程分通用徽章（盲测揭示横幅 / 主图答案横幅 / 复盘日历日详情） */
+.pg-score-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; font-family: var(--font-mono); font-variant-numeric: tabular-nums; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); cursor: help; white-space: nowrap; }
+.pg-score-chip .pg-sc-lbl { font-family: var(--font-sans, inherit); font-weight: 600; opacity: .86; }
+.pg-score-chip .pg-sc-g { padding: 0 4px; border-radius: 4px; font-size: 10.5px; background: rgba(127,127,127,.14); }
+.pg-score-chip.grade-a { color: var(--up); border-color: var(--up-border); background: var(--up-soft); }
+.pg-score-chip.grade-b { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.pg-score-chip.grade-c { color: var(--mode-trainer); border-color: var(--mode-trainer-border); background: var(--mode-trainer-soft); }
+.pg-score-chip.grade-d { color: var(--down); border-color: var(--down-border); background: var(--down-soft); }
+.pg-score-chip.is-watch { color: var(--muted); font-weight: 600; }
+.pg-score-chip.is-compact { padding: 1px 6px; font-size: 10.5px; gap: 2px; }
 .btn-workspace-pop { position: relative; font-weight: 600; color: var(--ink-2); gap: 5px; }
 .btn-workspace-pop:hover, .btn-workspace-pop.open { color: var(--ink); border-color: var(--border-strong); background: var(--panel); }
 .ws-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
@@ -176,6 +239,7 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
   .sym-trigger .sym-name, .sym-trigger .sym-kbd { display: none; }
   .tb-modes { gap: 4px; }
   .seg-mode button, .btn-mode-pill, .btn-review-cal, .tb-pop-btn { padding: 0 8px; }
+  .btn-goal-chip { padding: 0 7px 0 5px; }
 }
 /* 窄分屏桌面 (<=1120px): 精简次要文字与分隔线，确保全部按钮 0 裁切 */
 @media (min-width: 769px) and (max-width: 1120px) {
@@ -185,7 +249,7 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
   .sym-trigger .sym-mkt { display: none; }
   #indicatorPopBtn .tb-lbl, #drawPopBtn .tb-lbl { display: none; }
   .tb-overlays .seg button { padding: 0 6px; font-size: 11.5px; }
-  .seg-mode button, .btn-mode-pill, .btn-review-cal, .btn-workspace-pop { padding: 0 7px; font-size: 11.5px; }
+  .seg-mode button, .btn-mode-pill, .btn-review-cal, .btn-workspace-pop, .btn-goal-chip { padding: 0 6px; font-size: 11.5px; }
 }
 body.mode-replay .toolbar { box-shadow: inset 0 -2px 0 var(--accent); }
 body.mode-trainer .toolbar { box-shadow: inset 0 -2px 0 var(--mode-trainer); }
@@ -1737,7 +1801,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   body.mode-replay .sym-trigger .sym-mkt, body.mode-trainer .sym-trigger .sym-mkt { display: none; }
   .sym-trigger .sym-mkt { font-size: 10px; padding: 1px 4px; flex: 0 0 auto; }
   .sym-trigger .sym-code { font-size: 14px; }
-  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-mode-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #workspacePop, #viewToolsPop, #logicStudioBtn, #tagStudioBtn, #reviewCalendarBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
+  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-mode-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #workspacePop, #goalPop, #viewToolsPop, #logicStudioBtn, #tagStudioBtn, #reviewCalendarBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
   /* 保留 indicatorPop / drawPop 包装器本身（以便内部 .pop-panel 作为底部抽屉弹出） */
   #indicatorPop, #drawPop { position: static; width: 0; height: 0; overflow: visible; margin: 0; padding: 0; }
   #tfWrap { flex: 0 0 auto; }

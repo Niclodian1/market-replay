@@ -816,4 +816,47 @@ test('20. buildMultiTfCausalFrame: 揭示后全周期展开赛后走势且保持
   assert.equal(rev4h.perSym.BTC.curBar.close, rev15m.perSym.BTC.curBar.close);
 });
 
+test('appendWalkSeg merges contiguous segments per TF, keeps gaps, caps length, and buildArchiveRow forwards walk & today label', () => {
+  let w = {};
+  w = Core.appendWalkSeg(w, '15m', 900, 1800);
+  w = Core.appendWalkSeg(w, '15m', 1800, 2700); // contiguous -> merges
+  w = Core.appendWalkSeg(w, '4H', 2700, 14400); // switched to 4H
+  w = Core.appendWalkSeg(w, '15m', 14400, 15300); // returned to 15m -> separate segment
+  w = Core.appendWalkSeg(w, 'INVALID', 100, 200); // ignored
+  w = Core.appendWalkSeg(w, '15m', 5000, 5000); // zero width -> ignored
+
+  assert.deepEqual(w['15m'], [[900, 2700], [14400, 15300]]);
+  assert.deepEqual(w['4H'], [[2700, 14400]]);
+  assert.equal(w.INVALID, undefined);
+
+  // Cap at 400 segments
+  let capped = {};
+  for (let i = 0; i < 420; i++) {
+    capped = Core.appendWalkSeg(capped, '15m', i * 3600, i * 3600 + 900);
+  }
+  assert.equal(capped['15m'].length, 400);
+
+  // cloneWalk returns undefined on empty and clean copy on valid walk
+  assert.equal(Core.cloneWalk({}), undefined);
+  assert.equal(Core.cloneWalk({ '15m': [[100, 100]] }), undefined);
+  const cloned = Core.cloneWalk(w);
+  assert.deepEqual(cloned, { '15m': [[900, 2700], [14400, 15300]], '4H': [[2700, 14400]] });
+  cloned['15m'][0][0] = 0;
+  assert.equal(w['15m'][0][0], 900); // deep copy
+
+  const pf = Core.createPortfolio({ capital0: 100000 });
+  const row = pf.buildArchiveRow({
+    symbols: ['BTC'],
+    tf: '15m',
+    startTs: 900,
+    endTs: 14400,
+    steps: 40,
+    topic: 'today',
+    walk: w,
+  });
+  assert.equal(row.drill, '加密15m·今日一局');
+  assert.deepEqual(row.walk, { '15m': [[900, 2700], [14400, 15300]], '4H': [[2700, 14400]] });
+});
+
+
 

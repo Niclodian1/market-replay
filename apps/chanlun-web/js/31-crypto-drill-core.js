@@ -2270,7 +2270,9 @@
       const endCapital = +(meta.endCapital ?? balance).toFixed(2);
       const pnl = +(endCapital - capital0).toFixed(2);
       const topicObj = TOPICS.find(t => t.id === meta.topic);
-      return {
+      const topicLabel = topicObj ? topicObj.label : (meta.topic === 'today' ? '今日一局' : '随机综合');
+      const walkClean = cloneWalk(meta.walk);
+      const row = {
         id: meta.id ?? Date.now(),
         ts: meta.startWallTs || Date.now(),
         mode: 'crypto_intraday',
@@ -2287,7 +2289,7 @@
         pnl,
         cond: meta.cond || (liquidated ? '爆仓' : '完成'),
         endReason: meta.endReason || (liquidated ? '账户爆仓' : '步数走满'),
-        drill: `加密${meta.tf || '1H'}·${topicObj ? topicObj.label : '随机综合'}`,
+        drill: `加密${meta.tf || '1H'}·${topicLabel}`,
         topic: meta.topic || 'random',
         era: meta.era || 'all',
         replayMode: meta.replayMode || 'blind',
@@ -2306,6 +2308,8 @@
         trades: closedTrades.slice(),
         research: meta.research || null,
       };
+      if (walkClean) row.walk = walkClean;
+      return row;
     }
 
     function serializeState() {
@@ -2612,6 +2616,44 @@
     return true;
   }
 
+  function appendWalkSeg(walk, tf, fromSec, toSec) {
+    const out = (walk && typeof walk === 'object') ? walk : Object.create(null);
+    const a = Number(fromSec);
+    const b = Number(toSec);
+    if (!TF_SEC[tf] || !Number.isFinite(a) || !Number.isFinite(b) || !(b > a)) return out;
+    const arr = Array.isArray(out[tf]) ? out[tf] : (out[tf] = []);
+    const last = arr[arr.length - 1];
+    if (last && a <= last[1] && b >= last[0]) {
+      last[0] = Math.min(last[0], a);
+      last[1] = Math.max(last[1], b);
+    } else {
+      arr.push([a, b]);
+    }
+    if (arr.length > 400) arr.splice(0, arr.length - 400);
+    return out;
+  }
+
+  function cloneWalk(walk) {
+    if (!walk || typeof walk !== 'object') return undefined;
+    const out = {};
+    let hasAny = false;
+    for (const [tf, segs] of Object.entries(walk)) {
+      if (!TF_SEC[tf] || !Array.isArray(segs)) continue;
+      const clean = [];
+      for (const seg of segs) {
+        if (!Array.isArray(seg) || seg.length < 2) continue;
+        const a = Number(seg[0]);
+        const b = Number(seg[1]);
+        if (Number.isFinite(a) && Number.isFinite(b) && b > a) clean.push([a, b]);
+      }
+      if (clean.length) {
+        out[tf] = clean.slice(-400);
+        hasAny = true;
+      }
+    }
+    return hasAny ? out : undefined;
+  }
+
   return {
     M15_SEC, H1_SEC, H4_SEC, DAY_SEC,
     DEFAULT_WARMUP, DEFAULT_LOOKBACK, DEFAULT_FORWARD, DEFAULT_TAIL,
@@ -2630,6 +2672,7 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt, calcRiskSizing,
     calcCausalStopPresets, posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posRAt,
     posBeState, addBudgetOf, maxDrawdownPct, createPortfolio, isValidCryptoDraft,
+    appendWalkSeg, cloneWalk,
     resolveDualPair, nextMobileLayout, cycleMobileSymbol, swapDualPaneSymbol,
     resolveCompactLayout, calcCursorDist,
   };

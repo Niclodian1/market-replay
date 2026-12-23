@@ -12,9 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261222t8">
+<link rel="stylesheet" href="dist/main.min.css?v=20261222t9">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t8">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t9">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
@@ -181,6 +181,14 @@
           <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M2.4 6.5h11.2M5.5 2v2.4M10.5 2v2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
           <span>日历</span>
         </button>
+
+        <div class="tb-pop" id="goalPop" data-pop data-pop-align="right">
+          <button type="button" class="btn tb-pop-btn btn-goal-chip" id="goalChip" data-pop-toggle aria-haspopup="true" aria-expanded="false" title="本周练习目标 · 今日一局 (快捷键 J)">
+            <svg class="goal-ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="gr-bg" cx="10" cy="10" r="7.5"/><circle class="gr-fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100"/></svg>
+            <span class="goal-txt tnum" id="goalChipTxt">—</span>
+          </button>
+          <div class="pop-panel goal-pop" id="goalPopPanel" data-pop-panel hidden></div>
+        </div>
 
         <div class="tb-pop" id="workspacePop" data-pop data-pop-align="right">
           <button type="button" class="btn tb-pop-btn btn-workspace-pop" id="workspacePopBtn" data-pop-toggle aria-haspopup="true" aria-expanded="false" title="复盘工坊：实盘/题库、标签统计、逻辑台、交易员回放、相似题与覆盖图谱">
@@ -647,7 +655,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script defer src="lightweight-charts-v5.standalone.production.js"></script>
-<script defer src="dist/core.bundle.js?v=20261222t7"></script>
+<script defer src="dist/core.bundle.js?v=20261222t9"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

@@ -537,12 +537,53 @@
       if (!Number.isFinite(startTs) || startTs <= 0) continue;
 
       if (s.mode === 'crypto_intraday') {
-        const tf = String(s.tf || '1H');
-        const stepSec = TF_SEC[tf];
-        if (!stepSec) continue;
         const syms = Array.isArray(s.symbols) && s.symbols.length
           ? s.symbols
           : String(s.sym || '').split('+').filter(Boolean);
+        if (!syms.length) continue;
+
+        if (s.walk && typeof s.walk === 'object') {
+          let anyWalk = false;
+          for (const [wtf, segs] of Object.entries(s.walk)) {
+            const sec = TF_SEC[wtf];
+            if (!sec || !Array.isArray(segs)) continue;
+            for (const seg of segs) {
+              if (!Array.isArray(seg) || seg.length < 2) continue;
+              const a = Number(seg[0]);
+              const b = Number(seg[1]);
+              if (!Number.isFinite(a) || !Number.isFinite(b) || !(b > a)) continue;
+              let segStart;
+              let segEnd;
+              if ((b - a) >= sec) {
+                segStart = a;
+                segEnd = b - sec;
+              } else if (b % sec === 0) {
+                // 在高周期视图下完成了当前正在成型柱的收盘，按该根已闭合柱计 1 根
+                segStart = b - sec;
+                segEnd = b - sec;
+              } else {
+                continue;
+              }
+              anyWalk = true;
+              for (const sym of syms) {
+                push(sym, wtf, {
+                  startTs: segStart,
+                  endTs: segEnd,
+                  source: 'crypto',
+                  weight: 1,
+                  sessionId: s.id,
+                });
+              }
+            }
+          }
+          if (anyWalk) continue;
+          // 存在显式 walk 对象但为空（如未闭合任何完整柱）时，不再退回整段跨度以免虚标
+          continue;
+        }
+
+        const tf = String(s.tf || '1H');
+        const stepSec = TF_SEC[tf];
+        if (!stepSec) continue;
         const endTs = (Number.isFinite(s.endTs) && s.endTs >= startTs)
           ? Number(s.endTs)
           : (startTs + steps * stepSec);

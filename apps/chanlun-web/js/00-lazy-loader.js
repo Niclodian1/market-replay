@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261222t8';
+  const BUNDLE_V = '20261222t9';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -21,6 +21,16 @@
         if (typeof window.setupReviewCalendar === 'function' && !window._reviewCalBooted) {
           window._reviewCalBooted = true;
           try { window.setupReviewCalendar(); } catch (e) { console.warn('[lazy:calendar]', e); }
+        }
+      },
+    },
+    goals: {
+      bundle: `dist/feat-goals.bundle.js?v=${BUNDLE_V}`,
+      devFiles: ['js/34-practice-goals-core.js', 'js/34-practice-goals-ui.js'],
+      onReady() {
+        if (typeof window.setupPracticeGoals === 'function' && !window._practiceGoalsBooted) {
+          window._practiceGoalsBooted = true;
+          try { window.setupPracticeGoals(); } catch (e) { console.warn('[lazy:goals]', e); }
         }
       },
     },
@@ -351,11 +361,27 @@
       }
     } catch {}
 
+    // 5e. 顶栏周目标进度环与「今日一局」按需/空闲挂载
+    const goalChip = document.getElementById('goalChip');
+    if (goalChip) {
+      goalChip.addEventListener('pointerenter', () => { ensure('goals').catch(() => {}); }, { once: true, passive: true });
+      goalChip.addEventListener('click', () => {
+        if (!_loaded.has('goals')) {
+          ensure('goals').then(() => {
+            window.PracticeGoals?.refresh?.();
+            const panel = document.getElementById('goalPopPanel');
+            if (panel && !panel.hidden) window.uiMotion?.positionPopover?.(goalChip, panel);
+          }).catch(() => {});
+        }
+      });
+    }
+
     // 6. 首屏出图后的空闲预热: 仅加载用户已激活或默认可见的侧栏模块, 绝不阻塞 FCP
     const idle = root.requestIdleCallback || (fn => setTimeout(fn, 180));
     idle(() => {
-      // 默认首屏显示「逻辑」Tab, 空闲时悄然挂载侧栏内容
+      // 默认首屏显示「逻辑」Tab, 空闲时悄然挂载侧栏内容与顶栏周目标环
       ensure('logic').catch(() => {});
+      ensure('goals').catch(() => {});
       try {
         if (localStorage.getItem('chanlun.cover67.indicator.v1') === 'on' ||
             localStorage.getItem('chanlun.macd3seg.v3') === 'on' ||

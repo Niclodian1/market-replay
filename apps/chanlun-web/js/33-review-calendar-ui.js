@@ -186,7 +186,7 @@
       .rc-filter-right { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 
       /* 月度汇总 KPI 栏 */
-      .rc-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+      .rc-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
       .rc-kpi { display: flex; flex-direction: column; gap: 3px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--plane); min-width: 0; }
       .rc-kpi-k { font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 4px; white-space: nowrap; }
       .rc-kpi-v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 800; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -520,6 +520,9 @@
               </div>`).join('')
           : `<div class="rc-tr-row"><span class="rc-tr-px">${it.isValid ? '本场无平仓交易（空仓观望）' : `未计入统计（状态：${esc(it.cond)}）`}</span></div>`;
 
+        const scoreHtml = (it.isValid && it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderScoreBadgeHtml)
+          ? root.PracticeGoals.renderScoreBadgeHtml(it.raw, { compact: true, hideWatch: true })
+          : '';
         return `
           <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${autoOpen && idx < 2 ? ' open' : ''}>
             <summary>
@@ -527,6 +530,7 @@
                 ${modeBadgeHtml(it.mode)}
                 <span class="rc-s-sym">${esc(it.symLabel)}</span>
                 <span class="rc-s-tf">${esc(it.tf)}</span>
+                ${scoreHtml}
                 ${it.flag ? '<span title="已标记错题">🚩</span>' : ''}
                 <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
               </div>
@@ -695,6 +699,27 @@
       return `<div class="rc-week-row">${cellsHtml}${wkSumHtml}</div>`;
     }).join('');
 
+    let monthScoreSum = 0;
+    let monthScoreCnt = 0;
+    if (root.PracticeGoals?.score) {
+      for (const w of (mv.weeks || [])) {
+        for (const c of (w.days || [])) {
+          if (!c.inMonth || !c.data?.items) continue;
+          for (const it of c.data.items) {
+            if (!it.isValid || !it.raw || it.mode === 'manual') continue;
+            const sc = root.PracticeGoals.score(it.raw);
+            if (sc && !sc.watchOnly && sc.score != null) {
+              monthScoreSum += sc.score;
+              monthScoreCnt++;
+            }
+          }
+        }
+      }
+    }
+    const monthAvgScore = monthScoreCnt > 0 ? Math.round(monthScoreSum / monthScoreCnt) : null;
+    const monthScoreGrade = monthAvgScore != null ? (root.PracticeGoalsCore?.gradeFor?.(monthAvgScore) || '') : '';
+    const monthScoreCls = monthAvgScore == null ? '' : (monthAvgScore >= 70 ? 'rc-up' : (monthAvgScore < 50 ? 'rc-dn' : ''));
+
     el.innerHTML = `
       <section class="rc-modal">
         <header class="rc-head">
@@ -749,6 +774,11 @@
             <span class="rc-kpi-k">平均胜率</span>
             <span class="rc-kpi-v ${wrCls(sum.winRate)}">${sum.winRate != null ? `${sum.winRate.toFixed(1)}%` : '—'}</span>
             <span class="rc-kpi-sub">${sum.orders ? `${sum.wins}胜 / ${sum.orders}笔${sum.profitFactor != null ? ` · PF ${sum.profitFactor}` : ''}` : '本月暂无平仓'}</span>
+          </div>
+          <div class="rc-kpi" title="按止损、风控、记录、冷静、完成度五项纪律评估（不看盈亏）">
+            <span class="rc-kpi-k">平均过程分</span>
+            <span class="rc-kpi-v ${monthScoreCls}">${monthAvgScore != null ? `${monthAvgScore} 分${monthScoreGrade ? ` · ${monthScoreGrade}` : ''}` : '—'}</span>
+            <span class="rc-kpi-sub">${monthScoreCnt ? `统计 ${monthScoreCnt} 局有成交练习` : '本月暂无评分局'}</span>
           </div>
           <div class="rc-kpi">
             <span class="rc-kpi-k">盈亏日分布</span>
@@ -936,6 +966,12 @@
     recompute({ autoSelectDay: !opts?.ymd });
     render();
     document.getElementById('reviewCalendarBtn')?.classList.add('open');
+
+    if (!root.PracticeGoals && root.LazyFeatures?.ensure) {
+      root.LazyFeatures.ensure('goals').then(() => {
+        if (ST.open) render();
+      }).catch(() => {});
+    }
 
     if (!ST.unsubStore) {
       const ps = getPracticeStore();

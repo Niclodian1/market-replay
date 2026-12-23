@@ -118,6 +118,7 @@
         durSec,
         marks: (ST.marks || []).slice(0, 120),
         drawings: (ST.drawings || []).slice(0, 120),
+        walk: C().cloneWalk(ST.walk),
         portfolio: ST.portfolio.serializeState(),
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
@@ -170,6 +171,7 @@
       durSec: Number(draft.durSec) || 0,
       marks: Array.isArray(draft.marks) ? draft.marks : [],
       drawings: Array.isArray(draft.drawings) ? draft.drawings : [],
+      walk: draft.walk,
     });
     psStore.put(row);
     try {
@@ -233,6 +235,7 @@
     tfSwitching: false,
     revealed: false,
     archivedId: null,
+    archivedRow: null,
     startWallTs: 0,
     durSec: 0,
     timerId: null,
@@ -242,6 +245,7 @@
     lastFrame: null,
     marks: [],              // [{ sym, time, step, kind: 'signal'|'watch' }]
     drawings: [],           // [{ id, sym, type: 'hline'|'trend', price?, p1?, p2? }]
+    walk: Object.create(null), // 盲测局按实际步进视图周期记录的覆盖段: { [tf]: [[fromEndSec, toEndSec], ...] }
     drawTool: null,         // null | 'hline' | 'trend'
     trendDraft: null,       // { sym, time, price }
     revealBannerHidden: false,
@@ -380,7 +384,8 @@
     if (opts.tf && C().TF_LIST.includes(opts.tf)) ST.tf = opts.tf;
     if (opts.mode) ST.mode = opts.mode;
     if (opts.era) ST.era = opts.era;
-    if (opts.topic) ST.topic = opts.topic;
+    const isTodayDrill = opts.topic === 'today';
+    if (opts.topic && !isTodayDrill && C().TOPICS.some(t => t.id === opts.topic)) ST.topic = opts.topic;
     if (opts.freeDateStr) {
       ST.freeDateStr = String(opts.freeDateStr).includes('T') ? String(opts.freeDateStr) : `${opts.freeDateStr}T08:00`;
     }
@@ -537,7 +542,7 @@
             tail: effTail,
             warmup,
             era: ST.era,
-            topic: ST.topic,
+            topic: isTodayDrill ? 'today' : ST.topic,
             mode: ST.mode,
             source: [...sources].join('/'),
             gaps: pick.gaps,
@@ -569,12 +574,14 @@
         builtDrill.endCloseBySym = endMap;
       }
       ST.archivedId = opts.reviewSession?.id || null;
+      ST.archivedRow = opts.reviewSession || null;
       ST.durSec = draft ? Math.max(0, Number(draft.durSec) || 0) : (Number(opts.reviewSession?.durSec) || 0);
       ST.startWallTs = Date.now() - ST.durSec * 1000;
       ST.marks = draft && Array.isArray(draft.marks) ? draft.marks.slice()
         : (Array.isArray(opts.reviewSession?.marks) ? opts.reviewSession.marks.slice() : []);
       ST.drawings = draft && Array.isArray(draft.drawings) ? draft.drawings.slice()
         : (Array.isArray(opts.reviewSession?.drawings) ? opts.reviewSession.drawings.slice() : []);
+      ST.walk = (draft && C().cloneWalk(draft.walk)) || Object.create(null);
       ST.portfolio = C().createPortfolio({ capital0: Number(draft?.capital0 || opts.reviewSession?.capital0) || ST.capital0 });
 
       if (draft && draft.portfolio && ST.portfolio.restoreState(draft.portfolio)) {
@@ -1040,6 +1047,8 @@
           for (const s of ST.symbols) {
             root.ReplayCoverage.onReplayStep(s, sl.stepTf, pTs, nTs, 'crypto', passId);
           }
+        } else if (ST.mode === 'blind' && !ST.replayReviewSession) {
+          ST.walk = C().appendWalkSeg(ST.walk, viewTf, slPrevEnd, sl.barEndSec);
         }
 
         const curveStep = +((ST.cursorEndSec - d.startEndSec) / d.baseTfSec).toFixed(4);
@@ -1173,8 +1182,10 @@
         durSec: ST.durSec,
         marks: ST.marks,
         drawings: ST.drawings,
+        walk: C().cloneWalk(ST.walk),
         research,
       });
+      ST.archivedRow = row;
       psStore.put(row);
       try {
         if (typeof root.renderTrainerSessions === 'function') root.renderTrainerSessions();
@@ -1233,6 +1244,7 @@
         durSec: Math.floor((Date.now() - ST.startWallTs) / 1000),
         marks: ST.marks,
         drawings: ST.drawings,
+        walk: C().cloneWalk(ST.walk),
       });
       psStore.put(row);
       try {
@@ -3416,11 +3428,22 @@
     const canCurate = ((rev?.trades?.length || pf.closedTrades.length) > 0) && ST.archivedId != null;
     const viewNote = ST.tf !== d.baseTf ? ` · 当前查看 ${ST.tf}` : '';
     const sparkSvg = buildEquitySparkSvg(curve, cap0);
+    const scoreTargetRow = rev || ST.archivedRow || {
+      cond: pf.liquidated ? '爆仓' : '完成',
+      steps: step,
+      maxSteps: d.forward,
+      symbols: d.symbols,
+      trades: pf.closedTrades,
+    };
+    const scoreBadgeHtml = root.PracticeGoals?.renderScoreBadgeHtml
+      ? root.PracticeGoals.renderScoreBadgeHtml(scoreTargetRow)
+      : '';
 
     el.hidden = false;
     el.innerHTML = `
       <div class="cd-rev-main">
         <span class="cd-rev-title">🎯 ${rev ? '历史回看' : '答案揭晓'} · ${esc(d.baseTf)}${esc(viewNote)}</span>
+        <span id="cdRevScoreSlot">${scoreBadgeHtml}</span>
         <span class="cd-rev-meta">真实区间 <b>${esc(startStr)} → ${esc(endStr)}</b> · 走了 <b>${step}/${d.forward}</b> 根 ${esc(d.baseTf)}（已展开赛后 +${d.tail} 根）${reason ? ` · ${esc(reason)}` : ''} · 用时 ${fmtDur(ST.durSec)}</span>
         <span class="cd-rev-pnl">净盈亏 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(pnl)} (${fmtPct(pct)})</b> · 最大回撤 ${ddAct.toFixed(1)}%${hadAdds ? ` · 加仓贡献 <b class="${addGain >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(addGain)}</b> (不加仓回撤 ${ddCf.toFixed(1)}%)` : ''}</span>
         ${sparkSvg ? `<button type="button" class="eq-zoom-wrap" id="cdRevCurveBtn" title="点击放大查看本局资金曲线">${sparkSvg}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` : ''}
@@ -3433,6 +3456,17 @@
           <button type="button" class="cd-btn" id="cdRevCloseBtn" title="收起横幅方便看图">✕</button>
         </div>
       </div>`;
+
+    if (!scoreBadgeHtml && root.LazyFeatures?.ensure) {
+      const drillRef = d;
+      root.LazyFeatures.ensure('goals').then(() => {
+        if (ST.drill !== drillRef || !ST.revealed) return;
+        const slot = document.getElementById('cdRevScoreSlot');
+        if (slot && root.PracticeGoals?.renderScoreBadgeHtml) {
+          slot.innerHTML = root.PracticeGoals.renderScoreBadgeHtml(scoreTargetRow);
+        }
+      }).catch(() => {});
+    }
 
     document.getElementById('cdRevCurveBtn')?.addEventListener('click', () => {
       root.openEquityCurveModal?.({
@@ -6018,5 +6052,24 @@
   root.openCryptoDrill = openStudio;
   root.closeCryptoDrill = closeStudio;
   root.isCryptoDrillOpen = () => ST.open;
-  root.CryptoDrillUI = { setup: setupCryptoDrill, open: openStudio, close: closeStudio, state: ST };
+  root.CryptoDrillUI = {
+    setup: setupCryptoDrill,
+    open: openStudio,
+    close: closeStudio,
+    state: ST,
+    getPendingDraft: () => loadBlindDraft(),
+    archivePendingDraft: () => {
+      const dr = loadBlindDraft();
+      if (dr) archiveDraftAsInterrupted(dr);
+      clearBlindDraft();
+    },
+    archiveActiveAsInterrupted: () => {
+      if (hasActiveBlindProgress()) {
+        saveBlindDraft();
+        const dr = loadBlindDraft();
+        if (dr) archiveDraftAsInterrupted(dr);
+      }
+      clearBlindDraft();
+    },
+  };
 })(typeof window !== 'undefined' ? window : globalThis);

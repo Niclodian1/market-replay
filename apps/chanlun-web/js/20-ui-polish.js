@@ -812,6 +812,7 @@
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭月度复盘日历</span><span><kbd>C</kbd></span></div>
+              <div class="km-row"><span>一键开启「今日一局」空白区盲测</span><span><kbd>J</kbd></span></div>
               <div class="km-row"><span>1D/1W 复盘/练习下钻找买点（支持分屏/MACD/浮盈加仓）</span><span><kbd>D</kbd></span></div>
               <div class="km-row"><span>手动复盘当前 K 线收入题库</span><span><kbd>M</kbd></span></div>
               <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
@@ -1818,6 +1819,22 @@
         e.preventDefault();
         if (typeof window.toggleReviewCalendar === 'function') window.toggleReviewCalendar();
         else window.LazyFeatures?.ensure('calendar').then(() => window.toggleReviewCalendar?.());
+      } else if (e.key.toLowerCase() === 'j') {
+        if (anyOverlayOpen || eqmOpen
+          || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
+          || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
+          || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
+          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
+          || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
+          || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+          || !!document.getElementById('qbankModalBackdrop')) return;
+        if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+        if (typeof trLocked === 'function' && trLocked()) return;
+        e.preventDefault();
+        if (typeof window.PracticeGoals?.startTodayDrill === 'function') window.PracticeGoals.startTodayDrill();
+        else window.LazyFeatures?.ensure('goals').then(() => window.PracticeGoals?.startTodayDrill?.());
       } else if (typeof inReplay === 'function' && inReplay() && !(typeof trLocked === 'function' && trLocked())) {
         // 普通复盘模式键盘控制：← / → 前后步进，Space 播放/暂停（无弹层打开时）
         if (anyOverlayOpen) return;

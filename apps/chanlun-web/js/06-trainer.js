@@ -1190,8 +1190,14 @@ function showAnswerBanner(extra){
       : `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>`) +
       `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">📝 打开复盘卡</button></span>`
     : '';
+  const scoreRow = (TR.archiveId && typeof PracticeStore !== 'undefined' ? PracticeStore.list().find(s => s.id === TR.archiveId) : null)
+    || { cond: TR.endReason === '账户爆仓' ? '爆仓' : '完成', steps: TR.step, maxSteps: TR.maxStep, sym: TR.sym || DATA?.meta?.symbol, trades: TR.session };
+  const scoreBadgeHtml = window.PracticeGoals?.renderScoreBadgeHtml
+    ? window.PracticeGoals.renderScoreBadgeHtml(scoreRow)
+    : '';
   el.innerHTML =
     `<b class="tb-title">本局答案：${DATA.meta.symbol} · ${TR.tf}</b>` +
+    `<span id="trBannerScoreSlot">${scoreBadgeHtml}</span>` +
     `<span class="tb-item">起点 <b>${fmtTimeReal(TR.startTs)}</b> · 走了 ${TR.step} 根</span>` +
     `<span class="tb-item">结束: <b>${TR.endReason || '—'}</b></span>` +
     (TR.desc ? `<span class="tb-item">题目: <b>${TR.desc}</b>${TR.transition ? ` · 趋势转换: <b>${TR.transition}</b>` : ' · 无趋势转换'}</span>` : '') +
@@ -1208,6 +1214,16 @@ function showAnswerBanner(extra){
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>`;
+  if (!scoreBadgeHtml && window.LazyFeatures?.ensure) {
+    const aid = TR.archiveId;
+    window.LazyFeatures.ensure('goals').then(() => {
+      if (TR.archiveId !== aid || !TR.revealed) return;
+      const slot = document.getElementById('trBannerScoreSlot');
+      if (slot && window.PracticeGoals?.renderScoreBadgeHtml) {
+        slot.innerHTML = window.PracticeGoals.renderScoreBadgeHtml(scoreRow);
+      }
+    }).catch(() => {});
+  }
   el.style.display = 'flex';
   el.classList.remove('banner-in');
   requestAnimationFrame(() => el.classList.add('banner-in'));
