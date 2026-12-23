@@ -84,54 +84,22 @@ function curBar(){
   const cs = candlesFor(v);
   return cs.length ? cs[cs.length-1] : null;
 }
+const _JMS = () => (typeof window !== 'undefined' && window.MarketShared) || globalThis.MarketShared;
 const posCapital = pos => pos.entries.reduce((a,e) => a + e.capital, 0);
-// 账户实际占用的保证金 = 首笔开仓本金(随部分平仓等比缩水)。
-// 加仓本金只能来自本笔浮盈(见 addBudget), 并非从余额划扣; 若把它也算进占用/平仓退还,
-// 净值会凭空多出加仓额(旧版 bug: 加仓 A 后净值立刻 +A, 平仓时再退还 A)。
-const posMargin = pos => pos.entries[0] ? pos.entries[0].capital : 0;
-function posAvgEntry(pos){
-  // 名义价值加权开仓价
-  const nv = pos.entries.reduce((a,e) => a + e.price * e.capital * e.leverage, 0);
-  const dn = pos.entries.reduce((a,e) => a + e.capital * e.leverage, 0);
-  return dn ? nv / dn : 0;
-}
-function pnlOf(pos, price){
-  const dir = pos.side === '多' ? 1 : -1;
-  return pos.entries.reduce((a,e) => a + (price - e.price) / e.price * dir * e.leverage * e.capital, 0);
-}
+// 账户实际占用的保证金 / 均价 / 盈亏 / 1R / 推保本均委托给 MarketShared 统一实现，与加密复盘单一事实来源对齐
+const posMargin = pos => _JMS().posMarginOf(pos);
+const posAvgEntry = pos => _JMS().posAvgEntryOf(pos);
+const pnlOf = (pos, price) => _JMS().posPnlAt(pos, price);
 function posValue(pos, price){
   // 当前持仓金额(名义价值) = Σ 数量(币) × 现价; 数量 = 本金×杠杆/入场价, 多空同理
   return pos.entries.reduce((a,e) => a + e.capital * e.leverage / e.price, 0) * price;
 }
-// R 基准: 首次设止损时锁定"止损打到的亏损金额"(保证金×杠杆×价差%); 之后移动止损不改 R
-function ensureRisk(pos){
-  if (pos.r0 != null) return pos.r0;
-  if (pos.stop == null) return null;
-  const avg = posAvgEntry(pos);
-  if (!avg) return null;
-  const risk = Math.abs(avg - pos.stop) / avg * pos.entries.reduce((a,e) => a + e.capital * e.leverage, 0);
-  if (!isFinite(risk) || risk <= 0) return null;
-  pos.r0 = +risk.toFixed(6);
-  return pos.r0;
-}
-// 当前盈利 R 倍数 = 浮动盈亏 / R 基准
-function rNow(pos, price){
-  const r0 = ensureRisk(pos);
-  return r0 ? pnlOf(pos, price) / r0 : null;
-}
+const ensureRisk = pos => _JMS().ensurePosRisk(pos);
+const rNow = (pos, price) => _JMS().posRAt(pos, price);
 const fmtR = r => (r == null || !Number.isFinite(r) ? '—' : (r >= 0 ? '+' : '') + r.toFixed(2) + 'R');
-// 一键推保本状态判定: 精确加权均价; 浮盈脱离成本即可推; 已达保本/锁利不再重复; ≥+1.5R 且未保本时绿光提醒
 function posBeState(pos, bar){
   if (!pos || !posLayoutOk(pos) || !bar) return { avg: 0, ok: false, protected: false, canBe: false, ready: false, r: null };
-  const avg = +posAvgEntry(pos).toPrecision(7);
-  const eps = Math.max(1e-9, Math.abs(avg) * 1e-6);
-  const isLong = pos.side !== '空';
-  const isProt = pos.stop != null && (isLong ? pos.stop >= avg - eps : pos.stop <= avg + eps);
-  const inProfit = isLong ? bar.close > avg + eps : bar.close < avg - eps;
-  const canBe = inProfit && !isProt;
-  const r = rNow(pos, bar.close);
-  const ready = canBe && r != null && r >= 1.5;
-  return { avg, ok: true, protected: isProt, canBe, ready, r };
+  return _JMS().posBeState(pos, bar.close);
 }
 function applyCardBeBtn(beBtn, st){
   if (!beBtn) return;
@@ -257,9 +225,7 @@ function pushAllBreakeven(){
 function addBudget(pos){
   if (!pos || !posLayoutOk(pos)) return { u:0, used:0, avail:0 };
   const bar = curBar();
-  const u = bar ? pnlOf(pos, bar.close) : 0;
-  const used = pos.entries.slice(1).reduce((a,e) => a + e.capital, 0);
-  return { u, used, avail: Math.max(0, u - used) };
+  return bar ? _JMS().addBudgetOf(pos, bar.close) : { u:0, used:0, avail:0 };
 }
 // 账户净值 = 可用余额 + 全部在仓占用保证金 + 当前布局持仓浮动盈亏
 // (跨品种持仓的保证金同样已从可用余额扣除, 切换品种时不能漏加否则净值虚减甚至误判爆仓)

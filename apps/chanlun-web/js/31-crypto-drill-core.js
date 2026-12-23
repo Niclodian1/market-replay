@@ -1652,81 +1652,12 @@
 
 
   // ==================== 5. 多品种并发模拟交易引擎 (Portfolio) ====================
-
-  const STOP_TIER_ORDER = ['bar', 'swing', 'atr'];
-  const STOP_TIER_SPEC = {
-    bar:   { key: 'L', label: '本根极值', short: '本根', color: '#f59e0b' },
-    swing: { key: 'P', label: '前波段',   short: '波段', color: '#0ea5e9' },
-    atr:   { key: 'A', label: '1.5×ATR',  short: 'ATR',  color: '#a855f7' },
-  };
-
-  /**
-   * 与主站 QuickCore.stops 口径一致的严格因果三档止损计算：
-   * - bar: 本根极值 (多=bar.low, 空=bar.high)，须严格处于开仓价不利方向；
-   * - swing: 前 20 根内最近一个已确认的 5-bar 分型极值 (k+2 <= cutIdx，零未来函数)，找不到则退回前 20 根极值；
-   * - atr: 入场价 ∓ 1.5 × ATR(14)。
-   */
-  function computeThreeTierStops(bars, cutIdx, side = '多', entryPx = null) {
-    if (!Array.isArray(bars) || !bars.length || cutIdx < 0 || cutIdx >= bars.length) {
-      return { bar: null, swing: null, atr: null };
-    }
-    const cur = bars[cutIdx];
-    const isLong = side !== '空';
-    const entry = Number.isFinite(entryPx) && entryPx > 0 ? Number(entryPx) : cur.close;
-    if (!Number.isFinite(entry) || entry <= 0) return { bar: null, swing: null, atr: null };
-    const prec = calcPrecision(entry);
-    const validStop = v => {
-      if (!Number.isFinite(v) || v <= 0) return null;
-      const r = +Number(v).toFixed(prec);
-      if (!(r > 0)) return null;
-      return (isLong ? r < entry : r > entry) ? r : null;
-    };
-
-    // 1) 本根极值
-    const barStop = validStop(isLong ? cur.low : cur.high);
-
-    // 2) 前波段确认分型极值 (左右各 2 根严格确认，右边界 <= cutIdx)
-    let rawSwing = null;
-    const from = Math.max(2, cutIdx - 20);
-    for (let k = cutIdx - 2; k >= from; k--) {
-      const x = bars[k];
-      const neighbors = [bars[k - 2], bars[k - 1], bars[k + 1], bars[k + 2]];
-      const ok = isLong
-        ? neighbors.every(y => y && y.low > x.low)
-        : neighbors.every(y => y && y.high < x.high);
-      const px = isLong ? x.low : x.high;
-      if (ok && (isLong ? px < entry : px > entry)) {
-        rawSwing = px;
-        break;
-      }
-    }
-    if (rawSwing == null) {
-      const partStart = Math.max(0, cutIdx - 20);
-      let ext = isLong ? Infinity : -Infinity;
-      for (let k = partStart; k <= cutIdx; k++) {
-        if (isLong && bars[k].low < ext) ext = bars[k].low;
-        if (!isLong && bars[k].high > ext) ext = bars[k].high;
-      }
-      rawSwing = Number.isFinite(ext) ? ext : null;
-    }
-    const swingStop = validStop(rawSwing);
-
-    // 3) 1.5 × ATR(14)
-    const atr = computeCausalATR(bars, cutIdx, 14);
-    const atrStop = atr > 0 ? validStop(isLong ? entry - 1.5 * atr : entry + 1.5 * atr) : null;
-
-    return { bar: barStop, swing: swingStop, atr: atrStop };
-  }
-
-  function riskAt(entry, stopPx, side, margin, leverage) {
-    const en = Number(entry);
-    const st = Number(stopPx);
-    const mg = Number(margin);
-    const lv = Number(leverage);
-    if (!(en > 0) || !(st > 0) || !(mg > 0) || !(lv > 0)) return null;
-    const dir = side === '空' ? -1 : 1;
-    return ((st - en) / en) * dir * lv * mg;
-  }
+  // 止损档位、仓位盈亏、R 倍数、推保本、盈利加仓预算与最大回撤均复用 MarketShared 单一实现，与练习模式完全同源
+  const STOP_TIER_ORDER = _ms().STOP_TIER_ORDER;
+  const STOP_TIER_SPEC = _ms().STOP_TIER_SPEC;
+  const computeThreeTierStops = (bars, cutIdx, side = '多', entryPx = null) =>
+    _ms().computeThreeTierStops(bars, cutIdx, side, entryPx, { round: true, precMode: 'crypto' });
+  const riskAt = (entry, stopPx, side, margin, leverage) => _ms().riskAt(entry, stopPx, side, margin, leverage);
 
   function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, side = '多', maxLeverage = 10, availMargin = null }) {
     const eq = Number(equity);
@@ -1794,94 +1725,16 @@
     ];
   }
 
-  function posMarginOf(pos) {
-    return pos?.entries?.[0] ? pos.entries[0].capital : 0;
-  }
-
-  function posAvgEntryOf(pos) {
-    let nv = 0;
-    let dn = 0;
-    for (const e of pos.entries) {
-      const w = e.capital * e.leverage;
-      nv += e.price * w;
-      dn += w;
-    }
-    return dn > 0 ? nv / dn : 0;
-  }
-
-  function posNotionalOf(pos) {
-    let sum = 0;
-    for (const e of pos.entries) sum += e.capital * e.leverage;
-    return sum;
-  }
-
-  function posPnlAt(pos, price) {
-    const dir = pos.side === '空' ? -1 : 1;
-    let sum = 0;
-    for (const e of pos.entries) {
-      sum += ((price - e.price) / e.price) * dir * e.leverage * e.capital;
-    }
-    return sum;
-  }
-
-  function posBaseOnlyPnlAt(pos, price) {
-    const e0 = pos.entries[0];
-    if (!e0) return 0;
-    const dir = pos.side === '空' ? -1 : 1;
-    return ((price - e0.price) / e0.price) * dir * e0.leverage * e0.capital;
-  }
-
-  function ensurePosRisk(pos) {
-    if (pos.r0 != null && pos.r0 > 0) return pos.r0;
-    if (!Number.isFinite(pos.stop) || pos.stop <= 0) return null;
-    const avg = posAvgEntryOf(pos);
-    if (!avg) return null;
-    const risk = Math.abs(avg - pos.stop) / avg * posNotionalOf(pos);
-    if (!Number.isFinite(risk) || risk <= 0) return null;
-    pos.r0 = +risk.toFixed(6);
-    return pos.r0;
-  }
-
-  function posRAt(pos, price) {
-    const r0 = ensurePosRisk(pos);
-    return r0 ? posPnlAt(pos, price) / r0 : null;
-  }
-
-  function posBeState(pos, curPrice) {
-    if (!pos || !Number.isFinite(curPrice)) return { ok: false, protected: false, canBe: false, ready: false, avg: 0, r: null };
-    const avg = +posAvgEntryOf(pos).toPrecision(7);
-    const eps = Math.max(1e-9, Math.abs(avg) * 1e-6);
-    const isLong = pos.side !== '空';
-    const isProt = Number.isFinite(pos.stop) && (isLong ? pos.stop >= avg - eps : pos.stop <= avg + eps);
-    const inProfit = isLong ? curPrice > avg + eps : curPrice < avg - eps;
-    const canBe = inProfit && !isProt;
-    const r = posRAt(pos, curPrice);
-    const ready = canBe && r != null && r >= 1.5;
-    return { ok: true, avg, protected: isProt, canBe, ready, r };
-  }
-
-  function addBudgetOf(pos, curPrice) {
-    if (!pos || !Number.isFinite(curPrice)) return { u: 0, used: 0, avail: 0 };
-    const u = posPnlAt(pos, curPrice);
-    const used = pos.entries.slice(1).reduce((a, e) => a + e.capital, 0);
-    return { u, used, avail: Math.max(0, u - used) };
-  }
-
-  function maxDrawdownPct(curve, key = 'eq') {
-    if (!Array.isArray(curve) || curve.length < 2) return 0;
-    let peak = -Infinity;
-    let maxDd = 0;
-    for (const pt of curve) {
-      const v = Number(pt?.[key]);
-      if (!Number.isFinite(v)) continue;
-      if (v > peak) peak = v;
-      if (peak > 0) {
-        const dd = ((peak - v) / peak) * 100;
-        if (dd > maxDd) maxDd = dd;
-      }
-    }
-    return +maxDd.toFixed(2);
-  }
+  const posMarginOf = pos => _ms().posMarginOf(pos);
+  const posAvgEntryOf = pos => _ms().posAvgEntryOf(pos);
+  const posNotionalOf = pos => _ms().posNotionalOf(pos);
+  const posPnlAt = (pos, price) => _ms().posPnlAt(pos, price);
+  const posBaseOnlyPnlAt = (pos, price) => _ms().posBaseOnlyPnlAt(pos, price);
+  const ensurePosRisk = pos => _ms().ensurePosRisk(pos);
+  const posRAt = (pos, price) => _ms().posRAt(pos, price);
+  const posBeState = (pos, curPrice) => _ms().posBeState(pos, curPrice);
+  const addBudgetOf = (pos, curPrice) => _ms().addBudgetOf(pos, curPrice);
+  const maxDrawdownPct = (curve, key = 'eq') => _ms().maxDrawdownPct(curve, key);
 
   function createPortfolio(opts = {}) {
     const capital0 = Math.max(1000, Number(opts.capital0) || DEFAULT_CAPITAL);

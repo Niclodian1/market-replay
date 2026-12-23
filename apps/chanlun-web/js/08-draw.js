@@ -105,23 +105,25 @@ window.onDrawSymbolChange = function (prevSym, nextSym) {
   paintDrawButtons('none');
   restoreDrawings(nextSym);
 };
-// LW v4.2 兼容垫片: 组件用 v5 的 series.getPane().paneIndex()/getHTMLElement() 计算画布尺寸与命中区
-function shimDrawingPane(series, el){
-  if (typeof series.getPane === 'function') return;   // v5+ 原生支持
-  const pane = { paneIndex: () => 0, getHTMLElement: () => el };
-  series.getPane = () => pane;
-}
+let drawWrap = null;
 function setupDrawings(){
-  if (typeof LightweightChartsDrawing === 'undefined'){
+  const chartEl = document.getElementById('chart');
+  drawWrap = window.MarketShared?.createDrawingManager?.(chart, candleSeries, chartEl, {
+    magnet: 'off',
+    fontFamily: FONT,
+    onCancelTool() {
+      paintDrawButtons('none');
+      flashBtn('snapshotBtn', '已取消画线');
+    },
+    onClearSelection() {
+      flashBtn('snapshotBtn', '已取消选中');
+    },
+  }) || null;
+  if (!drawWrap){
     console.error('[画线] lightweight-charts-drawing 未加载, 画线功能不可用');
     return;
   }
-  const chartEl = document.getElementById('chart');
-  shimDrawingPane(candleSeries, chartEl);
-  drawingMgr = new LightweightChartsDrawing.DrawingManager(chart, candleSeries, {
-    magnet: 'off',           // 关闭磁吸: 落点/拖拽完全跟手, 不吸附 OHLC
-    fontFamily: FONT,
-  });
+  drawingMgr = drawWrap.mgr;
   // 数据变化即持久化(拖动过程防抖; 手势结束/页面隐藏立即落盘)
   drawingMgr.on('change', () => { updateDrawCountUI(); scheduleSaveDrawings(); });
   drawingMgr.on('gestureEnd', saveDrawingsNow);
@@ -189,22 +191,6 @@ function setupDrawings(){
       });
     } else {
       flashBtn('snapshotBtn', '线条已清空');
-    }
-  });
-  // 右键取消画线(组件本身只处理 Esc): 与 Esc 同语义 —
-  // 工具进行中 → 清掉未完成落点并退出工具回到选择态; 已有选中 → 取消选中; 空闲 → 保留原生右键菜单。
-  chartEl.addEventListener('contextmenu', e => {
-    const tool = drawingMgr.tool();
-    const hasSel = drawingMgr.selection().length > 0;
-    if (!tool && !hasSel) return;
-    e.preventDefault();
-    if (tool){
-      drawingMgr.setTool(null);   // 清 pending/cursor + 退出工具(内部自动重绘, tool 事件同步按钮)
-      paintDrawButtons('none');
-      flashBtn('snapshotBtn', '已取消画线');
-    } else {
-      drawingMgr.select([]);
-      flashBtn('snapshotBtn', '已取消选中');
     }
   });
   if (nMigrated > 0) flashBtn('snapshotBtn', `旧画线已迁移 ${nMigrated} 条`);

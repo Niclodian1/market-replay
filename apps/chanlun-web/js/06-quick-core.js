@@ -439,46 +439,26 @@ function signals(cs, side = '多', extra = {}){
   return detectSignals(cs, side, extra).labels;
 }
 
-// 默认止损: 'bar' 本根极值 / 'swing' 前一个波段极值 / 'atr' 入场 ∓ 1.5ATR。无效(不在不利方向)返回 null。
-function stop(cs, side = '多', method = 'bar', entryPx = null){
-  if (!Array.isArray(cs) || !cs.length) return null;
-  const n = cs.length, b = cs[n-1], long = side !== '空';
-  const entry = Number.isFinite(entryPx) && entryPx > 0 ? entryPx : b[4];
-  let v = null;
-  if (method === 'bar') v = long ? b[3] : b[2];
-  else if (method === 'atr'){ const a = atr14(cs); v = a ? (long ? entry - CFG.atrStopMult * a : entry + CFG.atrStopMult * a) : null; }
-  else if (method === 'swing'){
-    // 最近一个确认的分型极值(左右各 2 根), 不含当前根; 找不到时退回区间极值
-    const from = Math.max(2, n - 1 - CFG.swingLookback);
-    for (let k = n - 3; k >= from; k--){
-      const x = cs[k], L = [cs[k-1], cs[k-2]], R = [cs[k+1], cs[k+2]];
-      if (!R[1]) continue;
-      const ok = long ? [...L, ...R].every(y => y[3] > x[3]) : [...L, ...R].every(y => y[2] < x[2]);
-      const px = long ? x[3] : x[2];
-      if (ok && (long ? px < entry : px > entry)){ v = px; break; }
-    }
-    if (v == null){
-      const part = cs.slice(Math.max(0, n - 1 - CFG.swingLookback), n);
-      v = long ? Math.min(...part.map(x => x[3])) : Math.max(...part.map(x => x[2]));
-    }
-  }
-  if (!Number.isFinite(v) || v <= 0) return null;
-  return (long ? v < entry : v > entry) ? v : null;
-}
+const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
 
+// 默认止损: 'bar' 本根极值 / 'swing' 前一个波段极值 / 'atr' 入场 ∓ 1.5ATR（与加密复盘共享 MarketShared 单一算法）
 function stops(cs, side = '多', entryPx = null){
-  return {
-    bar: stop(cs, side, 'bar', entryPx),
-    swing: stop(cs, side, 'swing', entryPx),
-    atr: stop(cs, side, 'atr', entryPx),
-  };
+  if (!Array.isArray(cs) || !cs.length) return { bar: null, swing: null, atr: null };
+  return _ms().computeThreeTierStops(cs, cs.length - 1, side, entryPx, {
+    round: false,
+    swingLookback: CFG.swingLookback,
+    atrMult: CFG.atrStopMult,
+  });
 }
 
-// 估算止损时亏损: 保证金×杠杆×价差%
+function stop(cs, side = '多', method = 'bar', entryPx = null){
+  const all = stops(cs, side, entryPx);
+  return all[method] ?? null;
+}
+
+// 估算止损时亏损: 保证金×杠杆×价差%（委托给 MarketShared）
 function riskAt(entry, stopPx, side, margin, leverage){
-  if (!(entry > 0) || !(stopPx > 0)) return null;
-  const dir = side === '空' ? -1 : 1;
-  return (stopPx - entry) / entry * dir * leverage * margin;
+  return _ms().riskAt(entry, stopPx, side, margin, leverage);
 }
 
 // Only reduce a simulated first entry. Keep price, stop and leverage fixed.

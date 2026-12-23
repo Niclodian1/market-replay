@@ -28,8 +28,10 @@ function extractFn(filePath, fnName) {
   return vm.runInNewContext(`(${src.slice(start, end)})`);
 }
 
-const computeStopFocusBounds = extractFn(new URL('../js/03-charts.js', import.meta.url), 'computeStopFocusBounds');
-const qoFmtMobRisk = extractFn(new URL('../js/06-quick-order.js', import.meta.url), 'qoFmtMobRisk');
+import MS from '../js/00-market-shared.js';
+
+const computeStopFocusBounds = MS.QO.computeStopFocusBounds;
+const qoFmtMobRisk = MS.QO.fmtMobRiskHtml;
 const computePaneStretchFactors = (() => {
   const src = fs.readFileSync(new URL('../js/03-pane-layout.js', import.meta.url), 'utf8');
   const start = src.indexOf('function computePaneStretchFactors(');

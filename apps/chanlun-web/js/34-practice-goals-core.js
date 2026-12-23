@@ -587,6 +587,141 @@
     };
   }
 
+  // ==================== 5. 题目确认：9 类行情标签（3×3 状态转移矩阵）与分行情统计 ====================
+
+  const REGIME_TAGS = Object.freeze([
+    Object.freeze({ id: '上涨趋势',   group: 'up',   label: '上涨趋势',   short: '上涨' }),
+    Object.freeze({ id: '上涨转震荡', group: 'up',   label: '上涨转震荡', short: '涨→震' }),
+    Object.freeze({ id: '上涨转下跌', group: 'up',   label: '上涨转下跌', short: '涨→跌' }),
+    Object.freeze({ id: '震荡趋势',   group: 'flat', label: '震荡趋势',   short: '震荡' }),
+    Object.freeze({ id: '震荡转上涨', group: 'flat', label: '震荡转上涨', short: '震→涨' }),
+    Object.freeze({ id: '震荡转下跌', group: 'flat', label: '震荡转下跌', short: '震→跌' }),
+    Object.freeze({ id: '下跌趋势',   group: 'down', label: '下跌趋势',   short: '下跌' }),
+    Object.freeze({ id: '下跌转震荡', group: 'down', label: '下跌转震荡', short: '跌→震' }),
+    Object.freeze({ id: '下跌转上涨', group: 'down', label: '下跌转上涨', short: '跌→涨' }),
+  ]);
+
+  const REGIME_BY_ID = Object.freeze(Object.fromEntries(REGIME_TAGS.map(r => [r.id, r])));
+  const REGIME_ALIASES = Object.freeze({ '振荡趋势': '震荡趋势' });
+
+  function normalizeRegimeTag(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const mapped = REGIME_ALIASES[s] || s;
+    return REGIME_BY_ID[mapped] ? mapped : '';
+  }
+
+  function regimeInfo(raw) {
+    const id = normalizeRegimeTag(raw);
+    return id ? REGIME_BY_ID[id] : null;
+  }
+
+  function computeRegimeStats(sessions = [], opts = {}) {
+    const symFilter = String(opts.symFilter || 'ALL').trim().toUpperCase() || 'ALL';
+    const modeFilter = String(opts.modeFilter || 'all').trim().toLowerCase() || 'all';
+    const buckets = new Map();
+    for (const r of REGIME_TAGS) {
+      buckets.set(r.id, {
+        tag: r.id,
+        group: r.group,
+        short: r.short,
+        sessions: 0,
+        orders: 0,
+        wins: 0,
+        totalPnl: 0,
+        scoreSum: 0,
+        scoredCount: 0,
+        rSum: 0,
+        rCount: 0,
+      });
+    }
+
+    let totalSessions = 0;
+    let confirmedSessions = 0;
+    let unconfirmedCount = 0;
+
+    for (const s of (sessions || [])) {
+      if (!s || typeof s !== 'object') continue;
+      const cond = String(s.cond || '完成');
+      if (cond !== '完成' && cond !== '爆仓') continue;
+      const isCrypto = s.mode === 'crypto_intraday';
+      if (modeFilter === 'crypto' && !isCrypto) continue;
+      if (modeFilter === 'trainer' && isCrypto) continue;
+      if (symFilter !== 'ALL' && !sessionMatchesFocus(s, symFilter)) continue;
+
+      totalSessions++;
+      const tag = normalizeRegimeTag(s.regimeTag);
+      if (!tag) {
+        unconfirmedCount++;
+        continue;
+      }
+      confirmedSessions++;
+      const b = buckets.get(tag);
+      b.sessions++;
+
+      const positions = mergeSessionPositions(s);
+      if (symFilter !== 'ALL' && sessionSymbolsOf(s).length > 1) {
+        // 多币局按单品种筛选时，仅累加该品种的成交盈亏与胜率
+        const rawTrades = Array.isArray(s.trades) ? s.trades : [];
+        const symTrades = rawTrades.filter(t => normalizeSym(t?.sym, t?.symbol) === symFilter);
+        const symPos = mergeSessionPositions({ ...s, trades: symTrades });
+        b.orders += symPos.length;
+        for (const p of symPos) {
+          if (p.pnlU > 0) b.wins++;
+          b.totalPnl += p.pnlU;
+          if (p.rFinal != null) { b.rSum += p.rFinal; b.rCount++; }
+        }
+      } else {
+        b.orders += positions.length;
+        if (positions.length > 0) {
+          for (const p of positions) {
+            if (p.pnlU > 0) b.wins++;
+            b.totalPnl += p.pnlU;
+            if (p.rFinal != null) { b.rSum += p.rFinal; b.rCount++; }
+          }
+        } else if (Number.isFinite(Number(s.pnl))) {
+          b.totalPnl += Number(s.pnl);
+        }
+      }
+
+      const sc = scoreSession(s);
+      if (!sc.watchOnly && sc.score != null) {
+        b.scoreSum += sc.score;
+        b.scoredCount++;
+      }
+    }
+
+    const rows = [];
+    for (const r of REGIME_TAGS) {
+      const b = buckets.get(r.id);
+      if (b.sessions === 0) continue;
+      const avgScore = b.scoredCount > 0 ? Math.round(b.scoreSum / b.scoredCount) : null;
+      rows.push({
+        tag: b.tag,
+        group: b.group,
+        short: b.short,
+        sessions: b.sessions,
+        orders: b.orders,
+        wins: b.wins,
+        winRate: b.orders > 0 ? +((b.wins / b.orders) * 100).toFixed(1) : null,
+        totalPnl: +b.totalPnl.toFixed(2),
+        avgSessionPnl: +(b.totalPnl / b.sessions).toFixed(2),
+        avgScore,
+        avgGrade: gradeFor(avgScore),
+        scoredCount: b.scoredCount,
+        avgR: b.rCount > 0 ? +(b.rSum / b.rCount).toFixed(2) : null,
+      });
+    }
+
+    return {
+      rows,
+      totalSessions,
+      confirmedSessions,
+      unconfirmedCount,
+      confirmedPct: totalSessions > 0 ? Math.round((confirmedSessions / totalSessions) * 100) : 0,
+    };
+  }
+
   return {
     STORAGE_KEY,
     CELEBRATE_KEY,
@@ -597,6 +732,7 @@
     TF_SEC,
     DEFAULT_GOALS,
     WEIGHTS,
+    REGIME_TAGS,
     normalizeSym,
     sessionSymbolsOf,
     toLocalYmd,
@@ -609,5 +745,8 @@
     isValidGoalSession,
     weeklyProgress,
     pickTodayWindow,
+    normalizeRegimeTag,
+    regimeInfo,
+    computeRegimeStats,
   };
 });

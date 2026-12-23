@@ -523,6 +523,9 @@
         const scoreHtml = (it.isValid && it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderScoreBadgeHtml)
           ? root.PracticeGoals.renderScoreBadgeHtml(it.raw, { compact: true, hideWatch: true })
           : '';
+        const regimeHtml = (it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderRegimeBadgeHtml)
+          ? root.PracticeGoals.renderRegimeBadgeHtml(it.raw, { compact: true })
+          : '';
         return `
           <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${autoOpen && idx < 2 ? ' open' : ''}>
             <summary>
@@ -530,6 +533,7 @@
                 ${modeBadgeHtml(it.mode)}
                 <span class="rc-s-sym">${esc(it.symLabel)}</span>
                 <span class="rc-s-tf">${esc(it.tf)}</span>
+                ${regimeHtml}
                 ${scoreHtml}
                 ${it.flag ? '<span title="已标记错题">🚩</span>' : ''}
                 <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
@@ -587,7 +591,24 @@
         <div class="rc-sess-list">${sessionsHtml}</div>`;
     }
 
-    // 未选中活跃日期 → 展示本月各品种聚合表现榜（一键点选切单品种）
+    // 未选中活跃日期 → 展示本月各品种聚合表现榜 + 本月 9 类行情表现统计
+    const monthRawSessions = [];
+    for (const w of (mv.weeks || [])) {
+      for (const c of (w.days || [])) {
+        if (!c.inMonth || !c.data?.items) continue;
+        for (const it of c.data.items) {
+          if (it.isValid && it.raw && it.mode !== 'manual') monthRawSessions.push(it.raw);
+        }
+      }
+    }
+    const regimeStatsHtml = root.PracticeGoals?.renderRegimeStatsHtml
+      ? root.PracticeGoals.renderRegimeStatsHtml(monthRawSessions, {
+          symFilter: ST.symFilter,
+          modeFilter: ST.modeFilter,
+          title: '本月分行情统计',
+        })
+      : '';
+
     const heading = ST.selectedYmd
       ? `${ST.selectedYmd} · ${weekdayLabel(ST.selectedYmd)}（当日无复盘）`
       : `${mv.year}年${mv.month}月 · 品种复盘分布`;
@@ -615,7 +636,8 @@
         ${ST.symFilter !== 'ALL' ? '<button type="button" class="rc-act-btn" data-rc-sym="ALL">看全品种</button>' : ''}
       </div>
       <div class="rc-det-sec">本月分品种统计<span>列：品种 · 次数 · 胜率 · 局均盈亏</span></div>
-      ${listHtml}`;
+      ${listHtml}
+      ${regimeStatsHtml}`;
   }
 
   function render() {

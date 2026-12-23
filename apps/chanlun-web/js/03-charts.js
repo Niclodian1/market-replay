@@ -82,48 +82,11 @@ const makePaneFacade = paneIdx => ({
 const volumeChart = makePaneFacade(1);
 const macdChart = makePaneFacade(2);
 
-// ---- 快速下单 Y 轴自动聚焦: 确保当前入场价 + 选中止损 + 合理候选止损永远处于主图可见范围内 ----
-let _qoPriceFocus = null;
-function computeStopFocusBounds(entry, selectedStop, candidateStops = []){
-  if (!Number.isFinite(entry) || entry <= 0) return null;
-  const pts = [entry];
-  if (Number.isFinite(selectedStop) && selectedStop > 0) pts.push(selectedStop);
-  for (const s of (Array.isArray(candidateStops) ? candidateStops : [])){
-    if (Number.isFinite(s) && s > 0 && Math.abs(s - entry) / entry <= 0.30){
-      pts.push(s);
-    }
-  }
-  if (pts.length < 2) return null;
-  const mn = Math.min(...pts);
-  const mx = Math.max(...pts);
-  const span = Math.max(mx - mn, entry * 0.015);
-  const pad = Math.max(span * 0.16, entry * 0.008);
-  return { min: Math.max(1e-12, mn - pad), max: mx + pad };
-}
+// ---- 快速下单 Y 轴自动聚焦: 与加密复盘共用 MarketShared.QO.computeStopFocusBounds / applyPriceFocus ----
+const computeStopFocusBounds = (entry, selectedStop, candidateStops = []) =>
+  window.MarketShared.QO.computeStopFocusBounds(entry, selectedStop, candidateStops);
 function setQuickOrderPriceFocus(entry, selectedStop, candidateStops){
-  _qoPriceFocus = entry == null ? null : computeStopFocusBounds(entry, selectedStop, candidateStops);
-  try {
-    candleSeries.applyOptions({
-      autoscaleInfoProvider: _qoPriceFocus
-        ? (baseImpl) => {
-            const base = typeof baseImpl === 'function' ? baseImpl() : null;
-            if (!base || !base.priceRange){
-              return { priceRange: { minValue: _qoPriceFocus.min, maxValue: _qoPriceFocus.max } };
-            }
-            return {
-              ...base,
-              priceRange: {
-                minValue: Math.min(base.priceRange.minValue, _qoPriceFocus.min),
-                maxValue: Math.max(base.priceRange.maxValue, _qoPriceFocus.max),
-              },
-            };
-          }
-        : undefined,
-    });
-    if (_qoPriceFocus){
-      candleSeries.priceScale().applyOptions({ autoScale: true });
-    }
-  } catch {}
+  window.MarketShared.QO.applyPriceFocus(candleSeries, entry, selectedStop, candidateStops);
 }
 window.computeStopFocusBounds = computeStopFocusBounds;
 window.setQuickOrderPriceFocus = setQuickOrderPriceFocus;
@@ -174,13 +137,7 @@ function _buildWeeklySplitData(){
   if (inReplay()){
     bars = bars.filter(b => barAvailTs(b.time, '1W') <= replayT);
   }
-  const ma20 = [];
-  let sum = 0;
-  for (let i = 0; i < bars.length; i++){
-    sum += bars[i].close;
-    if (i >= 20) sum -= bars[i - 20].close;
-    if (i >= 19) ma20.push({ time: bars[i].time, value: sum / 20 });
-  }
+  const ma20 = window.MarketShared.computeSma(bars, 20);
   return { bars, ma20 };
 }
 function syncWeeklySplitChart(){

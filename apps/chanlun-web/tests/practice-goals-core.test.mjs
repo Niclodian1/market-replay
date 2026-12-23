@@ -237,3 +237,103 @@ test('pickTodayWindow chooses deterministically inside eligible gap and falls ba
   assert.ok(fb.targetStartSec >= domainStart + 356 * tfSec);
   assert.ok(fb.targetStartSec <= nowSec - 276 * tfSec);
 });
+
+test('REGIME_TAGS, normalizeRegimeTag, and regimeInfo handle all 9 regimes and 振荡趋势 alias', () => {
+  assert.equal(PG.REGIME_TAGS.length, 9);
+  assert.deepEqual(PG.REGIME_TAGS.map(r => r.id), [
+    '上涨趋势', '上涨转震荡', '上涨转下跌',
+    '震荡趋势', '震荡转上涨', '震荡转下跌',
+    '下跌趋势', '下跌转震荡', '下跌转上涨',
+  ]);
+  assert.equal(PG.normalizeRegimeTag('振荡趋势'), '震荡趋势');
+  assert.equal(PG.normalizeRegimeTag('  上涨转震荡  '), '上涨转震荡');
+  assert.equal(PG.normalizeRegimeTag('未知行情'), '');
+  assert.equal(PG.normalizeRegimeTag(''), '');
+  assert.equal(PG.normalizeRegimeTag(null), '');
+
+  const info = PG.regimeInfo('振荡趋势');
+  assert.equal(info?.id, '震荡趋势');
+  assert.equal(info?.group, 'flat');
+  assert.equal(PG.regimeInfo('上涨趋势')?.group, 'up');
+  assert.equal(PG.regimeInfo('下跌转上涨')?.group, 'down');
+  assert.equal(PG.regimeInfo('invalid'), null);
+});
+
+test('computeRegimeStats aggregates 9-regime metrics with sym/mode filtering and multi-coin trade isolation', () => {
+  const mkTrade = (pid, symbol, pnl_u, r_final) => ({
+    pid, symbol,
+    entry_ts: utc(2026, 12, 1, pid), exit_ts: utc(2026, 12, 1, pid + 1),
+    initial_stop: 60000, r0: 500, r_final, pnl_u,
+    tags: { entry: ['均线回踩(MA20)'], exit: ['手动平仓'] },
+  });
+
+  const sessions = [
+    // Valid crypto BTC session: 上涨趋势 (+1200, 100% WR, +2.4R)
+    {
+      id: 101, mode: 'crypto_intraday', symbols: ['BTC'], tf: '15m', cond: '完成', steps: 200, maxSteps: 200,
+      regimeTag: '上涨趋势', startCapital: 10000, endCapital: 11200,
+      trades: [mkTrade(1, 'BTC', 1200, 2.4)],
+    },
+    // Multi-coin BTC+ETH session with alias '振荡趋势' -> normalized to '震荡趋势'
+    {
+      id: 102, mode: 'crypto_intraday', symbols: ['BTC', 'ETH'], tf: '15m', cond: '完成', steps: 120, maxSteps: 200,
+      regimeTag: '振荡趋势', startCapital: 10000, endCapital: 9800,
+      trades: [mkTrade(1, 'BTC', 400, 0.8), mkTrade(2, 'ETH', -600, -1.2)],
+    },
+    // Practice mode BTC session: 上涨趋势 (-500, 0% WR, -1.0R)
+    {
+      id: 103, mode: 'standard', symbol: 'BTC', tf: '1D', cond: '完成', steps: 60, maxSteps: 60,
+      regimeTag: '上涨趋势', startCapital: 10000, endCapital: 9500,
+      trades: [mkTrade(1, 'BTC', -500, -1.0)],
+    },
+    // Valid unconfirmed session
+    {
+      id: 104, mode: 'crypto_intraday', symbols: ['BTC'], tf: '15m', cond: '完成', steps: 100, maxSteps: 200,
+      startCapital: 10000, endCapital: 10300,
+      trades: [mkTrade(1, 'BTC', 300, 0.6)],
+    },
+    // Aborted session -> excluded from stats
+    {
+      id: 105, mode: 'crypto_intraday', symbols: ['BTC'], tf: '15m', cond: '放弃', steps: 150, maxSteps: 200,
+      regimeTag: '下跌趋势', startCapital: 10000, endCapital: 9000,
+      trades: [mkTrade(1, 'BTC', -1000, -2.0)],
+    },
+  ];
+
+  const rowOf = (stats, tag) => stats.rows.find(r => r.tag === tag);
+
+  const allStats = PG.computeRegimeStats(sessions);
+  assert.equal(allStats.totalSessions, 4);
+  assert.equal(allStats.confirmedSessions, 3);
+  assert.equal(allStats.unconfirmedCount, 1);
+  assert.equal(allStats.confirmedPct, 75);
+
+  const upRow = rowOf(allStats, '上涨趋势');
+  assert.equal(upRow.sessions, 2);
+  assert.equal(upRow.orders, 2);
+  assert.equal(upRow.wins, 1);
+  assert.equal(upRow.winRate, 50);
+  assert.equal(upRow.avgSessionPnl, 350); // (+1200 + -500) / 2
+  assert.equal(upRow.avgR, 0.7); // (2.4 - 1.0) / 2
+  assert.ok(upRow.avgScore >= 90);
+
+  const rangeRow = rowOf(allStats, '震荡趋势');
+  assert.equal(rangeRow.sessions, 1);
+  assert.equal(rangeRow.orders, 2); // both BTC & ETH in ALL mode
+  assert.equal(rowOf(allStats, '下跌趋势'), undefined); // aborted excluded
+
+  // Filter by symFilter='BTC' -> multi-coin session 102 should ONLY include BTC's +400 trade, not ETH's -600!
+  const btcStats = PG.computeRegimeStats(sessions, { symFilter: 'BTC' });
+  const btcRange = rowOf(btcStats, '震荡趋势');
+  assert.equal(btcRange.sessions, 1);
+  assert.equal(btcRange.orders, 1);
+  assert.equal(btcRange.winRate, 100);
+  assert.equal(btcRange.avgSessionPnl, 400);
+
+  // Filter by modeFilter='crypto'
+  const cryptoOnly = PG.computeRegimeStats(sessions, { modeFilter: 'crypto' });
+  assert.equal(cryptoOnly.totalSessions, 3);
+  assert.equal(rowOf(cryptoOnly, '上涨趋势').sessions, 1);
+  assert.equal(rowOf(cryptoOnly, '上涨趋势').winRate, 100);
+});
+

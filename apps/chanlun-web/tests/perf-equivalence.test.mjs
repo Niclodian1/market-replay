@@ -22,10 +22,11 @@ test('perf-budget.json defines valid mobile4x and desktop1x gates for phases 1..
 });
 
 test('CryptoDrillCore: computeCausalSMA & computeCausalMACD remain strictly prefix-causal across random step slices', async () => {
+  const sharedSrc = fs.readFileSync(path.join(WEB, 'js/00-market-shared.js'), 'utf8');
   const coreSrc = fs.readFileSync(path.join(WEB, 'js/31-crypto-drill-core.js'), 'utf8');
   const win = {};
-  const fn = new Function('window', 'globalThis', coreSrc);
-  fn(win, win);
+  new Function('window', 'globalThis', sharedSrc)(win, win);
+  new Function('window', 'globalThis', coreSrc)(win, win);
   const C = win.CryptoDrillCore;
   assert.ok(C && typeof C.computeCausalSMA === 'function' && typeof C.computeCausalMACD === 'function');
 

@@ -370,6 +370,156 @@
     });
   }
 
+  // ==================== 共享「题目确认（9 类行情打标）」与分行情统计 ====================
+
+  function renderRegimeBadgeHtml(sessionOrTag, opts = {}) {
+    const C = Core();
+    if (!C) return '';
+    const raw = typeof sessionOrTag === 'string' ? sessionOrTag : sessionOrTag?.regimeTag;
+    const info = C.regimeInfo(raw);
+    if (!info) return '';
+    const compact = !!opts.compact;
+    const label = opts.short ? info.short : info.label;
+    return `<span class="pg-regime-badge is-${info.group}${compact ? ' is-compact' : ''}" title="已确认题目行情：${esc(info.label)}">${esc(label)}</span>`;
+  }
+
+  async function saveSessionRegimeTag(sessionId, nextTag, fallbackRow = null) {
+    const C = Core();
+    const ps = getPracticeStore();
+    if (!C || !ps || sessionId == null) return null;
+    const cleanTag = C.normalizeRegimeTag(nextTag);
+    let base = null;
+    if (typeof ps.getFull === 'function') {
+      try { base = await ps.getFull(sessionId); } catch {}
+    }
+    if (!base && typeof ps.list === 'function') {
+      base = ps.list(true).find(s => String(s?.id) === String(sessionId)) || null;
+    }
+    if (!base && fallbackRow && typeof fallbackRow === 'object') {
+      base = fallbackRow;
+    }
+    if (!base) return null;
+    const updated = {
+      ...base,
+      regimeTag: cleanTag,
+      regimeConfirmedAt: cleanTag ? Date.now() : null,
+    };
+    await ps.put(updated);
+    try {
+      if (typeof root.renderTrainerSessions === 'function') root.renderTrainerSessions();
+      if (typeof root.renderTrainerStats === 'function') root.renderTrainerStats();
+    } catch {}
+    return updated;
+  }
+
+  // 练习模式答案横幅与加密复盘揭示横幅共用同一挂载入口（软提示，点击即落盘，再次点击取消）
+  function mountRegimeConfirm(hostEl, sessionRow, opts = {}) {
+    const C = Core();
+    if (!C || !hostEl) return;
+    const sid = opts.sessionId ?? sessionRow?.id ?? null;
+    let curTag = C.normalizeRegimeTag(sessionRow?.regimeTag);
+    if (!curTag && sid != null) {
+      const live = readSessions().find(s => String(s?.id) === String(sid));
+      if (live?.regimeTag) curTag = C.normalizeRegimeTag(live.regimeTag);
+    }
+
+    const groups = [
+      { key: 'up', items: C.REGIME_TAGS.filter(r => r.group === 'up') },
+      { key: 'flat', items: C.REGIME_TAGS.filter(r => r.group === 'flat') },
+      { key: 'down', items: C.REGIME_TAGS.filter(r => r.group === 'down') },
+    ];
+
+    const renderBar = () => {
+      const info = C.regimeInfo(curTag);
+      const statusHtml = info
+        ? `<span class="pg-rc-status is-done is-${info.group}">✓ 已确认：<b>${esc(info.label)}</b></span>`
+        : `<span class="pg-rc-status is-todo">🏷 题目确认<small>（选一类行情打标）</small></span>`;
+      hostEl.innerHTML = `
+        <div class="pg-regime-bar${info ? ' is-confirmed' : ''}" role="group" aria-label="题目行情确认打标">
+          ${statusHtml}
+          <div class="pg-rg-groups">
+            ${groups.map(g => `
+              <span class="pg-rg-grp is-${g.key}">
+                ${g.items.map(it => `<button type="button" class="pg-rg-btn is-${it.group}${curTag === it.id ? ' is-active' : ''}" data-pg-regime="${esc(it.id)}" aria-pressed="${curTag === it.id ? 'true' : 'false'}">${esc(it.label)}</button>`).join('')}
+              </span>`).join('')}
+          </div>
+        </div>`;
+    };
+
+    renderBar();
+    opts.onChange?.(curTag);
+
+    hostEl.onclick = async e => {
+      const btn = e.target.closest('[data-pg-regime]');
+      if (!btn) return;
+      const picked = btn.dataset.pgRegime || '';
+      const nextTag = curTag === picked ? '' : picked;
+      curTag = nextTag;
+      if (sessionRow && typeof sessionRow === 'object') {
+        sessionRow.regimeTag = nextTag;
+        sessionRow.regimeConfirmedAt = nextTag ? Date.now() : null;
+      }
+      renderBar();
+      opts.onChange?.(nextTag);
+      if (sid != null) {
+        await saveSessionRegimeTag(sid, nextTag, sessionRow);
+        root.showToast?.(nextTag ? `✓ 题目已打标：${nextTag}` : '已取消本题目行情标签', 'info', 1400);
+      }
+    };
+  }
+
+  function fmtCompactPnl(v) {
+    const n = Number(v) || 0;
+    const sign = n > 0 ? '+' : (n < 0 ? '-' : '');
+    const abs = Math.abs(n);
+    if (abs >= 10000) return `${sign}${(abs / 1000).toFixed(1)}kU`;
+    return `${sign}${Math.round(abs)}U`;
+  }
+
+  // 分 9 类行情表现统计表（复盘日历右侧月分布 & 练习战绩面板共用）
+  function renderRegimeStatsHtml(sessions, opts = {}) {
+    const C = Core();
+    if (!C) return '';
+    const stats = C.computeRegimeStats(sessions, opts);
+    if (stats.totalSessions === 0) return '';
+    const title = opts.title || '分行情表现统计';
+    const rowsHtml = stats.rows.length
+      ? `<div class="pg-rg-table">
+          ${stats.rows.map(r => {
+            const pnlCls = r.avgSessionPnl > 0 ? 'is-up' : (r.avgSessionPnl < 0 ? 'is-dn' : '');
+            const wrTxt = r.winRate != null ? `${r.winRate.toFixed(0)}%` : '—';
+            const scTxt = r.avgScore != null ? `${r.avgScore}分` : '—';
+            const rTxt = r.avgR != null ? `${r.avgR >= 0 ? '+' : ''}${r.avgR}R` : '';
+            return `<div class="pg-rg-row" title="${esc(r.tag)}：${r.sessions} 局 · ${r.orders} 笔（${r.wins} 胜）· 累计 ${fmtCompactPnl(r.totalPnl)}${rTxt ? ` · 均 ${rTxt}` : ''}">
+              <span class="pg-regime-badge is-${r.group} is-compact">${esc(r.tag)}</span>
+              <span class="pg-rgr-cnt tnum">${r.sessions}局</span>
+              <span class="pg-rgr-wr tnum">${wrTxt}</span>
+              <span class="pg-rgr-sc tnum">${scTxt}</span>
+              <b class="pg-rgr-pnl tnum ${pnlCls}">${fmtCompactPnl(r.avgSessionPnl)}</b>
+            </div>`;
+          }).join('')}
+        </div>`
+      : `<div class="pg-rg-empty">揭示题目后点选 9 类行情标签，这里将自动汇总各行情胜率、局均盈亏与过程分。</div>`;
+
+    const body = `
+      <div class="pg-rg-meta">已确认 ${stats.confirmedSessions} / ${stats.totalSessions} 局（${stats.confirmedPct}%）<span>列：行情 · 局数 · 胜率 · 过程分 · 局均</span></div>
+      ${rowsHtml}`;
+
+    if (opts.collapsible) {
+      return `<details class="tr-sym-board pg-rg-board"${stats.rows.length > 0 ? ' open' : ''}>
+        <summary>
+          <span>${esc(title)}（已标 ${stats.confirmedSessions}/${stats.totalSessions}）</span>
+          <span class="tr-sb-hint">9 类行情</span>
+        </summary>
+        <div class="pg-rg-wrap">${body}</div>
+      </details>`;
+    }
+    return `<div class="pg-rg-sec">
+      <div class="rc-det-sec">${esc(title)}<span>已确认 ${stats.confirmedSessions}/${stats.totalSessions} 局</span></div>
+      ${rowsHtml}
+    </div>`;
+  }
+
   function setupPracticeGoals() {
     if (ST.booted) return;
     ST.booted = true;
@@ -393,6 +543,10 @@
     refresh,
     score: s => Core()?.scoreSession(s) || null,
     renderScoreBadgeHtml,
+    renderRegimeBadgeHtml,
+    saveSessionRegimeTag,
+    mountRegimeConfirm,
+    renderRegimeStatsHtml,
     startTodayDrill,
     getProgress: () => ST.progress || refresh(),
     getGoals: () => ST.goals || Core()?.loadGoals(),

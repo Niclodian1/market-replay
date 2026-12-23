@@ -180,3 +180,46 @@ test('止损亏损估算: 保证金×杠杆×价差', () => {
   assert.equal(Q.riskAt(100, 98, '多', 1000, 10), -200);
   assert.equal(Q.riskAt(100, 102, '空', 1000, 10), -200);
 });
+
+test('MarketShared 统一交易数学与快速下单 UI 引擎一致性校验', async () => {
+  const { default: MS } = await import('../js/00-market-shared.js');
+  // 1) 三档止损在对象 K 线与元组 K 线间完全一致
+  const tuples = ramp(40);
+  const objs = tuples.map(b => ({ time: b[0], open: b[1], high: b[2], low: b[3], close: b[4], volume: b[5] }));
+  const sTuple = MS.computeThreeTierStops(tuples, tuples.length - 1, '多', null, { round: false });
+  const sObj = MS.computeThreeTierStops(objs, objs.length - 1, '多', null, { round: false });
+  assert.deepEqual(sTuple, sObj);
+  assert.deepEqual(sTuple, Q.stops(tuples, '多'));
+
+  // 2) 持仓均价/名义/盈亏/保本/加仓预算/最大回撤单一来源
+  const pos = {
+    side: '多',
+    stop: 98,
+    entries: [{ capital: 1000, leverage: 10, price: 100 }, { capital: 500, leverage: 10, price: 103 }],
+  };
+  assert.equal(MS.posMarginOf(pos), 1000);
+  assert.equal(MS.posNotionalOf(pos), 15000);
+  assert.equal(MS.posAvgEntryOf(pos), 101);
+  assert.ok(Math.abs(MS.posPnlAt(pos, 105) - (500 + 500 * 10 * (2 / 103))) < 1e-6);
+  assert.equal(MS.posBaseOnlyPnlAt(pos, 105), 500);
+  const be = MS.posBeState(pos, 108);
+  assert.equal(be.ok, true);
+  assert.equal(be.protected, false);
+  assert.equal(be.canBe, true);
+  assert.ok(be.r > 1.5 && be.ready);
+  const budget = MS.addBudgetOf(pos, 110);
+  assert.equal(budget.used, 500);
+  assert.ok(budget.avail > 800);
+  assert.equal(MS.maxDrawdownPct([10000, 12000, 9000, 11000]), 25);
+
+  // 3) 共享画线工具映射 & Quick Order UI 纯渲染/聚焦助手
+  assert.equal(MS.DRAW_TOOL_KIND.trend, 'trend-line');
+  assert.equal(MS.DRAW_TOOL_KIND.fib, 'fib-retracement');
+  assert.equal(MS.DRAW_TOOL_KIND.poly, 'polyline');
+  const bounds = MS.QO.computeStopFocusBounds(100, 95, [97, 94, 40]);
+  assert.ok(bounds && bounds.min < 94 && bounds.max > 100);
+  const stopHtml = MS.QO.renderStopBtns({ prefix: 'cdqo', stops: { bar: 99, swing: 97, atr: 95 }, stopMethod: 'bar', stopPicked: true, entry: 100, compact: true });
+  assert.ok(stopHtml.includes('data-cdqo-stop="bar"') && stopHtml.includes('class="active"'));
+  assert.ok(MS.QO.fmtRiskHtml(-250, 10000).includes('250U') && MS.QO.fmtMobRiskHtml(-12500, 100000).includes('12.5k'));
+});
+

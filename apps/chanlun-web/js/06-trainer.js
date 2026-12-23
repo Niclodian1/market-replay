@@ -59,13 +59,7 @@ function equitySparkSvg(pts, w = 168, h = 34, base){
     `<path d="${line(eqs)}" fill="none" stroke="${up ? 'var(--up)' : 'var(--down)'}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 }
 function maxDrawdown(pts, key = 'eq'){
-  let peak = -Infinity, mdd = 0;
-  for (const p of pts || []){
-    const v = typeof p === 'number' ? p : p[key];
-    if (v > peak) peak = v;
-    if (peak > 0) mdd = Math.max(mdd, (peak - v) / peak * 100);
-  }
-  return mdd;
+  return window.MarketShared?.maxDrawdownPct?.(pts, key) ?? 0;
 }
 let _lastLiveCurveSig = '';
 function renderLiveCurve(){
@@ -1213,15 +1207,25 @@ function showAnswerBanner(extra){
     (n > 0 && TR.archiveId ? `<span><button class="btn btn-outline" id="trCurateBtn" title="人工核对本局有价值的交易收入题库">📥 核对入题库</button></span>` : '') +
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
-    `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>`;
-  if (!scoreBadgeHtml && window.LazyFeatures?.ensure) {
+    `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
+    (TR.archiveId ? `<div class="pg-regime-slot" id="trBannerRegimeSlot"></div>` : '');
+  const mountTrRegime = () => {
+    const regSlot = document.getElementById('trBannerRegimeSlot');
+    if (regSlot && TR.archiveId && window.PracticeGoals?.mountRegimeConfirm) {
+      window.PracticeGoals.mountRegimeConfirm(regSlot, scoreRow, { sessionId: TR.archiveId });
+    }
+  };
+  if (window.PracticeGoals?.mountRegimeConfirm) {
+    mountTrRegime();
+  } else if (window.LazyFeatures?.ensure) {
     const aid = TR.archiveId;
     window.LazyFeatures.ensure('goals').then(() => {
       if (TR.archiveId !== aid || !TR.revealed) return;
       const slot = document.getElementById('trBannerScoreSlot');
-      if (slot && window.PracticeGoals?.renderScoreBadgeHtml) {
+      if (slot && !scoreBadgeHtml && window.PracticeGoals?.renderScoreBadgeHtml) {
         slot.innerHTML = window.PracticeGoals.renderScoreBadgeHtml(scoreRow);
       }
+      mountTrRegime();
     }).catch(() => {});
   }
   el.style.display = 'flex';
@@ -1697,12 +1701,15 @@ function renderTrainerSessions(){
          <div class="ts-meta-line">信号后开仓 ${avgTxt(im.avgWith, im.nWith)} vs 无信号开仓 ${avgTxt(im.avgWithout, im.nWithout)}</div>
          <div class="ts-muted">${im.rows.map(r => `T+${r.m.step} ${r.m.kind === 'signal' ? '⚡' : '👁'} → ${r.tr ? `T+${prEscape(r.tr.entries?.[0]?.step ?? '?')} 开仓 ${prEscape(r.tr.side)} ${r.tr.pnl_u >= 0 ? '+' : ''}${(+r.tr.pnl_u).toFixed(1)}U` : '未开仓'}`).join(' · ')}</div>`
       : '';
+    const regimeBadge = window.PracticeGoals?.renderRegimeBadgeHtml
+      ? window.PracticeGoals.renderRegimeBadgeHtml(s, { compact: true })
+      : '';
     const dt = new Date(s.ts).toLocaleString('zh-CN', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
     const nPos = PracticeCore.positions(s.trades).filter(p=>p.closed).length;
     return `<div class="ts-item" data-tsid="${s.id}">
       <div class="ts-head" data-toggle="1">
         <div class="ts-head-top">
-          <span class="ts-sym"><span class="ts-chev" aria-hidden="true">▸</span>${dt} · <b>${prEscape(s.sym || '?')}</b> ${prEscape(s.tf)}${drillTag}${flagTag}</span>
+          <span class="ts-sym"><span class="ts-chev" aria-hidden="true">▸</span>${dt} · <b>${prEscape(s.sym || '?')}</b> ${prEscape(s.tf)}${drillTag}${regimeBadge ? ' ' + regimeBadge : ''}${flagTag}</span>
           <span>${addTag}${condTag}</span>
         </div>
         <div class="ts-head-sub">
@@ -1801,6 +1808,9 @@ function renderTrainerStats(){
          </div>
        </details>`
     : '';
+  const regimeBoardHtml = window.PracticeGoals?.renderRegimeStatsHtml
+    ? window.PracticeGoals.renderRegimeStatsHtml(tsLoad(), { collapsible: true, title: '分行情表现统计' })
+    : '';
   g.innerHTML =
     cell('完整持仓', `<strong>${st.orders}</strong> · ${st.exits}次`) +
     cell('胜率', `<strong>${(st.wins/st.orders*100).toFixed(1)}%</strong>`) +
@@ -1811,7 +1821,8 @@ function renderTrainerStats(){
     cell('盈利因子PF', `<strong>${pf}</strong>`, '总盈利 ÷ 总亏损') +
     cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`) +
     totalCurveBtn +
-    symBoardHtml;
+    symBoardHtml +
+    regimeBoardHtml;
   document.getElementById('trTotalCurveBtn')?.addEventListener('click', () => {
     window.openEquityCurveModal?.({
       title: '练习战绩 · 累计资金曲线',

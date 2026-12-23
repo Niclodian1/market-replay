@@ -141,6 +141,41 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .pg-score-chip.grade-d { color: var(--down); border-color: var(--down-border); background: var(--down-soft); }
 .pg-score-chip.is-watch { color: var(--muted); font-weight: 600; }
 .pg-score-chip.is-compact { padding: 1px 6px; font-size: 10.5px; gap: 2px; }
+/* ---- 共享「题目确认（9 类行情）」与分行情统计 ---- */
+.pg-regime-slot { flex: 1 1 100%; width: 100%; }
+.pg-regime-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; border: 1px dashed var(--accent-border); background: color-mix(in srgb, var(--accent-soft) 55%, var(--plane)); }
+.pg-regime-bar.is-confirmed { border-style: solid; border-color: var(--border); background: var(--plane); }
+.pg-rc-status { font-size: 11.5px; font-weight: 700; color: var(--ink-2); white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
+.pg-rc-status small { font-weight: 500; color: var(--muted); font-size: 10.5px; }
+.pg-rc-status.is-done.is-up { color: var(--up); }
+.pg-rc-status.is-done.is-flat { color: var(--mode-trainer); }
+.pg-rc-status.is-done.is-down { color: var(--down); }
+.pg-rg-groups { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pg-rg-grp { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; padding-right: 6px; border-right: 1px solid var(--border); }
+.pg-rg-grp:last-child { padding-right: 0; border-right: none; }
+.pg-rg-btn { height: 23px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2); font-size: 11px; font-weight: 600; cursor: pointer; transition: background-color .14s ease, border-color .14s ease, color .14s ease; white-space: nowrap; }
+.pg-rg-btn.is-up:hover { border-color: var(--up-border); color: var(--up); background: var(--up-soft); }
+.pg-rg-btn.is-flat:hover { border-color: var(--mode-trainer-border); color: var(--mode-trainer); background: var(--mode-trainer-soft); }
+.pg-rg-btn.is-down:hover { border-color: var(--down-border); color: var(--down); background: var(--down-soft); }
+.pg-rg-btn.is-active.is-up { background: var(--up); border-color: var(--up); color: #fff; }
+.pg-rg-btn.is-active.is-flat { background: var(--mode-trainer); border-color: var(--mode-trainer); color: #fff; }
+.pg-rg-btn.is-active.is-down { background: var(--down); border-color: var(--down); color: #fff; }
+.pg-regime-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid var(--border); white-space: nowrap; }
+.pg-regime-badge.is-compact { padding: 0 5px; font-size: 10px; line-height: 17px; }
+.pg-regime-badge.is-up { color: var(--up); border-color: var(--up-border); background: var(--up-soft); }
+.pg-regime-badge.is-flat { color: var(--mode-trainer); border-color: var(--mode-trainer-border); background: var(--mode-trainer-soft); }
+.pg-regime-badge.is-down { color: var(--down); border-color: var(--down-border); background: var(--down-soft); }
+.pg-next-soft-hint { font-size: 10.5px; color: var(--mode-trainer); font-weight: 600; margin-right: 4px; }
+.pg-rg-sec { margin-top: 10px; }
+.pg-rg-wrap { padding: 6px 8px 8px; }
+.pg-rg-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 10.5px; color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
+.pg-rg-table { display: flex; flex-direction: column; gap: 4px; }
+.pg-rg-row { display: grid; grid-template-columns: auto 36px 38px 40px 1fr; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 6px; border: 1px solid var(--border); background: var(--plane); font-size: 11px; }
+.pg-rgr-cnt, .pg-rgr-wr, .pg-rgr-sc { color: var(--muted); text-align: right; }
+.pg-rgr-pnl { text-align: right; color: var(--ink); }
+.pg-rgr-pnl.is-up { color: var(--up); }
+.pg-rgr-pnl.is-dn { color: var(--down); }
+.pg-rg-empty { font-size: 11px; color: var(--muted); padding: 6px 4px; line-height: 1.5; }
 .btn-workspace-pop { position: relative; font-weight: 600; color: var(--ink-2); gap: 5px; }
 .btn-workspace-pop:hover, .btn-workspace-pop.open { color: var(--ink); border-color: var(--border-strong); background: var(--panel); }
 .ws-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
