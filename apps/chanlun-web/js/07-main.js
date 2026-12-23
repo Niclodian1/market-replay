@@ -156,9 +156,10 @@ function renderLegendBar(bar){
       oh: document.getElementById('legendOhlc'),
       ch: document.getElementById('legendChg'),
       dt: document.getElementById('legendDate'),
+      wk: document.getElementById('legendWeekend'),
     };
   }
-  const { oh, ch, dt } = _legendEls;
+  const { oh, ch, dt, wk } = _legendEls;
   if (!oh || !ch || !dt) return;
   const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView) : null;
   const cs = vf ? vf.bars : candlesFor(activeView);
@@ -168,12 +169,32 @@ function renderLegendBar(bar){
     _lastLegendTime = null;
     oh.textContent = '—'; _ohNodes = null;
     ch.textContent = ''; dt.textContent = '—';
+    if (wk) { wk.hidden = true; wk.textContent = ''; }
     if (typeof window.updateLegendFgi === 'function') window.updateLegendFgi(null);
     return;
   }
   const nodes = _ensureOhlcNodes(oh);
   const blind = typeof trLocked === 'function' && trLocked();
   if (!blind) dt.textContent = fmtTime(d.time);
+  if (wk){
+    const Wk = window.MarketShared?.Weekend;
+    const showWk = !!(typeof TR !== 'undefined' && TR.active && Wk?.isEnabled?.());
+    const rem = showWk ? Wk.formatReminder(d.time, typeof activeTF !== 'undefined' ? activeTF : '1D') : null;
+    if (rem){
+      const wasHidden = wk.hidden;
+      wk.hidden = false;
+      if (wk.textContent !== rem.text) wk.textContent = rem.text;
+      if (wk.title !== rem.title) wk.title = rem.title;
+      if (wasHidden){
+        wk.classList.remove('is-enter');
+        void wk.offsetWidth;
+        wk.classList.add('is-enter');
+      }
+    } else if (!wk.hidden){
+      wk.hidden = true;
+      wk.classList.remove('is-enter');
+    }
+  }
   if (typeof window.updateLegendFgi === 'function') window.updateLegendFgi(d.time);
   nodes.o.textContent = fmt(d.open);
   nodes.h.textContent = fmt(d.high);

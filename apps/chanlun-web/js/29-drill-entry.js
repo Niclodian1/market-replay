@@ -786,6 +786,12 @@
     });
     if (!c) return;
     ST.secChart = c.chart; ST.secCandle = c.candle; ST.secVol = c.vol;
+    ST.secWeekendPrim = MS.Weekend?.createBandPrimitive?.(c.chart, c.candle, {
+      getBars: () => ST.secBars,
+      getTfSec: () => C().TF_SEC[secTf()] || C().H4_SEC,
+      isEnabled: () => isBlind() && !!MS.Weekend?.isEnabled?.(),
+      getClockEndSec: () => ST.data?.cursorEndSec ?? null,
+    }) || null;
     for (const m of c.maSeries) ST.secMa[m.period] = m.series;
     ST.secMacd = c.macd; ST.secMarkersApi = c.markersApi;
     ST.secChart.subscribeCrosshairMove(param => {
@@ -819,6 +825,10 @@
     ST.pendingCross = null;
     if (ST.geomRo) { try { ST.geomRo.disconnect(); } catch {} ST.geomRo = null; }
     if (ST.hostCleanup) { try { ST.hostCleanup(); } catch {} ST.hostCleanup = null; }
+    try { ST.weekendPrim?.detach?.(); } catch {}
+    ST.weekendPrim = null;
+    try { ST.secWeekendPrim?.detach?.(); } catch {}
+    ST.secWeekendPrim = null;
     ST.dragStop = null;
     ST.distNodes = null;
     ST.priceLines = [];
@@ -851,6 +861,12 @@
     });
     if (!c) return;
     ST.chart = c.chart; ST.candleSeries = c.candle; ST.volSeries = c.vol;
+    ST.weekendPrim = MS.Weekend?.createBandPrimitive?.(c.chart, c.candle, {
+      getBars: () => ST.lastVisibleBars,
+      getTfSec: () => C().TF_SEC[ST.tf] || C().M15_SEC,
+      isEnabled: () => isBlind() && !!MS.Weekend?.isEnabled?.(),
+      getClockEndSec: () => ST.data?.cursorEndSec ?? null,
+    }) || null;
     for (const m of c.maSeries) ST.maSeries[m.period] = m.series;
     ST.macdSeries = c.macd; ST.markersApi = c.markersApi;
     refreshChartGeom();
@@ -1072,6 +1088,7 @@
       }
     }
     setMacdData(ST.secMacd, bars, pal);
+    ST.secWeekendPrim?.refresh?.();
     applyRange(ST.secChart, bars.length, stf, fitRange, 6);
     renderSecHud();
   }
@@ -1105,6 +1122,7 @@
       }
     }
     setMacdData(ST.macdSeries, bars, pal);
+    ST.weekendPrim?.refresh?.();
     syncSecChartData(fitRange);
     renderPriceLines({ updateFocus: true, autoScaleNow: fitRange });
     renderMarkers();
@@ -1112,7 +1130,7 @@
     renderHud();
   }
 
-  function renderHudBox(el, b, showMa, badge = null) {
+  function renderHudBox(el, b, showMa, badge = null, tfName = null) {
     if (!el || !ST.data) return;
     if (!b) { el.innerHTML = ''; return; }
     const pal = chartPalette();
@@ -1124,11 +1142,17 @@
     const badgeHtml = badge
       ? `<span class="de-hud-tf${badge.main ? ' is-main' : ''}" id="${esc(badge.id)}">${esc(badge.text)}</span>`
       : '';
+    const Wk = MS.Weekend;
+    const wkRem = (isBlind() && Wk?.isEnabled?.())
+      ? Wk.formatReminder(b.time, C().TF_SEC[tfName || ST.tf] || C().M15_SEC, { forming: !!b.forming, clockEndSec: ST.data?.cursorEndSec })
+      : null;
+    const wkHtml = wkRem ? `<span class="wknd-pill is-sm" title="${esc(wkRem.title)}">${esc(wkRem.shortText)}</span>` : '';
     el.innerHTML = `
       <div class="de-hud-box">
         ${badgeHtml}
         <b>${esc(fmtAxisLabel(b.time, false))}</b>
         ${b.forming ? '<span class="de-forming">未收盘</span>' : ''}
+        ${wkHtml}
         <span>开 <b>${fmtPx(b.open, ST.precision)}</b></span>
         <span>高 <b>${fmtPx(b.high, ST.precision)}</b></span>
         <span>低 <b>${fmtPx(b.low, ST.precision)}</b></span>
@@ -1141,13 +1165,13 @@
   function renderHud() {
     const b = ST.hoverBar || ST.lastVisibleBars[ST.lastVisibleBars.length - 1];
     const badge = (ST.splitOn && canSplit()) ? { id: 'drillMainBadge', text: `${ST.tf} 执行`, main: true } : null;
-    renderHudBox(document.getElementById('drillHud'), b, true, badge);
+    renderHudBox(document.getElementById('drillHud'), b, true, badge, ST.tf);
   }
 
   function renderSecHud() {
     if (!ST.splitOn) return;
     const b = ST.secHoverBar || ST.secBars[ST.secBars.length - 1];
-    renderHudBox(document.getElementById('drillSecHud'), b, false, { id: 'drillSecBadge', text: `${secTf()} 背景`, main: false });
+    renderHudBox(document.getElementById('drillSecHud'), b, false, { id: 'drillSecBadge', text: `${secTf()} 背景`, main: false }, secTf());
   }
 
   function renderPickBanner() {
@@ -2490,7 +2514,18 @@
   });
 
   window.addEventListener('chanlun:theme-changed', () => {
-    if (ST.open) applyChartTheme();
+    if (!ST.open) return;
+    applyChartTheme();
+    ST.weekendPrim?.refresh?.();
+    ST.secWeekendPrim?.refresh?.();
+  });
+
+  window.addEventListener('chanlun:weekend-highlight-changed', () => {
+    if (!ST.open) return;
+    ST.weekendPrim?.refresh?.();
+    ST.secWeekendPrim?.refresh?.();
+    renderHud();
+    renderSecHud();
   });
 
   root.openDrillEntry = openDrillEntry;

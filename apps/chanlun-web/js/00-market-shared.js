@@ -2147,6 +2147,327 @@
     bindStopLineDrag: qoBindStopLineDrag,
   });
 
+  // ==================== 周末区间高亮提醒（北京时间 周六 10:00 – 周一 16:00） ====================
+  const WK_STORAGE_KEY = 'chanlun.weekendHighlight.v1';
+  const WK_START_SEC = 10 * 3600; // 周六 10:00 BJT (含)
+  const WK_END_SEC = 16 * 3600;   // 周一 16:00 BJT (不含)
+  const WK_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const WK_TF_MAP = Object.freeze({
+    '1m': 60, '5m': 300, '15m': 900, '30m': 1800,
+    '1H': 3600, '1h': 3600, '2H': 7200, '2h': 7200,
+    '4H': 14400, '4h': 14400, '6H': 21600, '12H': 43200,
+    '1D': 86400, '1d': 86400, '1W': 604800, '1w': 604800,
+  });
+
+  function wkTfToSec(tfOrSec) {
+    if (typeof tfOrSec === 'number') return Number.isFinite(tfOrSec) && tfOrSec > 0 ? tfOrSec : 0;
+    const key = String(tfOrSec || '').trim();
+    return WK_TF_MAP[key] || WK_TF_MAP[key.toUpperCase()] || 0;
+  }
+
+  function wkGetBjtParts(tsSec) {
+    const t = Math.floor(Number(tsSec));
+    const bjt = t + BJT_OFFSET;
+    const dayNum = Math.floor(bjt / DAY_SEC);
+    const dow = ((dayNum + 4) % 7 + 7) % 7; // 0=日, 1=一, ..., 6=六 (1970-01-01 为周四)
+    const secOfDay = bjt - dayNum * DAY_SEC;
+    return {
+      dow,
+      secOfDay,
+      hour: Math.floor(secOfDay / 3600),
+      minute: Math.floor((secOfDay % 3600) / 60),
+    };
+  }
+
+  function wkIsWeekendTs(tsSec) {
+    if (!Number.isFinite(Number(tsSec))) return false;
+    const { dow, secOfDay } = wkGetBjtParts(tsSec);
+    return (dow === 6 && secOfDay >= WK_START_SEC) || dow === 0 || (dow === 1 && secOfDay < WK_END_SEC);
+  }
+
+  function wkIsWeekendBar(barTimeSec, tfSecOrStr, opts = {}) {
+    const t = Number(barTimeSec);
+    const tfSec = wkTfToSec(tfSecOrStr);
+    if (!Number.isFinite(t) || !tfSec || tfSec > DAY_SEC) return false;
+    if (opts && opts.forming && Number.isFinite(Number(opts.clockEndSec))) {
+      return wkIsWeekendTs(Number(opts.clockEndSec) - 1);
+    }
+    return wkIsWeekendTs(t + Math.floor(tfSec / 2));
+  }
+
+  function wkComputeBands(bars, tfSecOrStr, opts = {}) {
+    if (!Array.isArray(bars) || !bars.length) return [];
+    const tfSec = wkTfToSec(tfSecOrStr);
+    if (!tfSec || tfSec > DAY_SEC) return [];
+    const start = Math.max(0, Number(opts.start) || 0);
+    const end = Math.min(bars.length, Number.isFinite(Number(opts.end)) ? Number(opts.end) : bars.length);
+    if (end <= start) return [];
+    const clockEndSec = Number.isFinite(Number(opts.clockEndSec)) ? Number(opts.clockEndSec) : null;
+    const bands = [];
+    let openBand = null;
+    for (let i = start; i < end; i++) {
+      const b = bars[i];
+      if (!b) continue;
+      const t = Array.isArray(b) ? Number(b[0]) : Number(b.time);
+      const forming = !Array.isArray(b) && !!b.forming;
+      const inWk = wkIsWeekendBar(t, tfSec, forming && clockEndSec != null ? { forming: true, clockEndSec } : null);
+      const localIdx = i - start;
+      if (inWk) {
+        if (!openBand) {
+          openBand = { startIdx: localIdx, endIdx: localIdx, startTime: t, endTime: t, count: 1 };
+        } else {
+          openBand.endIdx = localIdx;
+          openBand.endTime = t;
+          openBand.count++;
+        }
+      } else if (openBand) {
+        bands.push(openBand);
+        openBand = null;
+      }
+    }
+    if (openBand) bands.push(openBand);
+    return bands;
+  }
+
+  function wkFormatReminder(tsSec, tfSecOrStr, opts = {}) {
+    const t = Number(tsSec);
+    const tfSec = wkTfToSec(tfSecOrStr);
+    if (!wkIsWeekendBar(t, tfSec, opts)) return null;
+    const isDaily = tfSec >= DAY_SEC;
+    let p;
+    let hhmm = '';
+    if (isDaily) {
+      p = wkGetBjtParts(t + Math.floor(tfSec / 2));
+    } else if (opts && opts.forming && Number.isFinite(Number(opts.clockEndSec))) {
+      p = wkGetBjtParts(Number(opts.clockEndSec) - 1);
+      hhmm = `${p2(p.hour)}:${p2(p.minute)}`;
+    } else {
+      p = wkGetBjtParts(t);
+      if (p.dow === 6 && p.secOfDay < WK_START_SEC) {
+        hhmm = '10:00';
+      } else {
+        hhmm = `${p2(p.hour)}:${p2(p.minute)}`;
+      }
+    }
+    const weekday = WK_NAMES[p.dow] || '周末';
+    const label = hhmm ? `${weekday} ${hhmm}` : weekday;
+    return {
+      active: true,
+      dow: p.dow,
+      weekday,
+      hhmm,
+      label,
+      text: `🌙 周末区间 · ${label}`,
+      shortText: `🌙 周末 · ${label}`,
+      compactText: '🌙 周末',
+      title: '周末低流动性区间提醒（北京时间 周六 10:00 – 周一 16:00）：盘面常有缩量震荡、假突破或周一欧盘前扫损，注意控制仓位与过滤信号',
+    };
+  }
+
+  let _wkEnabledCache = null;
+  function wkIsEnabled() {
+    if (_wkEnabledCache !== null) return _wkEnabledCache;
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(WK_STORAGE_KEY) : null;
+      _wkEnabledCache = raw === null ? true : !(raw === '0' || raw === 'false');
+    } catch {
+      _wkEnabledCache = true;
+    }
+    return _wkEnabledCache;
+  }
+
+  function wkSetEnabled(flag) {
+    const next = !!flag;
+    _wkEnabledCache = next;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(WK_STORAGE_KEY, next ? '1' : '0');
+    } catch {}
+    try {
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('chanlun:weekend-highlight-changed', { detail: { enabled: next } }));
+      }
+    } catch {}
+    return next;
+  }
+
+  function wkCreateBandPrimitive(chart, series, opts = {}) {
+    if (!chart || !series || typeof series.attachPrimitive !== 'function') return null;
+    let reqUpdate = null;
+    let cacheKey = '';
+    let cachedBands = [];
+
+    const readSource = () => {
+      const raw = typeof opts.getBars === 'function' ? opts.getBars() : null;
+      if (!raw) return { bars: null, start: 0, end: 0 };
+      if (Array.isArray(raw)) return { bars: raw, start: 0, end: raw.length };
+      return {
+        bars: Array.isArray(raw.bars) ? raw.bars : null,
+        start: Math.max(0, Number(raw.start) || 0),
+        end: Number.isFinite(Number(raw.end)) ? Number(raw.end) : (raw.bars?.length || 0),
+      };
+    };
+
+    const resolveBands = () => {
+      const active = typeof opts.isEnabled === 'function' ? !!opts.isEnabled() : wkIsEnabled();
+      if (!active) return null;
+      const tfSec = wkTfToSec(typeof opts.getTfSec === 'function' ? opts.getTfSec() : 0);
+      if (!tfSec || tfSec > DAY_SEC) return null;
+      const { bars, start, end } = readSource();
+      if (!bars || end <= start) return null;
+      const last = bars[end - 1];
+      const lastTime = Array.isArray(last) ? last[0] : last?.time;
+      const lastForming = !Array.isArray(last) && !!last?.forming;
+      const clockEndSec = typeof opts.getClockEndSec === 'function' ? opts.getClockEndSec() : null;
+      const clockKey = lastForming && Number.isFinite(Number(clockEndSec)) ? Math.floor(Number(clockEndSec) / 60) : 0;
+      const key = `${start}:${end}:${lastTime}:${lastForming ? 1 : 0}:${tfSec}:${clockKey}`;
+      if (key !== cacheKey) {
+        cacheKey = key;
+        cachedBands = wkComputeBands(bars, tfSec, { start, end, clockEndSec });
+      }
+      return { bands: cachedBands, totalLen: end - start };
+    };
+
+    const renderer = {
+      draw(target) {
+        const res = resolveBands();
+        if (!res || !res.bands.length) return;
+        const ts = chart.timeScale?.();
+        if (!ts) return;
+        const vis = ts.getVisibleLogicalRange?.();
+        if (!vis || !Number.isFinite(vis.from) || !Number.isFinite(vis.to)) return;
+        const light = isLightTheme();
+        const fillCol = light ? 'rgba(217, 119, 6, 0.085)' : 'rgba(245, 158, 11, 0.085)';
+        const topCol = light ? 'rgba(217, 119, 6, 0.54)' : 'rgba(245, 158, 11, 0.52)';
+        const edgeCol = light ? 'rgba(217, 119, 6, 0.30)' : 'rgba(245, 158, 11, 0.28)';
+        const pillBg = light ? 'rgba(255, 251, 235, 0.90)' : 'rgba(17, 24, 39, 0.78)';
+        const pillBorder = light ? 'rgba(217, 119, 6, 0.38)' : 'rgba(245, 158, 11, 0.42)';
+        const pillTxt = light ? '#b45309' : '#fbbf24';
+
+        target.useMediaCoordinateSpace(scope => {
+          const ctx = scope.context;
+          const w = scope.mediaSize.width;
+          const h = scope.mediaSize.height;
+          if (!w || !h) return;
+          const barSpacing = Number(ts.options?.()?.barSpacing) || (w / Math.max(10, vis.to - vis.from));
+          const half = Math.max(2, barSpacing * 0.5);
+          const visFrom = Math.floor(vis.from) - 2;
+          const visTo = Math.ceil(vis.to) + 2;
+
+          ctx.save();
+          for (const band of res.bands) {
+            if (band.endIdx < visFrom || band.startIdx > visTo) continue;
+            let xS = ts.timeToCoordinate?.(band.startTime);
+            if (xS == null) xS = ts.logicalToCoordinate?.(band.startIdx);
+            let xE = ts.timeToCoordinate?.(band.endTime);
+            if (xE == null) xE = ts.logicalToCoordinate?.(band.endIdx);
+            const rawL = xS != null ? (xS - half) : (band.startIdx < vis.from ? -2 : w + 2);
+            const rawR = xE != null ? (xE + half) : (band.endIdx > vis.to ? w + 2 : -2);
+            const clL = Math.max(0, rawL);
+            const clR = Math.min(w, rawR);
+            const bw = clR - clL;
+            if (bw <= 0.5) continue;
+
+            // 1) 柔和垂直高亮底色
+            ctx.fillStyle = fillCol;
+            ctx.fillRect(clL, 0, bw, h);
+
+            // 2) 顶部 2.5px 琥珀强调条（缩得很远也能一眼识别）
+            ctx.fillStyle = topCol;
+            ctx.fillRect(clL, 0, bw, 2.5);
+
+            // 3) 起止边界虚线
+            ctx.strokeStyle = edgeCol;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            if (rawL >= 0 && rawL <= w) {
+              const sx = Math.round(rawL) + 0.5;
+              ctx.beginPath();
+              ctx.moveTo(sx, 2.5);
+              ctx.lineTo(sx, h);
+              ctx.stroke();
+            }
+            if (rawR >= 0 && rawR <= w) {
+              const ex = Math.round(rawR) + 0.5;
+              ctx.beginPath();
+              ctx.moveTo(ex, 2.5);
+              ctx.lineTo(ex, h);
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+
+            // 4) 底部贴轴小角标（避开左上 HUD 与中部 K 线）
+            if (bw >= 34 && h >= 80) {
+              const txt = bw >= 84 ? '周末区间' : '周末';
+              ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif';
+              const tw = ctx.measureText(txt).width;
+              const pw = tw + 10;
+              const ph = 16;
+              const px = Math.min(clR - pw - 4, Math.max(clL + 4, clL + (bw - pw) * 0.5));
+              const py = h - ph - 5;
+              if (px >= clL + 1 && px + pw <= clR - 1) {
+                ctx.fillStyle = pillBg;
+                ctx.strokeStyle = pillBorder;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                if (typeof ctx.roundRect === 'function') ctx.roundRect(px, py, pw, ph, 4);
+                else ctx.rect(px, py, pw, ph);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = pillTxt;
+                ctx.textBaseline = 'middle';
+                ctx.fillText(txt, px + 5, py + ph * 0.5 + 0.5);
+              }
+            }
+          }
+          ctx.restore();
+        });
+      },
+    };
+
+    const view = {
+      zOrder() { return 'bottom'; },
+      update() {},
+      renderer() { return renderer; },
+    };
+
+    const primitive = {
+      attached(param) { reqUpdate = param?.requestUpdate || null; },
+      detached() { reqUpdate = null; },
+      updateAllViews() {},
+      paneViews() { return [view]; },
+    };
+
+    series.attachPrimitive(primitive);
+
+    return {
+      primitive,
+      invalidate() { cacheKey = ''; },
+      refresh() {
+        cacheKey = '';
+        try { reqUpdate?.(); } catch {}
+      },
+      detach() {
+        try { series.detachPrimitive?.(primitive); } catch {}
+        reqUpdate = null;
+      },
+    };
+  }
+
+  const Weekend = Object.freeze({
+    STORAGE_KEY: WK_STORAGE_KEY,
+    START_SEC: WK_START_SEC,
+    END_SEC: WK_END_SEC,
+    tfToSec: wkTfToSec,
+    getBjtParts: wkGetBjtParts,
+    isWeekendTs: wkIsWeekendTs,
+    isWeekendBar: wkIsWeekendBar,
+    computeBands: wkComputeBands,
+    formatReminder: wkFormatReminder,
+    isEnabled: wkIsEnabled,
+    setEnabled: wkSetEnabled,
+    createBandPrimitive: wkCreateBandPrimitive,
+  });
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
@@ -2165,7 +2486,7 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt,
     posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posBaseOnlyPnlAt,
     ensurePosRisk, posRAt, posBeState, addBudgetOf, maxDrawdownPct,
-    QO,
+    QO, Weekend,
     STOP_RISK_PRESETS, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
     WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,

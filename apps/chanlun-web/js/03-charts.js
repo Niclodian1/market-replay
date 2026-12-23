@@ -563,6 +563,24 @@ const chanOverlayPrim = new ChanOverlayPrimitive(candleSeries, chart);
 candleSeries.attachPrimitive(chanOverlayPrim);
 const refreshChanOverlay = () => { if (chanOverlayPrim._req) chanOverlayPrim._req(); };
 
+const weekendOverlayPrim = window.MarketShared?.Weekend?.createBandPrimitive?.(chart, candleSeries, {
+  getBars: () => {
+    const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView) : null;
+    const fullBars = vf ? vf.bars : candlesFor(activeView);
+    const n = vf ? vf.len : (fullBars?.length || 0);
+    const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+    const winEndRaw = typeof chartWinEnd === 'function' ? chartWinEnd() : n;
+    const winEnd = (winEndRaw > winOff && winEndRaw <= n) ? winEndRaw : n;
+    return { bars: fullBars, start: winOff, end: winEnd };
+  },
+  getTfSec: () => (typeof activeTF !== 'undefined' ? activeTF : '1D'),
+  isEnabled: () => typeof TR !== 'undefined' && !!TR.active && !!window.MarketShared?.Weekend?.isEnabled?.(),
+}) || null;
+const refreshWeekendOverlay = () => { weekendOverlayPrim?.refresh?.(); };
+window.refreshWeekendOverlay = refreshWeekendOverlay;
+window.addEventListener('chanlun:weekend-highlight-changed', refreshWeekendOverlay);
+window.addEventListener('chanlun:theme-changed', refreshWeekendOverlay);
+
 // ---- 手绘线时间↔坐标换算 ----
 // LW 的 timeToCoordinate/coordinateToTime 在数据范围(首/尾K线)之外返回 null,
 // 画线需要能拉到K线之外的空白区 — 用首/尾各两根K线的坐标线性外推补齐。

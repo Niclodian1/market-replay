@@ -1453,6 +1453,7 @@
       const inst = ST.charts[sym];
       try { inst?._unsubDrawPtr?.(); } catch {}
       try { inst?.drawWrap?.destroy(); } catch {}
+      try { inst?.weekendPrim?.detach?.(); } catch {}
       try { inst?.chart?.remove(); } catch {}
     }
     ST.charts = Object.create(null);
@@ -1530,11 +1531,17 @@
     const { chart, candle, vol, maSeries, macd, markersApi } = c;
     const inst = {
       sym, prec, chart, candle, vol, maSeries, macd, markersApi,
-      priceLines: [], drawWrap: null, bars: [], hoverBar: null, host, hud,
+      priceLines: [], drawWrap: null, weekendPrim: null, bars: [], hoverBar: null, host, hud,
       distEl, distNodes: null,
       hasSized: host.clientWidth > 0 && host.clientHeight > 0,
       needsRangeSync: false,
     };
+    inst.weekendPrim = MS.Weekend?.createBandPrimitive?.(chart, candle, {
+      getBars: () => inst.bars,
+      getTfSec: () => ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill?.baseTfSec || C().H1_SEC,
+      isEnabled: () => !!MS.Weekend?.isEnabled?.(),
+      getClockEndSec: () => (ST.revealed ? null : ST.cursorEndSec),
+    }) || null;
     ST.charts[sym] = inst;
     if (typeof root.LightweightChartsDrawing !== 'undefined') {
       attachDrawingManagerToInst(inst);
@@ -1692,13 +1699,14 @@
     if (inst._hudRefs && inst._hudRefs.compact === compact) return inst._hudRefs;
     if (compact) {
       inst.hud.innerHTML =
-        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span></span>` +
+        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span><span class="cd-wknd-pill" hidden></span></span>` +
         `<span>H<b></b></span><span>L<b></b></span><span>C<b></b> <i></i></span>`;
       const spans = inst.hud.children;
       inst._hudRefs = {
         compact: true,
-        tText: spans[0].firstChild,
-        formEl: spans[0].lastChild,
+        tText: spans[0].children[0],
+        formEl: spans[0].children[1],
+        wkndEl: spans[0].children[2],
         oEl: null,
         hEl: spans[1].lastChild,
         lEl: spans[2].lastChild,
@@ -1707,13 +1715,14 @@
       };
     } else {
       inst.hud.innerHTML =
-        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span></span>` +
+        `<span class="cd-hud-t"><span></span><span class="cd-hud-forming" hidden> [未收盘]</span><span class="cd-wknd-pill" hidden></span></span>` +
         `<span>O <b></b></span><span>H <b></b></span><span>L <b></b></span><span>C <b></b> <i></i></span>`;
       const spans = inst.hud.children;
       inst._hudRefs = {
         compact: false,
-        tText: spans[0].firstChild,
-        formEl: spans[0].lastChild,
+        tText: spans[0].children[0],
+        formEl: spans[0].children[1],
+        wkndEl: spans[0].children[2],
         oEl: spans[1].lastChild,
         hEl: spans[2].lastChild,
         lEl: spans[3].lastChild,
@@ -1744,6 +1753,21 @@
     const showForm = !ST.revealed && !!b.forming;
     if (refs.tText.textContent !== tLabel) refs.tText.textContent = tLabel;
     if (refs.formEl.hidden !== !showForm) refs.formEl.hidden = !showForm;
+    if (refs.wkndEl) {
+      const Wk = MS.Weekend;
+      const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill?.baseTfSec || C().H1_SEC;
+      const rem = Wk?.isEnabled?.()
+        ? Wk.formatReminder(b.time, viewTfSec, { forming: showForm, clockEndSec: ST.revealed ? null : ST.cursorEndSec })
+        : null;
+      if (rem) {
+        const txt = ST.isCompact ? rem.compactText : rem.shortText;
+        if (refs.wkndEl.hidden) refs.wkndEl.hidden = false;
+        if (refs.wkndEl.textContent !== txt) refs.wkndEl.textContent = txt;
+        if (refs.wkndEl.title !== rem.title) refs.wkndEl.title = rem.title;
+      } else if (!refs.wkndEl.hidden) {
+        refs.wkndEl.hidden = true;
+      }
+    }
     if (refs.oEl) refs.oEl.textContent = fmtPx(b.open, inst.prec);
     refs.hEl.textContent = fmtPx(b.high, inst.prec);
     refs.lEl.textContent = fmtPx(b.low, inst.prec);
@@ -1977,6 +2001,7 @@
     }
 
     const lastB = inst.bars.length ? inst.bars[inst.bars.length - 1] : null;
+    inst.weekendPrim?.refresh?.();
     inst._dirtyFrame = false;
     inst._feedState = fs.incInfo ? {
       ...feedMeta,
@@ -2071,6 +2096,7 @@
     prev.lastLow = curLast.low;
     prev.lastVol = curLast.volume;
     prev.lastForming = !!curLast.forming;
+    inst.weekendPrim?.refresh?.();
     return true;
   }
 
@@ -2511,7 +2537,15 @@
           extra = ` <b class="cd-ms-cnt">仓${openPos.length}</b>`;
         }
       }
-      const nextHtml = `${esc(ST.tf)}·T+${step}/${maxS}${extra}`;
+      const Wk = MS.Weekend;
+      const viewTfSec = f?.tfSec || C().TF_SEC[ST.tf] || d?.baseTfSec || C().H1_SEC;
+      const focusBars = ST.charts[ST.focusSym]?.bars;
+      const focusLast = focusBars?.length ? focusBars[focusBars.length - 1] : null;
+      const wkRem = (d && focusLast && Wk?.isEnabled?.())
+        ? Wk.formatReminder(focusLast.time, viewTfSec, { forming: !ST.revealed && !!focusLast.forming, clockEndSec: ST.revealed ? null : ST.cursorEndSec })
+        : null;
+      const wkHtml = wkRem ? ` <span class="cd-wknd-mob" title="${esc(wkRem.title)}">🌙周末</span>` : '';
+      const nextHtml = `${esc(ST.tf)}·T+${step}/${maxS}${extra}${wkHtml}`;
       if (ST._mobStatusHtml !== nextHtml) {
         ST._mobStatusHtml = nextHtml;
         statusEl.innerHTML = nextHtml;
@@ -3219,6 +3253,7 @@
     setToggle('cdMacdBtn', ST.macdOn);
     setToggle('cd1dBtn', ST.showDailyCtx);
     setToggle('cdSyncZoomBtn', ST.syncZoom);
+    setToggle('cdWeekendBtn', MS.Weekend ? MS.Weekend.isEnabled() : true);
     const anonBtn = document.getElementById('cdAnonBtn');
     if (anonBtn) {
       anonBtn.hidden = ST.mode !== 'blind';
@@ -3302,6 +3337,31 @@
         dTxt = `${C().fmtBjt(dispTs, true)} · ${ST.tf}${f?.isForming ? ' [未收盘]' : ''}`;
       }
       if (dateBadge.textContent !== dTxt) dateBadge.textContent = dTxt;
+    }
+
+    const wkBadge = document.getElementById('cdWeekendBadge');
+    if (wkBadge) {
+      const Wk = MS.Weekend;
+      const viewTfSec = f?.tfSec || C().TF_SEC[ST.tf] || d?.baseTfSec || C().H1_SEC;
+      const focusBars = ST.charts[ST.focusSym]?.bars;
+      const focusLast = focusBars?.length ? focusBars[focusBars.length - 1] : null;
+      const wkRem = (d && focusLast && Wk?.isEnabled?.())
+        ? Wk.formatReminder(focusLast.time, viewTfSec, { forming: !ST.revealed && !!focusLast.forming, clockEndSec: ST.revealed ? null : ST.cursorEndSec })
+        : null;
+      if (wkRem) {
+        const wasHidden = wkBadge.hidden;
+        wkBadge.hidden = false;
+        if (wkBadge.textContent !== wkRem.text) wkBadge.textContent = wkRem.text;
+        if (wkBadge.title !== wkRem.title) wkBadge.title = wkRem.title;
+        if (wasHidden) {
+          wkBadge.classList.remove('is-enter');
+          void wkBadge.offsetWidth;
+          wkBadge.classList.add('is-enter');
+        }
+      } else if (!wkBadge.hidden) {
+        wkBadge.hidden = true;
+        wkBadge.classList.remove('is-enter');
+      }
     }
 
     const timerEl = document.getElementById('cdTimer');
@@ -5059,6 +5119,16 @@
       .cd-prog { position: relative; overflow: hidden; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border, #283246); font-weight: 600; font-size: 11.5px; white-space: nowrap; background: rgba(148,163,184,.08); }
       .cd-prog::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p, 0) * 100%); background: rgba(59,130,246,.22); pointer-events: none; }
       .cd-date-badge { font-size: 11px; opacity: .82; padding: 2px 6px; white-space: nowrap; border-radius: 5px; background: rgba(148,163,184,.08); }
+      .cd-wknd-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: #fbbf24; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.48); }
+      .cd-wknd-badge.is-enter { animation: cdWkndPop 360ms ease-out; }
+      .cd-wknd-badge[hidden] { display: none; }
+      :root[data-theme="light"] .cd-wknd-badge { color: #b45309; background: rgba(245, 158, 11, 0.14); border-color: rgba(217, 119, 6, 0.46); }
+      .cd-wknd-pill { display: inline-flex; align-items: center; margin-left: 4px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 700; color: #fbbf24; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); line-height: 1.45; vertical-align: baseline; }
+      .cd-wknd-pill[hidden] { display: none; }
+      :root[data-theme="light"] .cd-wknd-pill { color: #b45309; background: rgba(245, 158, 11, 0.15); border-color: rgba(217, 119, 6, 0.42); }
+      .cd-wknd-mob { display: inline-flex; align-items: center; padding: 0 5px; margin-left: 2px; border-radius: 999px; font-size: 9.5px; font-weight: 700; color: #fbbf24; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); }
+      :root[data-theme="light"] .cd-wknd-mob { color: #b45309; background: rgba(245, 158, 11, 0.14); border-color: rgba(217, 119, 6, 0.42); }
+      @keyframes cdWkndPop { 0% { transform: scale(0.92); box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.34); } 100% { transform: scale(1); box-shadow: none; } }
       .cd-eq-box { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11.5px; }
       .cd-pos-drawer-btn.has-pos { border-color: #3b82f6; color: #60a5fa; }
       .cd-spark { vertical-align: middle; opacity: .95; }
@@ -5361,6 +5431,7 @@
               <button type="button" class="cd-btn" id="cdMacdBtn" title="MACD 副图开关">MACD</button>
               <button type="button" class="cd-btn" id="cd1dBtn" title="严格因果 1D 大周期背景条开关">1D</button>
               <button type="button" class="cd-btn" id="cdSyncZoomBtn" title="多图同步缩放/平移开关">同步</button>
+              <button type="button" class="cd-btn" id="cdWeekendBtn" title="周末低流动性区间高亮提醒（北京时间 周六 10:00 – 周一 16:00）">周末</button>
               <button type="button" class="cd-btn" id="cdAnonBtn" title="盲测时将 BTC/ETH/SOL 匿名为品种 A/B/C">匿名</button>
             </span>
             <button type="button" class="cov-pill is-zero" id="cdCovPill" title="加密小周期历史复盘覆盖率 · 点击打开时光图谱">0%</button>
@@ -5371,6 +5442,7 @@
           <div class="cd-row" id="cdTopRow2">
             <span class="cd-prog tnum" id="cdProg">T+0 / 200</span>
             <span class="cd-date-badge tnum" id="cdDateBadge">准备就绪</span>
+            <span class="cd-wknd-badge" id="cdWeekendBadge" hidden></span>
             <span class="cd-date-badge tnum" id="cdTimer">00:00</span>
 
             <button type="button" class="cd-btn is-primary" id="cdNextBtn" title="同步推进下一根 K 线 (快捷键 → 或 Space)">▶ 下一根 <kbd>→</kbd></button>
@@ -5559,6 +5631,20 @@
     });
     document.getElementById('cdSyncZoomBtn')?.addEventListener('click', () => {
       ST.syncZoom = !ST.syncZoom; savePrefs(); renderHeader();
+    });
+    document.getElementById('cdWeekendBtn')?.addEventListener('click', () => {
+      if (!MS.Weekend) return;
+      const next = MS.Weekend.setEnabled(!MS.Weekend.isEnabled());
+      root.showToast?.(next ? '🌙 已开启周末区间高亮提醒（周六10:00–周一16:00 BJT）' : '已关闭周末区间高亮提醒', 'info', 2000);
+    });
+    window.addEventListener('chanlun:weekend-highlight-changed', () => {
+      if (!ST.open) return;
+      renderHeader();
+      for (const sym of Object.keys(ST.charts)) {
+        ST.charts[sym]?.weekendPrim?.refresh?.();
+        renderPaneHud(sym);
+      }
+      renderTransport();
     });
     document.getElementById('cdAnonBtn')?.addEventListener('click', () => {
       ST.anonSyms = !ST.anonSyms; savePrefs(); renderHeader(); renderFrame({ fitMode: 'none' });

@@ -1340,7 +1340,32 @@ function updateTrainerUI(){
     sigBtn.disabled = watBtn.disabled = !inRun;
   }
   renderLiveCurve();
+  window.refreshWeekendOverlay?.();
+  if (typeof window.renderLegendBar === 'function') window.renderLegendBar();
 }
+
+(function wireWeekendHighlightToggle(){
+  const syncBtn = () => {
+    const Wk = window.MarketShared?.Weekend;
+    const on = Wk ? Wk.isEnabled() : true;
+    const btn = document.getElementById('weekendHighlightBtn');
+    const st = document.getElementById('weekendHighlightState');
+    if (btn) btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (st) { st.textContent = on ? '开' : '关'; st.classList.toggle('is-on', on); }
+  };
+  document.getElementById('weekendHighlightBtn')?.addEventListener('click', () => {
+    const Wk = window.MarketShared?.Weekend;
+    if (!Wk) return;
+    const next = Wk.setEnabled(!Wk.isEnabled());
+    syncBtn();
+    window.showToast?.(next ? '🌙 已开启周末区间高亮提醒（周六10:00–周一16:00 BJT）' : '已关闭周末区间高亮提醒', 'info', 2000);
+  });
+  window.addEventListener('chanlun:weekend-highlight-changed', () => {
+    syncBtn();
+    if (typeof window.renderLegendBar === 'function') window.renderLegendBar();
+  });
+  syncBtn();
+})();
 
 // Display completed positions, not individual exit operations.
 function currentPracticeStats(){
