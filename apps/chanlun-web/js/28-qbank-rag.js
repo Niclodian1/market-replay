@@ -99,6 +99,15 @@
   const dbAll = () => _idb.all('cases');
   const dbPut = items => _idb.putMany('cases', items);
 
+  function mergePracticeMeta(prev, fresh) {
+    if (!prev) return fresh;
+    const merged = (!hasBars(prev) && hasBars(fresh))
+      ? { ...prev, ...fresh }
+      : { ...fresh, bars: prev.bars, barsStatus: prev.barsStatus, dataSource: prev.dataSource ?? fresh.dataSource };
+    if (prev._editedAt) merged._editedAt = prev._editedAt;
+    return merged;
+  }
+
   async function syncStore(force = false) {
     const H = Hc();
     loadProgress();
@@ -114,18 +123,30 @@
         }
       } catch {}
     }
+    const fromPractice = new Set();
     if (typeof PracticeStore !== 'undefined') {
       try {
         await PracticeStore.ready;
         for (const c of H.fromSessions(PracticeStore.list())) {
-          const prev = cases.get(c.id);
-          if (!prev || (!hasBars(prev) && hasBars(c))) cases.set(c.id, c);
+          fromPractice.add(c.id);
+          cases.set(c.id, mergePracticeMeta(cases.get(c.id), c));
         }
       } catch {}
     }
     try {
       const stored = await dbAll();
-      for (const c of stored) if (!cases.has(c.id) || c._editedAt) cases.set(c.id, c);
+      for (const c of stored) {
+        if (!cases.has(c.id)) {
+          cases.set(c.id, c);
+        } else if (fromPractice.has(c.id)) {
+          const cur = cases.get(c.id);
+          if (!hasBars(cur) && hasBars(c)) {
+            cases.set(c.id, { ...cur, bars: c.bars, barsStatus: c.barsStatus, dataSource: c.dataSource ?? cur.dataSource });
+          }
+        } else if (c._editedAt) {
+          cases.set(c.id, c);
+        }
+      }
       if (cases.size !== before) await dbPut([...cases.values()]).catch(() => {});
     } catch {}
     if (cases.size !== before) invalidateCaches();
@@ -630,6 +651,19 @@
       .qbs-insight{background:#0e1520;border:1px solid #223042;border-radius:10px;padding:10px 12px;cursor:pointer}
       .qbs-insight:hover{border-color:#4a7ab0}
       .qbs-kbd{font-size:10.5px;padding:0 5px;border:1px solid #3a4a5e;border-radius:4px;color:#97a8be;margin-left:3px}
+      .qbs-ib-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;align-items:center}
+      .qbs-ib-tags .tg-pill{font-size:10px;padding:0 5px;line-height:1.45}
+      .qbs-ib-tag-miss{font-size:10px;padding:0 5px;line-height:1.45;border-radius:4px;border:1px dashed #6b4e24;color:#efbb6b;background:rgba(239,187,107,.08)}
+      .qbs-ib-tag-more{font-size:10px;color:#8ea1b8}
+      .qbs-tag-box{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;border-radius:9px;background:#0e1520;border:1px solid #223042;cursor:pointer;transition:border-color .14s ease,background-color .14s ease}
+      .qbs-tag-box:hover{border-color:#3c6596;background:#111a28}
+      .qbs-tag-row{display:flex;align-items:flex-start;gap:9px;font-size:12.5px}
+      .qbs-tag-lbl{flex:0 0 42px;font-size:11.5px;font-weight:600;color:#8ea1b8;padding-top:2px}
+      .qbs-tag-pills{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+      .qbs-tag-pills .tg-pill{font-size:11.5px;padding:2px 8px}
+      .qbs-tag-empty{font-size:11.5px;color:#7e92a9;border:1px dashed #324357;border-radius:5px;padding:1px 8px}
+      .qbs-tag-empty.warn{color:#efbb6b;border-color:#6b4e24;background:rgba(239,187,107,.08)}
+      .qbs-tag-note{font-size:12px;color:#c3d1e2;line-height:1.45;word-break:break-word}
 
       :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#2563eb;--qb-muted:#64748b;--qb-well:#f8fafc;--qb-well2:#f1f5f9;--qb-track:#e2e8f0;--qb-line:#e2e8f0;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
       :root[data-theme="light"] .qb-pill,:root[data-theme="light"] .qb-pill.accent{background:#dbeafe;color:#1d4ed8}
@@ -707,6 +741,15 @@
       :root[data-theme="light"] .qbs-insight{background:#f8fafc;border-color:#e2e8f0}
       :root[data-theme="light"] .qbs-insight:hover{border-color:#2563eb}
       :root[data-theme="light"] .qbs-kbd{border-color:#cbd5e1;color:#64748b;background:#f8fafc}
+      .qb-btn.primary .qbs-kbd,:root[data-theme="light"] .qb-btn.primary .qbs-kbd{color:inherit;border-color:color-mix(in srgb,currentColor 45%,transparent);background:color-mix(in srgb,currentColor 10%,transparent)}
+      :root[data-theme="light"] .qbs-ib-tag-miss{border-color:#d97706;color:#b45309;background:#fffbeb}
+      :root[data-theme="light"] .qbs-ib-tag-more{color:#64748b}
+      :root[data-theme="light"] .qbs-tag-box{background:#f8fafc;border-color:#e2e8f0}
+      :root[data-theme="light"] .qbs-tag-box:hover{border-color:#2563eb;background:#eff6ff}
+      :root[data-theme="light"] .qbs-tag-lbl{color:#475569}
+      :root[data-theme="light"] .qbs-tag-empty{color:#64748b;border-color:#cbd5e1}
+      :root[data-theme="light"] .qbs-tag-empty.warn{color:#b45309;border-color:#f59e0b;background:#fffbeb}
+      :root[data-theme="light"] .qbs-tag-note{color:#334155}
       @media(max-width:960px){.qbs-main{grid-template-columns:1fr;overflow:auto}.qbs-aside{border-right:none;border-bottom:1px solid var(--qb-line);max-height:300px}.qbs-grid2{grid-template-columns:1fr}.qbs-qrow{grid-template-columns:repeat(2,1fr)}}
     `;
     document.head.appendChild(st);
@@ -1352,6 +1395,132 @@
   }
 
   // ==================== 四、收件箱 ====================
+  function toneForTag(phase, lbl) {
+    return root.TagStore?.toneOf?.(phase, lbl) || (phase === 'exit' ? 'amber' : 'blue');
+  }
+  function renderInboxItemTags(c) {
+    const en = Array.isArray(c.entryTags) ? c.entryTags.filter(Boolean) : [];
+    const ex = Array.isArray(c.exitTags) ? c.exitTags.filter(Boolean) : [];
+    const chips = [];
+    for (const lbl of en.slice(0, 2)) {
+      chips.push(`<span class="tg-pill tone-${esc(toneForTag('entry', lbl))}"><i class="tg-ph">开</i>${esc(lbl)}</span>`);
+    }
+    if (en.length > 2) chips.push(`<span class="qbs-ib-tag-more">+${en.length - 2}</span>`);
+    for (const lbl of ex.slice(0, 2)) {
+      chips.push(`<span class="tg-pill tone-${esc(toneForTag('exit', lbl))}"><i class="tg-ph">平</i>${esc(lbl)}</span>`);
+    }
+    if (ex.length > 2) chips.push(`<span class="qbs-ib-tag-more">+${ex.length - 2}</span>`);
+    if (!en.length && !ex.length) {
+      chips.push('<span class="qbs-ib-tag-miss">未打标签</span>');
+    } else if (!ex.length) {
+      chips.push('<span class="qbs-ib-tag-miss">待补平仓标</span>');
+    }
+    return `<div class="qbs-ib-tags">${chips.join('')}</div>`;
+  }
+  function resolveInboxPositionSummary(c) {
+    if (!c) return null;
+    const TS = root.TagStore;
+    const TC = root.TagCore;
+    if (TS && typeof TS.collectSnapshot === 'function') {
+      const snap = TS.collectSnapshot({ includeAborted: true });
+      const list = snap?.allPositions || [];
+      const sid = c.sessionId != null ? String(c.sessionId) : null;
+      const hit =
+        (c.posKey ? list.find(p => (sid == null || String(p.sessionId) === sid) && p.posKey === c.posKey) : null) ||
+        (Array.isArray(c.tradeIds) && c.tradeIds.length
+          ? list.find(p => Array.isArray(p.tradeIds) && p.tradeIds.some(id => c.tradeIds.includes(String(id))))
+          : null) ||
+        (sid != null
+          ? list.find(p => {
+              if (String(p.sessionId) !== sid) return false;
+              const pDir = p.side === '空' ? -1 : 1;
+              if (pDir !== c.dir) return false;
+              if (c.pid != null && p.pid != null && String(p.pid) !== String(c.pid)) return false;
+              const pSym = String(p.symbol || p.sym || '').trim();
+              if (pSym && c.sym && pSym !== c.sym && pSym.split('/')[0] !== c.sym.split('/')[0]) return false;
+              const refOpen = Number.isFinite(c.rawOpened) ? c.rawOpened : c.opened;
+              if (Number.isFinite(p.entryTs) && Number.isFinite(refOpen) && Math.abs(p.entryTs - refOpen) <= 86400) return true;
+              return c.pid != null && p.pid != null && String(p.pid) === String(c.pid);
+            })
+          : null);
+      if (hit) return hit;
+    }
+    const p = pathOf(c);
+    const rFinal = Number.isFinite(c.rFinal) ? c.rFinal : (Number.isFinite(p?.finalR) ? p.finalR : null);
+    const maxR = Number.isFinite(c.maxR) ? c.maxR : (Number.isFinite(p?.mfeR) ? p.mfeR : null);
+    const gb = TC?.computeGiveback ? TC.computeGiveback(maxR, rFinal) : { givebackR: null, givebackPct: null };
+    return {
+      uid: `qb:${c.id}`,
+      posKey: c.posKey || '',
+      recKeys: [],
+      tradeIds: Array.isArray(c.tradeIds) ? c.tradeIds : [],
+      sessionId: c.sessionId ?? null,
+      source: 'trainer',
+      isBlindActive: false,
+      sym: c.sym || '',
+      symbol: c.sym || '',
+      tf: c.tf || '1D',
+      pid: c.pid ?? null,
+      side: c.dir === -1 ? '空' : '多',
+      adds: Array.isArray(c.legs) ? Math.max(0, c.legs.filter(l => l.role === '加').length) : 0,
+      closed: true,
+      entryTs: c.rawOpened ?? c.opened ?? null,
+      exitTs: c.closed ?? null,
+      entryAvg: Number(c.avg) || 0,
+      exitAvg: Number(c.exit) || 0,
+      pnlU: Number(c.pnl) || 0,
+      pnlPct: 0,
+      r0: c.plan ?? null,
+      rFinal,
+      maxR,
+      givebackR: gb.givebackR,
+      givebackPct: gb.givebackPct,
+      initialStop: c.stop ?? null,
+      finalStop: c.stop ?? null,
+      exitReason: c.exitReason || '',
+      entryTags: Array.isArray(c.entryTags) ? c.entryTags.slice() : [],
+      exitTags: Array.isArray(c.exitTags) ? c.exitTags.slice() : [],
+      reviewNote: c.reviewNote || '',
+      reviewUpdatedAt: Number(c.reviewUpdatedAt) || 0,
+      exits: Array.isArray(c.legs) ? c.legs.filter(l => l.role === '平' || l.role === '减') : [],
+    };
+  }
+  function openInboxRetag(c) {
+    if (!c) return;
+    if (typeof root.PostTradeTagCard?.openForPosition !== 'function') {
+      root.showToast?.('⚠ 标签模块尚未就绪，请稍后再试', 'warn', 2000);
+      return;
+    }
+    const posSummary = resolveInboxPositionSummary(c);
+    if (!posSummary) return;
+    root.PostTradeTagCard.openForPosition(posSummary, {
+      expandEntry: true,
+      entryFirst: true,
+      badgeText: '开平仓重打标',
+      onSaved: async ({ entryTags, exitTags, reviewNote }) => {
+        const cur = cases.get(c.id) || c;
+        const cleanEntry = Array.isArray(entryTags) ? entryTags.filter(Boolean) : [];
+        const cleanExit = Array.isArray(exitTags) ? exitTags.filter(Boolean) : [];
+        const cleanNote = String(reviewNote || '').trim();
+        const combinedNote = [...new Set([cleanNote, cleanEntry.join('、'), cleanExit.join('、'), cur.exitReason].filter(Boolean))].join(' · ');
+        const updated = {
+          ...cur,
+          entryTags: cleanEntry,
+          exitTags: cleanExit,
+          reviewNote: cleanNote,
+          reviewUpdatedAt: Date.now(),
+          note: combinedNote,
+          _editedAt: Date.now(),
+        };
+        cases.set(cur.id, updated);
+        await dbPut([updated]).catch(() => {});
+        invalidateCaches();
+        refreshQuestionsFor(updated);
+        if (S.open && S.tab === 'inbox') renderInbox();
+        updateGlobalBadges();
+      },
+    });
+  }
   function inboxItems() {
     const ct = getCounts();
     let arr;
@@ -1378,7 +1547,7 @@
           <span class="qb-dim">推荐 = 浮盈大回吐 / 止损后反转 / 扛单回本 / 顺势拿住 / 错题局；低价值 = 走势平淡且无备注</span>
         </div>
         <div class="qb-row"><span class="qb-dim">今日已分拣 <b class="${done >= DAILY_TRIAGE ? 'qb-up' : ''}">${done}</b> / 建议 ${DAILY_TRIAGE}</span>
-          <span class="qb-dim">快捷键 <span class="qbs-kbd">A</span>收入 <span class="qbs-kbd">S</span>跳过 <span class="qbs-kbd">Space</span>主图预览 <span class="qbs-kbd">↑↓</span>切换 <span class="qbs-kbd">⇧A</span>本局推荐全收</span></div>
+          <span class="qb-dim">快捷键 <span class="qbs-kbd">T</span>重打标签 <span class="qbs-kbd">A</span>收入 <span class="qbs-kbd">S</span>跳过 <span class="qbs-kbd">Space</span>主图预览 <span class="qbs-kbd">↑↓</span>切换 <span class="qbs-kbd">⇧A</span>本局推荐全收</span></div>
       </div>
       <div class="qbs-main">
         <aside class="qbs-aside" id="ibList">${groups.length ? groups.map(g => {
@@ -1387,6 +1556,7 @@
             ${g.items.map(c => `<button type="button" class="qbs-item ${c.id === S.inboxCursor ? 'active' : ''}" data-ib="${esc(c.id)}">
               <div class="qb-row qb-between"><span><b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> ${pathBadge(c)}</span><b class="${clr(pathOf(c)?.finalR)}">${pathOf(c) ? signed(pathOf(c).finalR, 1) + 'R' : ''}</b></div>
               <div class="qb-dim" style="margin-top:2px">${dt(c.opened, true)}${c.flagged ? ' · ⭐ 错题局' : ''}</div>
+              ${renderInboxItemTags(c)}
             </button>`).join('')}</div>`;
         }).join('') : '<p class="qb-dim">这一栏已清空 🎉</p>'}</aside>
         <section class="qbs-work" id="ibDetail"></section>
@@ -1402,6 +1572,8 @@
     if (!box) return;
     if (!c) { box.innerHTML = '<div class="qbs-panel qb-dim">没有待处理的练习。完成新的盲测练习后会自动出现在这里。</div>'; return; }
     const Q = Qc(), hasB = hasBars(c), p = pathOf(c), pt = Q.classifyPath(p, { hasBars: hasB }), f = featOf(c), meta = noteOf(c);
+    const entryTags = Array.isArray(c.entryTags) ? c.entryTags.filter(Boolean) : [];
+    const exitTags = Array.isArray(c.exitTags) ? c.exitTags.filter(Boolean) : [];
     if (!S.inboxKinds[c.id]) S.inboxKinds[c.id] = new Set(Q.suggestedKinds(c, p, []).filter(k => k !== 'reentry'));
     const kinds = S.inboxKinds[c.id];
     // 相似提示：只比入场前盘面；相似 ≥85% 且走势类型相同才标「可能重复」
@@ -1426,6 +1598,31 @@
         ${top ? `<div class="${dup ? 'qb-alert' : 'qb-dim'}" style="margin-top:8px">${dup ? '⚠ 可能重复：' : '题库已有相似题：'}${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)} · 入场前相似 ${top.score}% · ${esc(Q.classifyPath(pathOf(top.case)).label)}</div>` : ''}
       </div>
       <div class="qbs-panel">
+        <div class="qb-row qb-between">
+          <h3 style="margin:0">🏷 开平仓标签</h3>
+          <button type="button" class="qb-btn sm primary" id="ibRetag">🏷 重新打标 <span class="qbs-kbd">T</span></button>
+        </div>
+        <div class="qbs-tag-box" id="ibTagBox" role="button" tabindex="0" title="点击修改本笔开仓与平仓标签">
+          <div class="qbs-tag-row">
+            <span class="qbs-tag-lbl">开仓</span>
+            <div class="qbs-tag-pills">
+              ${entryTags.length
+                ? entryTags.map(lbl => `<span class="tg-pill tone-${esc(toneForTag('entry', lbl))}">${esc(lbl)}</span>`).join('')
+                : '<span class="qbs-tag-empty">未打开仓标签 · 点击补充</span>'}
+            </div>
+          </div>
+          <div class="qbs-tag-row">
+            <span class="qbs-tag-lbl">平仓</span>
+            <div class="qbs-tag-pills">
+              ${exitTags.length
+                ? exitTags.map(lbl => `<span class="tg-pill tone-${esc(toneForTag('exit', lbl))}">${esc(lbl)}</span>`).join('')
+                : '<span class="qbs-tag-empty warn">未打平仓标签 · 点击补充</span>'}
+            </div>
+          </div>
+          ${c.reviewNote ? `<div class="qbs-tag-row"><span class="qbs-tag-lbl">备注</span><div class="qbs-tag-note">${esc(c.reviewNote)}</div></div>` : ''}
+        </div>
+      </div>
+      <div class="qbs-panel">
         <h3>收入题库</h3>
         <div class="qb-dim">生成哪些决策点的题目（按走势类型推荐）</div>
         <div class="qb-row" style="margin:6px 0 10px">${['entry', 'hold', 'exit'].map(k => `<button type="button" class="qb-chip ${kinds.has(k) ? 'on' : ''}" data-ik="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}</div>
@@ -1442,6 +1639,12 @@
         </div>
       </div>`;
     box.querySelectorAll('[data-ik]').forEach(b => b.onclick = () => { kinds.has(b.dataset.ik) ? kinds.delete(b.dataset.ik) : kinds.add(b.dataset.ik); b.classList.toggle('on'); });
+    document.getElementById('ibRetag')?.addEventListener('click', () => openInboxRetag(c));
+    const tagBox = document.getElementById('ibTagBox');
+    tagBox?.addEventListener('click', () => openInboxRetag(c));
+    tagBox?.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openInboxRetag(c); }
+    });
     document.getElementById('ibHydrate')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       btn.disabled = true; btn.textContent = '拉取中…';
@@ -2229,6 +2432,7 @@
 
   // ==================== 键盘 ====================
   document.addEventListener('keydown', e => {
+    if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
     if (e.key === 'Escape') {
       if (document.getElementById('qbankModalBackdrop')) { closeModal(); e.stopPropagation(); return; }
       if (S.open) { closeStudio(); e.stopPropagation(); }
@@ -2236,6 +2440,7 @@
     }
     if (!S.open || S.tab !== 'inbox' || document.getElementById('qbankModalBackdrop')) return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const c = cases.get(S.inboxCursor);
     const { flat } = inboxItems();
     const i = flat.findIndex(x => x.id === S.inboxCursor);
@@ -2244,6 +2449,7 @@
       const n = flat[Math.max(0, Math.min(flat.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
       if (n) { S.inboxCursor = n.id; renderInbox(); }
     } else if (!c) return;
+    else if (e.key === 't' || e.key === 'T') { e.preventDefault(); openInboxRetag(c); }
     else if ((e.key === 'a' || e.key === 'A') && e.shiftKey) { e.preventDefault(); inboxApproveGroup(c); }
     else if (e.key === 'a' || e.key === 'A') { e.preventDefault(); inboxApprove(c); }
     else if (e.key === 's' || e.key === 'S') { e.preventDefault(); if (statusOf(c) !== 'skipped') inboxSkip(c); }
@@ -2258,6 +2464,10 @@
     btn.title = light ? '切换深色主题' : '切换浅色主题';
   }
   window.addEventListener('chanlun:theme-changed', syncStudioThemeBtn);
+  window.addEventListener('chanlun:tags-changed', () => {
+    if (!S.open || S.tab !== 'inbox') return;
+    syncStore().then(() => { if (S.open && S.tab === 'inbox') renderInbox(); }).catch(() => {});
+  });
 
   async function importExternalCase(payload) {
     await ensureLoaded();
@@ -2279,6 +2489,6 @@
     renderSideTab, openStudio, closeStudio, openRag, curateSession, openReplayCaptureModal,
     startBankDrill, startTraining, launchMainPractice, launchMainReplay,
     recordMainTrainerRun, gradeQuestion, hasNextInQueue, nextInQueue, syncStore,
-    importExternalCase,
+    importExternalCase, openInboxRetag,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -79,3 +79,76 @@ test('partial exits become a single practice case; exclude unfinished sessions a
   assert.equal(cases.length,1);assert.equal(cases[0].pnl,10);
   assert.equal(H.exercise(cases[0]).future[0][0],3);
 });
+test('fromSessions preserves entryTags, exitTags, reviewNote, posKey and respects explicit clearing',()=>{
+  const bars=[[100,99,101,99,100],[200,100,108,98,105],[300,105,112,104,110],[400,110,115,108,112]];
+  const s1={
+    cond:'完成',id:101,sym:'BTC',tf:'1D',
+    trades:[
+      {
+        pid:7,symbol:'BTC',tf:'1D',side:'多',entry_ts:200,exit_ts:300,partial:true,
+        entry_prices:[100],exit_price:108,pnl_u:80,trade_id:'tr-1',
+        tags:{entry:['回踩均线(MA20)'],exit:[]},
+      },
+      {
+        pid:7,symbol:'BTC',tf:'1D',side:'多',entry_ts:200,exit_ts:400,partial:false,
+        entry_prices:[100],exit_price:112,pnl_u:120,trade_id:'tr-2',exit_reason:'手动平仓',
+        tags:{entry:['回踩均线(MA60)','突破结构'],exit:['顺势拿住']},
+        review:{note:'15m 突破后拿住主升',updatedAt:1700000100000,skipped:false},
+      },
+    ],
+    research:{bars},
+  };
+  const [c1]=H.fromSessions([s1]);
+  assert.equal(c1.pid,7);
+  assert.equal(c1.posKey,'7|BTC|1D|200|多');
+  assert.deepEqual(c1.tradeIds,['tr-1','tr-2']);
+  assert.deepEqual(c1.entryTags,['回踩均线(MA60)','突破结构']);
+  assert.deepEqual(c1.exitTags,['顺势拿住']);
+  assert.equal(c1.reviewNote,'15m 突破后拿住主升');
+  assert.equal(c1.reviewUpdatedAt,1700000100000);
+  assert.ok(c1.note.includes('15m 突破后拿住主升') && c1.note.includes('顺势拿住'));
+
+  // Explicit clearing via review.updatedAt must not revive stale tags from earlier legs
+  const sCleared={
+    ...s1,id:102,
+    trades:[
+      {...s1.trades[0],tags:{entry:['旧标签'],exit:['旧平仓']}},
+      {...s1.trades[1],tags:{entry:[],exit:[]},review:{note:'',updatedAt:1700000200000,skipped:false}},
+    ],
+  };
+  const [cCleared]=H.fromSessions([sCleared]);
+  assert.deepEqual(cCleared.entryTags,[]);
+  assert.deepEqual(cCleared.exitTags,[]);
+
+  // Multi-coin crypto drill (one coin with bars, one coin without bars)
+  const sCrypto={
+    cond:'完成',id:'cd-999',mode:'crypto_intraday',sym:'BTC',tf:'15m',
+    trades:[
+      {
+        pid:1,symbol:'BTC',tf:'15m',side:'多',entry_ts:200,exit_ts:400,partial:false,
+        entry_prices:[100],exit_price:112,pnl_u:50,reason:'手动平仓',exit_reason:'手动平仓',
+        tags:{entry:['回踩均线(MA20)'],exit:['手动平仓']},
+      },
+      {
+        pid:2,symbol:'ETH',tf:'15m',side:'空',entry_ts:200,exit_ts:300,partial:false,
+        entry_prices:[105],exit_price:100,pnl_u:30,reason:'止盈触发',exit_reason:'止盈触发',
+        tags:{entry:['假突破'],exit:['执行纪律']},
+        review:{note:'ETH 弱势空单到位',updatedAt:1700000300000},
+      },
+    ],
+    research:{barsBySym:{BTC:bars}},
+  };
+  const cryptoCases=H.fromSessions([sCrypto]);
+  assert.equal(cryptoCases.length,2);
+  const btc=cryptoCases.find(x=>x.sym==='BTC');
+  const eth=cryptoCases.find(x=>x.sym==='ETH');
+  assert.equal(btc.posKey,'1|BTC|15m|200|多');
+  assert.deepEqual(btc.exitTags,['手动平仓']);
+  assert.equal(btc.note,'回踩均线(MA20) · 手动平仓'); // dedupes identical exitTag & exitReason
+  assert.equal(eth.posKey,'2|ETH|15m|200|空');
+  assert.equal(eth.barsStatus,'none');
+  assert.deepEqual(eth.entryTags,['假突破']);
+  assert.deepEqual(eth.exitTags,['执行纪律']);
+  assert.equal(eth.reviewNote,'ETH 弱势空单到位');
+});
+

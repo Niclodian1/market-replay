@@ -104,9 +104,39 @@ function fromSessions(sessions){
       const rVals = rows.map(r=>r.max_r).filter(Number.isFinite);
       const maxR = rVals.length ? Math.max(...rVals) : null;
       const rFinal = Number.isFinite(end.r_final) ? end.r_final : (plan > 0 ? pnl / plan : null);
-      const entryTags = Array.isArray(t.tags?.entry) ? t.tags.entry.filter(Boolean) : [];
-      const marketTags = Array.isArray(t.tags?.market) ? t.tags.market.filter(Boolean) : [];
+      const dedupeTags = arr => [...new Set((arr || []).map(x => String(x || '').trim()).filter(Boolean))];
+      let bestReview = null;
+      let bestTagLeg = null;
+      let bestTagTs = -1;
+      for(const r of rows){
+        const revTs = Number(r.review?.updatedAt) || 0;
+        if(r.review && (!bestReview || revTs >= (Number(bestReview.updatedAt) || 0))) bestReview = r.review;
+        if(revTs > bestTagTs || (!bestTagLeg && !r.partial)){ bestTagTs = revTs; bestTagLeg = r; }
+      }
+      const refLeg = bestTagLeg || end;
+      const readEntry = r => {
+        if(!r?.tags || typeof r.tags !== 'object') return [];
+        if(Array.isArray(r.tags.entry)) return dedupeTags(r.tags.entry);
+        return dedupeTags([...(r.tags.ma||[]), ...(r.tags.kline||[]), ...(r.tags.struct||[]), ...(r.tags.mom||[]), ...(r.tags.custom||[])]);
+      };
+      const readExit = r => (r?.tags && Array.isArray(r.tags.exit)) ? dedupeTags(r.tags.exit) : [];
+      let entryTags = readEntry(refLeg);
+      if(!entryTags.length && !bestReview){
+        for(const r of rows){ const et = readEntry(r); if(et.length){ entryTags = et; break; } }
+      }
+      let exitTags = readExit(refLeg);
+      if(!exitTags.length && !bestReview){
+        for(let k = rows.length - 1; k >= 0; k--){ const xt = readExit(rows[k]); if(xt.length){ exitTags = xt; break; } }
+      }
+      const marketTags = Array.isArray(t.tags?.market) ? dedupeTags(t.tags.market) : [];
+      const reviewNote = bestReview?.note ? String(bestReview.note).trim().slice(0, 300) : '';
+      const reviewUpdatedAt = Number(bestReview?.updatedAt) || 0;
+      const posKey = t.pos_key
+        ? String(t.pos_key)
+        : [t.pid, t.symbol ?? '', t.tf ?? '', t.entry_ts ?? t.entry_time ?? '', t.side ?? ''].join('|');
+      const tradeIds = rows.map(r => r.trade_id).filter(Boolean).map(String);
       const exitReason = end.exit_reason || end.reason || '';
+      const note = [...new Set([reviewNote, entryTags.join('、'), exitTags.join('、'), exitReason, end.exit_logic].filter(Boolean))].join(' · ');
       const rawLegs = [];
       if(Array.isArray(end.entry_ts_list) && end.entry_ts_list.length && Array.isArray(end.entry_prices)){
         end.entry_ts_list.forEach((time,k)=>{ if(validPrice(end.entry_prices[k])) rawLegs.push({t:Math.round(time),price:end.entry_prices[k],role:k?'加':'开'}); });
@@ -127,23 +157,23 @@ function fromSessions(sessions){
         const opened = srcBars[i][0];
         const closed = srcBars[j][0];
         const legs = rawLegs.map(l=>({...l, t: Math.min(closed, Math.max(opened, l.t))}));
-        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym,tf,
-          opened,closed,avg:avgPx,exit:exitPx,
+        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,pid:t.pid,posKey,tradeIds,sym,tf,
+          opened,closed,rawOpened:rawOpenTs,avg:avgPx,exit:exitPx,
           dir:t.side==='多'?1:-1,stop:stopVal,plan,pnl,rFinal,maxR,
-          flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
+          flagged:!!s.flag,drill:s.drill||'',entryTags,exitTags,marketTags,reviewNote,reviewUpdatedAt,
           exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
           legs,tag:isCrypto?'加密盲测':'历史练习',cryptoDrill:isCrypto,
-          note:[entryTags.join('、'),exitReason,end.exit_logic].filter(Boolean).join(' · '),
+          note,
           bars:srcBars.slice(Math.max(0,i-130),Math.max(i+61,j+8)).map(b=>b.slice(0,5))}));
       } else if(isCrypto){
         const legs = rawLegs.map(l=>({...l, t: Math.min(rawCloseTs, Math.max(rawOpenTs, l.t))}));
-        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,sym,tf,
-          opened:rawOpenTs,closed:rawCloseTs,avg:avgPx,exit:exitPx,
+        result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,pid:t.pid,posKey,tradeIds,sym,tf,
+          opened:rawOpenTs,closed:rawCloseTs,rawOpened:rawOpenTs,avg:avgPx,exit:exitPx,
           dir:t.side==='多'?1:-1,stop:stopVal,plan,pnl,rFinal,maxR,
-          flagged:!!s.flag,drill:s.drill||'',entryTags,marketTags,
+          flagged:!!s.flag,drill:s.drill||'',entryTags,exitTags,marketTags,reviewNote,reviewUpdatedAt,
           exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
           legs,tag:'加密盲测',cryptoDrill:true,barsStatus:'none',
-          note:[entryTags.join('、'),exitReason,end.exit_logic].filter(Boolean).join(' · '),
+          note,
           bars:[]}, { allowNoBars: true }));
       }
     }

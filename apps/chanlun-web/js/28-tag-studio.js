@@ -125,11 +125,14 @@
     }
     ST.overPtag = !!window.isPostTradeTagOpen?.();
     ST.overCd = !!window.isCryptoDrillOpen?.();
+    const qbsEl = document.getElementById('qbankStudioRoot');
+    ST.overQbs = !!(qbsEl && !qbsEl.hidden);
     const wasOpen = ST.open;
     ST.open = true;
     const el = ensureRoot();
     el.classList.toggle('is-over-ptag', ST.overPtag);
     el.classList.toggle('is-over-cd', ST.overCd);
+    el.classList.toggle('is-over-qbs', ST.overQbs);
     renderFull();
     document.getElementById('tagStudioBtn')?.classList.add('open');
     if (!wasOpen && window.uiMotion?.openOverlay) {
@@ -148,13 +151,14 @@
     ST.open = false;
     ST.overPtag = false;
     ST.overCd = false;
+    ST.overQbs = false;
     ST.editingId = null;
     ST.editDraft = null;
     ST.deletingId = null;
     ST.armedPurgeKey = null;
     document.getElementById('tagStudioBtn')?.classList.remove('open');
     if (ST.rootEl) {
-      ST.rootEl.classList.remove('is-over-ptag', 'is-over-cd');
+      ST.rootEl.classList.remove('is-over-ptag', 'is-over-cd', 'is-over-qbs');
       if (window.uiMotion?.closeOverlay) window.uiMotion.closeOverlay(ST.rootEl, { duration: 150 });
       else ST.rootEl.hidden = true;
     }

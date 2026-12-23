@@ -60,14 +60,15 @@
   }
 
   function refreshAllViews() {
-    if (typeof renderJournal === 'function') renderJournal();
-    if (typeof renderTrainerSessions === 'function') renderTrainerSessions();
-    if (typeof qoIsOpen === 'function' && qoIsOpen() && typeof qoRender === 'function') qoRender(false);
-    if (typeof prDraft !== 'undefined' && prDraft && typeof prRenderSignals === 'function') prRenderSignals();
-    if (typeof window.refreshTagStudio === 'function' && window.isTagStudioOpen?.()) window.refreshTagStudio();
-    if (PostTradeTagCard.isOpen()) PostTradeTagCard.refreshCatalog();
-    refreshTagBadges();
-    window.MobileUX?.sync?.();
+    const safe = fn => { try { fn(); } catch (e) { console.warn('[TagStore.refreshAllViews]', e); } };
+    if (typeof renderJournal === 'function') safe(() => renderJournal());
+    if (typeof renderTrainerSessions === 'function') safe(() => renderTrainerSessions());
+    if (typeof qoIsOpen === 'function' && qoIsOpen() && typeof qoRender === 'function') safe(() => qoRender(false));
+    if (typeof prDraft !== 'undefined' && prDraft && typeof prRenderSignals === 'function') safe(() => prRenderSignals());
+    if (typeof window.refreshTagStudio === 'function' && window.isTagStudioOpen?.()) safe(() => window.refreshTagStudio());
+    if (PostTradeTagCard.isOpen()) safe(() => PostTradeTagCard.refreshCatalog());
+    safe(() => refreshTagBadges());
+    safe(() => window.MobileUX?.sync?.());
   }
 
   function saveCatalog(next, opts = {}) {
@@ -427,9 +428,15 @@
     // 2. PracticeStore 已归档会话（用 getFull 保全 market.candles）
     if (typeof PracticeStore !== 'undefined') {
       await PracticeStore.ready;
-      const isLiveActive = typeof TR !== 'undefined' && TR.active && !TR.revealed && sessionId === TR.archiveId;
+      const isLiveActive = typeof TR !== 'undefined' && TR.active && !TR.revealed && String(sessionId) === String(TR.archiveId);
       if (sessionId != null && !isLiveActive) {
-        const full = typeof PracticeStore.getFull === 'function' ? await PracticeStore.getFull(sessionId) : null;
+        let full = typeof PracticeStore.getFull === 'function' ? await PracticeStore.getFull(sessionId) : null;
+        if (!full) {
+          const hit = PracticeStore.list(true).find(s => String(s.id) === String(sessionId));
+          if (hit) {
+            full = typeof PracticeStore.getFull === 'function' ? await PracticeStore.getFull(hit.id) : hit;
+          }
+        }
         if (full && Array.isArray(full.trades)) {
           let changed = false;
           const nextTrades = full.trades.map(r => {
@@ -473,6 +480,7 @@
       if (jChanged) writeJournal(nextJ);
     }
 
+    emitChanged('position-tags');
     refreshAllViews();
     return updatedAny;
   }
@@ -580,6 +588,7 @@
     let quickAddPhase = 'exit';
     let rootEl = null;
     let onAfterClose = null;
+    let onSaved = null;
 
     const isOpen = () => !!current;
 
@@ -674,12 +683,16 @@
       current = entry;
       draft = buildDraft(entry.pos);
       current.suggested = new Set(c.suggestExitTags(entry.pos, cat));
-      entryExpanded = draft.entryMap.size === 0;
+      entryExpanded = entry.expandEntry ? true : (draft.entryMap.size === 0);
       quickAddOpen = false;
+      quickAddPhase = entry.entryFirst ? 'entry' : 'exit';
       window.MobileUX?.stopHoldRepeat?.();
       if (typeof stopPlay === 'function') stopPlay();
       render();
       const el = ensureRoot();
+      const qbsEl = document.getElementById('qbankStudioRoot');
+      el.classList.toggle('is-over-qbs', !!(qbsEl && !qbsEl.hidden));
+      el.classList.toggle('is-over-cd', !!window.isCryptoDrillOpen?.());
       el.hidden = false;
       el.classList.remove('is-closing');
       el.classList.add('is-open');
@@ -706,13 +719,20 @@
     function openForPosition(posSummary, opts = {}) {
       if (!posSummary) return;
       onAfterClose = typeof opts.onAfterClose === 'function' ? opts.onAfterClose : null;
-      showNext({ pos: posSummary, manual: true });
+      onSaved = typeof opts.onSaved === 'function' ? opts.onSaved : null;
+      showNext({
+        pos: posSummary,
+        manual: true,
+        expandEntry: !!opts.expandEntry,
+        entryFirst: !!opts.entryFirst,
+        badgeText: opts.badgeText || '',
+      });
     }
 
     function openForSessionPos(sessionId, posKey) {
       const snap = collectSnapshot({ includeAborted: true });
-      const hit = snap.allPositions.find(p => p.sessionId === sessionId && p.posKey === posKey)
-        || snap.closedPositions.find(p => p.sessionId === sessionId && p.posKey === posKey);
+      const hit = snap.allPositions.find(p => String(p.sessionId) === String(sessionId) && p.posKey === posKey)
+        || snap.closedPositions.find(p => String(p.sessionId) === String(sessionId) && p.posKey === posKey);
       if (!hit) { window.showToast?.('未找到该笔持仓记录', 'warn', 1800); return; }
       openForPosition(hit);
     }
@@ -747,9 +767,10 @@
       current = null;
       draft = null;
       quickAddOpen = false;
+      onSaved = null;
       document.body.classList.remove('ptag-open');
       if (rootEl) {
-        rootEl.classList.remove('is-open');
+        rootEl.classList.remove('is-open', 'is-over-qbs', 'is-over-cd');
         rootEl.hidden = true;
       }
       const cb = onAfterClose;
@@ -790,6 +811,7 @@
       if (!current || !draft) return;
       const pos = current.pos;
       const wasManual = current.manual;
+      const savedCb = onSaved;
       const entryTags = serializeEntryDraft();
       const exitTags = [...draft.exitSet];
       const reviewNote = String(draft.note || '').trim();
@@ -803,6 +825,9 @@
         reviewNote,
         skipped: false,
       });
+      if (savedCb) {
+        try { await savedCb({ entryTags, exitTags, reviewNote, pos }); } catch {}
+      }
       if (!wasManual && queue.length) {
         showNext(queue.shift());
         window.showToast?.('✓ 已保存，继续下一笔', 'ok', 1400);
@@ -964,51 +989,51 @@
         : '';
       const holdTxt = pos.holdBars != null ? `持仓 ${pos.holdBars} 根` : '';
       const qTxt = queue.length > 0 ? `<span class="ptag-pill is-info tnum">还有 ${queue.length} 笔待标</span>` : '';
+      const modePill = current.badgeText ? `<span class="ptag-pill is-info">${esc(current.badgeText)}</span>` : '';
       const entrySelected = serializeEntryDraft();
       const qaGroups = c.listGroups(getCatalog(), quickAddPhase);
+      const qaBoxHtml = quickAddOpen ? `
+        <div class="ptag-qa">
+          <select id="ptagQaPhase" class="ptag-inp">
+            <option value="exit"${quickAddPhase === 'exit' ? ' selected' : ''}>平仓后</option>
+            <option value="entry"${quickAddPhase === 'entry' ? ' selected' : ''}>开仓前</option>
+          </select>
+          <select id="ptagQaGroup" class="ptag-inp">
+            ${qaGroups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}
+          </select>
+          <input id="ptagQaName" class="ptag-inp ptag-qa-name" maxlength="${c.MAX_LABEL_LEN}" placeholder="输入新标签名（回车添加）">
+          <button type="button" class="btn btn-primary ptag-mini" data-pt="qa-add">添加</button>
+          <span id="ptagQaErr" class="ptag-qa-err"></span>
+        </div>` : '';
+      const secActsHtml = `
+        <div class="ptag-sec-acts">
+          <button type="button" class="btn ptag-mini${quickAddOpen ? ' active' : ''}" data-pt="toggle-qa">＋ 新标签</button>
+          <button type="button" class="btn ptag-mini" data-pt="open-studio">管理标签 ↗</button>
+        </div>`;
 
-      el.innerHTML = `
-        <div class="ptag-card" role="dialog" aria-modal="true" aria-label="交易复盘打标">
-          <div class="ptag-handle" aria-hidden="true"><span></span></div>
-          <div class="ptag-head">
-            <div class="ptag-head-main">
-              <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}${pos.adds > 0 ? '+' + pos.adds : ''}</span>
-              <b class="ptag-sym">${esc(symTxt)}${pos.pid != null ? ` #${pos.pid}` : ''}</b>
-              <span class="ptag-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 1, 'U')} <small>(${fmtSigned(pos.pnlPct, 1, '%')})</small></span>
-              ${rTxt ? `<span class="ptag-r tnum">${rTxt}</span>` : ''}
-            </div>
-            <div class="ptag-head-sub tnum">
-              <span>${fmtPx(pos.entryAvg)} → ${fmtPx(pos.exitAvg)}</span>
-              ${pos.exits && pos.exits.length > 1 ? `<span>分 ${pos.exits.length} 次平仓</span>` : ''}
-              ${holdTxt ? `<span>${esc(holdTxt)}</span>` : ''}
-              ${pos.exitReason ? `<span class="ptag-reason">${esc(pos.exitReason)}</span>` : ''}
-              ${gbPill}
-              ${qTxt}
-            </div>
-            <button type="button" class="btn ptag-x" data-pt="close" aria-label="跳过关闭 (Esc)">✕</button>
-          </div>
-          <div class="ptag-body">
+      const bodySectionsHtml = current.entryFirst
+        ? `
+            <section class="ptag-sec">
+              <div class="ptag-sec-head">
+                <h4>开仓前标签 <small>信号 / 入场逻辑 · 可点均线级别切换 MA20/60/120</small></h4>
+                ${secActsHtml}
+              </div>
+              ${qaBoxHtml}
+              ${renderEntryGroups()}
+            </section>
+            <section class="ptag-sec ptag-sec-divider">
+              <div class="ptag-sec-head">
+                <h4>平仓后标签 <small>持仓与执行复盘 · 虚线为客观提示</small></h4>
+              </div>
+              ${renderExitGroups()}
+            </section>`
+        : `
             <section class="ptag-sec">
               <div class="ptag-sec-head">
                 <h4>平仓后标签 <small>持仓与执行复盘 · 虚线为客观提示</small></h4>
-                <div class="ptag-sec-acts">
-                  <button type="button" class="btn ptag-mini${quickAddOpen ? ' active' : ''}" data-pt="toggle-qa">＋ 新标签</button>
-                  <button type="button" class="btn ptag-mini" data-pt="open-studio">管理标签 ↗</button>
-                </div>
+                ${secActsHtml}
               </div>
-              ${quickAddOpen ? `
-                <div class="ptag-qa">
-                  <select id="ptagQaPhase" class="ptag-inp">
-                    <option value="exit"${quickAddPhase === 'exit' ? ' selected' : ''}>平仓后</option>
-                    <option value="entry"${quickAddPhase === 'entry' ? ' selected' : ''}>开仓前</option>
-                  </select>
-                  <select id="ptagQaGroup" class="ptag-inp">
-                    ${qaGroups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}
-                  </select>
-                  <input id="ptagQaName" class="ptag-inp ptag-qa-name" maxlength="${c.MAX_LABEL_LEN}" placeholder="输入新标签名（回车添加）">
-                  <button type="button" class="btn btn-primary ptag-mini" data-pt="qa-add">添加</button>
-                  <span id="ptagQaErr" class="ptag-qa-err"></span>
-                </div>` : ''}
+              ${qaBoxHtml}
               ${renderExitGroups()}
             </section>
 
@@ -1023,8 +1048,31 @@
                 <span class="ptag-et-act">${entryExpanded ? '收起 ▴' : '修改 ▾'}</span>
               </button>
               ${entryExpanded ? `<div class="ptag-entry-body">${renderEntryGroups()}</div>` : ''}
-            </section>
+            </section>`;
 
+      el.innerHTML = `
+        <div class="ptag-card" role="dialog" aria-modal="true" aria-label="交易复盘打标">
+          <div class="ptag-handle" aria-hidden="true"><span></span></div>
+          <div class="ptag-head">
+            <div class="ptag-head-main">
+              <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}${pos.adds > 0 ? '+' + pos.adds : ''}</span>
+              <b class="ptag-sym">${esc(symTxt)}${pos.pid != null ? ` #${pos.pid}` : ''}</b>
+              <span class="ptag-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 1, 'U')} <small>(${fmtSigned(pos.pnlPct, 1, '%')})</small></span>
+              ${rTxt ? `<span class="ptag-r tnum">${rTxt}</span>` : ''}
+              ${modePill}
+            </div>
+            <div class="ptag-head-sub tnum">
+              <span>${fmtPx(pos.entryAvg)} → ${fmtPx(pos.exitAvg)}</span>
+              ${pos.exits && pos.exits.length > 1 ? `<span>分 ${pos.exits.length} 次平仓</span>` : ''}
+              ${holdTxt ? `<span>${esc(holdTxt)}</span>` : ''}
+              ${pos.exitReason ? `<span class="ptag-reason">${esc(pos.exitReason)}</span>` : ''}
+              ${gbPill}
+              ${qTxt}
+            </div>
+            <button type="button" class="btn ptag-x" data-pt="close" aria-label="跳过关闭 (Esc)">✕</button>
+          </div>
+          <div class="ptag-body">
+            ${bodySectionsHtml}
             <section class="ptag-sec">
               <textarea id="ptagNote" class="ptag-note" rows="2" maxlength="240" placeholder="复盘一句话备注（可选，Ctrl/Cmd+Enter 保存）">${esc(draft.note)}</textarea>
             </section>
@@ -1033,7 +1081,7 @@
             <button type="button" class="btn" data-pt="skip">${current.manual ? '取消' : '跳过'} <kbd>Esc</kbd></button>
             ${!current.manual && queue.length > 0 ? `<button type="button" class="btn btn-ghost" data-pt="skip-all">跳过全部 (${queue.length + 1})</button>` : ''}
             <span class="ptag-foot-spacer"></span>
-            <span class="ptag-foot-cnt tnum">已选：平仓 <b>${draft.exitSet.size}</b> · 开仓 <b>${entrySelected.length}</b></span>
+            <span class="ptag-foot-cnt tnum">${current.entryFirst ? `已选：开仓 <b>${entrySelected.length}</b> · 平仓 <b>${draft.exitSet.size}</b>` : `已选：平仓 <b>${draft.exitSet.size}</b> · 开仓 <b>${entrySelected.length}</b>`}</span>
             <button type="button" class="btn btn-primary ptag-save" data-pt="save">保存标签 <kbd>Enter</kbd></button>
           </div>
         </div>`;

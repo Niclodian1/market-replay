@@ -1704,8 +1704,12 @@ function renderTrainerSessions(){
     const regimeBadge = window.PracticeGoals?.renderRegimeBadgeHtml
       ? window.PracticeGoals.renderRegimeBadgeHtml(s, { compact: true })
       : '';
-    const dt = new Date(s.ts).toLocaleString('zh-CN', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'});
-    const nPos = PracticeCore.positions(s.trades).filter(p=>p.closed).length;
+    const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
+    const nPos = PracticeCore.positions(s.trades || []).filter(p=>p.closed).length;
+    const cap = Number.isFinite(Number(s.capital)) && Number(s.capital) > 0 ? Number(s.capital) : INIT_CAPITAL;
+    const pnlVal = Number.isFinite(Number(s.pnl)) ? Number(s.pnl) : 0;
+    const endCap = Number.isFinite(Number(s.endCapital)) ? Number(s.endCapital) : +(cap + pnlVal).toFixed(2);
+    const stepsVal = Number.isFinite(Number(s.steps)) ? Number(s.steps) : 0;
     return `<div class="ts-item" data-tsid="${s.id}">
       <div class="ts-head" data-toggle="1">
         <div class="ts-head-top">
@@ -1713,12 +1717,12 @@ function renderTrainerSessions(){
           <span>${addTag}${condTag}</span>
         </div>
         <div class="ts-head-sub">
-          <span class="ts-muted">${nPos} 个完整持仓 / ${s.trades.length} 次平仓 · 回撤 ${(s.ddActual || 0).toFixed(1)}%</span>
-          <b class="tnum ts-pnl" style="color:${col}">${s.pnl >= 0 ? '+' : ''}${s.pnl.toFixed(1)}U (${s.pnl >= 0 ? '+' : ''}${(s.pnl / Math.max(s.capital, 1) * 100).toFixed(1)}%)</b>
+          <span class="ts-muted">${nPos} 个完整持仓 / ${(s.trades || []).length} 次平仓 · 回撤 ${(Number(s.ddActual) || 0).toFixed(1)}%</span>
+          <b class="tnum ts-pnl" style="color:${col}">${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(1)}U (${pnlVal >= 0 ? '+' : ''}${(pnlVal / Math.max(cap, 1) * 100).toFixed(1)}%)</b>
         </div>
       </div>
       <div class="ts-detail" style="display:none;">
-        <div class="ts-muted">本金 ${s.capital.toLocaleString()}U → 终值 <b>${s.endCapital.toLocaleString()}U</b> · ${s.pnl >= 0 ? '+' : ''}${s.pnl.toFixed(1)}U (${s.pnl >= 0 ? '+' : ''}${(s.pnl/s.capital*100).toFixed(2)}%) · 步数 ${s.steps}${ddTxt}</div>
+        <div class="ts-muted">本金 ${cap.toLocaleString()}U → 终值 <b>${endCap.toLocaleString()}U</b> · ${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(1)}U (${pnlVal >= 0 ? '+' : ''}${(pnlVal / Math.max(cap, 1) * 100).toFixed(2)}%) · 步数 ${stepsVal}${ddTxt}</div>
         ${descRow}
         ${curveRow}
         ${addRow}

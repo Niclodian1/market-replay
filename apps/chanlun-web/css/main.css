@@ -2085,6 +2085,10 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 /* 平仓后快捷打标卡 (#postTradeTagRoot) */
 #postTradeTagRoot { position: fixed; inset: 0; z-index: 225; display: flex; align-items: flex-end; justify-content: center; padding: 16px 16px 20px; background: rgba(9, 12, 16, 0.34); backdrop-filter: blur(2px); }
 :root[data-theme="light"] #postTradeTagRoot { background: rgba(15, 23, 42, 0.22); }
+#postTradeTagRoot.is-over-cd { z-index: 985; }
+#postTradeTagRoot.is-over-qbs { z-index: 1120; align-items: center; background: rgba(6, 10, 16, 0.56); backdrop-filter: blur(4px); }
+:root[data-theme="light"] #postTradeTagRoot.is-over-qbs { background: rgba(15, 23, 42, 0.34); }
+#postTradeTagRoot.is-over-qbs .ptag-card { max-height: min(86dvh, 760px); }
 #postTradeTagRoot[hidden] { display: none; }
 .ptag-card { width: min(740px, 100%); max-height: min(78vh, 660px); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); animation: ptagIn 180ms var(--ease-out); }
 @keyframes ptagIn { from { opacity: 0; transform: translateY(14px) scale(0.99); } to { opacity: 1; transform: none; } }
@@ -2110,6 +2114,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 .ptag-x { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 6px; }
 .ptag-body { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
 .ptag-sec { display: flex; flex-direction: column; gap: 7px; }
+.ptag-sec-divider { padding-top: 10px; border-top: 1px solid var(--border); }
 .ptag-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .ptag-sec-head h4 { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--ink); }
 .ptag-sec-head h4 small { font-weight: 400; color: var(--muted); margin-left: 6px; font-size: 11px; }
@@ -2145,6 +2150,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 :root[data-theme="light"] #tagStudioRoot { background: rgba(15, 23, 42, 0.34); }
 #tagStudioRoot.is-over-ptag { z-index: 235; }
 #tagStudioRoot.is-over-cd { z-index: 990; }
+#tagStudioRoot.is-over-qbs { z-index: 1140; }
 #tagStudioRoot[hidden] { display: none; }
 .tagst-modal { width: min(1320px, 100%); height: min(88vh, 860px); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); }
 .tagst-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
@@ -2298,8 +2304,8 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   .tagst-legs-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 768px) {
-  #postTradeTagRoot { padding: 0; align-items: flex-end; }
-  .ptag-card { width: 100%; max-height: 86vh; border-radius: 16px 16px 0 0; border-bottom: 0; }
+  #postTradeTagRoot, #postTradeTagRoot.is-over-qbs { padding: 0; align-items: flex-end; }
+  .ptag-card, #postTradeTagRoot.is-over-qbs .ptag-card { width: 100%; max-height: 86dvh; border-radius: 16px 16px 0 0; border-bottom: 0; }
   .ptag-handle { display: flex; }
   .ptag-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   .ptag-grp { flex-direction: column; gap: 4px; }
