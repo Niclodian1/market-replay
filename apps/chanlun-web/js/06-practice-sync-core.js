@@ -49,14 +49,47 @@
     return null;
   }
 
+  const MAX_STUB_TRADES = 40;
+  const MAX_STUB_DECISIONS = 40;
+
+  function _barTime(b) {
+    if (!b) return NaN;
+    if (Array.isArray(b)) return Number(b[0]);
+    if (typeof b === 'object') return Number(b.time ?? b.t);
+    return NaN;
+  }
+
+  function _readOhlc(b) {
+    if (!b) return null;
+    let t, o, h, l, c;
+    if (Array.isArray(b)) {
+      if (b.length < 5) return null;
+      t = Number(b[0]); o = Number(b[1]); h = Number(b[2]); l = Number(b[3]); c = Number(b[4]);
+    } else if (typeof b === 'object') {
+      t = Number(b.time ?? b.t);
+      o = Number(b.open ?? b.o);
+      h = Number(b.high ?? b.h);
+      l = Number(b.low ?? b.l);
+      c = Number(b.close ?? b.c);
+    } else {
+      return null;
+    }
+    if (!Number.isFinite(t) || !(o > 0 && h > 0 && l > 0 && c > 0)) return null;
+    return [t, o, Math.max(h, o, c, l), Math.min(l, o, c, h), c];
+  }
+
   function _fallbackStub(bars, t0Idx, tf) {
     if (!Array.isArray(bars) || t0Idx < 3) return null;
     const end = Math.min(bars.length - 1, t0Idx);
     const start = Math.max(0, end - 23);
-    const slice = bars.slice(start, end + 1);
+    const slice = [];
+    for (let i = start; i <= end; i++) {
+      const nb = _readOhlc(bars[i]);
+      if (nb) slice.push(nb);
+    }
     const m = slice.length;
     if (m < 4) return null;
-    const c0 = Number(slice[0][4]), cLast = Number(slice[m - 1][4]);
+    const c0 = slice[0][4], cLast = slice[m - 1][4];
     if (!(c0 > 0 && cLast > 0)) return null;
     let trSum = 0;
     for (let i = 1; i < m; i++) {
@@ -103,66 +136,97 @@
   function _findBarIdxLe(bars, ts) {
     if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return -1;
     let lo = 0, hi = bars.length - 1, ans = -1;
+    let dirty = false;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
-      if (bars[mid][0] <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+      const t = _barTime(bars[mid]);
+      if (!Number.isFinite(t)) { dirty = true; break; }
+      if (t <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
     }
-    return ans;
+    if (!dirty) return ans;
+    // 脏数组降级线性扫描，永不抛异常
+    let best = -1;
+    for (let i = 0; i < bars.length; i++) {
+      const t = _barTime(bars[i]);
+      if (Number.isFinite(t) && t <= ts) best = i;
+    }
+    return best;
   }
 
   function _buildSessionFeatureStub(s) {
     const r = s?.research;
     if (!r || typeof r !== 'object') return null;
-    const hasBars = Array.isArray(r.bars) && r.bars.length >= 4;
-    const bbs = (r.barsBySym && typeof r.barsBySym === 'object') ? r.barsBySym : null;
-    const hasBbs = !!(bbs && Object.values(bbs).some(arr => Array.isArray(arr) && arr.length >= 4));
-    if (!hasBars && !hasBbs) return r.featureStub || null;
+    try {
+      const hasBars = Array.isArray(r.bars) && r.bars.length >= 4;
+      const bbs = (r.barsBySym && typeof r.barsBySym === 'object') ? r.barsBySym : null;
+      const hasBbs = !!(bbs && Object.values(bbs).some(arr => Array.isArray(arr) && arr.length >= 4));
+      if (!hasBars && !hasBbs) return r.featureStub || null;
 
-    const RC = _getRetrievalCore();
-    const extract = (bars, idx, tf, sym, dir) => {
-      if (RC) return RC.extractCompactFeatureStub(bars, idx, { tf, sym, dir });
-      return _fallbackStub(bars, idx, tf);
-    };
+      const RC = _getRetrievalCore();
+      const extract = (bars, idx, tf, sym, dir) => {
+        try {
+          if (RC) {
+            const st = RC.extractCompactFeatureStub(bars, idx, { tf, sym, dir });
+            if (st) return st;
+          }
+        } catch {}
+        return _fallbackStub(bars, idx, tf);
+      };
 
-    const byTrade = {};
-    const seenKeys = new Set();
-    for (const t of (Array.isArray(s.trades) ? s.trades : [])) {
-      if (!t || t.pid == null) continue;
-      const sym = String(t.symbol || s.sym || '').trim();
-      const tf = String(t.tf || s.tf || '1D').trim();
-      const posKey = t.pos_key
-        ? String(t.pos_key)
-        : [t.pid, t.symbol ?? '', t.tf ?? '', t.entry_ts ?? t.entry_time ?? '', t.side ?? ''].join('|');
-      if (seenKeys.has(posKey)) continue;
-      seenKeys.add(posKey);
-      const src = (bbs && Array.isArray(bbs[sym]) && bbs[sym].length >= 4) ? bbs[sym] : (hasBars ? r.bars : null);
-      if (!src) continue;
-      const idx = _findBarIdxLe(src, Number(t.entry_ts));
-      if (idx < 3) continue;
-      const dir = t.side === '空' ? -1 : 1;
-      const stub = extract(src, idx, tf, sym, dir);
-      if (stub) byTrade[posKey] = stub;
-    }
-
-    const byDecision = {};
-    if (hasBars && Array.isArray(r.decisions)) {
-      for (const d of r.decisions) {
-        if (!d || !['wait', 'skip', 'unsure'].includes(d.choice) || !Number.isFinite(d.barTime)) continue;
-        const idx = _findBarIdxLe(r.bars, d.barTime);
-        if (idx < 3) continue;
-        const stub = extract(r.bars, idx, s.tf || '1D', s.sym || '', d.side === '空' ? -1 : 1);
-        if (stub) byDecision[String(d.id || d.barTime)] = stub;
+      const tradeCandidates = [];
+      const seenKeys = new Set();
+      for (const t of (Array.isArray(s.trades) ? s.trades : [])) {
+        if (!t || t.pid == null) continue;
+        const posKey = t.pos_key
+          ? String(t.pos_key)
+          : [t.pid, t.symbol ?? '', t.tf ?? '', t.entry_ts ?? t.entry_time ?? '', t.side ?? ''].join('|');
+        if (seenKeys.has(posKey)) continue;
+        seenKeys.add(posKey);
+        tradeCandidates.push({ t, posKey });
       }
-    }
+      // 控制单局体积上限：最多保留最近 MAX_STUB_TRADES 笔交易摘要
+      const cappedTrades = tradeCandidates.length > MAX_STUB_TRADES
+        ? tradeCandidates.slice(-MAX_STUB_TRADES)
+        : tradeCandidates;
 
-    const out = { v: 2 };
-    if (Object.keys(byTrade).length) out.byTrade = byTrade;
-    if (Object.keys(byDecision).length) out.byDecision = byDecision;
-    if (!out.byTrade && !out.byDecision && hasBars) {
-      const sesStub = extract(r.bars, r.bars.length - 1, s.tf || '1D', s.sym || '', 0);
-      if (sesStub) out.session = sesStub;
+      const byTrade = {};
+      for (const { t, posKey } of cappedTrades) {
+        const sym = String(t.symbol || s.sym || '').trim();
+        const tf = String(t.tf || s.tf || '1D').trim();
+        const src = (bbs && Array.isArray(bbs[sym]) && bbs[sym].length >= 4) ? bbs[sym] : (hasBars ? r.bars : null);
+        if (!src) continue;
+        const idx = _findBarIdxLe(src, Number(t.entry_ts));
+        if (idx < 3) continue;
+        const dir = t.side === '空' ? -1 : 1;
+        const stub = extract(src, idx, tf, sym, dir);
+        if (stub) byTrade[posKey] = stub;
+      }
+
+      const byDecision = {};
+      if (hasBars && Array.isArray(r.decisions)) {
+        const decCandidates = r.decisions.filter(d => d && ['wait', 'skip', 'unsure'].includes(d.choice) && Number.isFinite(d.barTime));
+        const cappedDecs = decCandidates.length > MAX_STUB_DECISIONS
+          ? decCandidates.slice(-MAX_STUB_DECISIONS)
+          : decCandidates;
+        for (const d of cappedDecs) {
+          const idx = _findBarIdxLe(r.bars, d.barTime);
+          if (idx < 3) continue;
+          const stub = extract(r.bars, idx, s.tf || '1D', s.sym || '', d.side === '空' ? -1 : 1);
+          if (stub) byDecision[String(d.id || d.barTime)] = stub;
+        }
+      }
+
+      const out = { v: 2 };
+      if (Object.keys(byTrade).length) out.byTrade = byTrade;
+      if (Object.keys(byDecision).length) out.byDecision = byDecision;
+      if (!out.byTrade && !out.byDecision && hasBars) {
+        const sesStub = extract(r.bars, r.bars.length - 1, s.tf || '1D', s.sym || '', 0);
+        if (sesStub) out.session = sesStub;
+      }
+      return (out.byTrade || out.byDecision || out.session) ? out : (r.featureStub || null);
+    } catch {
+      return r.featureStub || null;
     }
-    return (out.byTrade || out.byDecision || out.session) ? out : (r.featureStub || null);
   }
 
   // 同步前瘦身：剥离可重建的大体积 K 线缓存与内存延迟占位字段，保留 100% 交易/标注/曲线/研究结论及紧凑 featureStub，兼容 prReadImport
@@ -397,13 +461,10 @@
         patchFiles[bucketFileName(b)] = { content };
       }
     }
-    const existingRemoteBuckets = new Set([
-      ...Object.keys(remoteBucketMeta),
-      ...Object.keys(remote?.bucketContents || {}),
-    ]);
-    for (const b of existingRemoteBuckets) {
+    const remoteContents = (remote?.bucketContents && typeof remote.bucketContents === 'object') ? remote.bucketContents : {};
+    for (const b of Object.keys(remoteContents)) {
       if (!bucketMeta[b]) {
-        patchFiles[bucketFileName(b)] = null; // 删除已清空的旧月度分片
+        patchFiles[bucketFileName(b)] = null; // 仅删除真实存在于远端 Gist 的已清空旧月度分片，避免 422
       }
     }
 
@@ -517,9 +578,15 @@
       if (!token || !gistId || !/^[0-9a-fA-F]{16,64}$/.test(gistId)) {
         throw new Error('配对码内容不完整或已损坏');
       }
+      if (/[^\x21-\x7E]/.test(token)) {
+        throw new Error('Token 包含无效空白或隐藏字符，请重新粘贴');
+      }
       return { token, gistId, fromPairing: true };
     }
-    if (/\s/.test(s) || s.length < 20) {
+    if (/[^\x21-\x7E]/.test(s)) {
+      throw new Error('Token 包含无效空白或隐藏字符，请重新粘贴');
+    }
+    if (s.length < 20) {
       throw new Error('Token 格式不正确（应为 GitHub PAT 或 CLSYNC1: 开头的配对码）');
     }
     return { token: s, gistId: null, fromPairing: false };

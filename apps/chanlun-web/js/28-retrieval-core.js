@@ -998,14 +998,15 @@
     const maxQ = Math.min(DTW_QUERY_WIN, qSeq.length);
     const maxC = Math.min(DTW_MAX_WIN, cSeq.length);
 
-    // 严格 T0 对齐 + 因果 ±1 根微移；仅当误差较大时才试 ±2 根
+    // 严格 T0 对齐 + 因果 ±1 根微移；误差极小时跳过冗余滞后，仅误差较大时才试 ±2 根
     const lags = opts.allowLag === false ? [[0, 0]] : [[0, 0], [1, 0], [0, 1], [2, 0], [0, 2]];
     let bestAdj = Infinity;
     let bestQDrop = 0, bestCDrop = 0;
     let bestRes = null;
 
     for (let li = 0; li < lags.length; li++) {
-      if (li >= 3 && bestAdj < 0.08) break;
+      if (li >= 1 && bestAdj < 0.03) break;
+      if (li >= 3 && bestAdj < 0.20) break;
       const qDrop = lags[li][0], cDrop = lags[li][1];
       if (qSeq.length - qDrop < 6 || cSeq.length - cDrop < 6) continue;
       const qLen = _fillRevSlice(qSeq, maxQ - qDrop, qDrop, _dtwQBuf);
@@ -1021,10 +1022,13 @@
     }
     if (!bestRes) return { dist: 1, sim: 0, queryLen: 0, caseLen: 0, warpRatio: 1, path: [], lag: 0 };
 
-    // 仅对最优 lag 回溯一次对齐路径
-    const qLen = _fillRevSlice(qSeq, maxQ - bestQDrop, bestQDrop, _dtwQBuf);
-    const cLen = _fillRevSlice(cSeq, maxC - bestCDrop, bestCDrop, _dtwCBuf);
-    const finalRes = _runReverseBandedDtw(_dtwQBuf, qLen, _dtwCBuf, cLen, band, true);
+    let finalRes = bestRes;
+    if (opts.tracePath !== false) {
+      // 仅对最优 lag 回溯一次对齐路径
+      const qLen = _fillRevSlice(qSeq, maxQ - bestQDrop, bestQDrop, _dtwQBuf);
+      const cLen = _fillRevSlice(cSeq, maxC - bestCDrop, bestCDrop, _dtwCBuf);
+      finalRes = _runReverseBandedDtw(_dtwQBuf, qLen, _dtwCBuf, cLen, band, true);
+    }
     const sim = clamp(Math.exp(-finalRes.dist * 2.15), 0, 1);
     return {
       dist: finalRes.dist,

@@ -84,39 +84,86 @@
     return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  function friendlyHttpError(code, fallbackText) {
-    if (code === 401) return 'Token 无效或已过期，请重新粘贴';
-    if (code === 403) return '权限不足（需 gist 权限）或触发 GitHub 限流';
-    if (code === 404) return '未找到云端 Gist（可能已在 GitHub 删除）';
-    if (code === 422) return 'Gist 写入被拒绝，请稍后重试';
-    return fallbackText || `请求失败 (HTTP ${code})`;
+  function _safePathForLog(pathname) {
+    try {
+      if (pathname.startsWith('https://')) {
+        const u = new URL(pathname);
+        return u.host + u.pathname;
+      }
+    } catch {}
+    return String(pathname || '').split('?')[0];
   }
 
-  async function ghFetch(pathname, { method = 'GET', token, body, etag } = {}) {
+  function _summarizeGhErrors(j) {
+    if (!j || typeof j !== 'object') return '';
+    const parts = [];
+    if (typeof j.message === 'string' && j.message.trim()) parts.push(j.message.trim());
+    if (Array.isArray(j.errors) && j.errors.length) {
+      const errs = j.errors.slice(0, 3).map(e => {
+        if (typeof e === 'string') return e;
+        if (!e || typeof e !== 'object') return '';
+        return [e.resource, e.field, e.code, e.message].filter(Boolean).join(':');
+      }).filter(Boolean);
+      if (errs.length) parts.push(errs.join('; '));
+    }
+    return parts.join(' — ').slice(0, 180);
+  }
+
+  function friendlyHttpError(code, { detail = '', rateLimited = false, stageDesc = '云同步请求' } = {}) {
+    const suffix = detail ? `（${detail}）` : '';
+    if (code === 401) return `Token 无效或已过期，请重新粘贴${suffix}`;
+    if (code === 403) {
+      if (rateLimited || /rate limit/i.test(detail)) {
+        return `触发 GitHub 限流，请稍后再试${suffix}`;
+      }
+      return `权限不足（Classic Token 需勾 gist；Fine-grained Token 需授 Gists 读写权限）${suffix}`;
+    }
+    if (code === 404) return `未找到云端 Gist（可能已在 GitHub 删除）${suffix}`;
+    if (code === 422) return `Gist 写入被拒绝${suffix || '（请检查分片内容或稍后重试）'}`;
+    return `${stageDesc}失败 (HTTP ${code}${detail ? '：' + detail : ''})`;
+  }
+
+  async function ghFetch(pathname, { method = 'GET', token, body, etag, stage } = {}) {
+    const tokStr = String(token ?? '');
+    if (!tokStr || /[^\x21-\x7E]/.test(tokStr)) {
+      throw new Error('Token 包含无效空白或隐藏字符，请重新粘贴');
+    }
+    const payloadStr = body !== undefined ? JSON.stringify(body) : undefined;
+    const payloadKb = payloadStr ? Math.max(1, Math.round(payloadStr.length / 1024)) : 0;
+    const baseStage = stage || (method === 'PATCH' ? '上传云端分片' : method === 'POST' ? '创建私密 Gist' : '读取云端 Gist');
+    const stageDesc = payloadKb ? `${baseStage} (${payloadKb} KB)` : baseStage;
+
     const headers = {
       'Accept': 'application/vnd.github+json',
-      'Authorization': `Bearer ${token}`,
+      'Authorization': `Bearer ${tokStr}`,
       'X-GitHub-Api-Version': '2022-11-28',
     };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (payloadStr !== undefined) headers['Content-Type'] = 'application/json';
     if (etag) headers['If-None-Match'] = etag;
     const url = pathname.startsWith('https://') ? pathname : `${API_BASE}${pathname}`;
+    const safePath = _safePathForLog(pathname);
     let resp;
     try {
       resp = await fetch(url, {
         method,
         headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        body: payloadStr,
         cache: 'no-store',
       });
-    } catch {
-      throw new Error('网络不可用，数据已保存在本机');
+    } catch (err) {
+      console.warn('[PracticeSync]', { stage: stageDesc, method, path: safePath, err });
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      if (offline) throw new Error(`${stageDesc}失败：当前离线，数据已保存在本机`);
+      const reason = err?.message ? `（${String(err.message).slice(0, 80)}）` : '';
+      throw new Error(`${stageDesc}失败：网络中断或被跨域/代理/扩展拦截${reason}，数据已保存在本机`);
     }
     if (resp.status === 304) return { notModified: true, etag: resp.headers.get('etag') || etag };
     if (!resp.ok) {
-      let msg = '';
-      try { const j = await resp.json(); msg = j?.message || ''; } catch {}
-      const err = new Error(friendlyHttpError(resp.status, msg));
+      let detail = '';
+      try { detail = _summarizeGhErrors(await resp.json()); } catch {}
+      const rateLimited = resp.headers?.get?.('x-ratelimit-remaining') === '0';
+      console.warn('[PracticeSync]', { stage: stageDesc, method, path: safePath, status: resp.status, detail });
+      const err = new Error(friendlyHttpError(resp.status, { detail, rateLimited, stageDesc }));
       err.status = resp.status;
       throw err;
     }
@@ -125,12 +172,38 @@
     return { notModified: false, data, etag: resp.headers.get('etag') || '' };
   }
 
-  async function readGistFileText(file, token) {
+  async function readGistFileText(file, _token, fname) {
     if (!file) return '';
     if (!file.truncated && typeof file.content === 'string') return file.content;
-    if (file.raw_url && file.raw_url.startsWith('https://gist.githubusercontent.com/')) {
-      const r = await ghFetch(file.raw_url, { token });
-      return typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
+    const label = fname || file.filename || '分片';
+    if (typeof file.raw_url === 'string' && file.raw_url.startsWith('https://gist.githubusercontent.com/')) {
+      // 严禁向 gist.githubusercontent.com 发送 Authorization/X-GitHub-Api-Version/Accept 或 cache:'no-store'：
+      // 该域名拒绝带自定义头的 OPTIONS 预检（HTTP 403），而 raw_url 自带不可变 commit SHA，使用纯简单 GET 即可零预检直达。
+      let resp;
+      try {
+        resp = await fetch(file.raw_url, {
+          method: 'GET',
+          mode: 'cors',
+          credentials: 'omit',
+        });
+      } catch (err) {
+        console.warn('[PracticeSync]', { stage: '读取大文件分片', method: 'GET', file: label, err });
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const why = offline
+          ? '当前离线'
+          : `网络中断或被跨域/代理/扩展拦截${err?.message ? `（${String(err.message).slice(0, 80)}）` : ''}`;
+        throw new Error(`读取大文件分片（${label}）失败：${why}，数据已保存在本机`);
+      }
+      if (!resp.ok) {
+        console.warn('[PracticeSync]', { stage: '读取大文件分片', method: 'GET', file: label, status: resp.status });
+        const err = new Error(`读取大文件分片（${label}）失败 (HTTP ${resp.status})`);
+        err.status = resp.status;
+        throw err;
+      }
+      return await resp.text();
+    }
+    if (file.truncated) {
+      throw new Error(`读取大文件分片（${label}）失败：云端文件已截断且缺少合法 raw_url`);
     }
     return typeof file.content === 'string' ? file.content : '';
   }
@@ -140,7 +213,8 @@
     const files = gist?.files || {};
     let manifest = null;
     if (files[c.MANIFEST_FILE]) {
-      try { manifest = JSON.parse(await readGistFileText(files[c.MANIFEST_FILE], token)); } catch {}
+      const mText = await readGistFileText(files[c.MANIFEST_FILE], token, c.MANIFEST_FILE);
+      try { manifest = JSON.parse(mText); } catch {}
     }
     const bucketNames = new Set(Object.keys(manifest?.buckets || {}));
     for (const fname of Object.keys(files)) {
@@ -153,7 +227,7 @@
       const fname = c.bucketFileName(b);
       const f = files[fname];
       if (!f) continue;
-      const text = await readGistFileText(f, token);
+      const text = await readGistFileText(f, token, fname);
       bucketContents[b] = text;
       try {
         const arr = JSON.parse(text);
@@ -175,7 +249,7 @@
 
   async function findExistingGist(token) {
     const c = Core();
-    const res = await ghFetch('/gists?per_page=50', { token });
+    const res = await ghFetch('/gists?per_page=50', { token, stage: '查找云端 Gist' });
     const list = Array.isArray(res.data) ? res.data : [];
     const matches = list.filter(g =>
       typeof g?.description === 'string' && g.description.includes(c.GIST_MARKER) && g?.files?.[c.MANIFEST_FILE],
@@ -213,9 +287,24 @@
     for (const s of res.toWriteLocal) {
       const prev = localById.get(s.id);
       let row = s;
-      // 保留本机已有的完整 K 线快照（避免远端瘦身版覆盖本机原始 research.bars）
-      if (prev?.research?.bars?.length && row?.research && (!row.research.bars || !row.research.bars.length)) {
-        row = { ...row, research: { ...row.research, bars: prev.research.bars } };
+      // 保留本机已有的完整 K 线快照（含单币 research.bars 与加密复盘多币 research.barsBySym）
+      if (prev?.research && row?.research) {
+        const keepBars = !!(prev.research.bars?.length && (!row.research.bars || !row.research.bars.length));
+        const prevBbs = prev.research.barsBySym;
+        const rowBbs = row.research.barsBySym;
+        const hasPrevBbs = !!(prevBbs && typeof prevBbs === 'object' && Object.keys(prevBbs).length > 0);
+        const hasRowBbs = !!(rowBbs && typeof rowBbs === 'object' && Object.keys(rowBbs).length > 0);
+        const keepBbs = hasPrevBbs && !hasRowBbs;
+        if (keepBars || keepBbs) {
+          row = {
+            ...row,
+            research: {
+              ...row.research,
+              ...(keepBars ? { bars: prev.research.bars } : {}),
+              ...(keepBbs ? { barsBySym: prevBbs } : {}),
+            },
+          };
+        }
       }
       await PracticeStore.put(row, { preserveSavedAt: true, silent: true });
       changedSessions = true;
@@ -282,7 +371,7 @@
 
     const useEtag = !force && !cfg.dirty && cfg.lastEtag ? cfg.lastEtag : '';
     try {
-      const got = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, { token: cfg.token, etag: useEtag });
+      const got = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, { token: cfg.token, etag: useEtag, stage: '读取云端 Gist' });
       if (got.notModified) {
         cfg.lastSyncAt = Date.now();
         cfg.dirty = false;
@@ -308,6 +397,7 @@
         const patched = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, {
           method: 'PATCH',
           token: cfg.token,
+          stage: '上传云端分片',
           body: { description: c.GIST_DESC, files: merged.patchFiles },
         });
         nextEtag = patched.etag || '';
@@ -394,7 +484,7 @@
       let htmlUrl = '';
       let created = false;
       if (gistId) {
-        const check = await ghFetch(`/gists/${encodeURIComponent(gistId)}`, { token: cred.token });
+        const check = await ghFetch(`/gists/${encodeURIComponent(gistId)}`, { token: cred.token, stage: '验证配对 Gist' });
         htmlUrl = check.data?.html_url || '';
       } else {
         const found = await findExistingGist(cred.token);
@@ -412,6 +502,7 @@
           const made = await ghFetch('/gists', {
             method: 'POST',
             token: cred.token,
+            stage: '创建私密 Gist',
             body: {
               description: c.GIST_DESC,
               public: false,
