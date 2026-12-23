@@ -4,6 +4,7 @@
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
   const Core = () => root.TagCore;
+  const Reg = () => root.TagRegistry;
   const J_KEY = 'chan_journal_v1';
   const TPL_KEY = 'chanlun.quick.templates.v1';
 
@@ -138,8 +139,15 @@
     const cat = getCatalog();
     if (!c || !cat) return phase === 'exit' ? 'amber' : 'blue';
     const base = phase === 'entry' ? c.parseEntryLabel(rawLabel, cat).base : String(rawLabel || '').trim();
-    const exact = cat.items.find(it => it.phase === phase && (it.label === base || it.id === base));
-    return exact ? exact.tone : 'slate';
+    const exact = c.findItem(cat, phase, base);
+    if (exact) return exact.tone;
+    const reg = Reg();
+    if (reg) {
+      const ref = reg.normalizeTag(rawLabel, { phase })[0];
+      const entry = ref ? reg.getEntry(ref.id) : null;
+      if (entry?.tone) return entry.tone;
+    }
+    return 'slate';
   }
 
   function syncEntryTagDom() {
@@ -182,79 +190,15 @@
     window.PracticeSync?.markPrefsDirty?.('templates');
   }
 
-  async function cascadeTransformHistory({ phase, oldLabel, newLabel }) {
+  // 仅同步快速下单模板中的展示名（不再原地破坏性改写历史练习/日志存档，改由别名表读时无损映射）
+  function syncTemplateLabel({ oldLabel, newLabel }) {
     const c = Core();
-    if (!c) return { sessions: 0, journal: 0, templates: 0 };
-    const cat = getCatalog();
-    let sessionsChanged = 0;
-    let journalChanged = 0;
-    let templatesChanged = 0;
-
-    // 1. 当前内存持仓
-    if (typeof positions !== 'undefined' && Array.isArray(positions)) {
-      for (const pos of positions) {
-        if (!pos?.tags) continue;
-        const res = c.renameTagInRecords([{ tags: pos.tags }], { phase, oldLabel, newLabel, catalog: cat });
-        if (res.changedCount > 0) pos.tags = res.records[0].tags;
-      }
-    }
-
-    // 2. 当前进行中 / 刚揭示的练习会话 TR.session
-    let activeChanged = false;
-    if (typeof TR !== 'undefined' && Array.isArray(TR.session) && TR.session.length) {
-      const res = c.renameTagInRecords(TR.session, { phase, oldLabel, newLabel, catalog: cat });
-      if (res.changedCount > 0) {
-        TR.session = res.records;
-        activeChanged = true;
-      }
-    }
-    if (activeChanged && typeof trLocked === 'function' && trLocked() && typeof prCheckpoint === 'function') {
-      prCheckpoint();
-    }
-
-    // 3. IndexedDB PracticeStore 全部存档（用 getFull 读取，避免丢失 market.candles 原始快照）
-    if (typeof PracticeStore !== 'undefined') {
-      await PracticeStore.ready;
-      const list = PracticeStore.list(true);
-      const activeId = (typeof TR !== 'undefined' && TR.active && !TR.revealed) ? TR.archiveId : null;
-      for (const item of list) {
-        if (!item || item.id === activeId || !Array.isArray(item.trades) || !item.trades.length) continue;
-        const probe = c.renameTagInRecords(item.trades, { phase, oldLabel, newLabel, catalog: cat });
-        if (!probe.changedCount) continue;
-        const full = typeof PracticeStore.getFull === 'function' ? await PracticeStore.getFull(item.id) : item;
-        if (!full || !Array.isArray(full.trades)) continue;
-        const applied = c.renameTagInRecords(full.trades, { phase, oldLabel, newLabel, catalog: cat });
-        if (applied.changedCount > 0) {
-          await PracticeStore.put({ ...full, trades: applied.records });
-          sessionsChanged++;
-        }
-      }
-    }
-
-    // 4. localStorage 交易日志 chan_journal_v1
-    const jArr = readJournal();
-    if (jArr.length) {
-      const jRes = c.renameTagInRecords(jArr, { phase, oldLabel, newLabel, catalog: cat });
-      if (jRes.changedCount > 0) {
-        writeJournal(jRes.records);
-        journalChanged = jRes.changedCount;
-      }
-    }
-
-    // 5. 快速下单模板（仅开仓前标签）
-    if (phase === 'entry') {
-      const tpls = readTemplates();
-      if (tpls.length) {
-        const tRes = c.renameTagInTemplates(tpls, oldLabel, newLabel, cat);
-        if (tRes.changedCount > 0) {
-          writeTemplates(tRes.templates);
-          templatesChanged = tRes.changedCount;
-        }
-      }
-    }
-
-    refreshAllViews();
-    return { sessions: sessionsChanged, journal: journalChanged, templates: templatesChanged };
+    if (!c) return 0;
+    const tpls = readTemplates();
+    if (!tpls.length) return 0;
+    const tRes = c.renameTagInTemplates(tpls, oldLabel, newLabel, getCatalog());
+    if (tRes.changedCount > 0) writeTemplates(tRes.templates);
+    return tRes.changedCount;
   }
 
   function addTag(input) {
@@ -266,40 +210,52 @@
     return res;
   }
 
-  async function editTag(id, patch, { cascadeHistory = true } = {}) {
+  async function editTag(id, patch) {
     const c = Core();
     if (!c) return { ok: false, error: 'TagCore 未加载' };
     const res = c.updateTag(getCatalog(), id, patch, Date.now());
     if (!res.ok) return res;
-    saveCatalog(res.catalog, { reason: 'update' });
-    if (res.renamed && cascadeHistory) {
-      res.cascaded = await cascadeTransformHistory({
-        phase: res.item.phase,
-        oldLabel: res.oldLabel,
-        newLabel: res.newLabel,
-      });
+    if (res.renamed) {
+      // 读时无损别名映射：不原地改写历史记录，避免破坏旧存档与同步一致性
+      const reg = Reg();
+      if (reg && res.item.canonicalId && reg.getEntry(res.item.canonicalId)) {
+        reg.setCustomAlias(res.oldLabel, res.item.canonicalId);
+      }
+      const templates = res.item.phase === 'entry'
+        ? syncTemplateLabel({ oldLabel: res.oldLabel, newLabel: res.newLabel })
+        : 0;
+      res.aliased = true;
+      res.cascaded = { sessions: 0, journal: 0, templates };
     }
+    saveCatalog(res.catalog, { reason: 'update' });
     return res;
   }
 
-  async function removeTag(id, { removeFromHistory = false } = {}) {
+  async function removeTag(id) {
     const c = Core();
     if (!c) return { ok: false, error: 'TagCore 未加载' };
     const res = c.deleteTag(getCatalog(), id, Date.now());
     if (!res.ok) return res;
     saveCatalog(res.catalog, { reason: 'delete' });
-    if (removeFromHistory && res.removed) {
-      res.cascaded = await cascadeTransformHistory({
-        phase: res.removed.phase,
-        oldLabel: res.removed.label,
-        newLabel: null,
-      });
-    }
     return res;
   }
 
-  async function purgeOrphanTag(phase, label) {
-    return cascadeTransformHistory({ phase, oldLabel: label, newLabel: null });
+  // 未归类自定义标签（custom:*）一键归并至规范 Canonical ID（纯别名映射，不破坏历史存档）
+  function mergeCustomTag(rawLabelOrId, targetCanonicalId, extraRawLabel = '') {
+    const reg = Reg();
+    if (!reg) return { ok: false, error: 'TagRegistry 未加载' };
+    if (!reg.getEntry(targetCanonicalId)) return { ok: false, error: '无效的目标规范标签' };
+    const ok1 = reg.setCustomAlias(rawLabelOrId, targetCanonicalId);
+    const ok2 = extraRawLabel ? reg.setCustomAlias(extraRawLabel, targetCanonicalId) : false;
+    if (!ok1 && !ok2) return { ok: false, error: '归并失败' };
+    emitChanged('custom-merge');
+    refreshAllViews();
+    return { ok: true, target: reg.getEntry(targetCanonicalId) };
+  }
+
+  async function purgeOrphanTag() {
+    // 为保证历史存档不可变与无损兼容，已停用破坏性历史清除；请使用「收录」或「归并至规范标签」
+    return { sessions: 0, journal: 0, templates: 0, deprecated: true };
   }
 
   function moveTag(id, dir) {
@@ -386,6 +342,7 @@
     tradeIds = [],
     entryTags,
     exitTags,
+    dismissedAutoExit,
     reviewNote = '',
     skipped = false,
   }) {
@@ -401,12 +358,25 @@
       if (exitTags !== undefined) {
         nextTags.exit = c.dedupeStrings(exitTags);
       }
+      const nextDismissed = dismissedAutoExit !== undefined
+        ? c.dedupeStrings(dismissedAutoExit)
+        : (Array.isArray(r.review?.dismissedAutoExit) ? r.review.dismissedAutoExit : []);
       const nextReview = {
         note: String(reviewNote ?? '').trim().slice(0, 240),
         updatedAt: now,
         skipped: !!skipped,
+        ...(nextDismissed.length ? { dismissedAutoExit: nextDismissed } : {}),
       };
-      return { ...r, tags: nextTags, review: nextReview };
+      // 双写规范 tagRefs[]（保留旧 tags 字段 100% 兼容，客观路径/离场标签自动生效）
+      const nextTagRefs = c.buildDualWriteTagRefs(
+        { ...r, tags: nextTags, review: nextReview },
+        {
+          entryTags: nextTags.entry,
+          exitTags: nextTags.exit,
+          dismissedAutoExit: nextDismissed,
+        },
+      );
+      return { ...r, tags: nextTags, tagRefs: nextTagRefs, review: nextReview };
     };
 
     let updatedAny = false;
@@ -656,6 +626,7 @@
       return {
         entryMap,
         exitSet: new Set(pos.exitTags || []),
+        dismissedAuto: new Set(pos.dismissedAutoExit || []),
         note: pos.reviewNote || '',
       };
     }
@@ -679,9 +650,11 @@
 
     function showNext(entry) {
       const c = Core();
+      const reg = Reg();
       const cat = getCatalog();
       current = entry;
       draft = buildDraft(entry.pos);
+      current.autoExitRefs = reg ? reg.computeAutoExitRefs(entry.pos) : [];
       current.suggested = new Set(c.suggestExitTags(entry.pos, cat));
       entryExpanded = entry.expandEntry ? true : (draft.entryMap.size === 0);
       quickAddOpen = false;
@@ -784,7 +757,7 @@
       const pos = current.pos;
       const hadNoReview = !wasManual && !pos.reviewUpdatedAt && draft.exitSet.size === 0 && !draft.note.trim();
       if (hadNoReview) {
-        // 标记为 skipped 仅用于保留记录时间戳，待补标统计仍以 exitTags.length === 0 为准便于随时补标
+        // 即使跳过主观复盘，客观路径/离场标签也会通过 tagRefs 自动生效
         await updatePositionTags({
           sessionId: pos.sessionId,
           posKey: pos.posKey,
@@ -792,6 +765,7 @@
           tradeIds: pos.tradeIds,
           entryTags: pos.entryTags,
           exitTags: pos.exitTags,
+          dismissedAutoExit: [...draft.dismissedAuto],
           reviewNote: pos.reviewNote,
           skipped: true,
         });
@@ -802,7 +776,8 @@
       } else {
         finishHide();
         if (!wasManual && hadNoReview) {
-          window.showToast?.('已跳过，稍后可在「战绩」或「🏷 标签」中补标', 'info', 2000);
+          const autoN = (current?.autoExitRefs?.length || pos.autoExitRefs?.length || 0);
+          window.showToast?.(autoN > 0 ? `已跳过主观标（${autoN} 项客观标签已自动生效）` : '已跳过，稍后可在「战绩」或「🏷 标签」中补标', 'info', 2000);
         }
       }
     }
@@ -814,6 +789,7 @@
       const savedCb = onSaved;
       const entryTags = serializeEntryDraft();
       const exitTags = [...draft.exitSet];
+      const dismissedAutoExit = [...draft.dismissedAuto];
       const reviewNote = String(draft.note || '').trim();
       await updatePositionTags({
         sessionId: pos.sessionId,
@@ -822,18 +798,20 @@
         tradeIds: pos.tradeIds,
         entryTags,
         exitTags,
+        dismissedAutoExit,
         reviewNote,
         skipped: false,
       });
       if (savedCb) {
-        try { await savedCb({ entryTags, exitTags, reviewNote, pos }); } catch {}
+        try { await savedCb({ entryTags, exitTags, dismissedAutoExit, reviewNote, pos }); } catch {}
       }
+      const activeAutoCnt = (current.autoExitRefs || []).filter(r => !draft.dismissedAuto.has(r.id)).length;
       if (!wasManual && queue.length) {
         showNext(queue.shift());
         window.showToast?.('✓ 已保存，继续下一笔', 'ok', 1400);
       } else {
         finishHide();
-        window.showToast?.(`✓ 已保存标签（开仓 ${entryTags.length} · 平仓 ${exitTags.length}）`, 'ok', 1800);
+        window.showToast?.(`✓ 已保存标签（主观 ${exitTags.length}${activeAutoCnt ? ` · 自动 ${activeAutoCnt}` : ''} · 开仓 ${entryTags.length}）`, 'ok', 1800);
       }
     }
 
@@ -842,7 +820,7 @@
       const grpSel = rootEl?.querySelector('#ptagQaGroup');
       const errEl = rootEl?.querySelector('#ptagQaErr');
       const label = nameInp?.value.trim() || '';
-      const group = grpSel?.value || '自定义';
+      const group = grpSel?.value || (quickAddPhase === 'exit' ? '主观执行' : '自定义');
       const res = addTag({ phase: quickAddPhase, label, group });
       if (!res.ok) {
         if (errEl) errEl.textContent = res.error;
@@ -880,6 +858,14 @@
         openStudio({ tab: 'manage' });
         return;
       }
+      if (act === 'toggle-auto') {
+        const rid = el.dataset.id;
+        if (!rid) return;
+        if (draft.dismissedAuto.has(rid)) draft.dismissedAuto.delete(rid);
+        else draft.dismissedAuto.add(rid);
+        render();
+        return;
+      }
       if (act === 'exit') {
         const lbl = el.dataset.val;
         if (draft.exitSet.has(lbl)) draft.exitSet.delete(lbl);
@@ -913,29 +899,76 @@
       }
     }
 
+    function renderAutoObjectiveRow() {
+      const autoRefs = current.autoExitRefs || [];
+      const reg = Reg();
+      if (!autoRefs.length) {
+        return `<div class="ptag-grp"><span class="ptag-glbl">自动客观</span><div class="ptag-chips"><span style="font-size:11.5px;color:var(--muted);padding-top:4px">无回吐/保本/加仓特殊客观路径</span></div></div>`;
+      }
+      const chips = autoRefs.map(r => {
+        const dismissed = draft.dismissedAuto.has(r.id) || draft.dismissedAuto.has(r.label);
+        const entry = reg?.getEntry?.(r.id);
+        const tone = entry?.tone || 'cyan';
+        const tip = dismissed
+          ? `已纠错忽略「${r.label}」· 点击恢复自动生效`
+          : `系统自动生效（${entry?.desc || '客观路径/机械离场'}）· 点击可纠错忽略`;
+        return `<button type="button" class="tg-chip tone-${esc(tone)}${dismissed ? '' : ' is-on'}" style="${dismissed ? 'opacity:.48;text-decoration:line-through;border-style:dashed' : 'border-style:dashed'}" data-pt="toggle-auto" data-id="${esc(r.id)}" title="${esc(tip)}">${dismissed ? '✕ ' : '✦ '}${esc(r.label)}</button>`;
+      }).join('');
+      return `<div class="ptag-grp"><span class="ptag-glbl" title="系统根据盈亏/回吐/止损位置自动推导并生效，免手打">自动客观</span><div class="ptag-chips">${chips}</div></div>`;
+    }
+
     function renderExitGroups() {
       const cat = getCatalog();
-      const groups = new Map();
-      for (const it of cat.items.filter(x => x.phase === 'exit').sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
-        const g = it.group || '自定义';
-        if (!groups.has(g)) groups.set(g, []);
-        groups.get(g).push(it);
-      }
-      // 兜底显示历史已选但不在当前目录的平仓标签
-      const known = new Set(cat.items.filter(x => x.phase === 'exit').map(x => x.label));
-      const orphans = [...draft.exitSet].filter(x => !known.has(x));
-      if (orphans.length) {
-        groups.set('历史/已移除', orphans.map(lbl => ({ label: lbl, tone: 'slate', desc: '已从标签库移除的历史标签' })));
-      }
-      let html = '';
-      for (const [gName, items] of groups.entries()) {
-        html += `<div class="ptag-grp"><span class="ptag-glbl">${esc(gName)}</span><div class="ptag-chips">`;
-        for (const it of items) {
-          const on = draft.exitSet.has(it.label);
-          const sug = !on && current.suggested?.has(it.label);
-          html += `<button type="button" class="tg-chip tone-${esc(it.tone || 'amber')}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-pt="exit" data-val="${esc(it.label)}" title="${esc(sug ? '客观提示：与本笔盈亏/回吐匹配 · ' + (it.desc || '') : (it.desc || ''))}">${sug ? '<i>✦</i>' : ''}${esc(it.label)}</button>`;
+      const allExit = cat.items.filter(x => x.phase === 'exit').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      // 精简平仓卡：客观路径/离场已由上方「自动客观」自动生效，此处聚焦主观执行与样本价值
+      const subjectiveItems = [];
+      const customGroups = new Map();
+      const valueItems = [];
+      const legacySelected = [];
+
+      for (const it of allExit) {
+        if (it.autoObjective) {
+          if (draft.exitSet.has(it.label)) legacySelected.push(it);
+          continue;
         }
-        html += `</div></div>`;
+        if (it.valueTag) {
+          if (it.id === 'exit:值得复盘' && !draft.exitSet.has(it.label)) continue;
+          valueItems.push(it);
+          continue;
+        }
+        if (it.builtin || it.group === '主观执行' || it.group === '止盈止损') {
+          subjectiveItems.push(it);
+        } else {
+          const g = it.group || '自定义';
+          if (!customGroups.has(g)) customGroups.set(g, []);
+          customGroups.get(g).push(it);
+        }
+      }
+
+      const known = new Set(allExit.map(x => x.label));
+      const orphans = [...draft.exitSet].filter(x => !known.has(x));
+
+      const renderChip = it => {
+        const on = draft.exitSet.has(it.label);
+        return `<button type="button" class="tg-chip tone-${esc(it.tone || 'amber')}${on ? ' is-on' : ''}" data-pt="exit" data-val="${esc(it.label)}" title="${esc(it.desc || '')}">${esc(it.label)}</button>`;
+      };
+
+      let html = renderAutoObjectiveRow();
+      if (subjectiveItems.length) {
+        html += `<div class="ptag-grp"><span class="ptag-glbl">主观执行</span><div class="ptag-chips">${subjectiveItems.map(renderChip).join('')}</div></div>`;
+      }
+      if (valueItems.length) {
+        html += `<div class="ptag-grp"><span class="ptag-glbl">样本价值</span><div class="ptag-chips">${valueItems.map(renderChip).join('')}</div></div>`;
+      }
+      for (const [gName, items] of customGroups.entries()) {
+        html += `<div class="ptag-grp"><span class="ptag-glbl">${esc(gName)}</span><div class="ptag-chips">${items.map(renderChip).join('')}</div></div>`;
+      }
+      if (legacySelected.length || orphans.length) {
+        const extras = [
+          ...legacySelected,
+          ...orphans.map(lbl => ({ label: lbl, tone: 'slate', desc: '历史旧标签（保留兼容，点击可取消）' })),
+        ];
+        html += `<div class="ptag-grp"><span class="ptag-glbl">历史已选</span><div class="ptag-chips">${extras.map(renderChip).join('')}</div></div>`;
       }
       return html;
     }
@@ -991,6 +1024,7 @@
       const qTxt = queue.length > 0 ? `<span class="ptag-pill is-info tnum">还有 ${queue.length} 笔待标</span>` : '';
       const modePill = current.badgeText ? `<span class="ptag-pill is-info">${esc(current.badgeText)}</span>` : '';
       const entrySelected = serializeEntryDraft();
+      const activeAutoCnt = (current.autoExitRefs || []).filter(r => !draft.dismissedAuto.has(r.id) && !draft.dismissedAuto.has(r.label)).length;
       const qaGroups = c.listGroups(getCatalog(), quickAddPhase);
       const qaBoxHtml = quickAddOpen ? `
         <div class="ptag-qa">
@@ -1015,7 +1049,7 @@
         ? `
             <section class="ptag-sec">
               <div class="ptag-sec-head">
-                <h4>开仓前标签 <small>信号 / 入场逻辑 · 可点均线级别切换 MA20/60/120</small></h4>
+                <h4>开仓前标签 <small>Setup 位置与触发 · 可点均线级别切换 MA20/60/120</small></h4>
                 ${secActsHtml}
               </div>
               ${qaBoxHtml}
@@ -1023,14 +1057,14 @@
             </section>
             <section class="ptag-sec ptag-sec-divider">
               <div class="ptag-sec-head">
-                <h4>平仓后标签 <small>持仓与执行复盘 · 虚线为客观提示</small></h4>
+                <h4>平仓复盘 <small>客观标签已自动生效 · 仅需点选主观执行/心态</small></h4>
               </div>
               ${renderExitGroups()}
             </section>`
         : `
             <section class="ptag-sec">
               <div class="ptag-sec-head">
-                <h4>平仓后标签 <small>持仓与执行复盘 · 虚线为客观提示</small></h4>
+                <h4>平仓复盘 <small>客观路径/离场已自动生效（可点纠错）· 只需点选主观执行</small></h4>
                 ${secActsHtml}
               </div>
               ${qaBoxHtml}
@@ -1039,7 +1073,7 @@
 
             <section class="ptag-sec ptag-sec-entry">
               <button type="button" class="ptag-entry-toggle" data-pt="toggle-entry" aria-expanded="${entryExpanded}">
-                <span class="ptag-et-title">开仓前标签 <small>信号 / 入场逻辑</small></span>
+                <span class="ptag-et-title">开仓前标签 <small>Setup 信号与位置</small></span>
                 <span class="ptag-et-preview">
                   ${entrySelected.length
                     ? entrySelected.map(lbl => `<span class="tg-pill tone-${esc(toneOf('entry', lbl))}">${esc(lbl)}</span>`).join('')
@@ -1081,7 +1115,7 @@
             <button type="button" class="btn" data-pt="skip">${current.manual ? '取消' : '跳过'} <kbd>Esc</kbd></button>
             ${!current.manual && queue.length > 0 ? `<button type="button" class="btn btn-ghost" data-pt="skip-all">跳过全部 (${queue.length + 1})</button>` : ''}
             <span class="ptag-foot-spacer"></span>
-            <span class="ptag-foot-cnt tnum">${current.entryFirst ? `已选：开仓 <b>${entrySelected.length}</b> · 平仓 <b>${draft.exitSet.size}</b>` : `已选：平仓 <b>${draft.exitSet.size}</b> · 开仓 <b>${entrySelected.length}</b>`}</span>
+            <span class="ptag-foot-cnt tnum">${current.entryFirst ? `开仓 <b>${entrySelected.length}</b> · 主观 <b>${draft.exitSet.size}</b> · 自动 <b>${activeAutoCnt}</b>` : `自动 <b>${activeAutoCnt}</b> · 主观 <b>${draft.exitSet.size}</b> · 开仓 <b>${entrySelected.length}</b>`}</span>
             <button type="button" class="btn btn-primary ptag-save" data-pt="save">保存标签 <kbd>Enter</kbd></button>
           </div>
         </div>`;
@@ -1115,6 +1149,10 @@
   window.onTradeClosedForTagging = function (rec, pos, ctx = {}) {
     const c = Core();
     if (!c || !rec) return;
+    // 平仓瞬间即双写客观自动 tagRefs（不依赖用户是否点击保存）
+    if (!Array.isArray(rec.tagRefs)) {
+      rec.tagRefs = c.buildDualWriteTagRefs(rec);
+    }
     const pk = c.posKeyOf(rec);
     const sessionTrades = Array.isArray(ctx.sessionTrades) ? ctx.sessionTrades : [];
     const legs = sessionTrades.filter(r => c.posKeyOf(r) === pk);
@@ -1161,6 +1199,7 @@
     addTag,
     editTag,
     removeTag,
+    mergeCustomTag,
     purgeOrphanTag,
     moveTag,
     restoreDefaults,

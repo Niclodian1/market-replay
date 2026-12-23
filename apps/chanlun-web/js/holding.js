@@ -740,62 +740,90 @@ function renderReviewSection(c, live, daily) {
   for (const id of ['refGood', 'refProblem', 'refNext', 'memo']) $(id).oninput = saveRef;
 }
 
-// ==================== 历史相似题 RAG 联动面板 ====================
+// ==================== 历史相似题（历史镜像统一引擎联动面板） ====================
 function renderSimilarPanel(c) {
-  if (!c || tab === 'inbox') { $('similarPanel').innerHTML = ''; return; }
+  const host = $('similarPanel');
+  if (!host) return;
+  if (!c || tab === 'inbox') { host.innerHTML = ''; return; }
   const entryBars = Q.extractEntryBars(c);
-  if (entryBars.length < 4) { $('similarPanel').innerHTML = ''; return; }
+  if (entryBars.length < 4) { host.innerHTML = ''; return; }
+  const tf = c.source === 'live' ? '15m' : (c.tf || '1D');
 
+  if (typeof window.MirrorDrawer?.renderInlinePanel === 'function') {
+    window.MirrorDrawer.renderInlinePanel(host, {
+      mode: 'holding',
+      sym: c.sym,
+      tf,
+      tfMode: c.source === 'live' ? 'family' : 'exact',
+      bars: entryBars,
+      barIdx: entryBars.length - 1,
+      t0: c.opened,
+      dir: simDirMode === 'same' ? c.dir : 0,
+      excludeId: c.id,
+      blind: false,
+      revealed: true,
+      autoRun: true,
+      onOpenCase: targetId => {
+        const target = cases.get(targetId);
+        if (target) switchTab(target.source === 'live' && tab === 'workbench' ? 'workbench' : 'bank', target);
+      },
+      onDrillCase: targetId => {
+        const target = cases.get(targetId);
+        if (!target) return;
+        current = target;
+        tab = target.source === 'live' ? 'workbench' : 'bank';
+        if (typeof startPractice === 'function') startPractice(target);
+        else render();
+      },
+    });
+    return;
+  }
+
+  // 无 MirrorDrawer 时的优雅回退（仍通过 QBankCore → RetrievalCore 统一打分，移除旧“胜率”误导口径）
   const res = Q.searchSimilar(entryBars, [...cases.values()], {
     dir: simDirMode === 'same' ? c.dir : 0,
     source: simSourceMode,
+    queryTf: tf,
+    tfMode: 'family',
     topK: 6,
-    minScore: 25,
+    minScore: 45,
     progress,
     excludeId: c.id,
     manualTags: c.entryTags || [],
     featureCache: featCache,
-    onlyApproved: true,
+    onlyApproved: false,
   });
 
-  const s = res.summary;
-  $('similarPanel').innerHTML = `<div class="panel">
+  host.innerHTML = `<div class="panel">
     <div class="row between">
       <div>
-        <h3>历史相似题检索（K 线形态 + 市场结构 RAG）</h3>
-        <small class="dim">从已入库的 ${res.poolSize} 道候选真题中，按入场前严格因果 K 线形态与均线结构自动匹配</small>
+        <h3>历史镜像（K 线形态 + 结构相似对照）</h3>
+        <small class="dim">从同级周期族的 ${res.poolSize} 笔有效案例中，按入场前严格因果特征匹配</small>
       </div>
       <div class="row">
         <button type="button" id="simDirBtn">${simDirMode === 'same' ? '仅同方向(' + side(c) + ')' : '双向匹配'}</button>
-        <select id="simSrcSel" aria-label="相似题范围">
-          <option value="all" ${simSourceMode === 'all' ? 'selected' : ''}>全部题库</option>
-          <option value="live" ${simSourceMode === 'live' ? 'selected' : ''}>仅实盘真题</option>
-          <option value="practice" ${simSourceMode === 'practice' ? 'selected' : ''}>仅练习精选</option>
+        <select id="simSrcSel" aria-label="相似案例范围">
+          <option value="all" ${simSourceMode === 'all' ? 'selected' : ''}>全部案例</option>
+          <option value="live" ${simSourceMode === 'live' ? 'selected' : ''}>仅实盘</option>
+          <option value="practice" ${simSourceMode === 'practice' ? 'selected' : ''}>仅练习</option>
         </select>
       </div>
     </div>
     ${res.matches.length ? `
-      <div class="stats" style="margin-top:10px">
-        ${stat('匹配题数', `${s.total} 题 (${s.liveCount}实盘/${s.practiceCount}精选)`)}
-        ${stat('相似历史胜率', pct(s.winRate), s.winRate != null ? (s.winRate >= 0.5 ? 'up' : 'down') : '')}
-        ${stat('胜 / 负', `${s.wins} 胜 / ${s.losses} 负`)}
-        ${stat('平均 R', s.avgR != null ? signed(s.avgR, 2) + 'R' : '—', color(s.avgR))}
-        ${stat('盈亏比 R', s.payoffR != null ? s.payoffR.toFixed(2) : '—')}
-      </div>
-      ${s.warnings.length ? `<div class="alert">⚠ 相似历史教训：${s.warnings.map(w => `<b>${escape(w.sym)}</b> [${escape(w.tag)}] ${escape(w.text)}`).join(' ｜ ')}</div>` : ''}
-      <div class="sim-grid">
+      <div class="sim-grid" style="margin-top:10px">
         ${res.matches.map((m, idx) => {
           const mc = m.case, mm = note(mc), mr = Q.caseR(mc);
           const mq = Q.quadrantOf(mm);
           const qInfo = mq ? Q.QUALITY_MAP[mq] : null;
           const lesson = mm.reflection?.nextAction || mm.reflection?.problem || mm.text || mc.question || mc.note || '';
+          const tierLbl = m.score >= 82 ? '高度相似' : (m.score >= 68 ? '相似' : '弱相似');
           return `<div class="sim-card">
             <div class="row between">
-              <span><b>${escape(mc.sym)}</b> <span class="${color(mc.dir)}">${side(mc)}</span> <span class="pill ${mc.source === 'live' ? 'purple' : 'accent'}">${mc.source === 'live' ? '实盘' : '精选'}</span></span>
-              <span class="sim-score">${m.score}%</span>
+              <span><b>${escape(mc.sym)}</b> <span class="${color(mc.dir)}">${side(mc)}</span> <span class="pill ${mc.source === 'live' ? 'purple' : 'accent'}">${mc.source === 'live' ? '实盘' : '练习'}</span></span>
+              <span class="sim-score">${tierLbl}</span>
             </div>
             <small>${dt(mc.opened, mc.tf === '1D').slice(0, 16)} · ${escape(mc.tf)} · ${Number.isFinite(mc.pnl) ? `<b class="${color(mc.pnl)}">${mc.source === 'live' ? signed(mc.pnl) + 'U' : (mr != null ? signed(mr, 2) + 'R' : signed(mc.pnl, 0) + 'U')}</b>` : '未知'} ${qInfo ? `<span class="pill ${qInfo.tone}">${qInfo.short}</span>` : ''}</small>
-            <div class="row" style="gap:4px">${m.reasons.map(r => `<span class="pill dim">${escape(r)}</span>`).join('')}</div>
+            <div class="row" style="gap:4px">${(m.reasons || []).map(r => `<span class="pill dim">${escape(r)}</span>`).join('')}</div>
             ${lesson ? `<small style="color:var(--ink)">${escape(String(lesson).slice(0, 88))}</small>` : ''}
             <div class="row" style="margin-top:auto;padding-top:4px">
               <button type="button" data-sim-open="${idx}">查看复盘</button>
@@ -803,16 +831,16 @@ function renderSimilarPanel(c) {
             </div>
           </div>`;
         }).join('')}
-      </div>` : `<p class="dim gap">当前题库池中暂无相似度 ≥25% 的其他历史题。随着你在「待核对队列」中核对收入更多高价值练习，匹配会越来越精准。</p>`}
+      </div>` : `<p class="dim gap">同级周期族中暂无高相似历史案例。</p>`}
   </div>`;
 
   $('simDirBtn').onclick = () => { simDirMode = simDirMode === 'same' ? 'any' : 'same'; renderSimilarPanel(c); };
   $('simSrcSel').onchange = () => { simSourceMode = $('simSrcSel').value; renderSimilarPanel(c); };
-  $('similarPanel').querySelectorAll('[data-sim-open]').forEach(b => b.onclick = () => {
+  host.querySelectorAll('[data-sim-open]').forEach(b => b.onclick = () => {
     const target = res.matches[b.dataset.simOpen].case;
     switchTab(target.source === 'live' && tab === 'workbench' ? 'workbench' : 'bank', target);
   });
-  $('similarPanel').querySelectorAll('[data-sim-drill]').forEach(b => b.onclick = () => {
+  host.querySelectorAll('[data-sim-drill]').forEach(b => b.onclick = () => {
     const target = res.matches[b.dataset.simDrill].case;
     start(target);
   });

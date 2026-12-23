@@ -38,13 +38,141 @@
       && Array.isArray(s.trades) && s.cond !== '进行中');
   }
 
-  // 同步前瘦身：剥离可重建的大体积 K 线缓存与内存延迟占位字段，保留 100% 交易/标注/曲线/研究结论，兼容 prReadImport
+  function _getRetrievalCore() {
+    if (root.RetrievalCore && typeof root.RetrievalCore.extractCompactFeatureStub === 'function') return root.RetrievalCore;
+    if (typeof require === 'function') {
+      try {
+        const mod = require('./28-retrieval-core.js');
+        if (mod && typeof mod.extractCompactFeatureStub === 'function') return mod;
+      } catch {}
+    }
+    return null;
+  }
+
+  function _fallbackStub(bars, t0Idx, tf) {
+    if (!Array.isArray(bars) || t0Idx < 3) return null;
+    const end = Math.min(bars.length - 1, t0Idx);
+    const start = Math.max(0, end - 23);
+    const slice = bars.slice(start, end + 1);
+    const m = slice.length;
+    if (m < 4) return null;
+    const c0 = Number(slice[0][4]), cLast = Number(slice[m - 1][4]);
+    if (!(c0 > 0 && cLast > 0)) return null;
+    let trSum = 0;
+    for (let i = 1; i < m; i++) {
+      const b = slice[i], pc = slice[i - 1][4];
+      trSum += Math.max(b[2] - b[3], Math.abs(b[2] - pc), Math.abs(b[3] - pc)) / b[4];
+    }
+    const atrPct = Math.max(trSum / Math.max(1, m - 1), 1e-4);
+    const segs = 12;
+    const mr = new Array(segs).fill(0);
+    const vals = new Float64Array(segs);
+    for (let s = 0; s < segs; s++) {
+      const a = Math.floor((s / segs) * m);
+      const b = Math.min(m, Math.max(a + 1, Math.ceil(((s + 1) / segs) * m)));
+      let sum = 0;
+      for (let k = a; k < b; k++) sum += Math.log(slice[k][4] / c0) / atrPct;
+      vals[s] = sum / Math.max(1, b - a);
+    }
+    let sumY = 0, sumUY = 0, sumUU = 0;
+    for (let s = 0; s < segs; s++) {
+      const u = (2 * s) / (segs - 1) - 1;
+      sumY += vals[s]; sumUY += u * vals[s]; sumUU += u * u;
+    }
+    const meanY = sumY / segs;
+    const slope = sumUU > 1e-9 ? sumUY / sumUU : 0;
+    let sq = 0;
+    const raw = new Float64Array(segs);
+    for (let s = 0; s < segs; s++) {
+      const u = (2 * s) / (segs - 1) - 1;
+      raw[s] = vals[s] - (meanY + slope * u);
+      sq += raw[s] * raw[s];
+    }
+    const norm = Math.sqrt(sq);
+    for (let s = 0; s < segs; s++) {
+      const v = norm > 1e-5 ? raw[s] / norm : 0;
+      mr[s] = Math.round(Math.max(-1, Math.min(1, v)) * 100);
+    }
+    const ms = Math.round(Math.max(-3, Math.min(3, slope / Math.sqrt(m))) * 100);
+    const mm = Math.round(Math.max(0, Math.min(3, Math.sqrt(sq / segs) / Math.sqrt(m))) * 100);
+    const ret = (cLast - c0) / (c0 * atrPct * Math.sqrt(m));
+    const rg = ret >= 0.55 ? 'up' : ret <= -0.55 ? 'down' : 'flat';
+    return { v: 2, rg, tf: tf || '1D', ms, mm, mr, sv: [], ar: [`rg.pre:${rg}`] };
+  }
+
+  function _findBarIdxLe(bars, ts) {
+    if (!Array.isArray(bars) || !bars.length || !Number.isFinite(ts)) return -1;
+    let lo = 0, hi = bars.length - 1, ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bars[mid][0] <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans;
+  }
+
+  function _buildSessionFeatureStub(s) {
+    const r = s?.research;
+    if (!r || typeof r !== 'object') return null;
+    const hasBars = Array.isArray(r.bars) && r.bars.length >= 4;
+    const bbs = (r.barsBySym && typeof r.barsBySym === 'object') ? r.barsBySym : null;
+    const hasBbs = !!(bbs && Object.values(bbs).some(arr => Array.isArray(arr) && arr.length >= 4));
+    if (!hasBars && !hasBbs) return r.featureStub || null;
+
+    const RC = _getRetrievalCore();
+    const extract = (bars, idx, tf, sym, dir) => {
+      if (RC) return RC.extractCompactFeatureStub(bars, idx, { tf, sym, dir });
+      return _fallbackStub(bars, idx, tf);
+    };
+
+    const byTrade = {};
+    const seenKeys = new Set();
+    for (const t of (Array.isArray(s.trades) ? s.trades : [])) {
+      if (!t || t.pid == null) continue;
+      const sym = String(t.symbol || s.sym || '').trim();
+      const tf = String(t.tf || s.tf || '1D').trim();
+      const posKey = t.pos_key
+        ? String(t.pos_key)
+        : [t.pid, t.symbol ?? '', t.tf ?? '', t.entry_ts ?? t.entry_time ?? '', t.side ?? ''].join('|');
+      if (seenKeys.has(posKey)) continue;
+      seenKeys.add(posKey);
+      const src = (bbs && Array.isArray(bbs[sym]) && bbs[sym].length >= 4) ? bbs[sym] : (hasBars ? r.bars : null);
+      if (!src) continue;
+      const idx = _findBarIdxLe(src, Number(t.entry_ts));
+      if (idx < 3) continue;
+      const dir = t.side === '空' ? -1 : 1;
+      const stub = extract(src, idx, tf, sym, dir);
+      if (stub) byTrade[posKey] = stub;
+    }
+
+    const byDecision = {};
+    if (hasBars && Array.isArray(r.decisions)) {
+      for (const d of r.decisions) {
+        if (!d || !['wait', 'skip', 'unsure'].includes(d.choice) || !Number.isFinite(d.barTime)) continue;
+        const idx = _findBarIdxLe(r.bars, d.barTime);
+        if (idx < 3) continue;
+        const stub = extract(r.bars, idx, s.tf || '1D', s.sym || '', d.side === '空' ? -1 : 1);
+        if (stub) byDecision[String(d.id || d.barTime)] = stub;
+      }
+    }
+
+    const out = { v: 2 };
+    if (Object.keys(byTrade).length) out.byTrade = byTrade;
+    if (Object.keys(byDecision).length) out.byDecision = byDecision;
+    if (!out.byTrade && !out.byDecision && hasBars) {
+      const sesStub = extract(r.bars, r.bars.length - 1, s.tf || '1D', s.sym || '', 0);
+      if (sesStub) out.session = sesStub;
+    }
+    return (out.byTrade || out.byDecision || out.session) ? out : (r.featureStub || null);
+  }
+
+  // 同步前瘦身：剥离可重建的大体积 K 线缓存与内存延迟占位字段，保留 100% 交易/标注/曲线/研究结论及紧凑 featureStub，兼容 prReadImport
   function packSession(s) {
     const { market, openPositions, ...rest } = s;
     const out = { ...rest, savedAt: Number.isFinite(s.savedAt) ? s.savedAt : (Number.isFinite(s.ts) ? s.ts : Date.now()) };
     if (out.research && typeof out.research === 'object') {
+      const stub = _buildSessionFeatureStub(s);
       const { barsBySym: _dropBbs, ...rRest } = out.research;
-      out.research = { ...rRest, bars: [] };
+      out.research = stub ? { ...rRest, bars: [], featureStub: stub } : { ...rRest, bars: [] };
     }
     return out;
   }

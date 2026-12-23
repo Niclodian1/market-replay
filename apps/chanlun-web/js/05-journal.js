@@ -84,6 +84,49 @@ function curBar(){
   const cs = candlesFor(v);
   return cs.length ? cs[cs.length-1] : null;
 }
+
+// 获取当前主图有效查询锚点：回放/盲测严格取 replayT 因果末根；普通看图取当前视口最右侧可见 K 线（修复永远查 10 年最末一根的旧缺陷）
+window.getVisibleRightBar = function getVisibleRightBar(tailLimit = 220){
+  const lim = Math.max(20, Number(tailLimit) || 220);
+  const inTr = typeof TR !== 'undefined' && !!TR.active;
+  const inRep = typeof inReplay === 'function' && inReplay();
+  const vf = typeof visibleFrameInfo === 'function' ? visibleFrameInfo('raw') : null;
+  const rawBars = vf ? vf.bars : (typeof candlesFor === 'function' ? candlesFor('raw') : []);
+  const rawLen = vf ? vf.len : rawBars.length;
+  if (!rawLen) return null;
+
+  let idx = rawLen - 1;
+  if (!inTr && !inRep && typeof chart !== 'undefined' && chart?.timeScale){
+    try {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (range && Number.isFinite(range.to)){
+        const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+        idx = Math.max(0, Math.min(rawLen - 1, Math.floor(range.to) + winOff));
+      }
+    } catch {}
+  }
+  const bar = rawBars[idx];
+  if (!bar) return null;
+  const bars = typeof prBars === 'function'
+    ? prBars(-Infinity, bar.time, { tailLimit: lim })
+    : rawBars.slice(Math.max(0, idx - lim + 1), idx + 1).map(b => [b.time, b.open, b.high, b.low, b.close, b.volume ?? 0]);
+  return {
+    mode: inTr ? 'practice' : 'main',
+    sym: typeof currentSym !== 'undefined' ? currentSym : '',
+    tf: typeof activeTF !== 'undefined' ? activeTF : '1D',
+    bar,
+    bars,
+    barIdx: Math.max(0, bars.length - 1),
+    t0: bar.time,
+    blind: typeof trLocked === 'function' ? trLocked() : false,
+    revealed: inTr ? !!TR.revealed : true,
+    sessionId: inTr ? (TR.archiveId || TR.startWallTs || null) : null,
+    sessionStart: inTr && Number.isFinite(TR.startTs) ? TR.startTs : null,
+    decisionCommitted: inTr
+      ? (positions.length > 0 || (TR.session?.length || 0) > 0 || (TR.research?.decisions?.length || 0) > 0)
+      : false,
+  };
+};
 const _JMS = () => (typeof window !== 'undefined' && window.MarketShared) || globalThis.MarketShared;
 const posCapital = pos => pos.entries.reduce((a,e) => a + e.capital, 0);
 // 账户实际占用的保证金 / 均价 / 盈亏 / 1R / 推保本均委托给 MarketShared 统一实现，与加密复盘单一事实来源对齐
@@ -1329,6 +1372,15 @@ function openJournalPosition(opts = {}){
   renderJournal();
   if (!opts.skipRefresh) refreshAll({ light: true });
   window.MobileUX?.sync?.();
+  try {
+    window.MirrorDrawer?.notifyDecisionCommit?.({
+      decision: side === '空' ? 'short' : 'long',
+      sym: currentSym,
+      tf: activeTF,
+      t0: entryDayT,
+      mode: (typeof TR !== 'undefined' && TR.active) ? 'practice' : 'main',
+    });
+  } catch {}
   if (!opts.silentToast){
     const pid = np.id;
     window.showToast?.(`✓ 已${side === '空' ? '开空' : '开多'} · ${expect}`, 'ok', {
@@ -1757,11 +1809,28 @@ function openPosPopup(pos, point){
 
 let _posDragSuppressClickUntil = 0;
 
-// 点击命中检测: 视口 y 与各持仓入场/止损线的像素距离 <7px 视为点击该线
+// 点击命中检测: 视口 y 与各持仓入场/止损线的像素距离 <7px 视为点击该线；历史镜像打开且处于普通看图时点击 K 线钉住 T0
 chart.subscribeClick(param => {
   if (Date.now() < _posDragSuppressClickUntil) return;
   if (prChartPicking()) return;
   if (typeof qoIsOpen === 'function' && qoIsOpen()) return;   // 快速下单条打开时, 点图 = 设止损
+  if (window.MirrorDrawer?.isOpen?.() && !inReplay() && !(typeof TR !== 'undefined' && TR.active) && param?.time != null){
+    const clickTs = typeof param.time === 'number' ? param.time : null;
+    if (clickTs != null && typeof prBars === 'function'){
+      const bars = prBars(-Infinity, clickTs, { tailLimit: 220 });
+      if (bars.length >= 4){
+        window.MirrorDrawer.setAnchor({
+          mode: 'main',
+          sym: currentSym,
+          tf: activeTF,
+          bars,
+          barIdx: bars.length - 1,
+          t0: bars[bars.length - 1][0],
+          pinned: true,
+        });
+      }
+    }
+  }
   if (posPopup && posPopupEl.style.display !== 'none'){
     // 点击已有弹层时交给弹层按钮处理(弹层是 body 子元素, 不在 chart 上)
   }

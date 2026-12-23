@@ -27,6 +27,17 @@ const ANN_REASON_GROUPS = [
 ];
 const ANN_REASONS = ANN_REASON_GROUPS.reduce((a, g) => a.concat(g.items), []);
 
+function annNormalizeDecisionRefs(rec) {
+  const reg = window.TagRegistry;
+  if (!reg || !rec || typeof rec !== 'object') return [];
+  return reg.extractRecordRefs(rec, { includeAutoExit: false }).map(r => ({
+    id: r.id,
+    facet: r.facet,
+    label: r.label,
+    ...(r.attrs && Object.keys(r.attrs).length ? { attrs: { ...r.attrs } } : {}),
+  }));
+}
+
 // ---------------------------------------------------------------- 数据源 -- //
 // 单均线突破 / 双均线金叉 的通用工厂(周期可配: MA20/60/120)
 function annMaSource(p) {
@@ -281,7 +292,10 @@ function annSaveAssessment() {
   const key=annKey(sg.i),prev=ANN.decisions[key]||{d:null,reasons:[]},a={...prev.assessment};
   document.querySelectorAll('[data-assessment]').forEach(el=>{a[el.dataset.assessment]=el.value;});
   const check=AnnotationForm.inspect(a,candlesFor('raw'),sg.i,activeTF);
-  ANN.decisions[key]={...prev,assessment:a,assessmentEvidence:check.evidence,ts:Date.now()};annSave();
+  const nextRec={...prev,assessment:a,assessmentEvidence:check.evidence,ts:Date.now()};
+  const tagRefs=annNormalizeDecisionRefs(nextRec);
+  if(tagRefs.length)nextRec.tagRefs=tagRefs;
+  ANN.decisions[key]=nextRec;annSave();
   const status=document.querySelector('.ann-assessment-status');if(status)status.textContent='表单已保存';
   const refs=document.querySelector('.ann-reference-details');if(refs&&a.referenceStatus==='可以明确标出')refs.open=true;
   return check;
@@ -2178,9 +2192,12 @@ function annMark(d) {
     }
     if (noteTxt && !prev.note) prev.note = noteTxt;
   }
-  ANN.decisions[k] = { ...prev, d, ts: Date.now(), source: ANN.source, tag: s.tag, kind: s.kind || '',
+  const nextRec = { ...prev, d, ts: Date.now(), source: ANN.source, tag: s.tag, kind: s.kind || '',
                        time: annDate(candlesFor('raw')[s.i].time),
                        features: annFeatures(s.i), ...(s.evidence ? { signalEvidence: s.evidence } : {}), ...(annCoverActive() ? { algorithm: annCoverMeta(s.i) } : annV3Active()?{algorithm:ma20StructureMeta(s.i)}:{}) };
+  const tagRefs = annNormalizeDecisionRefs(nextRec);
+  if (tagRefs.length) nextRec.tagRefs = tagRefs;
+  ANN.decisions[k] = nextRec;
   annSave();
   annRender();
 }
@@ -2192,7 +2209,11 @@ function annToggleReason(r) {
   const cur = ANN.decisions[k] || { d: null, reasons: [] };
   const set = new Set(cur.reasons || []);
   set.has(r) ? set.delete(r) : set.add(r);
-  ANN.decisions[k] = { ...cur, reasons: [...set], ts: Date.now() };
+  const nextRec = { ...cur, reasons: [...set], ts: Date.now() };
+  const tagRefs = annNormalizeDecisionRefs(nextRec);
+  if (tagRefs.length) nextRec.tagRefs = tagRefs;
+  else delete nextRec.tagRefs;
+  ANN.decisions[k] = nextRec;
   annSave();
   annRender();
 }
@@ -2644,6 +2665,7 @@ function annExportData() {
       ...(rec.manual ? {manual:rec.manual,manualEvidence:rec.manualEvidence,
         annotationStage:'positive_collection',sampleStatus:rec.d==='yes'?'confirmed_positive':'draft'} : {}),
       reasons: rec.reasons || [],
+      ...( (() => { const tr = typeof annNormalizeDecisionRefs === 'function' ? annNormalizeDecisionRefs(rec) : []; return tr.length ? { tagRefs: tr } : {}; })() ),
       note: rec.note || '',
       // 判定当时的特征快照(旧数据没有则按当前数据补算)
       features: rec.features || (i != null && !rec.manual ? annFeatures(i) : {time:tt}),

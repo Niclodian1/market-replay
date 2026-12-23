@@ -563,9 +563,30 @@ document.getElementById('tradeModeToggle')?.addEventListener('click', e => {
 });
 
 // ---- 控件 ----
+let _mirrorRangeTimer = 0;
+function _scheduleMirrorMainRefresh(fromScroll){
+  if (!window.MirrorDrawer?.isOpen?.()) return;
+  if (_mirrorRangeTimer) clearTimeout(_mirrorRangeTimer);
+  _mirrorRangeTimer = setTimeout(() => {
+    _mirrorRangeTimer = 0;
+    if (!window.MirrorDrawer?.isOpen?.()) return;
+    const ctx = window.getVisibleRightBar?.(220);
+    if (ctx) window.MirrorDrawer.refresh({ ...ctx, fromScroll: !!fromScroll });
+  }, fromScroll ? 180 : 40);
+}
+if (typeof chart !== 'undefined' && chart?.timeScale?.()?.subscribeVisibleLogicalRangeChange){
+  chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    if (window.MirrorDrawer?.isOpen?.() && !(typeof inReplay === 'function' && inReplay()) && !(typeof TR !== 'undefined' && TR.active)){
+      _scheduleMirrorMainRefresh(true);
+    }
+  });
+}
 document.getElementById('tfToggle')?.addEventListener('click', e => {
   const b = e.target.closest('button');
-  if (b) setTF(b.dataset.tf);
+  if (b) {
+    setTF(b.dataset.tf);
+    _scheduleMirrorMainRefresh(false);
+  }
 });
 document.getElementById('viewToggle')?.addEventListener('click', e => {
   const b = e.target.closest('button');

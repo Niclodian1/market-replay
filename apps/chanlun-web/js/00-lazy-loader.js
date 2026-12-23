@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261222t12';
+  const BUNDLE_V = '20261222t13';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -116,7 +116,7 @@
     },
     qbank: {
       bundle: `dist/feat-qbank.bundle.js?v=${BUNDLE_V}`,
-      devFiles: ['js/holding-core.js', 'js/qbank-core.js', 'js/28-qbank-rag.js'],
+      devFiles: ['js/holding-core.js', 'js/28-case-index.js', 'js/28-retrieval-core.js', 'js/qbank-core.js', 'js/28-mirror-drawer.js', 'js/28-qbank-rag.js'],
       onReady() {
         if (typeof window.QBankUI?.setup === 'function' && !window._qbankBooted) {
           window._qbankBooted = true;
@@ -301,7 +301,9 @@
     ['qbankRagBtn', 'jRagBtn'].forEach(id => {
       document.getElementById(id)?.addEventListener('click', async () => {
         await ensure('qbank');
-        window.QBankUI?.openRag();
+        const ctx = typeof window.getVisibleRightBar === 'function' ? window.getVisibleRightBar(220) : null;
+        if (typeof window.MirrorDrawer?.open === 'function') window.MirrorDrawer.open(ctx || {});
+        else window.QBankUI?.openRag?.();
       });
     });
     ['qbankStudioBtn', 'jWorkbenchBtn'].forEach(id => {
@@ -402,6 +404,7 @@
   }
 
   root.LazyFeatures = { ensure, isLoaded: n => _loaded.has(n), wireLazyTriggers };
+  root.LazyFeat = root.LazyFeatures;
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireLazyTriggers, { once: true });
     else wireLazyTriggers();

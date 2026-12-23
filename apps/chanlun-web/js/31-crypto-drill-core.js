@@ -99,9 +99,16 @@
   ];
 
   const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const _reg = () => (typeof window !== 'undefined' && window.TagRegistry) || (typeof globalThis !== 'undefined' && globalThis.TagRegistry) || (typeof require === 'function' ? (() => { try { return require('./06-tag-registry.js'); } catch { return null; } })() : null);
   const calcPrecision = px => _ms().calcPrecision(px, 'crypto');
   const fmtBjt = (sec, withTime = true) => _ms().fmtBjt(sec, withTime);
   const fmtBjtAxis = (sec, compact = true) => _ms().fmtBjtAxis(sec, compact);
+
+  function normalizeCryptoTags(list, phase = 'entry') {
+    const reg = _reg();
+    if (!reg) return [];
+    return reg.normalizeTags(Array.isArray(list) ? list : [], { phase, scope: 'crypto' });
+  }
 
   function fmtRelativeStep(idx, startIdx) {
     const diff = Math.round(idx - startIdx);
@@ -1816,6 +1823,7 @@
         openedClockEndSec: openClk,
         openedStep: step,
         tags: { entry: cleanTags, exit: [] },
+        tagRefs: normalizeCryptoTags(cleanTags, 'entry'),
         entries: [{ t, clockEndSec: openClk, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '').trim() }],
       };
       ensurePosRisk(pos);
@@ -1944,6 +1952,15 @@
         },
         entries: pos.entries.map(e => ({ ...e })),
       };
+      const reg = _reg();
+      if (reg) {
+        row.tagRefs = reg.extractRecordRefs(row, { scope: 'crypto', includeAutoExit: true }).map(r => ({
+          id: r.id,
+          facet: r.facet,
+          label: r.label,
+          ...(r.attrs && Object.keys(r.attrs).length ? { attrs: { ...r.attrs } } : {}),
+        }));
+      }
       closedTrades.push(row);
 
       if (isFull) {
@@ -2512,7 +2529,7 @@
     DEFAULT_WARMUP, DEFAULT_LOOKBACK, DEFAULT_FORWARD, DEFAULT_TAIL,
     DEFAULT_CAPITAL, DEFAULT_MA_PERIODS,
     SYMBOL_ORDER, SYMBOLS, TF_LIST, TF_SEC, TF_BINANCE, TF_OKX,
-    ERAS, TOPICS, CRYPTO_ENTRY_TAGS, CRYPTO_EXIT_TAGS,
+    ERAS, TOPICS, CRYPTO_ENTRY_TAGS, CRYPTO_EXIT_TAGS, normalizeCryptoTags,
     calcPrecision, fmtBjt, fmtBjtAxis, fmtRelativeStep,
     normalizeSelectedSymbols, effectiveInceptionSec, parseMaPeriods,
     mergeBars, parseOhlcvRows, fetchBinanceRange, fetchOkxRange, fetchSymbolRange, fetchDailySeries,

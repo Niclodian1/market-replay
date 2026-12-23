@@ -155,6 +155,16 @@ function prAddDecision(choice, data, bar, side, entry, stop){
     rule:r.rule,features:PracticeCore.features(snapshot,i,data.anchors),
     reference:{price:entry,stop, basis:data.basis||'signal_close_and_extreme'}};
   r.decisions.push(d);
+  try {
+    const dec = choice === 'buy' ? (side === '空' ? 'short' : 'long') : (choice === 'wait' ? 'wait' : 'skip');
+    window.MirrorDrawer?.notifyDecisionCommit?.({
+      decision: dec,
+      sym: typeof currentSym !== 'undefined' ? currentSym : '',
+      tf: typeof activeTF !== 'undefined' ? activeTF : '1D',
+      t0: bar?.time ?? null,
+      mode: 'practice',
+    });
+  } catch {}
   return d;
 }
 function prRecordOrder(pos, bar, details, logic){
@@ -318,23 +328,52 @@ function prSessionReview(s){
     (eventText?'<details><summary>实际操作时间线</summary><ul>'+eventText+'</ul></details>':'')+'</details>';
 }
 function prComparablePairs(rows){
-  // Explain similar judgments on the same market and horizon. This is a review aid, not a performance test.
+  // 优先委托 RetrievalCore 统一因果相似口径；未懒加载 qbank 或无 K 线时优雅回退轻量 4 维特征
   const ref=rows.filter(r=>r.d.choice==='buy'&&r.d.features).slice(-24).reverse();
   const other=rows.filter(r=>['wait','skip'].includes(r.d.choice)&&r.d.features);
   const key=r=>[r.s.sym,r.s.tf,r.s.research.rule,r.d.side,r.d.kind||''].join('|');
   const parts=f=>[f.bodyATR,f.closeInRange,f.ma?.[20]?.distanceATR,f.recent20?.closeInRange];
+  const RC=typeof window!=='undefined'?window.RetrievalCore:null;
+  const descCache=new Map();
+  const descOf=r=>{
+    if(!RC||typeof RC.extractQueryDescriptor!=='function')return null;
+    const ck=r.s.id+':'+r.d.id;
+    if(descCache.has(ck))return descCache.get(ck);
+    const bars=Array.isArray(r.s.research?.bars)?r.s.research.bars:null;
+    let desc=null;
+    if(bars&&bars.length>=8){
+      const idx=bars.findIndex(b=>b[0]===r.d.barTime);
+      if(idx>=4)desc=RC.extractQueryDescriptor(bars,idx,{tf:r.s.tf,sym:r.s.sym,dir:r.d.side==='空'?-1:1});
+    } else if(r.s.research?.featureStub?.byDecision?.[r.d.id]&&typeof RC.descriptorFromStub==='function'){
+      desc=RC.descriptorFromStub(r.s.research.featureStub.byDecision[r.d.id],{tf:r.s.tf,t0:r.d.barTime,dir:r.d.side==='空'?-1:1});
+    }
+    descCache.set(ck,desc);
+    return desc;
+  };
   const used=new Set(), pairs=[];
   for(const a of ref){
-    let best,score=Infinity;
+    const da=descOf(a);
+    let best=null, bestRank=-Infinity;
     for(const b of other){
       if(used.has(b.d.id)||a.d.barTime===b.d.barTime||key(a)!==key(b))continue;
+      if(da){
+        const db=descOf(b);
+        if(db){
+          const sc=RC.scorePair(da,db,{useDtw:true,skipDiffAlerts:true});
+          if(sc&&sc.raw>=0.58&&sc.raw>bestRank){best=b;bestRank=sc.raw;}
+          continue;
+        }
+      }
       const x=parts(a.d.features), y=parts(b.d.features), diffs=x.map((v,i)=>
         Number.isFinite(v)&&Number.isFinite(y[i])?Math.abs(v-y[i]):null).filter(v=>v!=null);
       if(diffs.length<3)continue;
-      const d=diffs.reduce((n,v)=>n+v,0)/diffs.length;
-      if(d<score){best=b;score=d;}
+      const dist=diffs.reduce((n,v)=>n+v,0)/diffs.length;
+      if(dist<=0.65){
+        const rank=1-dist;
+        if(rank>bestRank){best=b;bestRank=rank;}
+      }
     }
-    if(best&&score<=0.65){pairs.push([a,best]);used.add(best.d.id);}
+    if(best){pairs.push([a,best]);used.add(best.d.id);}
     if(pairs.length===3)break;
   }
   return pairs;
@@ -384,11 +423,28 @@ function prRenderBatch(){
         (ps.length?prNumber(median(ps.map(p=>p.mfePct[0])))+'% / '+prNumber(median(ps.map(p=>p.mfeR[0])),2)+'R':'—')+'</td><td>'+
         [2,3,5].map(r=>pct(ps.filter(p=>p.targets.some(t=>t.r===r&&t.certain)).length,ps.length)).join(' / ')+'</td></tr>';
     }).join('')+'</tbody></table></div>'+
-    (pairs.length?'<details class="pr-review"><summary>相似案例对照</summary><p class="note">同品种、周期、规则与机会类型内，按当时价格特征寻找相似的买入和等待／放弃。</p><ul>'+
-      pairs.map(([a,b])=>'<li>'+compareLine(a)+'<br>'+compareLine(b)+'</li>').join('')+'</ul></details>':'')+
+    (pairs.length?'<details class="pr-review"><summary>相似案例对照</summary><p class="note">同品种、周期、规则与机会类型内，按当时因果形态与结构寻找相似的买入和等待／放弃。</p><ul>'+
+      pairs.map(([a,b],pi)=>'<li>'+compareLine(a)+'<br>'+compareLine(b)+' <button type="button" class="btn btn-ghost" style="padding:1px 6px;font-size:11px;margin-top:3px" data-pr-mirror-pair="'+pi+'">🪞 历史镜像对照</button></li>').join('')+'</ul></details>':'')+
     '<details class="pr-review"><summary>近期判断（按时间取最近 12 条）</summary><ul>'+
     rows.slice(-12).reverse().map(({s,d,path})=>'<li>'+prEscape(s.sym)+' · '+prEscape(PR_CHOICES[d.choice])+' · '+
       prEscape(d.reason)+' · '+prPathText(path)+'</li>').join('')+'</ul></details>';
+  root.querySelectorAll('[data-pr-mirror-pair]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const pair=pairs[Number(btn.dataset.prMirrorPair)];
+      if(!pair)return;
+      const a=pair[0], bars=Array.isArray(a.s.research?.bars)?a.s.research.bars:[];
+      const idx=bars.findIndex(b=>b[0]===a.d.barTime);
+      const slice=idx>=3?bars.slice(Math.max(0,idx-180),idx+1):[];
+      try{
+        if(typeof LazyFeatures!=='undefined')await LazyFeatures.ensure('qbank');
+        window.MirrorDrawer?.open?.({
+          mode:'practice', sym:a.s.sym, tf:a.s.tf, bars:slice,
+          barIdx:Math.max(0,slice.length-1), t0:a.d.barTime,
+          dir:a.d.side==='空'?-1:1, blind:false, revealed:true, autoRun:true,
+        });
+      }catch{}
+    });
+  });
 }
 function prExport(){
   if(trLocked())return;

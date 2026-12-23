@@ -484,10 +484,34 @@
   }
   const downloadText = (text, name, type = 'text/markdown') => MS.downloadText(name, text, type);
   async function copyText(text, msg) { await MS.copyText(text); root.showToast?.(msg, 'ok', 2000); }
-  function getCurrentQueryBars() {
-    if (typeof curBar !== 'function' || typeof prBars !== 'function') return { bars: [], bar: null };
+  function getCurrentQueryBars(opts = {}) {
+    const tailLimit = Number(opts.tailLimit) || 220;
+    if (Array.isArray(opts.bars) && opts.bars.length) {
+      const idx = Number.isInteger(opts.barIdx) ? Math.min(opts.barIdx, opts.bars.length - 1) : opts.bars.length - 1;
+      const last = opts.bars[idx];
+      const t = Array.isArray(last) ? last[0] : (last?.time ?? last?.t);
+      return { bars: opts.bars, bar: last ? (Array.isArray(last) ? { time: t, close: last[4] } : last) : null, barIdx: idx, t0: opts.t0 ?? t };
+    }
+    if (typeof root.getVisibleRightBar === 'function') {
+      try {
+        const vis = root.getVisibleRightBar(tailLimit);
+        if (vis && Array.isArray(vis.bars) && vis.bars.length) {
+          return {
+            bars: vis.bars,
+            bar: vis.bar || vis.bars[vis.bars.length - 1],
+            barIdx: Number.isInteger(vis.barIdx) ? vis.barIdx : (vis.bars.length - 1),
+            t0: vis.t0 ?? vis.bar?.time ?? null,
+            sym: vis.sym,
+            tf: vis.tf,
+          };
+        }
+      } catch {}
+    }
+    if (typeof curBar !== 'function' || typeof prBars !== 'function') return { bars: [], bar: null, barIdx: -1, t0: null };
     const bar = curBar();
-    return bar ? { bars: prBars(-Infinity, bar.time), bar } : { bars: [], bar: null };
+    if (!bar) return { bars: [], bar: null, barIdx: -1, t0: null };
+    const bars = prBars(-Infinity, bar.time, { tailLimit });
+    return { bars, bar, barIdx: bars.length - 1, t0: bar.time };
   }
 
   // ==================== 小图：走势缩略图 / 权益曲线 ====================
@@ -779,20 +803,25 @@
       ${reminderHtml()}
       ${!ct.live.length ? `<div class="qb-alert">个人实盘只存在本机浏览器，定期导入币安 CSV/ZIP 会自动去重合并。<div class="qb-row" style="margin-top:6px"><label class="qb-btn sm primary">📥 导入币安 CSV/ZIP<input type="file" id="qbsSideImport" accept=".json,.csv,.zip" multiple hidden></label><button type="button" class="qb-btn sm" id="qbsSideAdd">+ 录入实盘</button></div></div>` : ''}
       <div class="qbs-side-box">
-        <div class="qb-row qb-between"><b style="font-size:13px">🔍 当前光标形态 RAG</b>
+        <div class="qb-row qb-between"><b style="font-size:13px">🪞 历史镜像（相似 K 线）</b>
           <div class="qb-seg" id="qbsSideDir">${[[0, '双向'], [1, '多'], [-1, '空']].map(([d, l]) => `<button type="button" data-d="${d}" class="${_sideRagDir === d ? 'active' : ''}">${l}</button>`).join('')}</div></div>
-        <button type="button" class="qb-btn wide" id="qbsSideMatch">⚡ 匹配当前主图 K 线</button>
-        ${!rag ? '<div class="qb-dim">停在主图任意 K 线上点击匹配，查看历史相似题的胜率与相关规则。</div>'
-          : !rag.matches.length ? `<div class="qb-dim">题库 ${rag.poolSize} 题中暂无相似度 ≥25% 的题目。</div>`
-          : `<div class="qb-row qb-between" style="background:var(--qb-well);padding:7px 9px;border-radius:7px;border:1px solid var(--qb-line)">
-              <span>相似胜率 <b class="${rag.summary.winRate >= 0.5 ? 'qb-up' : 'qb-down'}">${pct(rag.summary.winRate)}</b>（${rag.summary.wins}胜/${rag.summary.losses}负）</span>
-              <span>平均 <b class="${clr(rag.summary.avgR)}">${rag.summary.avgR != null ? signed(rag.summary.avgR) + 'R' : '—'}</b></span></div>
-            ${rel.length ? `<div class="qb-alert">📏 相关规则：${rel.slice(0, 3).map(r => `<b>${esc(r.label)}</b>（相似题中违反 ${r.n} 次）`).join('；')}</div>` : ''}
-            ${rag.matches.slice(0, 5).map((m, i) => `<div class="qbs-side-item">
-              <div class="qb-row qb-between"><span><b>${esc(m.case.sym)}</b> <span class="${m.case.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(m.case.dir)}</span> ${pathBadge(m.case)}</span><b class="qb-accent">${m.score}%</b></div>
-              <div class="qb-dim">${dt(m.case.opened, m.case.tf === '1D')} · <b class="${clr(m.case.pnl)}">${signed(m.case.pnl)}${m.case.source === 'live' ? 'U' : ''}</b></div>
-              <div class="qb-row" style="gap:5px"><button type="button" class="qb-btn sm primary" data-rd="${i}">🎯 主图盲练</button><button type="button" class="qb-btn sm" data-rr="${i}">📊 主图复盘</button></div>
-            </div>`).join('')}`}
+        <div class="qb-row" style="gap:6px">
+          <button type="button" class="qb-btn wide" id="qbsSideMatch">⚡ 匹配当前主图 K 线</button>
+          <button type="button" class="qb-btn primary" id="qbsSideMirrorOpen" title="展开右侧历史镜像抽屉同屏对照">同屏 ↗</button>
+        </div>
+        <div id="qbsSideMirrorHost">
+          ${!rag ? '<div class="qb-dim">停在主图任意 K 线上点击匹配，查看相似历史盘面的客观演化分布与同屏对照。</div>'
+            : !rag.matches.length ? `<div class="qb-dim">题库 ${rag.poolSize} 题中暂无相似度 ≥25% 的题目。</div>`
+            : `<div class="qb-row qb-between" style="background:var(--qb-well);padding:7px 9px;border-radius:7px;border:1px solid var(--qb-line)">
+                <span>参考比例 <b class="${rag.summary.winRate >= 0.5 ? 'qb-up' : 'qb-down'}">${pct(rag.summary.winRate)}</b>（${rag.summary.wins}盈/${rag.summary.losses}亏）</span>
+                <span>平均 <b class="${clr(rag.summary.avgR)}">${rag.summary.avgR != null ? signed(rag.summary.avgR) + 'R' : '—'}</b></span></div>
+              ${rel.length ? `<div class="qb-alert">📏 相关规则：${rel.slice(0, 3).map(r => `<b>${esc(r.label)}</b>（相似题中违反 ${r.n} 次）`).join('；')}</div>` : ''}
+              ${rag.matches.slice(0, 5).map((m, i) => `<div class="qbs-side-item">
+                <div class="qb-row qb-between"><span><b>${esc(m.case.sym)}</b> <span class="${m.case.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(m.case.dir)}</span> ${pathBadge(m.case)}</span><b class="qb-accent">${m.score}%</b></div>
+                <div class="qb-dim">${dt(m.case.opened, m.case.tf === '1D')} · <b class="${clr(m.case.pnl)}">${signed(m.case.pnl)}${m.case.source === 'live' ? 'U' : ''}</b></div>
+                <div class="qb-row" style="gap:5px"><button type="button" class="qb-btn sm primary" data-rd="${i}">🎯 主图盲练</button><button type="button" class="qb-btn sm" data-rr="${i}">📊 主图复盘</button></div>
+              </div>`).join('')}`}
+        </div>
       </div>
     </div>`;
     host.querySelectorAll('[data-go]').forEach(b => b.onclick = () => openStudio({ tab: b.dataset.go }));
@@ -807,13 +836,33 @@
     });
     host.querySelectorAll('#qbsSideDir button').forEach(b => b.onclick = () => { _sideRagDir = Number(b.dataset.d); runSideRag(); });
     document.getElementById('qbsSideMatch').onclick = runSideRag;
+    document.getElementById('qbsSideMirrorOpen')?.addEventListener('click', () => openRag({ dir: _sideRagDir }));
     host.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => launchMainPractice(rag.matches[+b.dataset.rd].case));
     host.querySelectorAll('[data-rr]').forEach(b => b.onclick = () => launchMainReplay(rag.matches[+b.dataset.rr].case));
   }
-  function runSideRag() {
-    const { bars, bar } = getCurrentQueryBars();
-    if (!bar || bars.length < 6) { root.showToast?.('⚠ 当前图表 K 线不足', 'warn'); return; }
-    _sideRagRes = Qc().searchSimilar(bars, [...cases.values()], { dir: _sideRagDir, topK: 6, minScore: 25, progress, excludeSym: typeof currentSym !== 'undefined' ? currentSym : null, excludeTs: bar.time, featureCache: featCache, onlyApproved: true });
+  async function runSideRag() {
+    const q = getCurrentQueryBars();
+    if (!q.bar || q.bars.length < 6) { root.showToast?.('⚠ 当前图表 K 线不足', 'warn'); return; }
+    const mirrorHost = document.getElementById('qbsSideMirrorHost');
+    if (root.MirrorDrawer?.renderInlinePanel && mirrorHost) {
+      const blind = typeof trLocked === 'function' && trLocked();
+      const revealed = typeof TR !== 'undefined' && TR.active && !!TR.revealed;
+      await root.MirrorDrawer.renderInlinePanel(mirrorHost, {
+        mode: (typeof TR !== 'undefined' && TR.active) ? 'practice' : 'main',
+        sym: q.sym || (typeof currentSym !== 'undefined' ? currentSym : ''),
+        tf: q.tf || (typeof activeTF !== 'undefined' ? activeTF : '1D'),
+        bars: q.bars,
+        barIdx: q.barIdx,
+        t0: q.t0,
+        dir: _sideRagDir,
+        blind,
+        revealed,
+        sessionId: (typeof TR !== 'undefined' && TR.active) ? (TR.archiveId ?? null) : null,
+        topK: 4,
+      });
+      return;
+    }
+    _sideRagRes = Qc().searchSimilar(q.bars, [...cases.values()], { dir: _sideRagDir, topK: 6, minScore: 25, progress, excludeSym: typeof currentSym !== 'undefined' ? currentSym : null, excludeTs: q.bar.time, featureCache: featCache, onlyApproved: true });
     renderSideTab();
   }
   function relatedRules(matches = []) {
@@ -1380,18 +1429,39 @@
       renderLedger();
     };
 
-    // 相似历史题
-    const res = Q.searchSimilar(Q.extractEntryBars(c), [...cases.values()], { dir: c.dir, topK: 4, minScore: 25, progress, excludeId: c.id, featureCache: featCache, onlyApproved: true });
+    // 入场前历史镜像对照（统一走 MirrorDrawer.renderInlinePanel / RetrievalCore）
     const sim = document.getElementById('dSim');
-    if (sim && res.matches.length) sim.innerHTML = `<div class="qbs-panel"><h3>入场前相似的历史题 <small class="qb-dim">只比较入场前盘面 · 相似胜率 ${pct(res.summary.winRate)}</small></h3>
-      <div class="qb-cards">${res.matches.map((m, i) => `<div class="qb-card">
-        <div class="qb-row qb-between"><span><b>${esc(m.case.sym)}</b> <span class="${m.case.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(m.case.dir)}</span> ${pathBadge(m.case)}</span><b class="qb-score">${m.score}%</b></div>
-        <div class="qb-dim">${dt(m.case.opened, m.case.tf === '1D')} · <b class="${clr(m.case.pnl)}">${signed(m.case.pnl)}</b></div>
-        <div class="qb-row" style="gap:5px">${m.reasons.slice(0, 3).map(x => `<span class="qb-pill dim">${esc(x)}</span>`).join('')}</div>
-        <div class="qb-row"><button type="button" class="qb-btn sm primary" data-sd="${i}">🎯 主图盲练</button><button type="button" class="qb-btn sm" data-sr="${i}">📊 主图复盘</button></div>
-      </div>`).join('')}</div></div>`;
-    sim?.querySelectorAll('[data-sd]').forEach(b => b.onclick = () => launchMainPractice(res.matches[+b.dataset.sd].case));
-    sim?.querySelectorAll('[data-sr]').forEach(b => b.onclick = () => launchMainReplay(res.matches[+b.dataset.sr].case));
+    if (sim) {
+      const entryBars = Q.extractEntryBars(c);
+      if (root.MirrorDrawer?.renderInlinePanel && entryBars.length >= 6) {
+        sim.innerHTML = '<div class="qbs-panel" id="dSimMirrorHost"></div>';
+        root.MirrorDrawer.renderInlinePanel(sim.querySelector('#dSimMirrorHost'), {
+          mode: 'holding',
+          sym: c.sym,
+          tf: c.tf || '1D',
+          bars: entryBars,
+          t0: c.opened,
+          dir: c.dir,
+          excludeId: c.id,
+          blind: false,
+          revealed: true,
+          topK: 4,
+        });
+      } else {
+        const res = Q.searchSimilar(entryBars, [...cases.values()], { dir: c.dir, topK: 4, minScore: 25, progress, excludeId: c.id, featureCache: featCache, onlyApproved: true });
+        if (res.matches.length) {
+          sim.innerHTML = `<div class="qbs-panel"><h3>入场前相似的历史题 <small class="qb-dim">只比较入场前盘面</small></h3>
+            <div class="qb-cards">${res.matches.map((m, i) => `<div class="qb-card">
+              <div class="qb-row qb-between"><span><b>${esc(m.case.sym)}</b> <span class="${m.case.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(m.case.dir)}</span> ${pathBadge(m.case)}</span><b class="qb-score">${m.score}%</b></div>
+              <div class="qb-dim">${dt(m.case.opened, m.case.tf === '1D')} · <b class="${clr(m.case.pnl)}">${signed(m.case.pnl)}</b></div>
+              <div class="qb-row" style="gap:5px">${m.reasons.slice(0, 3).map(x => `<span class="qb-pill dim">${esc(x)}</span>`).join('')}</div>
+              <div class="qb-row"><button type="button" class="qb-btn sm primary" data-sd="${i}">🎯 主图盲练</button><button type="button" class="qb-btn sm" data-sr="${i}">📊 主图复盘</button></div>
+            </div>`).join('')}</div></div>`;
+          sim.querySelectorAll('[data-sd]').forEach(b => b.onclick = () => launchMainPractice(res.matches[+b.dataset.sd].case));
+          sim.querySelectorAll('[data-sr]').forEach(b => b.onclick = () => launchMainReplay(res.matches[+b.dataset.sr].case));
+        }
+      }
+    }
   }
 
   // ==================== 四、收件箱 ====================
@@ -1595,7 +1665,8 @@
         </div>
         <div style="margin-top:10px">${hasBars(c) ? thumbSvg(c, p) : `<div class="qb-alert" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>☁ 旧版加密盲测记录未附带 K 线快照，可补拉 K 线以查看走势缩略图并生成训练题。</span><button type="button" class="qb-btn sm primary" id="ibHydrate">☁ 补拉 K 线</button></div>`}</div>
         <div class="qb-dim" style="margin-top:5px">${esc(pt.problem)} · 入场前：${esc(f?.envKey || '—')}${f?.allLabels?.length ? ' · ' + f.allLabels.map(esc).join('、') : ''}</div>
-        ${top ? `<div class="${dup ? 'qb-alert' : 'qb-dim'}" style="margin-top:8px">${dup ? '⚠ 可能重复：' : '题库已有相似题：'}${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)} · 入场前相似 ${top.score}% · ${esc(Q.classifyPath(pathOf(top.case)).label)}</div>` : ''}
+        ${top ? `<div class="${dup ? 'qb-alert' : 'qb-dim'}" style="margin-top:8px">${dup ? '⚠ 可能重复：' : '题库已有相似题：'}${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)} · ${esc(Q.classifyPath(pathOf(top.case)).label)}</div>` : ''}
+        <div id="ibMirrorHost" style="margin-top:10px"></div>
       </div>
       <div class="qbs-panel">
         <div class="qb-row qb-between">
@@ -1639,6 +1710,22 @@
         </div>
       </div>`;
     box.querySelectorAll('[data-ik]').forEach(b => b.onclick = () => { kinds.has(b.dataset.ik) ? kinds.delete(b.dataset.ik) : kinds.add(b.dataset.ik); b.classList.toggle('on'); });
+    const ibMirrorHost = document.getElementById('ibMirrorHost');
+    if (ibMirrorHost && hasB && root.MirrorDrawer?.renderInlinePanel) {
+      root.MirrorDrawer.renderInlinePanel(ibMirrorHost, {
+        mode: 'inbox',
+        sym: c.sym,
+        tf: c.tf || '1D',
+        bars: Q.extractEntryBars(c),
+        t0: c.opened,
+        dir: c.dir,
+        excludeId: c.id,
+        sessionId: c.sessionId ?? null,
+        blind: false,
+        revealed: true,
+        topK: 2,
+      });
+    }
     document.getElementById('ibRetag')?.addEventListener('click', () => openInboxRetag(c));
     const tagBox = document.getElementById('ibTagBox');
     tagBox?.addEventListener('click', () => openInboxRetag(c));
@@ -2387,11 +2474,37 @@
     const Q = Qc();
     if (opts.dir != null) _ragState.dir = opts.dir;
     else if (typeof QO !== 'undefined' && QO.open) _ragState.dir = QO.side === '空' ? -1 : 1;
-    const { bars, bar } = getCurrentQueryBars();
+
+    const q = getCurrentQueryBars(opts);
+    const blind = opts.blind !== undefined ? !!opts.blind : (typeof trLocked === 'function' && trLocked());
+    const revealed = opts.revealed !== undefined ? !!opts.revealed : (typeof TR !== 'undefined' && TR.active && !!TR.revealed);
+
+    // 优先委托统一「历史镜像」同屏对照抽屉（零主图破坏、6 源索引、盲测门禁与单实例 LWC 对照）
+    if (root.MirrorDrawer?.open) {
+      await syncStore();
+      await ensureLogic();
+      return root.MirrorDrawer.open({
+        mode: opts.mode || ((typeof TR !== 'undefined' && TR.active) ? 'practice' : 'main'),
+        sym: opts.sym || q.sym || (typeof currentSym !== 'undefined' ? currentSym : ''),
+        tf: opts.tf || q.tf || (typeof activeTF !== 'undefined' ? activeTF : '1D'),
+        bars: q.bars,
+        barIdx: q.barIdx,
+        t0: q.t0,
+        dir: _ragState.dir,
+        blind,
+        revealed,
+        decisionCommitted: opts.decisionCommitted,
+        sessionId: opts.sessionId ?? ((typeof TR !== 'undefined' && TR.active) ? (TR.archiveId ?? null) : null),
+        lockedTags: opts.lockedTags,
+        tagRefs: opts.tagRefs,
+        autoRun: opts.autoRun !== false,
+      });
+    }
+
+    const { bars, bar } = q;
     if (!bar || bars.length < 6) { root.showToast?.('⚠ 当前图表 K 线不足（至少 6 根）', 'warn'); return; }
-    const blind = typeof trLocked === 'function' && trLocked();
     const symName = blind ? '盲测当前盘面' : (typeof DATA !== 'undefined' ? `${DATA.meta.symbol} · ${typeof activeTF !== 'undefined' ? activeTF : ''}` : '当前图表');
-    mountModal(`🔍 相似历史题 <span class="qb-pill">${esc(symName)}</span>`, '<div class="qb-dim">匹配中…</div>');
+    mountModal(`🪞 历史镜像 <span class="qb-pill">${esc(symName)}</span>`, '<div class="qb-dim">匹配中…</div>');
     await syncStore(); await ensureLogic();
     const render = () => {
       const res = Q.searchSimilar(bars, [...cases.values()], { dir: _ragState.dir, source: _ragState.source, topK: 8, minScore: 25, progress, excludeSym: typeof currentSym !== 'undefined' ? currentSym : null, excludeTs: bar.time, featureCache: featCache, onlyApproved: true });
@@ -2406,7 +2519,7 @@
         ${blind ? '' : reminderHtml()}
         ${qf ? `<div class="qb-row" style="background:var(--qb-well2);border:1px solid var(--qb-line);border-radius:9px;padding:8px 11px"><span class="qb-dim">当前盘面：</span><span class="qb-pill">${esc(qf.envKey)}</span>${qf.structTags.map(t => `<span class="qb-pill dim">${esc(t)}</span>`).join('')}${qf.allLabels.map(t => `<span class="qb-pill up">${esc(t)}</span>`).join('')}</div>` : ''}
         ${res.matches.length ? `
-          <div class="qb-stats">${kpi('匹配 / 题库', `${s.total} / ${res.poolSize}`)}${kpi('相似胜率', pct(s.winRate), s.winRate >= 0.5 ? 'qb-up' : 'qb-down')}${kpi('胜 / 负', `${s.wins} / ${s.losses}`)}${kpi('平均 R', s.avgR != null ? signed(s.avgR) + 'R' : '—', clr(s.avgR))}</div>
+          <div class="qb-stats">${kpi('匹配 / 题库', `${s.total} / ${res.poolSize}`)}${kpi('参考比例', pct(s.winRate), s.winRate >= 0.5 ? 'qb-up' : 'qb-down')}${kpi('盈 / 亏', `${s.wins} / ${s.losses}`)}${kpi('平均 R', s.avgR != null ? signed(s.avgR) + 'R' : '—', clr(s.avgR))}</div>
           ${rel.length ? `<div class="qb-alert">📏 相关规则：${rel.slice(0, 4).map(r => `<b>${esc(r.label)}</b>（相似题中违反 ${r.n} 次）`).join('；')}</div>` : ''}
           <div class="qb-cards">${res.matches.map((m, i) => {
             const c = m.case, meta = noteOf(c), lsn = meta.reflection?.nextAction || meta.text || c.question || '';
@@ -2432,7 +2545,7 @@
 
   // ==================== 键盘 ====================
   document.addEventListener('keydown', e => {
-    if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
+    if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.() || root.MirrorDrawer?.isOpen?.()) return;
     if (e.key === 'Escape') {
       if (document.getElementById('qbankModalBackdrop')) { closeModal(); e.stopPropagation(); return; }
       if (S.open) { closeStudio(); e.stopPropagation(); }
@@ -2470,7 +2583,7 @@
   });
 
   async function importExternalCase(payload) {
-    await ensureLoaded();
+    await syncStore();
     const H = Hc();
     const item = H.normalize(payload, { allowNoBars: !(payload?.bars?.length || payload?.minutes?.length) });
     await dbPut([item]).catch(() => {});
@@ -2481,6 +2594,7 @@
     ensureAutoQuestions();
     refreshQuestionsFor(item);
     updateGlobalBadges();
+    root.CaseIndex?.rebuild?.().catch?.(() => {});
     return item;
   }
 

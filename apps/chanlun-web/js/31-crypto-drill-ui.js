@@ -2266,6 +2266,95 @@
     if (ST.qo.open) qoDrawLines();
     if (ST.drawerOpen) renderDrawer();
     scheduleDraftSave();
+    _refreshCryptoMirror();
+  }
+
+  function _buildCryptoMirrorCtx() {
+    if (!ST.drill || !ST.lastFrame) return null;
+    const sym = ST.focusSym || ST.symbols[0];
+    let fs = ST.lastFrame.perSym?.[sym];
+    if (!fs) return null;
+    const tf = ST.tf || ST.drill.baseTf || '1H';
+    const TAIL = 220;
+    const bars = [];
+    const pushBar = b => {
+      if (!b || !Number.isFinite(b.time) || !(b.close > 0)) return;
+      bars.push([b.time, b.open, b.high, b.low, b.close, Number.isFinite(b.volume) ? b.volume : 0]);
+    };
+
+    if (Array.isArray(fs.causalBars) && fs.causalBars.length >= 4) {
+      const start = Math.max(0, fs.causalBars.length - TAIL);
+      for (let i = start; i < fs.causalBars.length; i++) pushBar(fs.causalBars[i]);
+    } else if (Array.isArray(fs.candles) && fs.candles.length >= 4) {
+      const start = Math.max(0, fs.candles.length - TAIL);
+      for (let i = start; i < fs.candles.length; i++) pushBar(fs.candles[i]);
+    } else if (fs.incInfo?.cache?.clean && Number.isFinite(fs.incInfo.closedCount)) {
+      // 增量帧 tailOnly: true 时从严格因果缓存 clean[0..closedCount-1] + formingBar 切片，绝不触碰未来 K 线
+      const clean = fs.incInfo.cache.clean;
+      const closedCount = Math.min(clean.length, Math.max(0, fs.incInfo.closedCount));
+      const forming = fs.incInfo.formingBar || null;
+      const wantClosed = forming ? (TAIL - 1) : TAIL;
+      const start = Math.max(0, closedCount - wantClosed);
+      for (let i = start; i < closedCount; i++) pushBar(clean[i]);
+      if (forming) pushBar(forming);
+    } else if (typeof C === 'function' && typeof C()?.buildMultiTfCausalFrame === 'function') {
+      // skippedFull 等兜底场景：按当前 cursorEndSec 重新构造严格因果全帧
+      const rebuilt = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
+        viewTf: tf,
+        visibleSymbols: [sym],
+        includeMa: false,
+        includeMacd: false,
+        includeSpark: false,
+        showDailyCtx: !!ST.showDailyCtx,
+        tailOnly: false,
+      });
+      const rfs = rebuilt?.perSym?.[sym];
+      const src = (Array.isArray(rfs?.causalBars) && rfs.causalBars.length) ? rfs.causalBars : (rfs?.candles || []);
+      const start = Math.max(0, src.length - TAIL);
+      for (let i = start; i < src.length; i++) pushBar(src[i]);
+      if (rfs) fs = rfs;
+    }
+
+    if (bars.length < 4) return null;
+    const lastBar = bars[bars.length - 1];
+    const isBlind = ST.mode === 'blind' && !ST.revealed;
+    return {
+      mode: 'crypto',
+      sym,
+      tf,
+      bars,
+      barIdx: bars.length - 1,
+      t0: fs.curBar?.time ?? lastBar[0],
+      blind: isBlind,
+      revealed: !isBlind,
+      dailyCtx: fs.dailyCtx || null,
+      rs20: Number.isFinite(fs.rsVsAnchor) ? fs.rsVsAnchor : null,
+      sessionId: ST.archivedId || ST.startWallTs || null,
+      sessionStart: Number.isFinite(ST.drill.startEndSec) ? ST.drill.startEndSec - ST.drill.baseTfSec : null,
+      decisionCommitted: !!(ST.portfolio && (ST.portfolio.positions.length > 0 || ST.portfolio.closedTrades.length > 0)),
+      autoRun: true,
+    };
+  }
+
+  function _refreshCryptoMirror() {
+    if (!ST.open || !root.MirrorDrawer?.isOpen?.()) return;
+    const ctx = _buildCryptoMirrorCtx();
+    if (ctx) root.MirrorDrawer.refresh(ctx);
+  }
+
+  async function openCryptoMirror() {
+    const ctx = _buildCryptoMirrorCtx();
+    if (!ctx) {
+      root.showToast?.('⚠ 请先开始一局加密复盘后再打开历史镜像', 'warn', 2200);
+      return;
+    }
+    try {
+      if (typeof root.LazyFeatures?.ensure === 'function') await root.LazyFeatures.ensure('qbank');
+      if (typeof root.MirrorDrawer?.openFromCryptoDrill === 'function') root.MirrorDrawer.openFromCryptoDrill(ctx);
+      else root.MirrorDrawer?.open?.(ctx);
+    } catch (e) {
+      root.showToast?.(`⚠ 历史镜像加载失败：${e?.message || e}`, 'warn', 2400);
+    }
   }
 
   function applyThemeToCharts() {
@@ -2474,6 +2563,7 @@
         ${countAllDrawings() > 0 ? tile('cleardraw', '🗑', `清线 (${countAllDrawings()})`, { danger: true }) : ''}
         ${ST.mode === 'free' && d ? tile('extend', '➕', '续载+200根') : ''}
         ${tile('history', '📊', `战绩 (${getCryptoHistory().length})`)}
+        ${tile('mirror', '🪞', '历史镜像', { disabled: !d })}
         ${tile('coverage', '◷', '历史覆盖')}
         ${ST.mode === 'blind' && d && !ST.revealed ? tile('reveal', '👁', '提前揭示') : ''}
         ${ST.mode === 'blind' && d && !ST.revealed ? tile('quit', '🏳', '放弃换题', { danger: true }) : ''}
@@ -2710,6 +2800,7 @@
     }
     if (changed) syncQuickOrderSym(sym);
     renderTransport();
+    if (changed) _refreshCryptoMirror();
   }
 
   function swapDualPane(slotSym) {
@@ -4116,6 +4207,15 @@
     savePrefs();
     qoClose();
     renderFrame({ fitMode: 'none' });
+    try {
+      root.MirrorDrawer?.notifyDecisionCommit?.({
+        decision: ST.qo.side === '空' ? 'short' : 'long',
+        sym,
+        tf: ST.tf || ST.drill.baseTf,
+        t0: fs.curBar.time,
+        mode: 'crypto',
+      });
+    } catch {}
     root.showToast?.(`✓ 已${ST.qo.side} ${displaySymLabel(sym)} @ ${fmtPx(entry, prec)} · ${lev}x`, 'ok', 2000);
   }
 
@@ -4575,6 +4675,15 @@
       for (const s of ST.lastFrame.symbols) prices[s] = ST.lastFrame.perSym[s]?.curBar?.close;
       ST.portfolio.recordCurve(step, prices);
       renderFrame({ fitMode: 'none' });
+      try {
+        root.MirrorDrawer?.notifyDecisionCommit?.({
+          decision: p.side === '空' ? 'short' : 'long',
+          sym: p.sym,
+          tf: ST.tf || ST.drill.baseTf,
+          t0: fs.curBar.time,
+          mode: 'crypto',
+        });
+      } catch {}
       root.showToast?.(`✓ ${displaySymLabel(p.sym)} ${ratio < 1 ? `减仓 ${Math.round(ratio * 100)}%` : '全平'} ${fmtU(res.trade.pnl_u)}`, res.trade.pnl_u >= 0 ? 'ok' : 'warn', 2200);
     }
   }
@@ -5433,6 +5542,7 @@
               <button type="button" class="cd-btn" id="cdSyncZoomBtn" title="多图同步缩放/平移开关">同步</button>
               <button type="button" class="cd-btn" id="cdWeekendBtn" title="周末低流动性区间高亮提醒（北京时间 周六 10:00 – 周一 16:00）">周末</button>
               <button type="button" class="cd-btn" id="cdAnonBtn" title="盲测时将 BTC/ETH/SOL 匿名为品种 A/B/C">匿名</button>
+              <button type="button" class="cd-btn" id="cdMirrorBtn" title="打开历史镜像：同屏对照当前 K 线相似历史案例">🪞 镜像</button>
             </span>
             <button type="button" class="cov-pill is-zero" id="cdCovPill" title="加密小周期历史复盘覆盖率 · 点击打开时光图谱">0%</button>
             <button type="button" class="cd-btn" id="cdHistBtn" title="查看加密小周期历史战绩与回看">📊 战绩</button>
@@ -5649,6 +5759,10 @@
     document.getElementById('cdAnonBtn')?.addEventListener('click', () => {
       ST.anonSyms = !ST.anonSyms; savePrefs(); renderHeader(); renderFrame({ fitMode: 'none' });
     });
+    document.getElementById('cdMirrorBtn')?.addEventListener('click', () => {
+      if (ST.isCompact) closeMobSheets();
+      openCryptoMirror();
+    });
     document.getElementById('cdCovPill')?.addEventListener('click', () => {
       if (ST.isCompact) closeMobSheets();
       root.CoverageUI?.openAtlas?.({ tab: 'crypto', cryptoTf: ST.tf });
@@ -5762,6 +5876,7 @@
       if (act === 'play') togglePlay();
       else if (act === 'positions') { ST.drawerTab = 'positions'; ST.drawerOpen = true; renderDrawer(); }
       else if (act === 'history') { ST.drawerTab = 'history'; ST.drawerOpen = true; renderDrawer(); }
+      else if (act === 'mirror') openCryptoMirror();
       else if (act === 'coverage') root.CoverageUI?.openAtlas?.({ tab: 'crypto', cryptoTf: ST.tf });
       else if (act === 'be') quickBeAll();
       else if (act === 'signal') toggleMark('signal');
@@ -5825,6 +5940,7 @@
     saveBlindDraft();
     qoClose();
     closeMobSheets();
+    if (root.MirrorDrawer?.isOpen?.()) root.MirrorDrawer.close();
     if (ST.abortCtrl) { try { ST.abortCtrl.abort(); } catch {} ST.abortCtrl = null; }
     ST.open = false;
     const modal = document.getElementById('cryptoDrillModal');

@@ -16,6 +16,13 @@ const FIELDS={
 };
 const ANCHORS={adjustStart:'调整开始K线',adjustEnd:'调整结束K线',referencePeak:'参照高点K线',earlierEntry:'此前更好买点K线',advanceLow:'前段上涨起点K线',advancePeak:'前段上涨终点K线'};
 const stamp=(bar,tf)=>new Date(bar.time*1000).toISOString().slice(0,(tf==='1D'||tf==='1W')?10:16).replace('T',' ');
+const _reg=()=>root.TagRegistry||(typeof TagRegistry!=='undefined'?TagRegistry:null)||(typeof require==='function'?(()=>{try{return require('./06-tag-registry.js');}catch{return null;}})():null);
+function deriveTagRefs(a={},decision=null){
+ const reg=_reg();
+ if(!reg||!a||typeof a!=='object')return [];
+ const refs=reg.extractRecordRefs({d:decision,assessment:a},{includeAutoExit:false});
+ return refs.map(r=>({id:r.id,facet:r.facet,label:r.label,...(r.attrs&&Object.keys(r.attrs).length?{attrs:{...r.attrs}}:{})}));
+}
 function inspect(a={},cs=[],i,tf){
  const errors=[];const anchors={};
  for(const [key,[name,...options]]of Object.entries(FIELDS)){
@@ -56,7 +63,8 @@ function inspect(a={},cs=[],i,tf){
  }
  if(anchors.referencePeak){const h=anchors.referencePeak.high;derived.drawdownFromReferencePeak=h>0?1-cs[i].close/h:null;}
  if(box.boxHigh!==undefined&&box.boxLow!==undefined){derived.boxWidthPct=(box.boxHigh-box.boxLow)/box.boxLow;derived.signalBoxPosition=(cs[i].close-box.boxLow)/(box.boxHigh-box.boxLow);}
- return {errors,evidence:{schema:VERSION,valid:errors.length===0,validationErrors:[...errors],signalTime:cs[i]?.time,timeframe:tf,timeBasis:'UTC',anchors,box,derived}};
+ const tagRefs=deriveTagRefs(a);
+ return {errors,evidence:{schema:VERSION,valid:errors.length===0,validationErrors:[...errors],signalTime:cs[i]?.time,timeframe:tf,timeBasis:'UTC',anchors,box,derived,...(tagRefs.length?{tagRefs}:{})}};
 }
-const api={VERSION,FIELDS,ANCHORS,stamp,inspect};root.AnnotationForm=api;if(typeof module!=='undefined')module.exports=api;
+const api={VERSION,FIELDS,ANCHORS,stamp,inspect,deriveTagRefs};root.AnnotationForm=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

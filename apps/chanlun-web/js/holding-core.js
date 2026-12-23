@@ -10,10 +10,15 @@ function validBars(bars, interval = null){
 }
 function groupBars(minutes, intervalSec){
   const bars = [];
-  for(const [t,o,h,l,c] of minutes){
+  for(const row of minutes){
+    const t = row[0], o = row[1], h = row[2], l = row[3], c = row[4], v = row[5];
+    const hasV = Number.isFinite(v) && v >= 0;
     const bucket = Math.floor(t/intervalSec)*intervalSec, b = bars.at(-1);
-    if(!b || b[0] !== bucket) bars.push([bucket,o,h,l,c]);
-    else { b[2] = Math.max(b[2],h); b[3] = Math.min(b[3],l); b[4] = c; }
+    if(!b || b[0] !== bucket) bars.push(hasV ? [bucket,o,h,l,c,v] : [bucket,o,h,l,c]);
+    else {
+      b[2] = Math.max(b[2],h); b[3] = Math.min(b[3],l); b[4] = c;
+      if(hasV) b[5] = (Number.isFinite(b[5]) ? b[5] : 0) + v;
+    }
   }
   return bars;
 }
@@ -64,6 +69,35 @@ function _nearestBarIdx(bars, ts){
   if(hit >= 0) return hit;
   return ts >= bars[0][0] - 86400 ? 0 : -1;
 }
+const _REGIME9_FALLBACK = {
+  '上涨趋势': { rgPre: 'up', rgPost: 'up' },
+  '上涨转震荡': { rgPre: 'up', rgPost: 'flat' },
+  '上涨转下跌': { rgPre: 'up', rgPost: 'down' },
+  '震荡趋势': { rgPre: 'flat', rgPost: 'flat' },
+  '振荡趋势': { rgPre: 'flat', rgPost: 'flat' },
+  '震荡转上涨': { rgPre: 'flat', rgPost: 'up' },
+  '震荡转下跌': { rgPre: 'flat', rgPost: 'down' },
+  '下跌趋势': { rgPre: 'down', rgPost: 'down' },
+  '下跌转震荡': { rgPre: 'down', rgPost: 'flat' },
+  '下跌转上涨': { rgPre: 'down', rgPost: 'up' },
+};
+function _splitRegime9(raw){
+  const s = String(raw || '').trim();
+  if(!s) return null;
+  const reg = root.TagRegistry || (typeof require === 'function' ? (() => { try { return require('./06-tag-registry.js'); } catch { return null; } })() : null);
+  if(reg && typeof reg.splitRegime9 === 'function'){
+    const out = reg.splitRegime9(s);
+    if(out) return out;
+  }
+  const hit = _REGIME9_FALLBACK[s];
+  if(!hit) return null;
+  const norm = s === '振荡趋势' ? '震荡趋势' : s;
+  return { transition: norm, rgPre: hit.rgPre, rgPost: hit.rgPost, preId: 'rg.pre:' + hit.rgPre, postId: 'rg.post:' + hit.rgPost };
+}
+function _copyBarPreserveVol(b){
+  if(!Array.isArray(b)) return b;
+  return (b.length >= 6 && Number.isFinite(b[5]) && b[5] >= 0) ? b.slice(0, 6) : b.slice(0, 5);
+}
 function fromSessions(sessions){
   const result = [];
   for(const s of sessions || []){
@@ -71,7 +105,14 @@ function fromSessions(sessions){
     const isCrypto = s.mode === 'crypto_intraday';
     const hasSingleBars = validBars(s.research?.bars);
     const barsBySym = s.research?.barsBySym && typeof s.research.barsBySym === 'object' ? s.research.barsBySym : null;
-    if(!hasSingleBars && !barsBySym && !isCrypto) continue;
+    const hasStub = !!(s.research?.featureStub && typeof s.research.featureStub === 'object');
+    if(!hasSingleBars && !barsBySym && !isCrypto && !hasStub) continue;
+    const regSplit = _splitRegime9(s.regimeTag);
+    const regimeTag = regSplit ? regSplit.transition : '';
+    const regimePre = regSplit ? regSplit.rgPre : null;
+    const regimePost = regSplit ? regSplit.rgPost : null;
+    const sessionStart = Number.isFinite(Number(s.startTs)) ? Number(s.startTs) : (hasSingleBars ? s.research.bars[0][0] : null);
+    const sessionEnd = Number.isFinite(Number(s.endTs)) ? Number(s.endTs) : (hasSingleBars ? s.research.bars.at(-1)[0] : null);
     const groups = new Map();
     for(const t of s.trades || []){
       if(t.pid == null) continue;
@@ -129,6 +170,7 @@ function fromSessions(sessions){
         for(let k = rows.length - 1; k >= 0; k--){ const xt = readExit(rows[k]); if(xt.length){ exitTags = xt; break; } }
       }
       const marketTags = Array.isArray(t.tags?.market) ? dedupeTags(t.tags.market) : [];
+      const tagRefs = Array.isArray(refLeg?.tagRefs) ? refLeg.tagRefs.slice() : undefined;
       const reviewNote = bestReview?.note ? String(bestReview.note).trim().slice(0, 300) : '';
       const reviewUpdatedAt = Number(bestReview?.updatedAt) || 0;
       const posKey = t.pos_key
@@ -148,6 +190,15 @@ function fromSessions(sessions){
       for(const r of rows){
         if(validPrice(r.exit_price) && Number.isFinite(r.exit_ts)) rawLegs.push({t:Math.round(r.exit_ts),price:r.exit_price,role:r.partial?'减':'平'});
       }
+      const tradeStub = s.research?.featureStub?.byTrade?.[posKey] || s.research?.featureStub?.byTrade?.[key] || s.research?.featureStub?.session || null;
+      const commonExtras = {
+        regimeTag, regimePre, regimePost,
+        sessionStart: srcBars ? srcBars[0][0] : sessionStart,
+        sessionEnd: srcBars ? srcBars.at(-1)[0] : sessionEnd,
+        sessionFlag: !!s.flag,
+        ...(tagRefs ? { tagRefs } : {}),
+        ...(tradeStub ? { featureStub: tradeStub } : {}),
+      };
       if(srcBars){
         let i = srcBars.findIndex(b=>b[0]===rawOpenTs);
         let j = srcBars.findIndex(b=>b[0]===rawCloseTs);
@@ -163,22 +214,71 @@ function fromSessions(sessions){
           flagged:!!s.flag,drill:s.drill||'',entryTags,exitTags,marketTags,reviewNote,reviewUpdatedAt,
           exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
           legs,tag:isCrypto?'加密盲测':'历史练习',cryptoDrill:isCrypto,
-          note,
-          bars:srcBars.slice(Math.max(0,i-130),Math.max(i+61,j+8)).map(b=>b.slice(0,5))}));
-      } else if(isCrypto){
+          note,...commonExtras,
+          bars:srcBars.slice(Math.max(0,i-150),Math.max(i+61,j+8)).map(_copyBarPreserveVol)}));
+      } else if(isCrypto || hasStub){
         const legs = rawLegs.map(l=>({...l, t: Math.min(rawCloseTs, Math.max(rawOpenTs, l.t))}));
         result.push(normalize({source:'practice',id:'pr-'+s.id+'-'+key,sessionId:s.id,pid:t.pid,posKey,tradeIds,sym,tf,
           opened:rawOpenTs,closed:rawCloseTs,rawOpened:rawOpenTs,avg:avgPx,exit:exitPx,
           dir:t.side==='多'?1:-1,stop:stopVal,plan,pnl,rFinal,maxR,
           flagged:!!s.flag,drill:s.drill||'',entryTags,exitTags,marketTags,reviewNote,reviewUpdatedAt,
           exitReason,sessionDd:Number.isFinite(s.ddActual)?s.ddActual:null,
-          legs,tag:'加密盲测',cryptoDrill:true,barsStatus:'none',
-          note,
+          legs,tag:isCrypto?'加密盲测':'历史练习',cryptoDrill:isCrypto,barsStatus:'none',
+          note,...commonExtras,
           bars:[]}, { allowNoBars: true }));
       }
     }
   }
   return result;
+}
+function fromSessionDecisions(sessions){
+  const out = [];
+  for(const s of sessions || []){
+    if(!s || !['完成','爆仓'].includes(s.cond) || !s.research || !Array.isArray(s.research.decisions)) continue;
+    const srcBars = validBars(s.research.bars) ? s.research.bars : null;
+    const regSplit = _splitRegime9(s.regimeTag);
+    const regimeTag = regSplit ? regSplit.transition : '';
+    const regimePre = regSplit ? regSplit.rgPre : null;
+    const regimePost = regSplit ? regSplit.rgPost : null;
+    const sessionStart = Number.isFinite(Number(s.startTs)) ? Number(s.startTs) : (srcBars ? srcBars[0][0] : null);
+    const sessionEnd = Number.isFinite(Number(s.endTs)) ? Number(s.endTs) : (srcBars ? srcBars.at(-1)[0] : null);
+    for(const d of s.research.decisions){
+      if(!d || !['wait','skip','unsure'].includes(d.choice) || !Number.isFinite(d.barTime)) continue;
+      const sym = String(s.sym || '').trim();
+      const tf = String(s.tf || '1D').trim();
+      if(!sym) continue;
+      const i = srcBars ? srcBars.findIndex(b => b[0] === d.barTime) : -1;
+      const bars = (srcBars && i >= 3)
+        ? srcBars.slice(Math.max(0, i - 150), Math.min(srcBars.length, i + 62)).map(_copyBarPreserveVol)
+        : [];
+      const decStub = s.research?.featureStub?.byDecision?.[d.id] || null;
+      out.push({
+        id: 'dec-' + s.id + '-' + String(d.id || d.barTime),
+        source: 'practice_decision',
+        choice: d.choice === 'unsure' ? 'skip' : d.choice,
+        sessionId: s.id,
+        sym, tf,
+        t0: d.barTime,
+        dir: d.side === '空' ? -1 : 1,
+        entryPx: Number(d.reference?.price) || (srcBars && i >= 0 ? srcBars[i][4] : null),
+        stop: Number(d.reference?.stop) || null,
+        reason: d.reason || '',
+        reasonTag: d.reasonTag || '',
+        note: [d.reason, d.condition ? '等:' + d.condition : '', d.note].filter(Boolean).join(' · '),
+        entryTags: Array.isArray(d.tags?.entry) ? d.tags.entry.slice() : [],
+        marketTags: Array.isArray(d.tags?.market) ? d.tags.market.slice() : [],
+        tagRefs: Array.isArray(d.tagRefs) ? d.tagRefs.slice() : undefined,
+        flagged: !!s.flag,
+        regimeTag, regimePre, regimePost,
+        sessionStart, sessionEnd,
+        outcomes: Array.isArray(d.outcomes) ? d.outcomes : [],
+        bars,
+        barsStatus: bars.length > 1 ? 'ready' : 'none',
+        ...(decStub ? { featureStub: decStub } : {}),
+      });
+    }
+  }
+  return out;
 }
 // Never use a retrospective fill average. Remove the incomplete entry minute and
 // start at the next minute open. The first post-entry 15m bar may be shorter.
@@ -276,7 +376,7 @@ function benchmark(p,path){
   }
   return s;
 }
-const api={validBars,groupBars,group15,normalize,fromSessions,exercise,plan,begin,metrics,tighten,step,benchmark};
+const api={validBars,groupBars,group15,normalize,fromSessions,fromSessionDecisions,splitRegime9:_splitRegime9,exercise,plan,begin,metrics,tighten,step,benchmark};
 root.HoldingCore=api;
 if(typeof module!=='undefined') module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -74,29 +74,52 @@
   ];
 
   const BUILTIN_EXIT_DEFS = [
-    { id: 'exit:提前止盈', label: '提前止盈', group: '止盈止损', tone: 'amber', desc: '未到目标位主动止盈离场' },
-    { id: 'exit:提前止损', label: '提前止损', group: '止盈止损', tone: 'rose', desc: '未触及计划止损提前砍仓' },
-    { id: 'exit:严格执行', label: '严格执行', group: '止盈止损', tone: 'teal', desc: '完全按开仓计划止盈或止损' },
-    { id: 'exit:拿不住', label: '拿不住', group: '止盈止损', tone: 'amber', desc: '持仓中途心态波动过早离场' },
-    { id: 'exit:推保本被打', label: '推保本被打', group: '止盈止损', tone: 'cyan', desc: '止损推至保本后被回撤扫出' },
-    { id: 'exit:移损锁利', label: '移损锁利', group: '止盈止损', tone: 'emerald', desc: '顺势移动止损锁定部分利润' },
+    { id: 'exit:严格执行', label: '严格执行', group: '主观执行', tone: 'teal', desc: '完全按开仓计划止盈或止损' },
+    { id: 'exit:提前止盈', label: '提前止盈', group: '主观执行', tone: 'amber', desc: '未到目标位主动止盈离场' },
+    { id: 'exit:提前止损', label: '提前止损', group: '主观执行', tone: 'rose', desc: '未触及计划止损提前砍仓' },
+    { id: 'exit:拿不住', label: '拿不住', group: '主观执行', tone: 'amber', desc: '持仓中途心态波动过早离场' },
+    { id: 'exit:扛单', label: '扛单', group: '主观执行', tone: 'rose', desc: '未按纪律止损、逆势硬扛' },
+    { id: 'exit:情绪追单', label: '情绪追单', group: '主观执行', tone: 'rose', desc: 'FOMO 追高杀跌或未等信号成熟抢跑' },
+    { id: 'exit:报复反手', label: '报复反手', group: '主观执行', tone: 'rose', desc: '亏损或回吐后情绪化立刻反手' },
+    { id: 'exit:逻辑证伪离场', label: '逻辑证伪离场', group: '主观执行', tone: 'cyan', desc: '开仓逻辑被盘面证伪后主动离场' },
+    { id: 'exit:买点完美', label: '买点完美', group: '主观执行', tone: 'teal', desc: '入场位置与时机把握极佳' },
 
-    { id: 'exit:利润回吐', label: '利润回吐', group: '持仓波动', tone: 'amber', desc: '浮盈明显回落后才平仓' },
-    { id: 'exit:大幅回吐', label: '大幅回吐', group: '持仓波动', tone: 'rose', desc: '大额浮盈坐过山车大幅回吐' },
-    { id: 'exit:浮盈转亏', label: '浮盈转亏', group: '持仓波动', tone: 'rose', desc: '曾有明显浮盈最终亏损离场' },
-    { id: 'exit:扛单', label: '扛单', group: '持仓波动', tone: 'rose', desc: '未按纪律止损、逆势硬扛' },
-    { id: 'exit:加仓成功', label: '加仓成功', group: '持仓波动', tone: 'emerald', desc: '浮盈加仓放大了最终收益' },
-    { id: 'exit:加仓拖累', label: '加仓拖累', group: '持仓波动', tone: 'amber', desc: '加仓拉高成本或放大回撤' },
+    // 以下客观路径/机械离场/加仓项已由 TagRegistry.computeAutoExitRefs 自动生效，保留目录定义以兼容旧存档与统计
+    { id: 'exit:推保本被打', label: '推保本被打', group: '自动客观', tone: 'cyan', desc: '止损推至保本后被回撤扫出（自动推导）', autoObjective: true },
+    { id: 'exit:移损锁利', label: '移损锁利', group: '自动客观', tone: 'emerald', desc: '顺势移动止损锁定部分利润（自动推导）', autoObjective: true },
+    { id: 'exit:利润回吐', label: '利润回吐', group: '自动客观', tone: 'amber', desc: '浮盈明显回落后才平仓（自动推导）', autoObjective: true },
+    { id: 'exit:大幅回吐', label: '大幅回吐', group: '自动客观', tone: 'rose', desc: '大额浮盈坐过山车大幅回吐（自动推导）', autoObjective: true },
+    { id: 'exit:浮盈转亏', label: '浮盈转亏', group: '自动客观', tone: 'rose', desc: '曾有明显浮盈最终亏损离场（自动推导）', autoObjective: true },
+    { id: 'exit:加仓成功', label: '加仓成功', group: '自动客观', tone: 'emerald', desc: '浮盈加仓放大了最终收益（自动推导）', autoObjective: true },
+    { id: 'exit:加仓拖累', label: '加仓拖累', group: '自动客观', tone: 'amber', desc: '加仓拉高成本或放大回撤（自动推导）', autoObjective: true },
 
-    { id: 'exit:典型好机会', label: '典型好机会', group: '机会复盘', tone: 'blue', desc: '符合系统的标准高质量机会' },
-    { id: 'exit:值得复盘', label: '值得复盘', group: '机会复盘', tone: 'violet', desc: '走势或持仓处理值得深入复盘' },
-    { id: 'exit:经典错题', label: '经典错题', group: '机会复盘', tone: 'rose', desc: '典型误判或违纪，需重点警惕' },
-    { id: 'exit:噪音单', label: '噪音单', group: '机会复盘', tone: 'slate', desc: '形态模棱两可的边缘交易' },
-    { id: 'exit:买点完美', label: '买点完美', group: '机会复盘', tone: 'teal', desc: '入场位置与时机把握极佳' },
+    // 以下样本价值项统一收归 value:*（保留兼容旧存档与统计）
+    { id: 'exit:典型好机会', label: '典型好机会', group: '样本价值', tone: 'blue', desc: '符合系统的标准高质量机会（已归并至 ★ 核心样本）', valueTag: true },
+    { id: 'exit:值得复盘', label: '值得复盘', group: '样本价值', tone: 'violet', desc: '走势或持仓处理值得深入复盘', valueTag: true },
+    { id: 'exit:经典错题', label: '经典错题', group: '样本价值', tone: 'rose', desc: '典型误判或违纪，需重点警惕（已归并至 ⚑ 错题样本）', valueTag: true },
+    { id: 'exit:噪音单', label: '噪音单', group: '样本价值', tone: 'slate', desc: '形态模棱两可的边缘交易（已归并至 ✕ 噪音单）', valueTag: true },
   ];
 
   const _ms = () => root.MarketShared || (typeof MarketShared !== 'undefined' ? MarketShared : null) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const _reg = () => root.TagRegistry || (typeof TagRegistry !== 'undefined' ? TagRegistry : null) || (typeof require === 'function' ? (() => { try { return require('./06-tag-registry.js'); } catch { return null; } })() : null);
   const fnv1aHex = str => _ms().fnv1aHex(str);
+
+  function resolveCanonicalMeta(phase, label, id) {
+    const reg = _reg();
+    if (!reg) {
+      return { canonicalId: null, facet: phase === 'exit' ? 'exec' : 'loc', tier: phase === 'exit' ? 'review' : 'setup', autoObjective: false };
+    }
+    const refs = reg.normalizeTag(label || id, { phase });
+    const first = refs[0] || null;
+    const facet = first?.facet || (phase === 'exit' ? 'exec' : 'custom');
+    const tier = first?.tier || (phase === 'exit' ? 'review' : 'setup');
+    return {
+      canonicalId: first?.id || null,
+      facet,
+      tier,
+      autoObjective: reg.isObjectiveExitFacet(facet),
+    };
+  }
 
   function groupKeyFor(group) {
     const g = String(group || '').trim();
@@ -125,6 +148,7 @@
       const gLabel = cleanStr(cat.label || cat.key, MAX_GROUP_LEN) || '自定义';
       const tone = BUILTIN_ENTRY_TONE[cat.key] || 'blue';
       for (const it of (cat.items || [])) {
+        const cm = resolveCanonicalMeta('entry', String(it.id), String(it.id));
         out.push({
           id: String(it.id),
           phase: 'entry',
@@ -137,6 +161,10 @@
           signalId: String(it.id),
           maLevels: Array.isArray(it.maLevels) ? [...it.maLevels] : null,
           defaultLevel: it.defaultLevel || null,
+          canonicalId: cm.canonicalId,
+          facet: cm.facet,
+          tier: cm.tier,
+          aliases: [],
           order: order++,
         });
       }
@@ -145,20 +173,29 @@
   }
 
   function defaultExitTags() {
-    return BUILTIN_EXIT_DEFS.map((d, i) => ({
-      id: d.id,
-      phase: 'exit',
-      label: d.label,
-      short: d.label,
-      group: d.group,
-      tone: safeTone(d.tone, 'amber'),
-      desc: d.desc || '',
-      builtin: true,
-      signalId: null,
-      maLevels: null,
-      defaultLevel: null,
-      order: i,
-    }));
+    return BUILTIN_EXIT_DEFS.map((d, i) => {
+      const cm = resolveCanonicalMeta('exit', d.label, d.id);
+      return {
+        id: d.id,
+        phase: 'exit',
+        label: d.label,
+        short: d.label,
+        group: d.group,
+        tone: safeTone(d.tone, 'amber'),
+        desc: d.desc || '',
+        builtin: true,
+        signalId: null,
+        maLevels: null,
+        defaultLevel: null,
+        canonicalId: cm.canonicalId,
+        facet: cm.facet,
+        tier: cm.tier,
+        autoObjective: !!(d.autoObjective || cm.autoObjective),
+        valueTag: !!d.valueTag,
+        aliases: [],
+        order: i,
+      };
+    });
   }
 
   function createDefaultCatalog(now = Date.now(), signalCatalog) {
@@ -187,6 +224,8 @@
     const defaultLevel = maLevels
       ? (maLevels.includes(raw.defaultLevel) ? raw.defaultLevel : (bi?.defaultLevel || maLevels[0]))
       : null;
+    const cm = resolveCanonicalMeta(phase, bi?.label || label, id);
+    const aliases = dedupeStrings(Array.isArray(raw.aliases) ? raw.aliases : []);
     return {
       id,
       phase,
@@ -199,6 +238,12 @@
       signalId: bi?.signalId || (raw.signalId ? String(raw.signalId) : null),
       maLevels,
       defaultLevel,
+      canonicalId: raw.canonicalId || bi?.canonicalId || cm.canonicalId,
+      facet: raw.facet || bi?.facet || cm.facet,
+      tier: raw.tier || bi?.tier || cm.tier,
+      autoObjective: !!(bi?.autoObjective || raw.autoObjective || cm.autoObjective),
+      valueTag: !!(bi?.valueTag || raw.valueTag),
+      aliases,
       order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : fallbackOrder,
     };
   }
@@ -246,7 +291,11 @@
     return {
       schema: SCHEMA,
       updatedAt: Number(cat?.updatedAt) || 0,
-      items: (cat?.items || []).map(it => ({ ...it, maLevels: it.maLevels ? [...it.maLevels] : null })),
+      items: (cat?.items || []).map(it => ({
+        ...it,
+        maLevels: it.maLevels ? [...it.maLevels] : null,
+        aliases: Array.isArray(it.aliases) ? [...it.aliases] : [],
+      })),
       removedBuiltins: [...(cat?.removedBuiltins || [])],
     };
   }
@@ -256,13 +305,29 @@
     if (!target) return null;
     const items = catalog?.items || [];
     const low = target.toLowerCase();
-    return items.find(it => (!phase || it.phase === phase) && (it.id === target || it.signalId === target || it.label.toLowerCase() === low)) || null;
+    const direct = items.find(it => (!phase || it.phase === phase) && (
+      it.id === target ||
+      it.signalId === target ||
+      it.label.toLowerCase() === low ||
+      (Array.isArray(it.aliases) && it.aliases.some(a => String(a).toLowerCase() === low))
+    ));
+    if (direct) return direct;
+    // 读时通过 TagRegistry 别名回溯匹配目录项
+    const reg = _reg();
+    if (reg) {
+      const refs = reg.normalizeTag(target, { phase: phase || undefined });
+      const cid = refs[0]?.id;
+      if (cid && !cid.startsWith('custom:')) {
+        return items.find(it => (!phase || it.phase === phase) && it.canonicalId === cid) || null;
+      }
+    }
+    return null;
   }
 
   function listGroups(catalog, phase) {
     const seen = new Set();
     const out = [];
-    const seed = phase === 'exit' ? ['止盈止损', '持仓波动', '机会复盘'] : ['均线', '裸K', '结构', '动能'];
+    const seed = phase === 'exit' ? ['主观执行', '自动客观', '样本价值'] : ['均线', '裸K', '结构', '动能'];
     for (const g of seed) { seen.add(g); out.push(g); }
     for (const it of (catalog?.items || [])) {
       if (it.phase !== phase) continue;
@@ -296,6 +361,9 @@
         signalId: it.signalId || null,
         maLevels: it.maLevels ? [...it.maLevels] : undefined,
         defaultLevel: it.defaultLevel || undefined,
+        canonicalId: it.canonicalId || null,
+        facet: it.facet || null,
+        tier: it.tier || 'setup',
         builtin: !!it.builtin,
       });
     }
@@ -356,9 +424,16 @@
     const desc = cleanStr(input?.desc, MAX_DESC_LEN);
     const id = cleanStr(input?.id, 64) || `${phase === 'exit' ? 'xtag' : 'etag'}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const maxOrder = next.items.reduce((m, it) => (it.phase === phase ? Math.max(m, it.order ?? 0) : m), -1);
+    const cm = resolveCanonicalMeta(phase, label, id);
     const item = {
       id, phase, label, short: label, group, tone, desc,
       builtin: false, signalId: null, maLevels: null, defaultLevel: null,
+      canonicalId: input?.canonicalId || cm.canonicalId,
+      facet: input?.facet || cm.facet,
+      tier: input?.tier || cm.tier,
+      autoObjective: false,
+      valueTag: false,
+      aliases: [],
       order: maxOrder + 1,
     };
     next.items.push(item);
@@ -383,6 +458,8 @@
     const desc = patch?.desc !== undefined ? cleanStr(patch.desc, MAX_DESC_LEN) : cur.desc;
     const renamed = label !== cur.label;
     const oldLabel = cur.label;
+    // 改名时记录旧名别名，使历史记录读时无损映射，无需破坏性重写历史
+    const aliases = dedupeStrings([...(cur.aliases || []), ...(renamed ? [oldLabel] : [])]).filter(a => a !== label);
     const updated = {
       ...cur,
       label,
@@ -390,6 +467,7 @@
       group,
       tone,
       desc,
+      aliases,
     };
     next.items[idx] = updated;
     next.updatedAt = now;
@@ -614,42 +692,80 @@
     return { givebackR: gb, givebackPct: pct };
   }
 
+  function computeAutoExitTags(pos, dismissed = []) {
+    const reg = _reg();
+    if (!pos) return { refs: [], labels: [] };
+    const dismissedSet = new Set(Array.isArray(dismissed) ? dismissed.map(x => String(x || '').trim()) : []);
+    if (reg) {
+      const all = reg.computeAutoExitRefs(pos);
+      const refs = all.filter(r => !dismissedSet.has(r.id) && !dismissedSet.has(r.label) && !dismissedSet.has(reg.formatRef(r)));
+      return { refs, labels: dedupeStrings(refs.map(r => reg.formatRef(r))) };
+    }
+    return { refs: [], labels: [] };
+  }
+
   function suggestExitTags(pos, catalog) {
     const out = new Set();
     if (!pos) return [];
-    const rFinal = Number.isFinite(pos.rFinal) ? pos.rFinal : null;
-    const maxR = Number.isFinite(pos.maxR) ? pos.maxR : null;
-    const gb = computeGiveback(maxR, rFinal);
-    if (maxR != null && maxR >= 1.0 && rFinal != null && rFinal <= 0) {
-      out.add('浮盈转亏');
-    } else if (gb.givebackR != null && gb.givebackR >= 1.0 && rFinal != null && rFinal > 0) {
-      out.add('利润回吐');
-      if (gb.givebackPct != null && gb.givebackPct >= 60) out.add('大幅回吐');
+    const reg = _reg();
+    if (reg) {
+      for (const r of reg.computeAutoExitRefs(pos)) {
+        out.add(r.label);
+      }
+    } else {
+      const rFinal = Number.isFinite(pos.rFinal) ? pos.rFinal : null;
+      const maxR = Number.isFinite(pos.maxR) ? pos.maxR : null;
+      const gb = computeGiveback(maxR, rFinal);
+      if (maxR != null && maxR >= 1.0 && rFinal != null && rFinal <= 0) {
+        out.add('浮盈转亏');
+      } else if (gb.givebackR != null && gb.givebackR >= 1.0 && rFinal != null && rFinal > 0) {
+        out.add('利润回吐');
+        if (gb.givebackPct != null && gb.givebackPct >= 60) out.add('大幅回吐');
+      }
+      const reason = String(pos.exitReason || '');
+      const isLong = pos.side !== '空';
+      const avg = Number(pos.entryAvg);
+      const stop = Number(pos.finalStop);
+      if (reason.includes('止损') && Number.isFinite(avg) && avg > 0 && Number.isFinite(stop) && stop > 0) {
+        const eps = Math.max(1e-9, Math.abs(avg) * 1e-4);
+        const isProt = isLong ? stop >= avg - eps : stop <= avg + eps;
+        if (isProt && (rFinal == null || Math.abs(rFinal) <= 0.25)) out.add('推保本被打');
+        else if (isProt && rFinal != null && rFinal > 0.25) out.add('移损锁利');
+      }
+      if ((pos.adds || 0) > 0 && Number.isFinite(pos.addPnl)) {
+        if (pos.addPnl > 0.01) out.add('加仓成功');
+        else if (pos.addPnl < -0.01) out.add('加仓拖累');
+      }
     }
-    const reason = String(pos.exitReason || '');
-    const isLong = pos.side !== '空';
-    const avg = Number(pos.entryAvg);
-    const stop = Number(pos.finalStop);
-    if (reason.includes('止损') && Number.isFinite(avg) && avg > 0 && Number.isFinite(stop) && stop > 0) {
-      const eps = Math.max(1e-9, Math.abs(avg) * 1e-4);
-      const isProt = isLong ? stop >= avg - eps : stop <= avg + eps;
-      if (isProt && (rFinal == null || Math.abs(rFinal) <= 0.25)) out.add('推保本被打');
-      else if (isProt && rFinal != null && rFinal > 0.25) out.add('移损锁利');
-    }
-    if ((pos.adds || 0) > 0 && Number.isFinite(pos.addPnl)) {
-      if (pos.addPnl > 0.01) out.add('加仓成功');
-      else if (pos.addPnl < -0.01) out.add('加仓拖累');
-    }
-    // 仅保留当前目录中仍存在的标签名（若用户已改名则按 builtin id 映射）
+    // 仅保留当前目录中仍存在的标签名（若用户已改名则按 builtin id / canonicalId 映射）
     if (catalog && Array.isArray(catalog.items)) {
       const mapped = [];
       for (const label of out) {
-        const hit = catalog.items.find(it => it.phase === 'exit' && (it.label === label || it.id === `exit:${label}`));
+        const hit = catalog.items.find(it => it.phase === 'exit' && (it.label === label || it.id === `exit:${label}` || (Array.isArray(it.aliases) && it.aliases.includes(label))));
         if (hit && !mapped.includes(hit.label)) mapped.push(hit.label);
       }
       return mapped;
     }
     return [...out];
+  }
+
+  function buildDualWriteTagRefs(rec, { entryTags, exitTags, dismissedAutoExit = [], regimeTag = null } = {}) {
+    const reg = _reg();
+    if (!reg) return [];
+    const dismissedSet = new Set(Array.isArray(dismissedAutoExit) ? dismissedAutoExit.map(x => String(x || '').trim()) : []);
+    const merged = {
+      ...(rec || {}),
+      ...(entryTags !== undefined ? { entryTags } : {}),
+      ...(exitTags !== undefined ? { exitTags } : {}),
+      ...(regimeTag ? { regimeTag } : {}),
+    };
+    const allRefs = reg.extractRecordRefs(merged, { includeAutoExit: true });
+    const filtered = allRefs.filter(r => !(r.attrs?.autoDerived && (dismissedSet.has(r.id) || dismissedSet.has(r.label))));
+    return filtered.map(r => {
+      const compact = { id: r.id, facet: r.facet, label: r.label };
+      if (r.attrs && Object.keys(r.attrs).length) compact.attrs = { ...r.attrs };
+      return compact;
+    });
   }
 
   function extractEntryTags(rec) {
@@ -738,7 +854,12 @@
     const initialStop = first.initial_stop !== '' && first.initial_stop != null && Number.isFinite(Number(first.initial_stop)) ? Number(first.initial_stop) : null;
     const posKey = posKeyOf(first);
     const uid = meta.sessionId != null ? `s:${meta.sessionId}:${posKey}` : `j:${posKey}`;
-    return {
+    const dismissedAutoExit = dedupeStrings(Array.isArray(bestReview?.dismissedAutoExit) ? bestReview.dismissedAutoExit : []);
+    const regimeTag = meta.regimeTag || first.regimeTag || last.regimeTag || null;
+    const reg = _reg();
+    const regimeSplit = (reg && regimeTag) ? reg.splitRegime9(regimeTag) : null;
+
+    const basePos = {
       uid,
       posKey,
       recKeys,
@@ -781,6 +902,9 @@
       logic: first.logic || '',
       entryTags,
       exitTags,
+      dismissedAutoExit,
+      regimeTag,
+      regimeSplit,
       reviewNote: cleanStr(bestReview?.note || '', 300),
       reviewUpdatedAt: Number(bestReview?.updatedAt) || 0,
       reviewSkipped: !!bestReview?.skipped,
@@ -800,9 +924,32 @@
         logic: r.exit_logic || '',
       })),
     };
+
+    // 客观自动平仓/路径/加仓标签自动生效（不强迫人工补打），且同步输出规范 tagRefs
+    const autoOut = computeAutoExitTags(basePos, dismissedAutoExit);
+    const autoExitRefs = autoOut.refs;
+    const autoExitLabels = autoOut.labels;
+    const effectiveExitTags = dedupeStrings([...exitTags, ...autoExitLabels]);
+    const tagRefs = reg
+      ? reg.extractRecordRefs({
+        ...basePos,
+        tagRefs: Array.isArray(refLeg.tagRefs) ? refLeg.tagRefs : [],
+      }, { includeAutoExit: false })
+      : [];
+    const mergedRefs = reg ? reg.normalizeTags([...tagRefs, ...autoExitRefs]) : [];
+    return {
+      ...basePos,
+      autoExitRefs,
+      autoExitLabels,
+      effectiveExitTags,
+      tagRefs: mergedRefs,
+      causalRefs: reg ? mergedRefs.filter(r => reg.isCausalFacet(r.facet)) : [],
+      postRefs: reg ? mergedRefs.filter(r => !reg.isCausalFacet(r.facet)) : [],
+    };
   }
 
   function mapOpenPositions(openPositions, activeSessionId, isBlindActive) {
+    const reg = _reg();
     return (openPositions || []).filter(Boolean).map(pos => {
       const entries = Array.isArray(pos.entries) ? pos.entries : [];
       const nv = entries.reduce((a, e) => a + (Number(e.price) || 0) * (Number(e.capital) || 0) * (Number(e.leverage) || 1), 0);
@@ -810,6 +957,7 @@
       const entryAvg = dn > 0 ? nv / dn : (Number(entries[0]?.price) || 0);
       const margin = Number(entries[0]?.capital) || 0;
       const entryTags = dedupeStrings(pos.tags?.entry || []);
+      const tagRefs = reg ? reg.normalizeTags(entryTags, { phase: 'entry' }) : [];
       return {
         uid: `open:${pos.id}`,
         pid: pos.id,
@@ -834,6 +982,12 @@
         entryStep: entries[0]?.step ?? null,
         entryTags,
         exitTags: [],
+        autoExitRefs: [],
+        autoExitLabels: [],
+        effectiveExitTags: [],
+        tagRefs,
+        causalRefs: reg ? tagRefs.filter(r => reg.isCausalFacet(r.facet)) : [],
+        postRefs: [],
         entries,
       };
     });
@@ -874,6 +1028,7 @@
         isBlindActive: !!activeSession.isBlind,
         sym: activeSession.sym || '',
         tf: activeSession.tf || '',
+        regimeTag: activeSession.regimeTag || null,
       };
       for (const r of activeSession.trades) {
         if (!r || isSeen(r)) continue;
@@ -895,6 +1050,7 @@
         isBlindActive: false,
         sym: s.sym || '',
         tf: s.tf || '',
+        regimeTag: s.regimeTag || null,
       };
       for (const r of s.trades) {
         if (!r) continue;
@@ -919,6 +1075,7 @@
         isBlindActive: false,
         sym: r.sym || '',
         tf: r.tf || '',
+        regimeTag: r.regimeTag || null,
       });
     }
 
@@ -949,28 +1106,71 @@
     };
   }
 
-  function tagKeysOfPosition(pos, { expandMaLevels = false, catalog = null } = {}) {
+  function tagKeysOfPosition(pos, { expandMaLevels = false, catalog = null, includeAutoExit = false, canonical = false } = {}) {
     const keys = [];
     const seen = new Set();
+    const reg = _reg();
+
     for (const raw of (pos.entryTags || [])) {
       const p = parseEntryLabel(raw, catalog);
       if (!p.base) continue;
-      const disp = (expandMaLevels && p.level) ? `${p.base}(${p.level})` : p.base;
+      // 读时按目录别名归一（避免历史改名后统计分裂）
+      const resolvedBase = p.item ? p.item.label : p.base;
+      const refs = reg ? reg.normalizeTag(raw, { phase: 'entry' }) : [];
+      const firstRef = refs[0] || null;
+      const baseLabel = (canonical && firstRef && !firstRef.id.startsWith('custom:')) ? firstRef.label : resolvedBase;
+      const lv = p.level || firstRef?.attrs?.maLevel || null;
+      const disp = (expandMaLevels && lv) ? `${baseLabel}(${lv})` : baseLabel;
       const k = `entry:${disp}`;
       if (!seen.has(k)) {
         seen.add(k);
-        keys.push({ key: k, phase: 'entry', label: disp, baseLabel: p.base, maLevel: expandMaLevels ? p.level : null });
+        keys.push({
+          key: k, phase: 'entry', label: disp, baseLabel, maLevel: expandMaLevels ? lv : null,
+          canonicalId: firstRef?.id || p.item?.canonicalId || null,
+          facet: firstRef?.facet || p.item?.facet || 'custom',
+          tier: firstRef?.tier || p.item?.tier || 'setup',
+          auto: false,
+        });
       }
     }
+
     for (const raw of (pos.exitTags || [])) {
       const s = cleanStr(raw, MAX_LABEL_LEN);
       if (!s) continue;
-      const k = `exit:${s}`;
+      const catItem = catalog ? findItem(catalog, 'exit', s) : null;
+      const refs = reg ? reg.normalizeTag(s, { phase: 'exit' }) : [];
+      const firstRef = refs[0] || null;
+      const lbl = (canonical && firstRef && !firstRef.id.startsWith('custom:'))
+        ? firstRef.label
+        : (catItem ? catItem.label : s);
+      const k = `exit:${lbl}`;
       if (!seen.has(k)) {
         seen.add(k);
-        keys.push({ key: k, phase: 'exit', label: s, baseLabel: s, maLevel: null });
+        keys.push({
+          key: k, phase: 'exit', label: lbl, baseLabel: lbl, maLevel: null,
+          canonicalId: firstRef?.id || catItem?.canonicalId || null,
+          facet: firstRef?.facet || catItem?.facet || 'exec',
+          tier: firstRef?.tier || catItem?.tier || 'review',
+          auto: false,
+        });
       }
     }
+
+    if (includeAutoExit && Array.isArray(pos.autoExitRefs)) {
+      for (const r of pos.autoExitRefs) {
+        const lbl = reg ? reg.formatRef(r) : r.label;
+        if (!lbl) continue;
+        const k = `exit:${lbl}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          keys.push({
+            key: k, phase: 'exit', label: lbl, baseLabel: lbl, maLevel: null,
+            canonicalId: r.id, facet: r.facet, tier: r.tier || 'auto', auto: true,
+          });
+        }
+      }
+    }
+
     return keys;
   }
 
@@ -983,8 +1183,8 @@
       if (q) {
         const hay = [
           p.isBlindActive ? '当前盲测' : `${p.sym} ${p.symbol}`,
-          p.side, p.expect, p.exitReason, p.logic, p.reviewNote,
-          ...(p.entryTags || []), ...(p.exitTags || []),
+          p.side, p.expect, p.exitReason, p.logic, p.reviewNote, p.regimeTag || '',
+          ...(p.entryTags || []), ...(p.exitTags || []), ...(p.autoExitLabels || []),
         ].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -1052,6 +1252,8 @@
     openPositions = [],
     catalog = null,
     expandMaLevels = false,
+    includeAutoExit = false,
+    canonical = false,
     filters = {},
     sortBy = 'count',
     includeZero = true,
@@ -1059,11 +1261,12 @@
     const filtered = applyBaseFilters(positions, filters);
     const filteredOpen = applyBaseFilters(openPositions, { ...filters, source: 'all' });
     const phaseFilter = filters.phase || 'all';
+    const tierFilter = filters.tier || 'all';
     const buckets = new Map();
     const openCounts = new Map();
 
     for (const op of filteredOpen) {
-      for (const tk of tagKeysOfPosition(op, { expandMaLevels, catalog })) {
+      for (const tk of tagKeysOfPosition(op, { expandMaLevels, catalog, includeAutoExit, canonical })) {
         openCounts.set(tk.key, (openCounts.get(tk.key) || 0) + 1);
       }
     }
@@ -1080,6 +1283,10 @@
           group: meta.group || '已移除',
           tone: meta.tone || 'slate',
           desc: meta.desc || '',
+          canonicalId: meta.canonicalId || null,
+          facet: meta.facet || null,
+          tier: meta.tier || (meta.phase === 'exit' ? 'review' : 'setup'),
+          autoObjective: !!meta.autoObjective,
           removed: !!meta.removed,
           builtin: !!meta.builtin,
           rows: [],
@@ -1091,27 +1298,37 @@
     if (includeZero && catalog && Array.isArray(catalog.items)) {
       for (const it of catalog.items) {
         if (phaseFilter !== 'all' && it.phase !== phaseFilter) continue;
+        const itemTier = it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'));
+        if (tierFilter !== 'all' && itemTier !== tierFilter) continue;
         ensureBucket(`${it.phase}:${it.label}`, {
           id: it.id, phase: it.phase, label: it.label, baseLabel: it.label,
-          group: it.group, tone: it.tone, desc: it.desc, removed: false, builtin: !!it.builtin,
+          group: it.group, tone: it.tone, desc: it.desc,
+          canonicalId: it.canonicalId || null, facet: it.facet || null, tier: itemTier,
+          autoObjective: !!it.autoObjective, removed: false, builtin: !!it.builtin,
         });
       }
     }
 
     for (const p of filtered) {
-      for (const tk of tagKeysOfPosition(p, { expandMaLevels, catalog })) {
+      for (const tk of tagKeysOfPosition(p, { expandMaLevels, catalog, includeAutoExit, canonical })) {
         if (phaseFilter !== 'all' && tk.phase !== phaseFilter) continue;
-        const catItem = catalog ? catalog.items.find(it => it.phase === tk.phase && it.label === tk.baseLabel) : null;
+        const catItem = catalog ? findItem(catalog, tk.phase, tk.baseLabel) : null;
+        const rowTier = tk.tier || catItem?.tier || (tk.auto || catItem?.autoObjective ? 'auto' : (tk.phase === 'exit' ? 'review' : 'setup'));
+        if (tierFilter !== 'all' && rowTier !== tierFilter) continue;
         const b = ensureBucket(tk.key, {
           id: catItem?.id || null,
           phase: tk.phase,
           label: tk.label,
           baseLabel: tk.baseLabel,
           maLevel: tk.maLevel,
-          group: catItem?.group || '已移除',
-          tone: catItem?.tone || 'slate',
+          group: catItem?.group || (tk.auto ? '自动客观' : '已移除'),
+          tone: catItem?.tone || (tk.auto ? 'cyan' : 'slate'),
           desc: catItem?.desc || '',
-          removed: !catItem,
+          canonicalId: tk.canonicalId || catItem?.canonicalId || null,
+          facet: tk.facet || catItem?.facet || null,
+          tier: rowTier,
+          autoObjective: !!(tk.auto || catItem?.autoObjective),
+          removed: !catItem && !tk.auto,
           builtin: !!catItem?.builtin,
         });
         b.rows.push(p);
@@ -1134,6 +1351,10 @@
         group: b.group,
         tone: b.tone,
         desc: b.desc,
+        canonicalId: b.canonicalId,
+        facet: b.facet,
+        tier: b.tier,
+        autoObjective: b.autoObjective,
         removed: b.removed,
         builtin: b.builtin,
         openCount,
@@ -1163,6 +1384,8 @@
 
   function filterPositionsByTags(positions, selectedKeys, {
     expandMaLevels = false,
+    includeAutoExit = false,
+    canonical = false,
     catalog = null,
     filters = {},
     untaggedMode = null, // 'exit' | 'entry' | null
@@ -1173,7 +1396,7 @@
     const want = Array.isArray(selectedKeys) ? selectedKeys.filter(Boolean) : [];
     if (!want.length) return base;
     return base.filter(p => {
-      const have = new Set(tagKeysOfPosition(p, { expandMaLevels, catalog }).map(x => x.key));
+      const have = new Set(tagKeysOfPosition(p, { expandMaLevels, includeAutoExit, canonical, catalog }).map(x => x.key));
       return want.every(k => have.has(k));
     });
   }
@@ -1202,6 +1425,49 @@
     return { byId, orphans };
   }
 
+  // 汇总历史持仓与目录中所有未归类的 custom:<hash> 标签，供标签工作台一键归并至规范 ID
+  function listUncategorizedCustomTags(positions = [], catalog = null) {
+    const reg = _reg();
+    if (!reg) return [];
+    const map = new Map();
+    const bump = (ref, phase, uid) => {
+      if (!ref || ref.facet !== 'custom') return;
+      const existing = map.get(ref.id);
+      if (existing) {
+        if (uid) existing.uids.add(uid);
+        existing.count = existing.uids.size;
+      } else {
+        const uids = new Set();
+        if (uid) uids.add(uid);
+        map.set(ref.id, {
+          id: ref.id,
+          label: ref.label || ref.raw || ref.id,
+          phase: phase || ref.attrs?.phase || 'entry',
+          count: uids.size,
+          uids,
+        });
+      }
+    };
+    for (const p of (positions || [])) {
+      for (const raw of (p.entryTags || [])) {
+        for (const r of reg.normalizeTag(raw, { phase: 'entry' })) bump(r, 'entry', p.uid);
+      }
+      for (const raw of (p.exitTags || [])) {
+        for (const r of reg.normalizeTag(raw, { phase: 'exit' })) bump(r, 'exit', p.uid);
+      }
+    }
+    for (const it of (catalog?.items || [])) {
+      for (const r of reg.normalizeTag(it.label, { phase: it.phase })) {
+        if (r.facet === 'custom' && !map.has(r.id)) {
+          map.set(r.id, { id: r.id, label: it.label, phase: it.phase, count: 0, uids: new Set() });
+        }
+      }
+    }
+    return [...map.values()]
+      .map(x => ({ id: x.id, label: x.label, phase: x.phase, count: x.count, uids: [...x.uids] }))
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'));
+  }
+
   const api = {
     STORAGE_KEY, SCHEMA, MAX_LABEL_LEN, MAX_GROUP_LEN, MAX_DESC_LEN,
     TONES, TONE_KEYS, MA_SINGLE_LEVELS, MA_MULTI_LEVELS, ALL_MA_LEVELS,
@@ -1210,9 +1476,10 @@
     getEntryCatalogForQuickOrder, formatEntryLabel, parseEntryLabel,
     createTag, updateTag, deleteTag, moveTag, restoreDefaultTags, mergeImportedCatalog,
     dedupeStrings, rebuildEntryTagBuckets, renameTagInRecords, removeTagFromRecords, renameTagInTemplates,
-    recKeyOf, posKeyOf, computeGiveback, suggestExitTags,
+    recKeyOf, posKeyOf, computeGiveback, computeAutoExitTags, suggestExitTags, buildDualWriteTagRefs,
     summarizeLegs, collectPositions, tagKeysOfPosition,
     applyBaseFilters, computeSummaryMetrics, computeTagStats, filterPositionsByTags, countUsage,
+    listUncategorizedCustomTags,
   };
 
   root.TagCore = api;

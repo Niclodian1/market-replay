@@ -12,9 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261222t12">
+<link rel="stylesheet" href="dist/main.min.css?v=20261222t13">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t12">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t13">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
@@ -219,9 +219,9 @@
                 <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><rect x="2.2" y="3" width="11.6" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.6 5.8 10.6 8l-4 2.2V5.8Z" fill="currentColor"/></svg></span>
                 <span class="ws-txt"><b>交易员回放</b><small>三周期实盘拆解工坊</small></span>
               </button>
-              <button type="button" class="btn ws-item" id="qbankRagBtn" title="按当前光标 K 线形态与市场结构，从题库匹配历史相似交易与胜率">
+              <button type="button" class="btn ws-item" id="qbankRagBtn" title="打开历史镜像：对照当前 K 线与标签检索历史相似案例">
                 <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.6 10.6 2.9 2.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-                <span class="ws-txt"><b>相似题匹配</b><small>按当前形态检索题库胜率</small></span>
+                <span class="ws-txt"><b>历史镜像（相似K线）</b><small>同屏对照当前形态与标签案例</small></span>
               </button>
             </div>
             <div class="ws-div"></div>
@@ -496,7 +496,7 @@
             </select>
           </label>
           <div style="display:flex;gap:6px;align-items:center">
-            <button type="button" class="btn" id="jRagBtn" style="padding:2px 8px;font-size:12px" title="按当前光标 K 线查历史相似题与胜率">🔍 查相似题</button>
+            <button type="button" class="btn" id="jRagBtn" style="padding:2px 8px;font-size:12px" title="打开历史镜像：对照当前 K 线与标签检索历史相似案例">🪞 历史镜像</button>
             <button type="button" class="btn" id="jWorkbenchBtn" style="padding:2px 8px;font-size:12px" title="打开实盘档案与经验库">实盘档案</button>
           </div>
         </div>
@@ -649,6 +649,7 @@
 <div class="toast-host" id="toastHost" aria-live="polite"></div>
 <div id="logicStudioRoot" hidden></div>
 <div id="qbankStudioRoot" hidden></div>
+<div id="mirrorDrawerRoot" hidden></div>
 <div id="tagStudioRoot" hidden></div>
 <div id="postTradeTagRoot" hidden></div>
 <div id="drillEntryRoot" hidden></div>
@@ -657,7 +658,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script defer src="lightweight-charts-v5.standalone.production.js"></script>
-<script defer src="dist/core.bundle.js?v=20261222t12"></script>
+<script defer src="dist/core.bundle.js?v=20261222t13"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

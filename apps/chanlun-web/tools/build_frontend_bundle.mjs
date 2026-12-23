@@ -62,6 +62,7 @@ const BUNDLES = {
     'js/06-practice-sync.js',
     'js/06-practice.js',
     'js/06-quick-core.js',
+    'js/06-tag-registry.js',
     'js/06-tag-core.js',
     'js/06-quick-order.js',
     'js/05-journal.js',
@@ -118,7 +119,10 @@ const BUNDLES = {
   ],
   'feat-qbank.bundle.js': [
     'js/holding-core.js',
+    'js/28-case-index.js',
+    'js/28-retrieval-core.js',
     'js/qbank-core.js',
+    'js/28-mirror-drawer.js',
     'js/28-qbank-rag.js',
   ],
   'feat-indicators.bundle.js': [
@@ -208,7 +212,7 @@ if (expIdx >= 0 && process.argv[expIdx + 1]) {
     const src = path.join(HERE, rel);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(outDir, rel));
   }
-  for (const rel of ['holding.html','css/holding.css','js/holding-core.js','js/qbank-core.js','js/holding.js','js/06-quick-core.js','js/06-practice-store.js','js/28-qbank-rag.js','tools/holding_cases.py']) {
+  for (const rel of ['holding.html','css/holding.css','js/00-market-shared.js','js/06-tag-registry.js','js/holding-core.js','js/28-case-index.js','js/28-retrieval-core.js','js/qbank-core.js','js/28-mirror-drawer.js','js/holding.js','js/06-quick-core.js','js/06-practice-store.js','js/28-qbank-rag.js','tools/holding_cases.py']) {
     fs.mkdirSync(path.dirname(path.join(outDir, rel)), { recursive: true });
     fs.copyFileSync(path.join(HERE, rel), path.join(outDir, rel));
   }

@@ -8,21 +8,38 @@
 (function (root) {
   'use strict';
 
-  const Quick = root.QuickCore || (typeof require === 'function' ? require('./06-quick-core.js') : null);
-  const Holding = root.HoldingCore || (typeof require === 'function' ? require('./holding-core.js') : null);
+  const _reqCache = Object.create(null);
+  function _tryReq(rel) {
+    if (typeof require !== 'function') return null;
+    if (rel in _reqCache) return _reqCache[rel];
+    try { _reqCache[rel] = require(rel); } catch { _reqCache[rel] = null; }
+    return _reqCache[rel];
+  }
+  const Quick = root.QuickCore || _tryReq('./06-quick-core.js');
+  const Holding = root.HoldingCore || _tryReq('./holding-core.js');
+  const _logic = () => root.LogicCore || _tryReq('./21-logic-core.js');
+  const _rc = () => root.RetrievalCore || _tryReq('./28-retrieval-core.js');
 
-  const VERSION = 'qbank-core/1';
+  const VERSION = 'qbank-core/2';
   const SHAPE_WIN = 16;
   const ANATOMY_WIN = 6;
   const DEFAULT_TAGS = ['高价值复盘', '典型行情', '典型错误', '精选练习'];
 
-  // 四象限与逻辑台 LogicCore.QUADRANT_META 统一（rr/rl/wl/wr）；旧 good_win 等 id 自动映射
-  const QUALITY_OPTIONS = [
+  // 四象限单一事实来源：委托给 LogicCore.QUADRANT_META（rr/rl/wr/wl）；旧 good_win 等 id 自动映射
+  const _FALLBACK_QUADRANTS = [
     { id: 'rr', label: '逻辑对 + 赚钱', short: '复利单',   tone: 'up' },
     { id: 'rl', label: '逻辑对 + 亏钱', short: '正常损耗', tone: 'accent' },
     { id: 'wr', label: '逻辑错 + 赚钱', short: '毒药单',   tone: 'warn' },
     { id: 'wl', label: '逻辑错 + 亏钱', short: '错单',     tone: 'down' },
   ];
+  const _logicQm = _logic()?.QUADRANT_META || null;
+  const QUALITY_OPTIONS = _logicQm
+    ? ['rr', 'rl', 'wr', 'wl'].map(id => {
+        const m = _logicQm[id];
+        const fb = _FALLBACK_QUADRANTS.find(x => x.id === id);
+        return m ? { id: m.id, label: m.label, short: m.short, tone: m.tone } : fb;
+      })
+    : _FALLBACK_QUADRANTS;
   const LEGACY_QUALITY = { good_win: 'rr', good_loss: 'rl', bad_win: 'wr', bad_loss: 'wl' };
   const QUALITY_MAP = Object.fromEntries(QUALITY_OPTIONS.map(q => [q.id, q]));
   for (const [old, nid] of Object.entries(LEGACY_QUALITY)) QUALITY_MAP[old] = QUALITY_MAP[nid];
@@ -86,14 +103,20 @@
       const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]);
       if (!Number.isSafeInteger(t) || t < loSec || t > hiSec) continue;
       if (!(o > 0 && h > 0 && l > 0 && c > 0) || l > Math.min(o, c) || Math.max(o, c) > h) continue;
-      byTs.set(t, [t, o, h, l, c]);
+      const vRaw = r.length >= 6 && r[5] != null && r[5] !== '' ? Number(r[5]) : null;
+      byTs.set(t, (Number.isFinite(vRaw) && vRaw >= 0) ? [t, o, h, l, c, vRaw] : [t, o, h, l, c]);
     }
     return [...byTs.values()].sort((a, b) => a[0] - b[0]);
   }
 
   function scaleBars(bars, factor) {
     if (!factor || factor === 1) return bars;
-    return bars.map(b => [b[0], b[1] * factor, b[2] * factor, b[3] * factor, b[4] * factor, (b[5] || 0) / factor]);
+    return bars.map(b => {
+      const hasV = b.length >= 6 && Number.isFinite(b[5]) && b[5] >= 0;
+      return hasV
+        ? [b[0], b[1] * factor, b[2] * factor, b[3] * factor, b[4] * factor, b[5] / factor]
+        : [b[0], b[1] * factor, b[2] * factor, b[3] * factor, b[4] * factor];
+    });
   }
 
   function alignBarsToRef(bars, refPrice, opened) {
@@ -615,7 +638,7 @@
   }
 
   // ==================== 2. 尺度不变形态 + 市场结构特征指纹 ====================
-  function extractFeatures(pastBars, dir = 1, manualTags = []) {
+  function extractFeatures(pastBars, dir = 1, manualTags = [], opts = {}) {
     if (!Array.isArray(pastBars) || pastBars.length < 4) return null;
     const n = pastBars.length;
     const last = pastBars[n - 1];
@@ -761,20 +784,40 @@
       detLong: detLong.labels,
       detShort: detShort.labels,
       structTags,
+      _rc: _rc()?.extractQueryDescriptor
+        ? _rc().extractQueryDescriptor(pastBars, pastBars.length - 1, { dir, tf: opts?.tf || '1D', sym: opts?.sym || '' })
+        : null,
     };
   }
 
   function caseFeatures(c, meta = null) {
     const bars = extractEntryBars(c);
-    if (bars.length < 4) return null;
     const manual = [
       ...(Array.isArray(c.entryTags) ? c.entryTags : []),
       ...(Array.isArray(meta?.signals) ? meta.signals : []),
     ];
-    return extractFeatures(bars, c.dir, manual);
+    if (bars.length < 4) {
+      if (c.featureStub && _rc()?.descriptorFromStub) {
+        const rcDesc = _rc().descriptorFromStub(c.featureStub, { tf: c.tf || '1D', t0: c.opened, dir: c.dir, entryPx: c.avg });
+        if (rcDesc) {
+          return {
+            dir: c.dir, barCount: rcDesc.barCount, lastTs: c.opened, lastClose: c.avg || 1, atr: null,
+            ma120dir: null, pricepos: null, maAlign: null, envKey: rcDesc.envKey,
+            distMa20: null, distMa60: null, distMa120: null, pos20: 0.5, pos60: 0.5,
+            efficiency20: 0, volRatio: 1, trend20: 0,
+            structVec: [], shapeVec: [], autoLabels: [], manualLabels: manual, allLabels: manual,
+            signalIds: manual.map(parseBaseSignal).filter(Boolean),
+            detLong: [], detShort: [], structTags: [], _rc: rcDesc,
+          };
+        }
+      }
+      return null;
+    }
+    const tf = c.source === 'live' ? '15m' : (c.tf || '1D');
+    return extractFeatures(bars, c.dir, manual, { tf, sym: c.sym });
   }
 
-  // ==================== 3. 形态 + 结构 RAG 相似度计算 ====================
+  // ==================== 3. 形态 + 结构 RAG 相似度计算（委托 RetrievalCore，并修复回退路径） ====================
   function cosineSim(a, b) {
     let dot = 0, na = 0, nb = 0;
     const len = Math.min(a.length, b.length);
@@ -784,45 +827,94 @@
       nb += b[i] * b[i];
     }
     if (na < 1e-9 && nb < 1e-9) return 1;
-    if (na < 1e-9 || nb < 1e-9) return 0.5;
-    return clamp((dot / Math.sqrt(na * nb) + 1) / 2, 0, 1);
+    if (na < 1e-9 || nb < 1e-9) return 0;
+    // 移除旧版 (cos+1)/2 的 0.5 虚高地板：负相关直接归 0
+    return clamp(dot / Math.sqrt(na * nb), 0, 1);
   }
 
   function l2Sim(a, b, scale = 1.6) {
-    let sq = 0;
+    let sq = 0, cnt = 0;
     const len = Math.min(a.length, b.length);
     for (let i = 0; i < len; i++) {
+      if (!Number.isFinite(a[i]) || !Number.isFinite(b[i])) continue;
       const d = a[i] - b[i];
       sq += d * d;
+      cnt++;
     }
-    const rms = Math.sqrt(sq / Math.max(len, 1));
+    if (!cnt) return null;
+    const rms = Math.sqrt(sq / cnt);
     return Math.exp(-rms * scale);
   }
 
   function similarity(qFeat, cFeat) {
     if (!qFeat || !cFeat) return null;
 
-    // 1) K 线形态轨迹相似度 (余弦方向 + 幅度贴近度)
+    // 优先委托给 RetrievalCore（多尺度斜率残差 + 开放起点/固定T0带状DTW + 22维掩码结构 + 对称标签）
+    const RC = _rc();
+    if (RC && typeof RC.scorePair === 'function' && qFeat._rc && cFeat._rc) {
+      const qMan = Array.isArray(qFeat.manualLabels) ? qFeat.manualLabels : [];
+      const userQueryRefs = qMan.length
+        ? qMan.map(s => ({ id: `play:${parseBaseSignal(s)}`, facet: 'play', attrs: {}, label: s }))
+        : [];
+      const caseManualRefs = [
+        ...(cFeat._rc.autoRefs || []),
+        ...(Array.isArray(cFeat.manualLabels) ? cFeat.manualLabels.map(s => ({ id: `play:${parseBaseSignal(s)}`, facet: 'play', attrs: {}, label: s })) : []),
+      ];
+      const sc = RC.scorePair(qFeat._rc, cFeat._rc, {
+        useDtw: true,
+        userQueryRefs,
+        caseCausalRefs: caseManualRefs,
+      });
+      if (sc) {
+        const qAutoIds = new Set((qFeat.dir === 0 ? (cFeat.dir === 1 ? qFeat.detLong : qFeat.detShort) : qFeat.autoLabels).map(parseBaseSignal).filter(Boolean));
+        const cAutoIds = new Set((cFeat.autoLabels || []).map(parseBaseSignal).filter(Boolean));
+        const commonIds = [...qAutoIds].filter(x => cAutoIds.has(x));
+        const reasons = [];
+        if (sc.breakdown.shape != null && sc.breakdown.shape >= 65) reasons.push(`K线形态 ${sc.breakdown.shape}%`);
+        if (sc.breakdown.struct != null && sc.breakdown.struct >= 65) reasons.push(`均线/结构 ${sc.breakdown.struct}%`);
+        for (const ch of (sc.matchedChips || []).slice(0, 2)) reasons.push(ch.label);
+        if (!reasons.length) reasons.push(`形态 ${sc.breakdown.shape ?? 0}% · 结构 ${sc.breakdown.struct ?? 0}%`);
+        return {
+          score: sc.score,
+          breakdown: {
+            shape: sc.breakdown.shape ?? 0,
+            structure: sc.breakdown.struct ?? 0,
+            signals: sc.breakdown.tags ?? 0,
+            env: sc.breakdown.ctx ?? 0,
+          },
+          commonSignals: commonIds,
+          reasons: reasons.slice(0, 4),
+          align: sc.align,
+          diffAlerts: sc.diffAlerts,
+          matchedChips: sc.matchedChips,
+        };
+      }
+    }
+
+    // 1) K 线形态轨迹相似度（无 +1 地板）
     const shapeCos = cosineSim(qFeat.shapeVec, cFeat.shapeVec);
-    const shapeL2 = l2Sim(qFeat.shapeVec, cFeat.shapeVec, 0.85);
+    const shapeL2 = l2Sim(qFeat.shapeVec, cFeat.shapeVec, 0.85) ?? 0;
     const shape = clamp(0.65 * shapeCos + 0.35 * shapeL2, 0, 1);
 
     // 2) 市场结构与均线几何相似度
     const structure = l2Sim(qFeat.structVec, cFeat.structVec, 2.2);
 
-    // 3) 因果入场信号重合度（若查询方向为 0，自动取目标案例方向对应的自动信号集合）
-    const qLabelsForDir = qFeat.dir === 0
-      ? [...new Set([...(cFeat.dir === 1 ? qFeat.detLong : qFeat.detShort), ...qFeat.manualLabels])]
-      : qFeat.allLabels;
-    const qIds = new Set(qLabelsForDir.map(parseBaseSignal).filter(Boolean));
-    const cIds = new Set(cFeat.signalIds);
+    // 3) 对称信号重合度（仅在对称 autoLabels 空间比较，历史案例额外手打标签绝不拉低分母；无信号时不给 0.5 虚分）
+    const qAutoDir = qFeat.dir === 0 ? (cFeat.dir === 1 ? qFeat.detLong : qFeat.detShort) : qFeat.autoLabels;
+    const qIds = new Set((qAutoDir || []).map(parseBaseSignal).filter(Boolean));
+    const cIds = new Set((cFeat.autoLabels || []).map(parseBaseSignal).filter(Boolean));
     const commonIds = [...qIds].filter(x => cIds.has(x));
     const unionSize = new Set([...qIds, ...cIds]).size;
-    let signals;
-    if (unionSize === 0) signals = 0.5;
-    else signals = commonIds.length / unionSize;
+    let signals = unionSize > 0 ? (commonIds.length / unionSize) : null;
+    if (qFeat.manualLabels?.length) {
+      const qm = new Set(qFeat.manualLabels.map(parseBaseSignal).filter(Boolean));
+      const cm = new Set(cFeat.signalIds || []);
+      const hitM = [...qm].filter(x => cm.has(x)).length;
+      const mRecall = qm.size > 0 ? hitM / qm.size : null;
+      signals = signals != null && mRecall != null ? (0.5 * signals + 0.5 * mRecall) : (mRecall ?? signals);
+    }
 
-    // 4) 大周期环境一致性
+    // 4) 大周期环境一致性（缺失维度不计权重，绝不给 0.5 虚分）
     let envPts = 0, envTotal = 0;
     if (qFeat.ma120dir && cFeat.ma120dir) {
       envTotal += 1;
@@ -837,14 +929,21 @@
       envTotal += 1;
       if (qFeat.maAlign === cFeat.maAlign) envPts += 1;
     }
-    const env = envTotal > 0 ? envPts / envTotal : 0.5;
+    const env = envTotal > 0 ? envPts / envTotal : null;
 
-    const rawScore = 0.40 * shape + 0.30 * structure + 0.20 * signals + 0.10 * env;
+    const parts = [
+      [shape, 0.40],
+      [structure, 0.30],
+      [signals, 0.20],
+      [env, 0.10],
+    ].filter(x => x[0] != null);
+    const totalW = parts.reduce((a, x) => a + x[1], 0) || 1;
+    const rawScore = parts.reduce((a, x) => a + x[0] * x[1], 0) / totalW;
     const score = Math.round(clamp(rawScore, 0, 1) * 100);
 
     const reasons = [];
     if (shape >= 0.72) reasons.push(`K线形态 ${Math.round(shape * 100)}%`);
-    if (structure >= 0.65) reasons.push(`均线/结构 ${Math.round(structure * 100)}%`);
+    if (structure != null && structure >= 0.65) reasons.push(`均线/结构 ${Math.round(structure * 100)}%`);
     if (commonIds.length) reasons.push(`共同信号: ${commonIds.slice(0, 3).join('、')}`);
     if (qFeat.ma120dir && qFeat.ma120dir === cFeat.ma120dir) {
       reasons.push(qFeat.ma120dir + (qFeat.pricepos && qFeat.pricepos === cFeat.pricepos ? (qFeat.pricepos === '价格在MA120以上' ? '·线上' : '·线下') : ''));
@@ -853,15 +952,15 @@
     }
     const commonStruct = qFeat.structTags.filter(t => cFeat.structTags.includes(t) && t !== qFeat.maAlign);
     if (commonStruct.length) reasons.push(commonStruct[0]);
-    if (!reasons.length) reasons.push(`形态 ${Math.round(shape * 100)}% · 结构 ${Math.round(structure * 100)}%`);
+    if (!reasons.length) reasons.push(`形态 ${Math.round(shape * 100)}% · 结构 ${Math.round((structure ?? 0) * 100)}%`);
 
     return {
       score,
       breakdown: {
         shape: Math.round(shape * 100),
-        structure: Math.round(structure * 100),
-        signals: Math.round(signals * 100),
-        env: Math.round(env * 100),
+        structure: Math.round((structure ?? 0) * 100),
+        signals: signals != null ? Math.round(signals * 100) : 0,
+        env: env != null ? Math.round(env * 100) : 0,
       },
       commonSignals: commonIds,
       reasons: reasons.slice(0, 4),
@@ -1009,8 +1108,13 @@
     };
   }
 
+  const _TF_SEC_MAP = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1H': 3600, '1h': 3600, '4H': 14400, '4h': 14400, '1D': 86400, '1d': 86400, '1W': 604800, '1w': 604800 };
+  const _tfSec = tf => (_rc()?.tfToSec ? _rc().tfToSec(tf) : (_TF_SEC_MAP[String(tf || '1D').trim()] || 86400));
+  const _tfFam = tf => (_rc()?.tfFamilyOf ? _rc().tfFamilyOf(tf) : (_tfSec(tf) < 86400 ? 'intraday' : 'swing'));
+
   function normSymBase(s) {
-    return String(s || '').toUpperCase().replace(/(USDT|USD|PERP|-USD|\/USD)$/i, '');
+    if (_rc()?.normSymBase) return _rc().normSymBase(s);
+    return String(s || '').toUpperCase().replace(/(USDT|BUSD|USDC|USD|PERP|-USD|\/USD)$/i, '');
   }
 
   function searchSimilar(queryBars, allCases, opts = {}) {
@@ -1024,17 +1128,28 @@
       excludeSym = null,
       excludeTs = null,
       excludeWindowSec = 0,
+      queryTf = null,
+      tfMode = 'all',           // 'all' | 'exact' | 'family'
+      blind = false,
+      sessionId = null,
+      sessionStart = null,
+      sessionEnd = null,
       manualTags = [],
       featureCache = null,
       onlyApproved = true,
     } = opts;
 
-    const queryFeat = extractFeatures(queryBars, dir, manualTags);
+    const queryFeat = extractFeatures(queryBars, dir, manualTags, { tf: queryTf || '1D', sym: excludeSym || '' });
     if (!queryFeat) {
       return { queryFeat: null, matches: [], summary: summarizeMatches([], progress), poolSize: 0 };
     }
 
+    const RC = _rc();
     const excludeBase = excludeSym ? normSymBase(excludeSym) : null;
+    const qGroup = excludeSym && RC?.marketGroupOf ? RC.marketGroupOf(excludeSym) : null;
+    const qTfNorm = queryTf && RC?.tfNorm ? RC.tfNorm(queryTf) : queryTf;
+    const qTfSec = queryTf ? _tfSec(queryTf) : 0;
+    const qFam = queryTf ? _tfFam(queryTf) : null;
     let poolSize = 0;
     const scored = [];
 
@@ -1044,13 +1159,32 @@
       if (source !== 'all' && c.source !== source) continue;
       if (dir !== 0 && c.dir !== dir) continue;
       if (excludeId && c.id === excludeId) continue;
-      // 盲测防剧透保护：排除与当前查询 K 线同品种同时间窗的同一笔历史记录
-      if (excludeBase && Number.isFinite(excludeTs) && normSymBase(c.sym) === excludeBase) {
-        const win = excludeWindowSec || (c.tf === '1D' ? 86400 * 5 : 3600 * 6);
-        if (Math.abs(c.opened - excludeTs) <= win) continue;
+
+      const cTf = c.source === 'live' ? '15m' : (c.tf || '1D');
+      const cTfNorm = RC?.tfNorm ? RC.tfNorm(cTf) : cTf;
+      if (qTfNorm && tfMode === 'exact' && cTfNorm !== qTfNorm) continue;
+      if (qFam && tfMode === 'family' && _tfFam(cTf) !== qFam) continue;
+
+      // 三重盲测防剧透保护：同会话/重练 + 同品种 60 根(含1W=60周) + 盲测跨资产同组 15 根
+      if (sessionId != null && c.sessionId != null && String(c.sessionId) === String(sessionId)) continue;
+      const cTfSec = _tfSec(cTf);
+      const maxTfSec = Math.max(cTfSec, qTfSec || cTfSec);
+      const cStart = Number.isFinite(c.sessionStart) ? c.sessionStart : c.opened;
+      const cEnd = Number.isFinite(c.sessionEnd) ? c.sessionEnd : (c.closed || c.opened);
+      if (excludeBase && normSymBase(c.sym) === excludeBase) {
+        if (Number.isFinite(sessionStart) && Number.isFinite(sessionEnd) && cStart <= sessionEnd && cEnd >= sessionStart) continue;
+        if (Number.isFinite(excludeTs)) {
+          const win = excludeWindowSec || (maxTfSec * 60);
+          if (Math.abs(c.opened - excludeTs) <= win || (cStart <= excludeTs + win && cEnd >= excludeTs - win)) continue;
+        }
+      }
+      if (blind && qGroup && qGroup !== 'other' && Number.isFinite(excludeTs) && RC?.marketGroupOf) {
+        if (RC.marketGroupOf(c.sym) === qGroup) {
+          const crossWin = maxTfSec * 15;
+          if (Math.abs(c.opened - excludeTs) <= crossWin || (cStart <= excludeTs + crossWin && cEnd >= excludeTs - crossWin)) continue;
+        }
       }
 
-      poolSize++;
       const meta = progress?.notes?.[c.id] || {};
       let cFeat = featureCache ? featureCache.get(c.id) : null;
       if (!cFeat) {
@@ -1058,6 +1192,7 @@
         if (featureCache && cFeat) featureCache.set(c.id, cFeat);
       }
       if (!cFeat) continue;
+      poolSize++;
 
       const sim = similarity(queryFeat, cFeat);
       if (sim && sim.score >= minScore) {
@@ -1068,6 +1203,9 @@
           breakdown: sim.breakdown,
           commonSignals: sim.commonSignals,
           reasons: sim.reasons,
+          align: sim.align,
+          diffAlerts: sim.diffAlerts,
+          matchedChips: sim.matchedChips,
         });
       }
     }

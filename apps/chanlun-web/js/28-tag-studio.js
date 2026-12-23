@@ -7,6 +7,7 @@
 
   const Core = () => root.TagCore;
   const Store = () => root.TagStore;
+  const Reg = () => root.TagRegistry;
 
   const esc = s => window.MarketShared.esc(s);
 
@@ -29,13 +30,21 @@
   const fmtPct = (v, d = 1) => (Number.isFinite(Number(v)) ? `${Number(v).toFixed(d)}%` : '—');
   const isBlindNow = () => typeof trLocked === 'function' && trLocked();
 
+  const TIER_BADGE = {
+    setup: { label: 'Setup', tone: 'blue' },
+    auto: { label: '自动', tone: 'cyan' },
+    review: { label: '复盘', tone: 'amber' },
+  };
+
   const ST = {
     open: false,
     overPtag: false,
     tab: 'stats',           // 'stats' | 'manage'
     managePhase: 'exit',    // 'entry' | 'exit'
+    manageTier: 'all',      // 'all' | 'setup' | 'auto' | 'review'
     filters: {
       phase: 'all',         // 'all' | 'entry' | 'exit'
+      tier: 'all',          // 'all' | 'setup' | 'auto' | 'review'
       source: 'all',        // 'all' | 'trainer' | 'replay'
       sym: '',
       side: '',
@@ -51,18 +60,17 @@
     expandedUids: new Set(),
     detailLimit: 60,
     // 管理页表单状态
-    createDraft: { label: '', group: '止盈止损', newGroup: '', tone: 'amber', desc: '', error: '' },
+    createDraft: { label: '', group: '主观执行', newGroup: '', tone: 'amber', desc: '', error: '' },
     editingId: null,
     editDraft: null,
     deletingId: null,
-    deleteRemoveHistory: false,
-    armedPurgeKey: null,
+    customMergeTargets: {}, // { [customId]: targetCanonicalId }
     rootEl: null,
     _cachedPositions: new Map(),
   };
 
   function defaultGroupFor(phase) {
-    return phase === 'exit' ? '止盈止损' : '自定义';
+    return phase === 'exit' ? '主观执行' : '自定义';
   }
   function defaultToneFor(phase) {
     return phase === 'exit' ? 'amber' : 'blue';
@@ -77,6 +85,44 @@
       desc: '',
       error: '',
     };
+  }
+
+  function resolveKeysToTagRefs(keys) {
+    const reg = Reg();
+    if (!reg) return [];
+    const out = [];
+    for (const k of (keys || [])) {
+      const sep = k.indexOf(':');
+      const phase = sep > 0 ? k.slice(0, sep) : undefined;
+      const lbl = sep > 0 ? k.slice(sep + 1) : k;
+      for (const r of reg.normalizeTag(lbl, { phase })) out.push(r);
+    }
+    return reg.normalizeTags(out);
+  }
+
+  function openMirrorWithSelectedTags(keys) {
+    const tagRefs = resolveKeysToTagRefs(keys);
+    const tagIds = tagRefs.map(r => r.id);
+    closeTagStudio();
+    const invoke = () => {
+      if (typeof window.MirrorDrawer?.openWithTags === 'function') {
+        window.MirrorDrawer.openWithTags(tagIds, { tagRefs, source: 'tag-studio' });
+      } else {
+        window.showToast?.('历史镜像模块尚未就绪，请稍后再试', 'info', 2000);
+      }
+    };
+    if (typeof window.MirrorDrawer?.openWithTags === 'function') {
+      invoke();
+      return;
+    }
+    const loader = window.LazyFeatures || window.LazyFeat;
+    if (typeof loader?.ensure === 'function') {
+      loader.ensure('qbank').then(invoke).catch(() => {
+        window.showToast?.('⚠ 历史镜像模块加载失败', 'warn', 2200);
+      });
+    } else {
+      invoke();
+    }
   }
 
   function ensureRoot() {
@@ -155,7 +201,6 @@
     ST.editingId = null;
     ST.editDraft = null;
     ST.deletingId = null;
-    ST.armedPurgeKey = null;
     document.getElementById('tagStudioBtn')?.classList.remove('open');
     if (ST.rootEl) {
       ST.rootEl.classList.remove('is-over-ptag', 'is-over-cd', 'is-over-qbs');
@@ -211,6 +256,8 @@
       openPositions: snap.openPositions,
       catalog,
       expandMaLevels: ST.expandMa,
+      includeAutoExit: true,
+      canonical: true,
       filters: ST.filters,
       sortBy: ST.sortBy,
       includeZero: !ST.onlyUsed,
@@ -218,6 +265,8 @@
 
     const matchedClosed = c.filterPositionsByTags(pool, ST.selectedKeys, {
       expandMaLevels: ST.expandMa,
+      includeAutoExit: true,
+      canonical: true,
       catalog,
       filters: ST.filters,
       untaggedMode: ST.untaggedMode,
@@ -226,6 +275,8 @@
       ? []
       : c.filterPositionsByTags(snap.openPositions, ST.selectedKeys, {
         expandMaLevels: ST.expandMa,
+        includeAutoExit: true,
+        canonical: true,
         catalog,
         filters: { ...ST.filters, source: 'all' },
         untaggedMode: ST.untaggedMode,
@@ -237,7 +288,7 @@
     const summary = c.computeSummaryMetrics(matchedClosed);
     const maxCount = stats.rows.reduce((m, r) => Math.max(m, r.count), 1);
 
-    // 顶部已选筛选芯片条
+    // 顶部已选筛选芯片条 + 一键跳转历史镜像
     let activeBar = '';
     if (ST.untaggedMode === 'exit' || ST.untaggedMode === 'entry') {
       const lbl = ST.untaggedMode === 'exit' ? '未打平仓标签' : '未打开仓标签';
@@ -253,23 +304,25 @@
           const ph = k.slice(0, sep), lbl = k.slice(sep + 1);
           return `<span class="tg-pill tone-${esc(st.toneOf(ph, lbl))}"><i class="tg-ph">${ph === 'entry' ? '开' : '平'}</i>${esc(lbl)} <button type="button" data-ts="rm-key" data-key="${esc(k)}" aria-label="移除">×</button></span>`;
         }).join('')}
+        <button type="button" class="btn btn-primary tagst-mini" data-ts="open-mirror" title="按当前所选标签打开历史镜像检索对照 K 线">🪞 历史镜像检索</button>
         <button type="button" class="btn tagst-mini" data-ts="clear-sel">清除筛选</button>
       </div>`;
     }
 
-    // 左侧标签统计表
+    // 左侧标签统计表（按 3 层结构标明 Setup / 自动 / 复盘）
     const tableRows = stats.rows.length
       ? stats.rows.map(r => {
         const isSel = !ST.untaggedMode && ST.selectedKeys.includes(r.key);
         const barW = Math.round((r.count / maxCount) * 100);
         const pnlCls = r.totalPnl > 0 ? 'up' : (r.totalPnl < 0 ? 'down' : '');
         const wrCls = r.winRate != null ? (r.winRate >= 50 ? 'up' : 'down') : '';
-        return `<tr class="tagst-row${isSel ? ' is-sel' : ''}${r.count === 0 && r.openCount === 0 ? ' is-zero' : ''}" data-ts="pick-tag" data-key="${esc(r.key)}" title="${esc((r.desc ? r.desc + ' · ' : '') + '点击筛选，按住 Ctrl/Cmd 或点 + 叠加交集')}">
+        const tb = TIER_BADGE[r.tier] || TIER_BADGE.setup;
+        return `<tr class="tagst-row${isSel ? ' is-sel' : ''}${r.count === 0 && r.openCount === 0 ? ' is-zero' : ''}" data-ts="pick-tag" data-key="${esc(r.key)}" title="${esc((r.canonicalId ? `[${r.canonicalId}] ` : '') + (r.desc ? r.desc + ' · ' : '') + '点击筛选，按住 Ctrl/Cmd 或点 + 叠加交集')}">
           <td class="tagst-td-name">
             <div class="tagst-name-top">
               <i class="tagst-dot tone-${esc(r.tone)}"></i>
-              <span class="tagst-lbl">${esc(r.label)}</span>
-              <span class="tagst-ph ${r.phase}">${r.phase === 'entry' ? '开' : '平'}</span>
+              <span class="tagst-lbl">${r.autoObjective ? '✦ ' : ''}${esc(r.label)}</span>
+              <span class="tagst-ph ${r.phase}" title="层级：${tb.label}">${tb.label}</span>
               ${r.removed ? '<span class="tagst-rm-tag">已移除</span>' : ''}
               ${r.openCount > 0 ? `<span class="tagst-open-tag tnum">仓${r.openCount}</span>` : ''}
               <button type="button" class="tagst-and-btn" data-ts="toggle-and" data-key="${esc(r.key)}" title="叠加/取消多标签交集筛选">${isSel ? '✓' : '+'}</button>
@@ -354,6 +407,7 @@
       const gbBadge = (p.givebackR != null && p.givebackR >= 1.0 && p.maxR > 0)
         ? `<span class="tagst-gb-pill tnum" title="最大浮盈 ${fmtSigned(p.maxR, 2, 'R')} → 最终 ${fmtSigned(p.rFinal, 2, 'R')}">回吐 ${p.givebackR.toFixed(1)}R</span>`
         : '';
+      const autoOnlyLabels = (p.autoExitLabels || []).filter(lbl => !(p.exitTags || []).includes(lbl));
 
       const detailHtml = expanded ? `
         <div class="tagst-pos-detail">
@@ -421,9 +475,10 @@
           </div>
           <div class="tagst-ph-row2">
             ${p.entryTags.map(lbl => `<span class="tg-pill tone-${esc(st.toneOf('entry', lbl))}"><i class="tg-ph">开</i>${esc(lbl)}</span>`).join('')}
+            ${autoOnlyLabels.map(lbl => `<span class="tg-pill tone-${esc(st.toneOf('exit', lbl))}" style="border-style:dashed" title="系统自动推导的客观路径/离场标签"><i class="tg-ph">✦</i>${esc(lbl)}</span>`).join('')}
             ${p.exitTags.map(lbl => `<span class="tg-pill tone-${esc(st.toneOf('exit', lbl))}"><i class="tg-ph">平</i>${esc(lbl)}</span>`).join('')}
             ${p.entryTags.length === 0 ? '<span class="tagst-miss-pill">无开仓标</span>' : ''}
-            ${p.exitTags.length === 0 ? '<span class="tagst-miss-pill is-warn">待打平仓标</span>' : ''}
+            ${p.exitTags.length === 0 && autoOnlyLabels.length === 0 ? '<span class="tagst-miss-pill is-warn">待打主观标</span>' : ''}
             ${p.reviewNote ? `<span class="tagst-note-prev" title="${esc(p.reviewNote)}">“${esc(p.reviewNote)}”</span>` : ''}
           </div>
         </div>
@@ -452,7 +507,7 @@
           </div>
           <div class="tagst-left-foot">
             <button type="button" class="tagst-untag-btn${ST.untaggedMode === 'exit' ? ' is-sel' : ''}" data-ts="pick-untagged" data-mode="exit">
-              <span>未打平仓标</span><b class="tnum">${stats.untaggedExit}</b>
+              <span>未打主观标</span><b class="tnum">${stats.untaggedExit}</b>
             </button>
             <button type="button" class="tagst-untag-btn${ST.untaggedMode === 'entry' ? ' is-sel' : ''}" data-ts="pick-untagged" data-mode="entry">
               <span>未打开仓标</span><b class="tnum">${stats.untaggedEntry}</b>
@@ -466,25 +521,28 @@
               <h3>${esc(scopeTitle)}</h3>
               <span class="tagst-muted tnum">命中 ${summary.count} 笔（${summary.wins} 盈 / ${summary.losses} 亏${summary.flats ? ` / ${summary.flats} 平` : ''}）</span>
             </div>
-            ${(() => {
-              if (summary.count <= 1 || !Array.isArray(summary.equityCurve) || summary.equityCurve.length < 2) {
-                ST._lastEqSpec = null;
-                return '';
-              }
-              ST._lastEqSpec = {
-                title: `标签资金曲线 · ${scopeTitle}`,
-                subtitle: `命中 ${summary.count} 笔（${summary.wins} 盈 / ${summary.losses} 亏）· 累计 ${fmtSigned(summary.totalPnl, 1, 'U')}`,
-                mode: 'pnl',
-                base: 0,
-                xUnit: '笔',
-                points: summary.equityCurve.map((v, i) => ({
-                  x: i,
-                  y: Number(v) || 0,
-                  label: i === 0 ? '起点' : `第${i}笔`,
-                })),
-              };
-              return `<button type="button" class="tagst-spark-btn" data-ts="zoom-eq" title="点击放大查看累计盈亏曲线">${buildEquitySvg(summary.equityCurve)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>`;
-            })()}
+            <div style="display:flex;align-items:center;gap:8px">
+              <button type="button" class="btn btn-outline tagst-mini" data-ts="open-mirror" title="用当前标签组合打开历史镜像，同屏对照历史 K 线">🪞 历史镜像</button>
+              ${(() => {
+                if (summary.count <= 1 || !Array.isArray(summary.equityCurve) || summary.equityCurve.length < 2) {
+                  ST._lastEqSpec = null;
+                  return '';
+                }
+                ST._lastEqSpec = {
+                  title: `标签资金曲线 · ${scopeTitle}`,
+                  subtitle: `命中 ${summary.count} 笔（${summary.wins} 盈 / ${summary.losses} 亏）· 累计 ${fmtSigned(summary.totalPnl, 1, 'U')}`,
+                  mode: 'pnl',
+                  base: 0,
+                  xUnit: '笔',
+                  points: summary.equityCurve.map((v, i) => ({
+                    x: i,
+                    y: Number(v) || 0,
+                    label: i === 0 ? '起点' : `第${i}笔`,
+                  })),
+                };
+                return `<button type="button" class="tagst-spark-btn" data-ts="zoom-eq" title="点击放大查看累计盈亏曲线">${buildEquitySvg(summary.equityCurve)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>`;
+              })()}
+            </div>
           </div>
           <div class="tagst-kpis">
             ${kpi('胜率', fmtPct(summary.winRate, 1), summary.winRate != null ? (summary.winRate >= 50 ? 'up' : 'down') : '')}
@@ -520,8 +578,14 @@
 
     return `
       <div class="tagst-filters">
+        <div class="seg" title="按 3 层规范体系筛选：Setup 决策 / 自动指纹 / 复盘定性">
+          <button type="button" class="${ST.filters.tier === 'all' ? 'active' : ''}" data-ts="f-tier" data-val="all">全部层级</button>
+          <button type="button" class="${ST.filters.tier === 'setup' ? 'active' : ''}" data-ts="f-tier" data-val="setup">Setup 决策</button>
+          <button type="button" class="${ST.filters.tier === 'auto' ? 'active' : ''}" data-ts="f-tier" data-val="auto">✦ 自动指纹</button>
+          <button type="button" class="${ST.filters.tier === 'review' ? 'active' : ''}" data-ts="f-tier" data-val="review">复盘定性</button>
+        </div>
         <div class="seg">
-          <button type="button" class="${ST.filters.phase === 'all' ? 'active' : ''}" data-ts="f-phase" data-val="all">全部</button>
+          <button type="button" class="${ST.filters.phase === 'all' ? 'active' : ''}" data-ts="f-phase" data-val="all">全阶段</button>
           <button type="button" class="${ST.filters.phase === 'entry' ? 'active' : ''}" data-ts="f-phase" data-val="entry">开仓前</button>
           <button type="button" class="${ST.filters.phase === 'exit' ? 'active' : ''}" data-ts="f-phase" data-val="exit">平仓后</button>
         </div>
@@ -561,37 +625,76 @@
       </div>`;
   }
 
+  function renderCanonicalTargetOptions(selectedId) {
+    const reg = Reg();
+    if (!reg) return '<option value="">（规范库未加载）</option>';
+    const groups = [
+      { label: 'Setup 决策（位置 / 触发 / 动能 / 联动 / 打法）', items: reg.listByTier('setup') },
+      { label: '复盘定性（主观执行 / 四象限 / 样本价值 / 理由）', items: reg.listByTier('review') },
+      { label: '自动指纹（行情 / 路径 / 机械离场 / 仓位）', items: reg.listByTier('auto') },
+    ];
+    return `<option value="">选择归并目标规范标签…</option>` + groups.map(g =>
+      `<optgroup label="${esc(g.label)}">${g.items.map(e =>
+        `<option value="${esc(e.id)}"${selectedId === e.id ? ' selected' : ''}>${esc(e.label)}（${esc(reg.FACET_LABELS?.[e.facet] || e.facet)}）</option>`,
+      ).join('')}</optgroup>`,
+    ).join('');
+  }
+
   function renderManageTab(snap, catalog) {
     const c = Core();
+    const reg = Reg();
     const phase = ST.managePhase;
     const allPos = snap.allPositions || snap.closedPositions;
     const usage = c.countUsage(catalog, allPos);
     const groups = c.listGroups(catalog, phase);
-    const items = catalog.items
+    const phaseItems = catalog.items
       .filter(it => it.phase === phase)
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const items = ST.manageTier === 'all'
+      ? phaseItems
+      : phaseItems.filter(it => (it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'))) === ST.manageTier);
+
     const entryCnt = catalog.items.filter(it => it.phase === 'entry').length;
     const exitCnt = catalog.items.filter(it => it.phase === 'exit').length;
     const cd = ST.createDraft;
     const useNewGrp = cd.group === '__new__';
 
-    const byGroup = new Map();
+    // 按 3 层结构（Setup 决策 / 复盘定性 / 自动指纹）汇总分组展示
+    const byTier = new Map([
+      ['setup', { title: 'Setup 决策层（开仓位置与触发 · 参与检索匹配）', items: [] }],
+      ['review', { title: '复盘定性层（主观执行与价值 · 仅统计不参与形态打分）', items: [] }],
+      ['auto', { title: '✦ 自动指纹层（客观路径/离场 · 系统自动生效免手打）', items: [] }],
+    ]);
     for (const it of items) {
-      const g = it.group || '自定义';
-      if (!byGroup.has(g)) byGroup.set(g, []);
-      byGroup.get(g).push(it);
+      const t = it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'));
+      if (!byTier.has(t)) byTier.set(t, { title: t, items: [] });
+      byTier.get(t).items.push(it);
     }
-    const groupOrder = [...byGroup.keys()];
 
     const orphans = usage.orphans.filter(o => o.phase === phase);
+    const uncategorized = c.listUncategorizedCustomTags ? c.listUncategorizedCustomTags(allPos, catalog) : [];
+    const customAliasMap = reg?.getCustomAliasMap?.() || {};
+    const customAliasEntries = Object.entries(customAliasMap);
+
+    const tierCounts = reg ? {
+      setup: reg.listByTier('setup').length,
+      auto: reg.listByTier('auto').length,
+      review: reg.listByTier('review').length,
+    } : { setup: 0, auto: 0, review: 0 };
 
     return `
       <div class="tagst-manage">
         <div class="tagst-m-top">
           <div class="seg">
-            <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前标签 · 信号/入场逻辑 (${entryCnt})</button>
-            <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后标签 · 持仓/执行复盘 (${exitCnt})</button>
+            <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前标签 · Setup (${entryCnt})</button>
+            <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后标签 · 执行与复盘 (${exitCnt})</button>
+          </div>
+          <div class="seg" title="按 3 层规范体系过滤">
+            <button type="button" class="${ST.manageTier === 'all' ? 'active' : ''}" data-ts="m-tier" data-val="all">全层级</button>
+            <button type="button" class="${ST.manageTier === 'setup' ? 'active' : ''}" data-ts="m-tier" data-val="setup">Setup (${tierCounts.setup})</button>
+            <button type="button" class="${ST.manageTier === 'auto' ? 'active' : ''}" data-ts="m-tier" data-val="auto">✦ 自动 (${tierCounts.auto})</button>
+            <button type="button" class="${ST.manageTier === 'review' ? 'active' : ''}" data-ts="m-tier" data-val="review">复盘 (${tierCounts.review})</button>
           </div>
           <div class="tagst-m-tools">
             <button type="button" class="btn btn-outline tagst-mini" data-ts="restore-def" title="仅补回缺失的默认预设标签，不会删除你的自定义标签">↺ 恢复默认预设</button>
@@ -601,7 +704,7 @@
         </div>
 
         <div class="tagst-create-card">
-          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前' : '平仓后'}标签</div>
+          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : '平仓后 (主观复盘)'}标签</div>
           <div class="tagst-cc-grid">
             <input id="tagstNewLabel" class="tagst-inp" maxlength="${c.MAX_LABEL_LEN}" value="${esc(cd.label)}" placeholder="标签名称（必填，≤${c.MAX_LABEL_LEN}字）">
             <select id="tagstNewGroup" class="tagst-sel" data-ts-ch="newGroupSel">
@@ -616,18 +719,60 @@
           ${cd.error ? `<div class="tagst-err">${esc(cd.error)}</div>` : ''}
         </div>
 
+        ${uncategorized.length ? `
+          <div class="tagst-orphans" style="border-color:var(--accent-border)">
+            <div class="tagst-mg-head">
+              <b>🧩 未归类自定义标签 (custom:*)</b>
+              <span class="tnum">${uncategorized.length}</span>
+              <small>一键归并至规范标签后立即参与统一检索与统计（读时别名映射，不破坏历史存档）</small>
+            </div>
+            <div class="tagst-orphan-list">
+              ${uncategorized.map(u => {
+                const chosen = ST.customMergeTargets[u.id] || '';
+                return `<div class="tagst-mi">
+                  <i class="tagst-dot tone-violet"></i>
+                  <span class="tagst-mi-name">${esc(u.label)}</span>
+                  <span class="tagst-bi" title="规范哈希 ID">${esc(u.id)}</span>
+                  <span class="tagst-muted tnum">${u.count} 笔</span>
+                  <span class="tagst-pos-spacer"></span>
+                  <select class="tagst-sel" data-ts-ch="customTargetSel" data-cid="${esc(u.id)}" style="max-width:240px">
+                    ${renderCanonicalTargetOptions(chosen)}
+                  </select>
+                  <button type="button" class="btn btn-primary tagst-mini" data-ts="merge-custom" data-cid="${esc(u.id)}" data-label="${esc(u.label)}"${chosen ? '' : ' disabled'}>一键归并</button>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+
+        ${customAliasEntries.length ? `
+          <div class="tagst-orphans">
+            <div class="tagst-mg-head"><b>🔗 已生效的别名归并规则</b><span class="tnum">${customAliasEntries.length}</span><small>历史记录读时自动映射至目标规范标签</small></div>
+            <div class="tagst-orphan-list">
+              ${customAliasEntries.map(([rawKey, targetId]) => {
+                const target = reg?.getEntry?.(targetId);
+                return `<div class="tagst-mi">
+                  <span class="tagst-mi-name">${esc(rawKey)}</span>
+                  <span class="tagst-muted">→</span>
+                  <span class="tg-pill tone-${esc(target?.tone || 'blue')}">${esc(target?.label || targetId)}</span>
+                  <span class="tagst-bi">${esc(targetId)}</span>
+                  <span class="tagst-pos-spacer"></span>
+                  <button type="button" class="btn btn-ghost tagst-mini" data-ts="unmerge-custom" data-raw="${esc(rawKey)}">撤销归并</button>
+                </div>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+
         <div class="tagst-m-groups">
-          ${groupOrder.length ? groupOrder.map(gName => {
-            const list = byGroup.get(gName);
+          ${[...byTier.entries()].filter(([, block]) => block.items.length > 0).length ? [...byTier.entries()].filter(([, block]) => block.items.length > 0).map(([tierKey, block]) => {
+            const list = block.items;
             return `<div class="tagst-mg">
-              <div class="tagst-mg-head"><b>${esc(gName)}</b><span class="tnum">${list.length}</span></div>
+              <div class="tagst-mg-head"><b>${esc(block.title)}</b><span class="tnum">${list.length}</span></div>
               <div class="tagst-mg-list">
                 ${list.map((it, idx) => {
                   const cnt = usage.byId[it.id] || 0;
                   if (ST.editingId === it.id && ST.editDraft) {
                     const ed = ST.editDraft;
                     const edNewGrp = ed.group === '__new__';
-                    const isRenamed = ed.label.trim() && ed.label.trim() !== it.label;
                     return `<div class="tagst-mi is-editing">
                       <div class="tagst-cc-grid">
                         <input id="tagstEdLabel" class="tagst-inp" maxlength="${c.MAX_LABEL_LEN}" value="${esc(ed.label)}" placeholder="标签名称">
@@ -640,7 +785,7 @@
                         ${renderTonePicker('ed-tone', ed.tone)}
                       </div>
                       <div class="tagst-mi-edit-foot">
-                        ${isRenamed ? `<label class="chk"><input type="checkbox" data-ts-ch="edCascade"${ed.cascade ? ' checked' : ''}> 同步更新历史 ${cnt} 笔持仓${phase === 'entry' ? '及下单模板' : ''}中的该标签名</label>` : '<span class="tagst-muted">改名时可选择是否同步历史交易</span>'}
+                        <span class="tagst-muted">改名后自动保留旧名别名映射，历史 ${cnt} 笔存档无损兼容、不原地改写</span>
                         ${ed.error ? `<span class="tagst-err">${esc(ed.error)}</span>` : ''}
                         <span class="tagst-pos-spacer"></span>
                         <button type="button" class="btn tagst-mini" data-ts="ed-cancel">取消</button>
@@ -650,9 +795,8 @@
                   }
                   if (ST.deletingId === it.id) {
                     return `<div class="tagst-mi is-deleting">
-                      <div class="tagst-del-msg">确认删除标签 <b>「${esc(it.label)}」</b>？（当前关联 <b class="tnum">${cnt}</b> 笔历史持仓）${it.builtin ? ' 内置标签可随时通过「恢复默认预设」找回。' : ''}</div>
+                      <div class="tagst-del-msg">确认从目录隐藏/删除标签 <b>「${esc(it.label)}」</b>？（历史 ${cnt} 笔交易原文字将完整保留，不破坏历史存档）${it.builtin ? ' 内置标签可随时通过「恢复默认预设」找回。' : ''}</div>
                       <div class="tagst-mi-edit-foot">
-                        ${cnt > 0 ? `<label class="chk"><input type="checkbox" data-ts-ch="delHist"${ST.deleteRemoveHistory ? ' checked' : ''}> 同时从历史交易记录中清除该标签（不勾选则保留原文字）</label>` : '<span class="tagst-muted">暂无历史交易关联</span>'}
                         <span class="tagst-pos-spacer"></span>
                         <button type="button" class="btn tagst-mini" data-ts="del-cancel">取消</button>
                         <button type="button" class="btn btn-danger tagst-mini" data-ts="del-confirm">确认删除</button>
@@ -661,9 +805,9 @@
                   }
                   return `<div class="tagst-mi">
                     <i class="tagst-dot tone-${esc(it.tone)}"></i>
-                    <span class="tagst-mi-name">${esc(it.label)}</span>
-                    ${it.builtin ? '<span class="tagst-bi">内置</span>' : ''}
-                    ${it.maLevels ? '<span class="tagst-bi is-ma" title="支持 MA 级别切换">MA</span>' : ''}
+                    <span class="tagst-mi-name">${tierKey === 'auto' ? '✦ ' : ''}${esc(it.label)}</span>
+                    ${it.canonicalId ? `<span class="tagst-bi" title="Canonical ID">${esc(it.canonicalId)}</span>` : ''}
+                    ${it.maLevels ? '<span class="tagst-bi is-ma" title="支持 MA 级别属性">MA</span>' : ''}
                     ${it.desc ? `<span class="tagst-mi-desc" title="${esc(it.desc)}">${esc(it.desc)}</span>` : ''}
                     <span class="tagst-pos-spacer"></span>
                     <button type="button" class="tagst-cnt-link tnum" data-ts="goto-tag" data-key="${esc(phase + ':' + it.label)}" title="查看该标签统计与单子">${cnt} 笔 ▸</button>
@@ -675,24 +819,20 @@
                 }).join('')}
               </div>
             </div>`;
-          }).join('') : '<div class="tagst-empty">该阶段暂无标签，可在上方新建或点击「恢复默认预设」。</div>'}
+          }).join('') : '<div class="tagst-empty">该层级暂无标签，可在上方新建或点击「恢复默认预设」。</div>'}
         </div>
 
         ${orphans.length ? `
           <div class="tagst-orphans">
-            <div class="tagst-mg-head"><b>历史已移除 / 未收录标签</b><span class="tnum">${orphans.length}</span><small>仍保留在历史交易中</small></div>
+            <div class="tagst-mg-head"><b>历史已移除 / 未收录标签</b><span class="tnum">${orphans.length}</span><small>完整保留在历史存档中</small></div>
             <div class="tagst-orphan-list">
-              ${orphans.map(o => {
-                const armed = ST.armedPurgeKey === o.key;
-                return `<div class="tagst-mi">
+              ${orphans.map(o => `<div class="tagst-mi">
                   <i class="tagst-dot tone-slate"></i>
                   <span class="tagst-mi-name">${esc(o.label)}</span>
                   <span class="tagst-pos-spacer"></span>
                   <button type="button" class="tagst-cnt-link tnum" data-ts="goto-tag" data-key="${esc(o.key)}">${o.count} 笔 ▸</button>
                   <button type="button" class="btn btn-outline tagst-mini" data-ts="adopt-orphan" data-phase="${esc(o.phase)}" data-label="${esc(o.label)}">＋ 收录回标签库</button>
-                  <button type="button" class="btn btn-ghost btn-danger tagst-mini${armed ? ' is-armed' : ''}" data-ts="purge-orphan" data-phase="${esc(o.phase)}" data-label="${esc(o.label)}" data-key="${esc(o.key)}">${armed ? '确认清除历史？' : '从历史清除'}</button>
-                </div>`;
-              }).join('')}
+                </div>`).join('')}
             </div>
           </div>` : ''}
       </div>`;
@@ -766,15 +906,14 @@
       group: group || '自定义',
       tone: ed.tone,
       desc: ed.desc,
-    }, { cascadeHistory: !!ed.cascade });
+    });
     if (!res.ok) {
       ST.editDraft.error = res.error;
       renderFull();
       ST.rootEl?.querySelector('#tagstEdLabel')?.focus();
       return;
     }
-    // 同步已选筛选 key
-    if (res.renamed && ed.cascade) {
+    if (res.renamed) {
       const oldK = `${res.item.phase}:${res.oldLabel}`;
       const newK = `${res.item.phase}:${res.newLabel}`;
       ST.selectedKeys = ST.selectedKeys.map(k => (k === oldK ? newK : k));
@@ -782,10 +921,7 @@
     ST.editingId = null;
     ST.editDraft = null;
     renderFull();
-    const extra = res.cascaded && (res.cascaded.sessions || res.cascaded.journal || res.cascaded.templates)
-      ? `（已同步 ${res.cascaded.sessions} 局练习 / ${res.cascaded.journal} 条日志）`
-      : '';
-    window.showToast?.(`✓ 已保存「${res.item.label}」${extra}`, 'ok', 2200);
+    window.showToast?.(res.renamed ? `✓ 已保存「${res.item.label}」（旧名别名已自动保留）` : `✓ 已保存「${res.item.label}」`, 'ok', 2200);
   }
 
   async function onClick(e) {
@@ -816,7 +952,13 @@
     if (act === 'close') { closeTagStudio(); return; }
     if (act === 'tab') {
       ST.tab = el.dataset.val === 'manage' ? 'manage' : 'stats';
-      ST.editingId = null; ST.deletingId = null; ST.armedPurgeKey = null;
+      ST.editingId = null; ST.deletingId = null;
+      renderFull();
+      return;
+    }
+    if (act === 'f-tier') {
+      ST.filters.tier = el.dataset.val || 'all';
+      ST.detailLimit = 60;
       renderFull();
       return;
     }
@@ -824,6 +966,10 @@
       ST.filters.phase = el.dataset.val || 'all';
       ST.detailLimit = 60;
       renderFull();
+      return;
+    }
+    if (act === 'open-mirror') {
+      openMirrorWithSelectedTags(ST.selectedKeys);
       return;
     }
     if (act === 'pick-tag') {
@@ -882,9 +1028,39 @@
     }
     if (act === 'm-phase') {
       ST.managePhase = el.dataset.val === 'entry' ? 'entry' : 'exit';
-      ST.editingId = null; ST.deletingId = null; ST.armedPurgeKey = null;
+      ST.editingId = null; ST.deletingId = null;
       resetCreateDraft(ST.managePhase);
       renderFull();
+      return;
+    }
+    if (act === 'm-tier') {
+      ST.manageTier = el.dataset.val || 'all';
+      ST.editingId = null; ST.deletingId = null;
+      renderFull();
+      return;
+    }
+    if (act === 'merge-custom') {
+      const cid = el.dataset.cid;
+      const rawLbl = el.dataset.label || '';
+      const targetId = ST.customMergeTargets[cid];
+      if (!cid || !targetId) return;
+      const res = st.mergeCustomTag(cid, targetId, rawLbl);
+      if (res.ok) {
+        delete ST.customMergeTargets[cid];
+        window.showToast?.(`✓ 已将「${rawLbl || cid}」归并至「${res.target?.label || targetId}」`, 'ok', 2000);
+      } else {
+        window.showToast?.(res.error || '归并失败', 'warn', 2000);
+      }
+      renderFull();
+      return;
+    }
+    if (act === 'unmerge-custom') {
+      const rawKey = el.dataset.raw;
+      const reg = Reg();
+      if (rawKey && reg?.removeCustomAlias?.(rawKey)) {
+        window.showToast?.(`已撤销「${rawKey}」的归并规则`, 'info', 1800);
+        renderFull();
+      }
       return;
     }
     if (act === 'new-tone') {
@@ -903,7 +1079,7 @@
       if (!it) return;
       ST.deletingId = null;
       ST.editingId = it.id;
-      ST.editDraft = { label: it.label, group: it.group || '自定义', newGroup: '', tone: it.tone || 'blue', desc: it.desc || '', cascade: true, error: '' };
+      ST.editDraft = { label: it.label, group: it.group || '自定义', newGroup: '', tone: it.tone || 'blue', desc: it.desc || '', error: '' };
       renderFull();
       ST.rootEl?.querySelector('#tagstEdLabel')?.focus();
       return;
@@ -913,21 +1089,16 @@
     if (act === 'del-start') {
       ST.editingId = null;
       ST.deletingId = el.dataset.id;
-      ST.deleteRemoveHistory = false;
       renderFull();
       return;
     }
     if (act === 'del-cancel') { ST.deletingId = null; renderFull(); return; }
     if (act === 'del-confirm' && ST.deletingId) {
       const id = ST.deletingId;
-      const rmHist = !!ST.deleteRemoveHistory;
       ST.deletingId = null;
-      const res = await st.removeTag(id, { removeFromHistory: rmHist });
+      const res = await st.removeTag(id);
       if (res.ok) {
-        const extra = res.cascaded && (res.cascaded.sessions || res.cascaded.journal)
-          ? `（已从 ${res.cascaded.sessions} 局练习 / ${res.cascaded.journal} 条日志清除）`
-          : '（历史交易保留原文字）';
-        window.showToast?.(`已删除「${res.removed.label}」${extra}`, 'info', 2200);
+        window.showToast?.(`已从目录移除「${res.removed.label}」（历史交易保留原文字）`, 'info', 2200);
       }
       renderFull();
       return;
@@ -938,6 +1109,7 @@
       ST.tab = 'stats';
       ST.untaggedMode = null;
       ST.filters.phase = 'all';
+      ST.filters.tier = 'all';
       ST.selectedKeys = [el.dataset.key];
       ST.detailLimit = 60;
       renderFull();
@@ -947,19 +1119,6 @@
       const res = st.adoptOrphanTag(el.dataset.phase, el.dataset.label);
       if (res.ok) window.showToast?.(`✓ 已将「${res.item.label}」收录回标签库`, 'ok', 1800);
       else window.showToast?.(res.error || '收录失败', 'warn', 2000);
-      renderFull();
-      return;
-    }
-    if (act === 'purge-orphan') {
-      const k = el.dataset.key;
-      if (ST.armedPurgeKey !== k) {
-        ST.armedPurgeKey = k;
-        renderFull();
-        return;
-      }
-      ST.armedPurgeKey = null;
-      const res = await st.purgeOrphanTag(el.dataset.phase, el.dataset.label);
-      window.showToast?.(`已从历史清除（${res.sessions} 局练习 / ${res.journal} 条日志）`, 'info', 2200);
       renderFull();
       return;
     }
@@ -997,7 +1156,13 @@
     else if (ch === 'expandMa') { ST.expandMa = t.checked; renderStatsOnly(); }
     else if (ch === 'includeAborted') { ST.includeAborted = t.checked; ST.detailLimit = 60; renderStatsOnly(); }
     else if (ch === 'onlyUsed') { ST.onlyUsed = t.checked; renderStatsOnly(); }
-    else if (ch === 'newGroupSel') {
+    else if (ch === 'customTargetSel') {
+      const cid = t.dataset.cid;
+      if (cid) {
+        ST.customMergeTargets[cid] = t.value;
+        renderFull();
+      }
+    } else if (ch === 'newGroupSel') {
       ST.createDraft.group = t.value;
       renderFull();
       if (t.value === '__new__') ST.rootEl?.querySelector('#tagstNewGroupInp')?.focus();
@@ -1005,10 +1170,6 @@
       ST.editDraft.group = t.value;
       renderFull();
       if (t.value === '__new__') ST.rootEl?.querySelector('#tagstEdGroupInp')?.focus();
-    } else if (ch === 'edCascade' && ST.editDraft) {
-      ST.editDraft.cascade = t.checked;
-    } else if (ch === 'delHist') {
-      ST.deleteRemoveHistory = t.checked;
     }
   }
 
@@ -1026,16 +1187,8 @@
     } else if (t.id === 'tagstNewDesc') {
       ST.createDraft.desc = t.value;
     } else if (t.id === 'tagstEdLabel' && ST.editDraft) {
-      const prevRenamed = ST.editDraft.label.trim() !== (Store().getCatalog().items.find(x => x.id === ST.editingId)?.label || '');
       ST.editDraft.label = t.value;
       ST.editDraft.error = '';
-      const nowRenamed = t.value.trim() && t.value.trim() !== (Store().getCatalog().items.find(x => x.id === ST.editingId)?.label || '');
-      if (prevRenamed !== !!nowRenamed && !e.isComposing) {
-        const pos = t.selectionStart;
-        renderFull();
-        const nextInp = ST.rootEl?.querySelector('#tagstEdLabel');
-        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(pos, pos); } catch {} }
-      }
     } else if (t.id === 'tagstEdGroupInp' && ST.editDraft) {
       ST.editDraft.newGroup = t.value;
     } else if (t.id === 'tagstEdDesc' && ST.editDraft) {

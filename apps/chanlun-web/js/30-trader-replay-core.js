@@ -55,6 +55,19 @@
   ];
 
   const _ms = () => (typeof window !== 'undefined' && window.MarketShared) || (typeof globalThis !== 'undefined' && globalThis.MarketShared) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
+  const _reg = () => (typeof window !== 'undefined' && window.TagRegistry) || (typeof globalThis !== 'undefined' && globalThis.TagRegistry) || (typeof require === 'function' ? (() => { try { return require('./06-tag-registry.js'); } catch { return null; } })() : null);
+
+  function normalizeAnnotationTags(ann) {
+    const reg = _reg();
+    if (!reg || !ann || typeof ann !== 'object') {
+      return { entryRefs: [], exitRefs: [], ratingRefs: [], allRefs: [] };
+    }
+    const entryRefs = reg.normalizeTags(ann.entryTags || [], { phase: 'entry', scope: 'crypto' });
+    const exitRefs = reg.normalizeTags(ann.exitTags || [], { phase: 'exit', scope: 'crypto' });
+    const ratingRefs = ann.rating ? reg.normalizeTag(ann.rating, { phase: 'exit' }) : [];
+    const allRefs = reg.normalizeTags([...entryRefs, ...exitRefs, ...ratingRefs]);
+    return { entryRefs, exitRefs, ratingRefs, allRefs };
+  }
   const p2 = n => (n < 10 ? '0' + n : '' + n);
   const dayOpenOf = sec => Math.floor(Number(sec) / DAY_SEC) * DAY_SEC;
   const ymdUtc = sec => _ms().ymdUtc(sec);
@@ -1340,6 +1353,7 @@
 
   // ==================== 7. 交易员逻辑画像聚合与 Markdown 研报 ====================
   function computeTraderLogicProfile(trades, annotationsMap = {}) {
+    const reg = _reg();
     const annOf = id => (annotationsMap instanceof Map ? annotationsMap.get(id) : annotationsMap?.[id]) || null;
     const summary = {
       totalTrades: trades.length,
@@ -1348,13 +1362,20 @@
       primaryTf: {},
       entryTags: [],
       exitTags: [],
+      canonicalEntryTags: [],
+      canonicalExitTags: [],
     };
     const entryAcc = new Map();
     const exitAcc = new Map();
+    const canonEntryAcc = new Map();
+    const canonExitAcc = new Map();
 
-    const bump = (map, key, tr) => {
+    const bump = (map, key, tr, extra = null) => {
       let row = map.get(key);
-      if (!row) { row = { tag: key, n: 0, wins: 0, losses: 0, pnlSum: 0, roiSum: 0, roiN: 0, holdSum: 0, holdN: 0 }; map.set(key, row); }
+      if (!row) {
+        row = { tag: key, n: 0, wins: 0, losses: 0, pnlSum: 0, roiSum: 0, roiN: 0, holdSum: 0, holdN: 0, ...(extra || {}) };
+        map.set(key, row);
+      }
       row.n++;
       const win = tr.pnl != null ? tr.pnl > 0 : (tr.roi != null ? tr.roi > 0 : null);
       if (win === true) row.wins++;
@@ -1375,6 +1396,15 @@
       if (ann.primaryTf) summary.primaryTf[ann.primaryTf] = (summary.primaryTf[ann.primaryTf] || 0) + 1;
       for (const tag of (ann.entryTags || [])) bump(entryAcc, tag, tr);
       for (const tag of (ann.exitTags || [])) bump(exitAcc, tag, tr);
+      if (reg) {
+        const norm = normalizeAnnotationTags(ann);
+        for (const r of norm.entryRefs) {
+          bump(canonEntryAcc, reg.formatRef(r), tr, { canonicalId: r.id, facet: r.facet, attrs: r.attrs });
+        }
+        for (const r of norm.exitRefs) {
+          bump(canonExitAcc, reg.formatRef(r), tr, { canonicalId: r.id, facet: r.facet, attrs: r.attrs });
+        }
+      }
     }
 
     const finalize = map => [...map.values()]
@@ -1388,6 +1418,8 @@
 
     summary.entryTags = finalize(entryAcc);
     summary.exitTags = finalize(exitAcc);
+    summary.canonicalEntryTags = finalize(canonEntryAcc);
+    summary.canonicalExitTags = finalize(canonExitAcc);
     return summary;
   }
 
@@ -1425,7 +1457,7 @@
   return {
     M15_SEC, H1_SEC, H4_SEC, DAY_SEC, DEFAULT_PAD_BARS,
     TF_LIST, TF_SEC, TF_INTERVAL, OKX_BAR,
-    PRIMARY_TF_OPTIONS, DEFAULT_ENTRY_TAGS, DEFAULT_EXIT_TAGS, RATING_OPTIONS,
+    PRIMARY_TF_OPTIONS, DEFAULT_ENTRY_TAGS, DEFAULT_EXIT_TAGS, RATING_OPTIONS, normalizeAnnotationTags,
     fmtBjt, fmtBjtAxis, calcPrecision,
     normalizeTradeRecord, normalizeBaseKey, parseTimeSec,
     findConcurrentTrades, findAdjacentSameSymbol,
