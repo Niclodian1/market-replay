@@ -817,23 +817,29 @@ const __initSym = QP.get('sym') || QP.get('symbol');
 const __targetSym = __initSym
   ? (typeof normalizeSymKey === 'function' ? normalizeSymKey(__initSym) : __initSym.toUpperCase())
   : 'BTC';
-if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
-  setView(QP.get('view') === 'merged' ? 'merged' : 'raw');
-  if (QP.get('pivot') === 'stroke') setPivotMode('stroke');
-  if (QP.get('std') === 'old') setStd('old');
-  if (QP.get('tf') && SYSTEM_TFS.includes(QP.get('tf')) && DATA.meta.timeframes.includes(QP.get('tf'))) setTF(QP.get('tf'));
-  if (__initSym) {
-    const __runInitSym = () => switchSymbol(__targetSym, true);
-    if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', __runInitSym, { once: true });
-    else setTimeout(__runInitSym, 0);
-  }
-} else {
-  // 零阻塞首屏启动: 立即异步拉取 47KB KBIN 出图, 宏观/FGI 后台并行加载不阻塞首帧
-  if (QP.get('pivot') === 'stroke') pivotMode = 'stroke';
-  if (QP.get('std') === 'old') strokeStd = 'old';
-  if (QP.get('view') === 'merged') activeView = 'merged';
-  const __wantTf = QP.get('tf');
-  switchSymbol(__targetSym, true).then(() => {
+const __shouldStartHome = !(__initSym || QP.get('detail') || QP.get('t') || QP.get('mode') === 'chart');
+if (__shouldStartHome && typeof document !== 'undefined' && document.body) {
+  document.body.classList.add('is-home');
+}
+
+let __defaultChartLoadPromise = null;
+window._ensureDefaultChartLoaded = function ensureDefaultChartLoaded(){
+  if (__defaultChartLoadPromise) return __defaultChartLoadPromise;
+  __defaultChartLoadPromise = (async () => {
+    if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
+      setView(QP.get('view') === 'merged' ? 'merged' : 'raw');
+      if (QP.get('pivot') === 'stroke') setPivotMode('stroke');
+      if (QP.get('std') === 'old') setStd('old');
+      if (QP.get('tf') && SYSTEM_TFS.includes(QP.get('tf')) && DATA.meta.timeframes.includes(QP.get('tf'))) setTF(QP.get('tf'));
+      if (__initSym) await switchSymbol(__targetSym, true);
+      return;
+    }
+    // 零阻塞首屏启动: 异步拉取 KBIN 出图, 宏观/FGI 后台并行加载不阻塞首帧
+    if (QP.get('pivot') === 'stroke') pivotMode = 'stroke';
+    if (QP.get('std') === 'old') strokeStd = 'old';
+    if (QP.get('view') === 'merged') activeView = 'merged';
+    const __wantTf = QP.get('tf');
+    await switchSymbol(__targetSym, true);
     if (__wantTf && SYSTEM_TFS.includes(__wantTf) && DATA?.meta?.timeframes?.includes(__wantTf) && __wantTf !== activeTF){
       setTF(__wantTf);
     }
@@ -851,7 +857,7 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
         }
       }
     }
-    // 首屏出图完成后再异步加载宏观/FGI，避免 459KB context.cbin 与首帧抢占主线程和带宽
+    // 出图完成后再异步加载宏观/FGI，避免 459KB context.cbin 与首帧抢占主线程和带宽
     if (typeof KbinStore !== 'undefined'){
       setTimeout(() => {
         KbinStore.loadContext().then(() => {
@@ -862,14 +868,25 @@ if (typeof _hasInitialData !== 'undefined' && _hasInitialData){
             if (typeof window._setMarkersMemo === 'function') window._setMarkersMemo(mk);
             else candleSeries.setMarkers(mk);
           }
-        });
+        }).catch(() => {});
         KbinStore.loadFng().then(() => {
           if (typeof window.renderLegendBar === 'function' && _hasInitialData) window.renderLegendBar(null);
           if (typeof window.ReplayHud?.render === 'function' && _hasInitialData) window.ReplayHud.render();
-        });
+        }).catch(() => {});
       }, 120);
     }
+  })().catch(err => {
+    __defaultChartLoadPromise = null;
+    throw err;
   });
+  return __defaultChartLoadPromise;
+};
+
+if (__shouldStartHome) {
+  // 主页态下延后 450ms 空闲静默预热默认 BTC KBIN，不阻塞主页 <50ms 首帧渲染
+  setTimeout(() => { window._ensureDefaultChartLoaded().catch(() => {}); }, 450);
+} else {
+  window._ensureDefaultChartLoaded().catch(() => {});
 }
 // 全局错误捕获: 保留最近 5 条完整堆栈, 点快照按钮可查看(避免静默失败且信息丢失)
 globalThis.__ERRS = [];
@@ -893,6 +910,7 @@ if (typeof window.setupUiPolish === 'function') window.setupUiPolish();
 if (typeof window.setupLogicStudio === 'function') window.setupLogicStudio();
 if (typeof window.ShelfDetector?.setup === 'function') window.ShelfDetector.setup();
 if (typeof window.StructureAnnotator?.setup === 'function') window.StructureAnnotator.setup();
+if (typeof window.HomeHub?.setup === 'function') window.HomeHub.setup({ startInHome: __shouldStartHome });
   window.__INIT_OK = true;
 } catch (e){
   globalThis.__ERRS = globalThis.__ERRS || [];
@@ -901,15 +919,19 @@ if (typeof window.StructureAnnotator?.setup === 'function') window.StructureAnno
   try { applySeries(); alignPanes(); } catch {}
 }
 
-window.addEventListener('load', () => setTimeout(() => {
+let __chartHealthChecked = false;
+window._runChartHealthCheck = function runChartHealthCheck(){
+  if (document.body.classList.contains('is-home')) return true;
   if (typeof IS_LWC_V5 !== 'undefined' && IS_LWC_V5){
     const ch = document.getElementById('chart');
     const ok = !!(ch && ch.querySelector('canvas')) && ch.clientHeight > 60;
     if (!window.__INIT_OK || !ok){
       console.warn('[页面自检异常 v5]', { initOk: window.__INIT_OK, ok, errs: globalThis.__ERRS });
       window.showToast?.('⚠ 图表渲染异常，请尝试刷新页面或点击右上角查看错误', 'warn', 5000);
+      return false;
     }
-    return;
+    __chartHealthChecked = true;
+    return true;
   }
   const v = document.getElementById('volume'), m = document.getElementById('macd');
   const volOff = !!v?.classList.contains('pane-off');
@@ -919,5 +941,13 @@ window.addEventListener('load', () => setTimeout(() => {
   if (!window.__INIT_OK || !volOk || !macdOk){
     console.warn('[页面自检异常]', { initOk: window.__INIT_OK, volOk, macdOk, errs: globalThis.__ERRS });
     window.showToast?.('⚠ 图表渲染异常，请尝试刷新页面或点击右上角查看错误', 'warn', 5000);
+    return false;
   }
+  __chartHealthChecked = true;
+  return true;
+};
+
+window.addEventListener('load', () => setTimeout(() => {
+  if (document.body.classList.contains('is-home') || __chartHealthChecked) return;
+  window._runChartHealthCheck();
 }, 1500));

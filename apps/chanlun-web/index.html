@@ -12,16 +12,18 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261222t14">
+<link rel="stylesheet" href="dist/main.min.css?v=20261223t1">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t14">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261223t1">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
+  <section id="homeHub" class="home-hub" aria-label="复盘主页" hidden></section>
   <header class="toolbar">
-    <!-- 极简单行主工具栏 (44px): 品种搜索 · 1D · 视角(MA/量/MACD/箱体) · 指标▾ · 画线▾ … 逻辑台 / 复盘 / 练习 · 视图工具 -->
+    <!-- 极简单行主工具栏 (44px): 返回首页 · 品种搜索 · 1D · 视角(MA/量/MACD/箱体) · 指标▾ · 画线▾ … 逻辑台 / 复盘 / 练习 · 视图工具 -->
     <div class="tb-row tb-main">
       <div class="brand">
+        <button type="button" class="btn btn-back-home" id="backHomeBtn" title="返回复盘主页">← 首页</button>
         <span class="brand-logo" aria-hidden="true">逻</span>
         <button type="button" id="symTrigger" class="sym-trigger" title="搜索并切换品种 (⌘K / Ctrl+K)">
           <span class="sym-mkt">加密</span>
@@ -658,7 +660,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script defer src="lightweight-charts-v5.standalone.production.js"></script>
-<script defer src="dist/core.bundle.js?v=20261222t14"></script>
+<script defer src="dist/core.bundle.js?v=20261223t1"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

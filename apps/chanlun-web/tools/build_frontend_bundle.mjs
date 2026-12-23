@@ -72,6 +72,8 @@ const BUNDLES = {
     'js/27-replay-hud.js',
     'js/32-coverage-ui.js',
     'js/20-ui-polish.js',
+    'js/35-home-hub-core.js',
+    'js/35-home-hub-ui.js',
     'js/07-main.js',
     'js/26-mobile-ux.js',
   ],

@@ -246,11 +246,15 @@
 
   function syncThumbBar() {
     const bar = document.getElementById('mobThumbBar');
+    const dock = document.getElementById('mobDock');
+    const inHome = document.body.classList.contains('is-home');
+    if (dock) dock.hidden = inHome;
     if (!bar) return;
-    if (!isMobile()) {
+    if (!isMobile() || inHome) {
       document.body.classList.remove('mob-active-mode');
       bar.hidden = true;
       stopHoldRepeat();
+      if (inHome && (state.sheetOpen || state.moreOpen)) closeAllSheets();
       return;
     }
     const trOn = isTrainerActiveMode();
@@ -499,6 +503,7 @@
       </div>
       <div class="mms-sec">模式与工作台</div>
       <div class="mms-grid">
+        ${tile('back-home', '🏠', '返回复盘首页', false)}
         ${tile('today-drill', '🎯', (() => { const p = window.PracticeGoals?.getProgress?.(); return p ? `今日一局 (${p.validSessions}/${p.goals.sessions})` : '今日一局'; })(), false)}
         ${tile('replay', '⏪', rpOn ? '退出复盘' : '进入复盘', rpOn)}
         ${tile('trainer', '🧭', trOn ? '练习进行中' : `盲测练习 (${pracCnt})`, trOn)}
@@ -594,7 +599,9 @@
         return;
       }
       closeMoreSheet();
-      if (act === 'today-drill') {
+      if (act === 'back-home') {
+        window.HomeHub?.showHome?.();
+      } else if (act === 'today-drill') {
         await window.LazyFeatures?.ensure('goals');
         await window.PracticeGoals?.startTodayDrill?.();
       } else if (act === 'focus-chart') {

@@ -5947,6 +5947,9 @@
     if (modal) modal.hidden = true;
     document.body.style.overflow = '';
     document.body.classList.remove('cd-studio-open');
+    if (document.body.classList.contains('is-home')) {
+      root.HomeHub?.refresh?.();
+    }
     if (!opts.fromPopState) {
       try {
         if (ST.pushedHistory) {

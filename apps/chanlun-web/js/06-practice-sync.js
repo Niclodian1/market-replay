@@ -611,9 +611,32 @@
     }
   }
 
+  function getStatusObj() {
+    const connected = isConnected();
+    return {
+      connected,
+      status,
+      statusMsg,
+      lastSyncAt: cfg.lastSyncAt,
+      relTime: fmtRelTime(cfg.lastSyncAt),
+      dirty: cfg.dirty,
+      gistId: cfg.gistId,
+      htmlUrl: cfg.htmlUrl || (connected ? `https://gist.github.com/${encodeURIComponent(cfg.gistId)}` : ''),
+      lastStats,
+    };
+  }
+
+  function emitSyncStatus() {
+    try {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('chanlun:sync-status', { detail: getStatusObj() }));
+      }
+    } catch {}
+  }
+
   function render() {
     const host = document.getElementById('practiceSyncCard');
-    if (!host) return;
+    if (!host) { emitSyncStatus(); return; }
     const connected = isConnected();
     const dotCls = status === 'syncing' ? 'is-syncing'
       : status === 'ok' ? 'is-ok'
@@ -665,6 +688,7 @@
         </div>
       ` : ''}
     `;
+    emitSyncStatus();
   }
 
   function onHostClick(e) {
@@ -733,8 +757,9 @@
     syncNow,
     connect,
     disconnect,
+    copyPairingCode,
     markPrefsDirty,
     isConnected,
-    getStatus: () => ({ connected: isConnected(), status, statusMsg, lastSyncAt: cfg.lastSyncAt, dirty: cfg.dirty, gistId: cfg.gistId, lastStats }),
+    getStatus: getStatusObj,
   };
 })();

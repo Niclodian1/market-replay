@@ -970,14 +970,21 @@
   }
 
   function openReviewCalendar(opts = {}) {
+    let explicitYmd = null;
     if (opts && typeof opts === 'object') {
-      if (opts.sym != null) ST.symFilter = String(opts.sym || 'ALL').trim().toUpperCase() || 'ALL';
+      const symArg = opts.symFilter !== undefined ? opts.symFilter : opts.sym;
+      if (symArg != null) ST.symFilter = String(symArg || 'ALL').trim().toUpperCase() || 'ALL';
       if (opts.mode != null && ['all', 'trainer', 'crypto', 'manual'].includes(opts.mode)) ST.modeFilter = opts.mode;
       if (Number.isFinite(Number(opts.year))) ST.year = Number(opts.year);
       if (Number.isFinite(Number(opts.month))) ST.month = Number(opts.month);
       if (opts.ymd) {
         const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(opts.ymd));
-        if (m) { ST.year = Number(m[1]); ST.month = Number(m[2]); ST.selectedYmd = opts.ymd; }
+        if (m) {
+          ST.year = Number(m[1]);
+          ST.month = Number(m[2]);
+          ST.selectedYmd = opts.ymd;
+          explicitYmd = opts.ymd;
+        }
       }
     }
     const wasOpen = ST.open;
@@ -985,7 +992,8 @@
     ST.overCd = !!root.isCryptoDrillOpen?.();
     const el = ensureRoot();
     el.classList.toggle('is-over-cd', ST.overCd);
-    recompute({ autoSelectDay: !opts?.ymd });
+    recompute({ autoSelectDay: !explicitYmd });
+    if (explicitYmd) ST.selectedYmd = explicitYmd;
     render();
     document.getElementById('reviewCalendarBtn')?.classList.add('open');
 
