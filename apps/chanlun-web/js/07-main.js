@@ -17,9 +17,14 @@ function setupFullscreen(){
   document.addEventListener('fullscreenchange', () => {
     const fb = document.getElementById('fsBtn');
     if (fb) {
-      fb.innerHTML = document.fullscreenElement
+      const icoHtml = document.fullscreenElement
         ? (window.UI_ICONS?.fsExit || '⤢')
         : (window.UI_ICONS?.fsEnter || '⛶');
+      const icoSlot = fb.querySelector('.vm-ico');
+      const lblSlot = fb.querySelector('.vm-lbl');
+      if (icoSlot) icoSlot.innerHTML = icoHtml;
+      else fb.innerHTML = icoHtml;
+      if (lblSlot) lblSlot.textContent = document.fullscreenElement ? '退出全屏' : '图表全屏';
       fb.title = document.fullscreenElement ? '退出全屏 (Esc)' : '图表全屏';
       window.uiMotion?.animateIconSwap?.(fb);
     }
@@ -748,7 +753,12 @@ document.getElementById('overlayToggle').addEventListener('click', e => {
     refreshAll();
   } else if (ov === 'ma'){
     maSeries.forEach(it => it.series.applyOptions({ visible: on }));
-    document.getElementById('maPeriods').style.display = on ? '' : 'none';
+    const maInp = document.getElementById('maPeriods');
+    if (maInp) {
+      maInp.disabled = !on;
+      if (!maInp.closest('#popMaRow')) maInp.style.display = on ? '' : 'none';
+    }
+    document.getElementById('popMaRow')?.classList.toggle('is-off', !on);
     renderMaLegend();
   } else {
     setSubPaneVisible(ov === 'macd' ? 'macd' : 'volume', on);

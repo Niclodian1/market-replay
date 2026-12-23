@@ -12,9 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261222t7">
+<link rel="stylesheet" href="dist/main.min.css?v=20261222t8">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t7">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261222t8">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
@@ -113,15 +113,14 @@
         <div class="seg tf-single" id="tfToggle">
           <button data-tf="1D" class="active">1D</button>
         </div>
-        <button type="button" class="btn" id="splitToggleBtn" aria-pressed="false" title="并排开启 1D + 1W 同步联动双图">1D|1W</button>
+        <button type="button" class="btn tb-split-btn" id="splitToggleBtn" aria-pressed="false" title="并排开启 1D + 1W 同步联动双图">双图</button>
       </span>
 
       <span class="tb-sep"></span>
 
       <span class="tb-group tb-overlays">
         <div class="seg" id="overlayToggle">
-          <button data-ov="ma" class="active" aria-pressed="true" title="均线 MA 开关">MA</button>
-          <input id="maPeriods" class="tb-input tb-ma-inline" value="20,60,120" aria-label="均线周期" placeholder="20,60,120" title="均线周期，逗号分隔（最多 6 条），回车生效">
+          <button data-ov="ma" class="active" aria-pressed="true" title="均线 MA 开关（双击或在右上角「⋯」自定义周期）">MA</button>
           <button data-ov="vol" class="active" aria-pressed="true" title="成交量副图">量</button>
           <button data-ov="macd" class="active" aria-pressed="true" title="MACD 副图">MACD</button>
           <button data-ov="earn" class="active" aria-pressed="true" title="美股/港股历史财报日标记 (E+/E-)">财报</button>
@@ -166,48 +165,94 @@
       <div class="tb-spacer"></div>
 
       <div class="tb-group tb-modes">
-        <button type="button" class="btn" id="qbankRagBtn" title="按当前光标 K 线形态与市场结构，从题库匹配历史相似交易与胜率">🔍 相似题</button>
-        <button type="button" class="btn" id="qbankStudioBtn" title="打开实盘档案、收件箱、题库训练与经验库">
-          <span>实盘/题库</span><span class="pop-count" id="qbankStudioBadge"></span>
-        </button>
-        <button type="button" class="btn" id="traderReplayBtn" title="交易员实盘三周期 (4H / 1H / 15m) 逐根回放与开单逻辑拆解工坊">
-          <span>交易员回放</span>
-        </button>
-        <button type="button" class="btn" id="cryptoDrillBtn" title="加密货币 4H / 1H / 15m 专属复盘与 BTC/ETH/SOL 多品种联动练习">
+        <div class="seg seg-mode seg-mode-primary" id="trainerToggle">
+          <button id="trainerBtn" title="随机截取一段行情, 隐藏未来逐根练习">开始练习</button>
+        </div>
+        <button type="button" class="btn btn-mode-pill" id="cryptoDrillBtn" title="加密货币 4H / 1H / 15m 专属复盘与 BTC/ETH/SOL 多品种联动练习">
           <span>加密复盘</span>
-        </button>
-        <button type="button" class="btn btn-logic-studio" id="logicStudioBtn" title="打开开单与复盘逻辑工坊 (快捷键 G)">
-          <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.8 5.2-1.6 4-4 1.6 1.6-4 4-1.6Z" fill="currentColor"/></svg>
-          <span>逻辑台</span><span class="pop-count" id="logicStudioBadge"></span>
-        </button>
-        <button type="button" class="btn btn-tag-studio" id="tagStudioBtn" title="打开标签管理与历史统计 (快捷键 T)">
-          <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 8.2V3.4A1.2 1.2 0 0 1 3.4 2.2h4.8l5.6 5.6-5.6 5.6-6-5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="5.4" cy="5.4" r="1" fill="currentColor"/></svg>
-          <span>标签</span><span class="pop-count" id="tagStudioBadge"></span>
-        </button>
-        <button type="button" class="btn btn-review-cal" id="reviewCalendarBtn" title="打开复盘日历：按月查看每日复盘次数、平均盈亏与平均胜率 (快捷键 C)">
-          <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M2.4 6.5h11.2M5.5 2v2.4M10.5 2v2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-          <span>日历</span>
         </button>
         <div class="seg seg-mode" id="replayToggle">
           <button id="replayBtn" title="从任意日期开始逐根回放, 可模拟开平仓">进入复盘</button>
         </div>
-        <div class="seg seg-mode" id="trainerToggle">
-          <button id="trainerBtn" title="随机截取一段行情, 隐藏未来逐根练习">开始练习</button>
+
+        <span class="tb-sep tb-mode-sep"></span>
+
+        <button type="button" class="btn btn-review-cal" id="reviewCalendarBtn" title="打开复盘日历：按月查看每日复盘次数、平均盈亏与平均胜率 (快捷键 C)">
+          <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M2.4 6.5h11.2M5.5 2v2.4M10.5 2v2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          <span>日历</span>
+        </button>
+
+        <div class="tb-pop" id="workspacePop" data-pop data-pop-align="right">
+          <button type="button" class="btn tb-pop-btn btn-workspace-pop" id="workspacePopBtn" data-pop-toggle aria-haspopup="true" aria-expanded="false" title="复盘工坊：实盘/题库、标签统计、逻辑台、交易员回放、相似题与覆盖图谱">
+            <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/><rect x="9" y="9" width="4.8" height="4.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg>
+            <span class="tb-lbl">工坊</span><span class="ws-dot" id="workspacePopDot" aria-hidden="true"></span><i class="caret">▾</i>
+          </button>
+          <div class="pop-panel workspace-pop" data-pop-panel hidden>
+            <div class="pop-title">复盘工坊与题库</div>
+            <div class="ws-menu">
+              <button type="button" class="btn ws-item" id="qbankStudioBtn" title="打开实盘档案、收件箱、题库训练与经验库">
+                <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.5 4.2A1.4 1.4 0 0 1 3.9 2.8h3l1.3 1.4h3.9a1.4 1.4 0 0 1 1.4 1.4v6.2a1.4 1.4 0 0 1-1.4 1.4H3.9a1.4 1.4 0 0 1-1.4-1.4V4.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></span>
+                <span class="ws-txt"><b>实盘 / 题库</b><small>收件箱、档案与题库训练</small></span>
+                <span class="pop-count" id="qbankStudioBadge"></span>
+              </button>
+              <button type="button" class="btn ws-item btn-tag-studio" id="tagStudioBtn" title="打开标签管理与历史统计 (快捷键 T)">
+                <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.2 8.2V3.4A1.2 1.2 0 0 1 3.4 2.2h4.8l5.6 5.6-5.6 5.6-6-5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="5.4" cy="5.4" r="1" fill="currentColor"/></svg></span>
+                <span class="ws-txt"><b>标签统计</b><small>交易打标与分标签胜率</small></span>
+                <kbd class="ws-kbd">T</kbd>
+                <span class="pop-count" id="tagStudioBadge"></span>
+              </button>
+              <button type="button" class="btn ws-item btn-logic-studio" id="logicStudioBtn" title="打开开单与复盘逻辑工坊 (快捷键 G)">
+                <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.8 5.2-1.6 4-4 1.6 1.6-4 4-1.6Z" fill="currentColor"/></svg></span>
+                <span class="ws-txt"><b>逻辑台</b><small>开单检查与个人交易系统</small></span>
+                <kbd class="ws-kbd">G</kbd>
+                <span class="pop-count" id="logicStudioBadge"></span>
+              </button>
+              <button type="button" class="btn ws-item" id="traderReplayBtn" title="交易员实盘三周期 (4H / 1H / 15m) 逐根回放与开单逻辑拆解工坊">
+                <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><rect x="2.2" y="3" width="11.6" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.6 5.8 10.6 8l-4 2.2V5.8Z" fill="currentColor"/></svg></span>
+                <span class="ws-txt"><b>交易员回放</b><small>三周期实盘拆解工坊</small></span>
+              </button>
+              <button type="button" class="btn ws-item" id="qbankRagBtn" title="按当前光标 K 线形态与市场结构，从题库匹配历史相似交易与胜率">
+                <span class="ws-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.6 10.6 2.9 2.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
+                <span class="ws-txt"><b>相似题匹配</b><small>按当前形态检索题库胜率</small></span>
+              </button>
+            </div>
+            <div class="ws-div"></div>
+            <div class="pop-title">复盘进度与战绩</div>
+            <div class="ws-stats-row">
+              <button type="button" class="cov-pill is-zero" id="coveragePill" title="已复盘历史覆盖率 · 点击查看历史时光图谱">0%</button>
+              <button type="button" class="practice-count is-zero" id="practiceCount" title="点击查看练习战绩">已练 <b>0</b> 局</button>
+            </div>
+          </div>
         </div>
-        <button type="button" class="cov-pill is-zero" id="coveragePill" title="已复盘历史覆盖率 · 点击查看历史时光图谱">0%</button>
-        <button type="button" class="practice-count is-zero" id="practiceCount" title="点击查看练习战绩">已练 <b>0</b> 局</button>
       </div>
 
       <span class="tb-sep tb-view-sep"></span>
 
       <span class="tb-group tb-view-tools">
         <button type="button" class="btn tb-icon" id="focusChartBtn" aria-pressed="false" title="专注纯图模式：一键收起副图与侧栏，最大化 K 线视野 (快捷键 F)" aria-label="纯图模式"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 10.5V7.5M8 11V5.5M10.5 9.8V6.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="tb-focus-lbl">纯图</span></button>
-        <button type="button" class="btn tb-icon" id="fitBtn" title="缩放到显示全部 K 线" aria-label="适应视图"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tb-fit-lbl">适应</span></button>
-        <button type="button" class="btn tb-icon" id="fsBtn" title="图表全屏" aria-label="切换全屏"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H2.5V6m7.5-3.5h3.5V6m0 4v3.5H10M6 13.5H2.5V10M2.8 2.8 6 6m7.2-3.2L10 6m3.2 7.2L10 10m-7.2 3.2L6 10" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button type="button" class="btn tb-icon" id="snapshotBtn" title="复制当前图表快照到剪贴板" aria-label="图表快照"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.2A1.2 1.2 0 0 1 3.7 4h1.6l.9-1.5h3.6l.9 1.5h1.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8.4" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg></button>
         <button type="button" class="btn tb-icon" id="themeBtn" title="切换浅色主题" aria-label="切换深浅色主题"><svg class="ui-ico ui-ico-spin" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg></button>
-        <button type="button" class="btn tb-icon" id="kbdHelpBtn" title="键盘快捷键速查 (?)" aria-label="键盘快捷键速查"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.7c0 1-1.6 1.3-1.6 2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".8" fill="currentColor"/></svg></button>
         <button type="button" class="btn tb-icon" id="sideToggleBtn" title="收起/展开右侧面板" aria-label="切换右侧面板"><svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.35"/></svg><span class="tb-side-lbl">侧栏</span></button>
+        <div class="tb-pop" id="viewToolsPop" data-pop data-pop-align="right">
+          <button type="button" class="btn tb-icon tb-view-more-btn" id="viewToolsPopBtn" data-pop-toggle aria-haspopup="true" aria-expanded="false" title="更多视图与图表设置：适应全图、全屏、截图、快捷键、均线周期" aria-label="更多视图与设置">
+            <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.2" cy="8" r="1.35" fill="currentColor"/><circle cx="8" cy="8" r="1.35" fill="currentColor"/><circle cx="12.8" cy="8" r="1.35" fill="currentColor"/></svg>
+            <span class="ws-dot" id="viewToolsErrDot" aria-hidden="true"></span>
+          </button>
+          <div class="pop-panel view-tools-pop" data-pop-panel hidden>
+            <div class="pop-title">图表视图</div>
+            <div class="vm-menu">
+              <button type="button" class="btn vm-item" id="fitBtn" title="缩放到显示全部 K 线" aria-label="适应视图"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="vm-lbl">适应全部 K 线</span></button>
+              <button type="button" class="btn vm-item" id="fsBtn" title="图表全屏" aria-label="切换全屏"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M6 2.5H2.5V6m7.5-3.5h3.5V6m0 4v3.5H10M6 13.5H2.5V10M2.8 2.8 6 6m7.2-3.2L10 6m3.2 7.2L10 10m-7.2 3.2L6 10" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="vm-lbl">图表全屏</span></button>
+              <button type="button" class="btn vm-item" id="snapshotBtn" title="复制当前图表快照到剪贴板" aria-label="图表快照"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.5 5.2A1.2 1.2 0 0 1 3.7 4h1.6l.9-1.5h3.6l.9 1.5h1.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8.4" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg></span><span class="vm-lbl">复制图表快照</span></button>
+              <button type="button" class="btn vm-item" id="kbdHelpBtn" title="键盘快捷键速查 (?)" aria-label="键盘快捷键速查"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.7c0 1-1.6 1.3-1.6 2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".8" fill="currentColor"/></svg></span><span class="vm-lbl">键盘快捷键</span><kbd class="ws-kbd">?</kbd></button>
+            </div>
+            <div class="ws-div"></div>
+            <div class="pop-title">均线周期设置</div>
+            <div class="pop-ma-row" id="popMaRow">
+              <input id="maPeriods" class="tb-input pop-ma-input" value="20,60,120" aria-label="均线周期" placeholder="20,60,120" title="均线周期，逗号分隔（最多 6 条），回车生效">
+              <span class="pop-ma-hint">逗号分隔，回车生效</span>
+            </div>
+          </div>
+        </div>
       </span>
       <button type="button" class="btn tb-icon mob-more-btn" id="mobMoreBtn" aria-label="更多图表工具" aria-haspopup="dialog" aria-expanded="false">
         <svg class="ui-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.2" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.8" cy="8" r="1.4" fill="currentColor"/></svg>

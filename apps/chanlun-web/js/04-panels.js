@@ -1061,7 +1061,14 @@ function setupSnapshot(){
       alert('最近捕获的错误:\n\n' + __ERRS.map((s, i) => `[${i + 1}] ${s}`).join('\n\n'));
       __ERRS.length = 0;
       const sb = document.getElementById('snapshotBtn');
-      if (sb) sb.innerHTML = window.UI_ICONS?.camera || '📷';
+      if (sb) {
+        const ico = sb.querySelector('.vm-ico');
+        const lbl = sb.querySelector('.vm-lbl');
+        if (ico) ico.innerHTML = window.UI_ICONS?.camera || '📷';
+        else sb.innerHTML = window.UI_ICONS?.camera || '📷';
+        if (lbl) lbl.textContent = '复制图表快照';
+      }
+      document.getElementById('viewToolsErrDot')?.classList.remove('on', 'is-err');
       return;
     }
     try {
@@ -1102,7 +1109,14 @@ function flashBtn(id, txt){
   }
   const b = document.getElementById(id);
   if (!b) return;
-  const old = b.textContent;
-  b.textContent = txt;
-  setTimeout(() => { b.textContent = old; }, 1600);
+  if (id === 'snapshotBtn' && String(txt || '').includes('点此查看')) {
+    document.getElementById('viewToolsErrDot')?.classList.add('on', 'is-err');
+    const lbl = b.querySelector('.vm-lbl');
+    if (lbl) { lbl.textContent = txt; return; }
+  }
+  const lbl = b.querySelector('.vm-lbl');
+  const target = lbl || b;
+  const old = target.textContent;
+  target.textContent = txt;
+  setTimeout(() => { target.textContent = old; }, 1600);
 }

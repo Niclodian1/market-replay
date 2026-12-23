@@ -172,15 +172,18 @@
     const pad = 8;
     const panelW = Math.max(panel.offsetWidth || 180, 174);
     const panelH = Math.max(panel.offsetHeight || 60, 48);
-    let left = tr.left;
+    const alignRight = trigger.closest('[data-pop]')?.dataset?.popAlign === 'right';
+    let left = alignRight ? (tr.right - panelW) : tr.left;
     if (left + panelW > window.innerWidth - pad) {
       left = Math.max(pad, window.innerWidth - panelW - pad);
     }
+    if (left < pad) left = pad;
     let top = tr.bottom + 6;
     if (top + panelH > window.innerHeight - pad) {
       const above = tr.top - panelH - 6;
       top = above >= pad ? above : Math.max(pad, window.innerHeight - panelH - pad);
     }
+    panel.style.transformOrigin = alignRight ? 'top right' : 'top left';
     panel.style.left = Math.round(left) + 'px';
     panel.style.top = Math.round(top) + 'px';
   }
@@ -605,15 +608,79 @@
         btn.setAttribute('aria-expanded', String(willOpen));
         btn.classList.toggle('open', willOpen);
       });
-      // 画线浮层里选中工具后自动收起浮层，清爽不挡图
+      // 画线 / 工坊 / 视图浮层选中操作后自动收起浮层，清爽不挡图
       if (pop.id === 'drawPop') {
         panel.addEventListener('click', e => {
-          if (e.target.closest('#drawToggle button, #drawClear')) {
+          if (e.target.closest('#drawToggle button, #drawClear, #openStructStudioBtn')) {
             setTimeout(() => closePop(pop), 40);
+          }
+        });
+      } else if (pop.id === 'workspacePop') {
+        panel.addEventListener('click', e => {
+          if (e.target.closest('.ws-item, #coveragePill, #practiceCount')) {
+            setTimeout(() => closePop(pop), 30);
+          }
+        });
+      } else if (pop.id === 'viewToolsPop') {
+        panel.addEventListener('click', e => {
+          if (e.target.closest('.vm-item')) {
+            setTimeout(() => closePop(pop), 30);
           }
         });
       }
     });
+
+    // 工坊触发器聚合状态点（低调提醒实盘题库/未打标待办，不让 99+ 橙标喧宾夺主）
+    const wsDot = document.getElementById('workspacePopDot');
+    const wsBtn = document.getElementById('workspacePopBtn');
+    const syncWorkspaceDot = () => {
+      if (!wsDot || !wsBtn) return;
+      const qb = document.getElementById('qbankStudioBadge');
+      const tg = document.getElementById('tagStudioBadge');
+      const lg = document.getElementById('logicStudioBadge');
+      const qbOn = !!(qb && qb.classList.contains('on') && qb.textContent.trim());
+      const tgOn = !!(tg && tg.classList.contains('on') && tg.textContent.trim());
+      const lgOn = !!(lg && lg.classList.contains('on') && lg.textContent.trim());
+      wsDot.classList.toggle('on', qbOn || tgOn || lgOn);
+      wsDot.classList.toggle('is-warn', qbOn || (tgOn && tg.classList.contains('is-warn')));
+      const parts = [];
+      if (qbOn) parts.push(`题库待审 ${qb.textContent.trim()}`);
+      if (tgOn) parts.push(`待打标 ${tg.textContent.trim()}`);
+      if (lgOn) parts.push(`逻辑台 ${lg.textContent.trim()}`);
+      wsBtn.title = parts.length
+        ? `复盘工坊（${parts.join(' · ')}）`
+        : '复盘工坊：实盘/题库、标签统计、逻辑台、交易员回放、相似题与覆盖图谱';
+    };
+    const wsPanel = document.querySelector('#workspacePop [data-pop-panel]');
+    if (wsPanel && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(syncWorkspaceDot).observe(wsPanel, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+    syncWorkspaceDot();
+
+    // 双击顶栏 MA 开关 → 直接展开「⋯」并聚焦均线周期输入框
+    const maBtn = document.querySelector('#overlayToggle button[data-ov="ma"]');
+    if (maBtn) {
+      maBtn.addEventListener('dblclick', e => {
+        e.preventDefault();
+        const vtPop = document.getElementById('viewToolsPop');
+        const vtBtn = document.getElementById('viewToolsPopBtn');
+        const vtPanel = vtPop?.querySelector('[data-pop-panel]');
+        if (!vtPop || !vtBtn || !vtPanel) return;
+        closeAll(vtPop);
+        openOverlay(vtPanel);
+        positionPopover(vtBtn, vtPanel);
+        vtBtn.setAttribute('aria-expanded', 'true');
+        vtBtn.classList.add('open');
+        const inp = document.getElementById('maPeriods');
+        if (inp && !inp.disabled) setTimeout(() => { inp.focus(); inp.select(); }, 40);
+      });
+    }
 
     document.addEventListener('pointerdown', e => {
       if (e.target.closest('.tb-pop')) return;

@@ -62,12 +62,30 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .tb-input { background: var(--plane); color: var(--ink); border: 1px solid var(--border); border-radius: 7px; padding: 3px 8px; font: inherit; font-size: 12px; height: 27px; }
 .tb-input:hover { border-color: var(--border-strong); }
 #maPeriods { width: 92px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-/* 复盘 / 练习: 第一行右侧主入口 */
-.tb-modes { gap: 6px; }
+/* 复盘 / 练习 / 工坊: 统一 29px 视觉基准线，按高频建立清晰主次层次 */
+.tb-main { min-height: 46px; flex-wrap: nowrap; gap: 6px; padding: 6px 12px; }
+.tb-split-btn { height: 29px; padding: 0 8px; font-size: 11.5px; font-weight: 600; color: var(--muted); border-color: var(--border); background: transparent; }
+.tb-split-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--hover); }
+.tb-split-btn.active { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.tb-overlays .seg, #tfToggle { height: 29px; }
+.tb-overlays .seg button, #tfToggle button { height: 23px; padding: 0 8px; display: inline-flex; align-items: center; }
+.tb-pop-btn { height: 29px; padding: 0 9px; }
+.tb-modes { gap: 5px; }
 .seg-mode { padding: 0; border: none; background: transparent; }
-.seg-mode button { border: 1px solid var(--border); border-radius: 7px; padding: 4px 12px; color: var(--ink-2); font-weight: 600; background: var(--surface-2); }
-#replayBtn:hover { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
-#trainerBtn:hover { color: var(--mode-trainer); border-color: var(--mode-trainer-border); background: var(--mode-trainer-soft); }
+.seg-mode button, .btn-mode-pill { height: 29px; border: 1px solid var(--border); border-radius: 7px; padding: 0 10px; color: var(--ink-2); font-size: 12px; font-weight: 600; background: var(--surface-2); display: inline-flex; align-items: center; gap: 4px; transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease, color var(--dur-micro) ease; }
+.btn-mode-pill:hover, #replayBtn:hover { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.seg-mode-primary button { color: var(--mode-trainer); border-color: var(--mode-trainer-border); background: var(--mode-trainer-soft); font-weight: 700; padding: 0 11px; }
+.seg-mode-primary button:hover { background: var(--mode-trainer); border-color: var(--mode-trainer); color: #fff; }
+.btn-review-cal { height: 29px; padding: 0 9px; gap: 5px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--border); border-radius: 7px; font-weight: 600; display: inline-flex; align-items: center; }
+.btn-review-cal:hover, .btn-review-cal.open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.btn-workspace-pop { position: relative; font-weight: 600; color: var(--ink-2); gap: 5px; }
+.btn-workspace-pop:hover, .btn-workspace-pop.open { color: var(--ink); border-color: var(--border-strong); background: var(--panel); }
+.ws-dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
+.ws-dot.on { display: inline-block; }
+.ws-dot.is-warn { background: var(--mode-trainer); }
+.ws-dot.is-err { background: var(--down); }
+.tb-view-more-btn { position: relative; }
+.tb-view-more-btn .ws-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; }
 /* 第二行模式控制条(复盘/练习进行中才出现) */
 .tb-ctl { align-items: center; gap: 3px; flex-wrap: nowrap; }
 .tb-ctl .btn { padding: 3px 8px; font-size: 11.5px; }
@@ -77,13 +95,14 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .tb-ctl-info { font-size: 11.5px; color: var(--muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; padding: 0 4px; }
 .tb-stat { cursor: default !important; font-family: var(--font-mono); font-variant-numeric: tabular-nums; background: var(--plane); border-color: var(--border); }
 .tb-stat:hover { background: var(--plane); }
-.tb-view-tools { gap: 3px; }
-.tb-view-tools .btn { color: var(--muted); padding: 3px 7px; font-size: 11.5px; }
-.tb-view-tools .btn:hover { color: var(--ink); }
+.tb-view-tools { gap: 2px; }
+.tb-view-tools > .btn, .tb-view-tools .tb-view-more-btn { width: 29px; height: 29px; padding: 0; justify-content: center; color: var(--muted); border-radius: 7px; }
+.tb-view-tools > .btn:hover, .tb-view-tools .tb-view-more-btn:hover { color: var(--ink); background: var(--hover); }
+.tb-focus-lbl, .tb-side-lbl, .tb-fit-lbl { display: none; }
 /* ---- 工具栏下拉浮层 ---- */
 .tb-pop { position: relative; display: inline-flex; }
 .tb-pop-btn { border-color: var(--border); background: var(--surface-2); }
-.tb-pop-btn .caret { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 2px; transition: transform .15s ease; }
+.tb-pop-btn .caret { font-style: normal; font-size: 10px; color: var(--muted); margin-left: 1px; transition: transform .15s ease; }
 .tb-pop-btn.open, #chanDetailsBtn.open { background: var(--panel); color: var(--ink); border-color: var(--border-strong); }
 .tb-pop-btn.open .caret { transform: rotate(180deg); }
 .pop-count { display: none; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 4px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
@@ -92,7 +111,37 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .pop-panel.is-open { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 .pop-panel.is-closing { opacity: 0; transform: translate3d(0, -3px, 0) scale(0.985); transition: opacity var(--dur-micro) var(--ease-exit), transform var(--dur-micro) var(--ease-exit); pointer-events: none; }
 .pop-panel[hidden] { display: none; }
-.pop-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .4px; }
+.pop-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .3px; padding: 0 2px; }
+/* 「工坊 ▾」与「⋯ 视图设置」分级菜单 */
+.workspace-pop { width: 276px; padding: 10px; gap: 7px; }
+.ws-menu, .vm-menu { display: flex; flex-direction: column; gap: 2px; }
+.ws-item { width: 100%; padding: 6px 8px; gap: 9px; border-radius: 8px; justify-content: flex-start; text-align: left; border: 1px solid transparent; background: transparent; color: var(--ink); font-weight: 500; }
+.ws-item:hover { background: var(--hover); border-color: transparent; color: var(--ink); }
+.ws-item.open, .ws-item.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.ws-ico { width: 28px; height: 28px; flex: 0 0 28px; display: inline-grid; place-items: center; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); color: var(--ink-2); }
+.ws-item:hover .ws-ico { border-color: var(--border-strong); color: var(--ink); }
+.ws-item.open .ws-ico, .ws-item.active .ws-ico { background: var(--surface); border-color: var(--accent-border); color: var(--accent); }
+.ws-ico .ui-ico { width: 15px; height: 15px; }
+.ws-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ws-txt b { font-size: 12px; font-weight: 600; color: var(--ink); line-height: 1.25; }
+.ws-txt small { font-size: 10.5px; color: var(--muted); font-weight: 400; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-kbd { flex: 0 0 auto; font-family: var(--font-mono); font-size: 10px; font-weight: 600; line-height: 1; padding: 3px 5px; border-radius: 4px; background: var(--plane); border: 1px solid var(--border); color: var(--muted); }
+.ws-item .pop-count { margin-left: 2px; flex: 0 0 auto; }
+.ws-item .pop-count.is-warn { background: var(--mode-trainer); color: #fff; }
+.ws-div { height: 1px; background: var(--border); margin: 1px 0; }
+.ws-stats-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 2px 0; }
+.ws-stats-row .cov-pill { flex: 1 1 auto; justify-content: center; height: 27px; }
+.ws-stats-row .practice-count { flex: 0 0 auto; height: 27px; padding: 0 10px; }
+.view-tools-pop { width: 224px; padding: 10px; gap: 7px; }
+.vm-item { width: 100%; height: 32px; padding: 0 8px; gap: 8px; justify-content: flex-start; border-radius: 7px; color: var(--ink-2); font-size: 12px; font-weight: 500; }
+.vm-item:hover { background: var(--hover); color: var(--ink); }
+.vm-ico { width: 17px; height: 17px; flex: 0 0 17px; display: inline-grid; place-items: center; color: var(--muted); }
+.vm-item:hover .vm-ico { color: var(--ink); }
+.vm-lbl { flex: 1 1 auto; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop-ma-row { display: flex; flex-direction: column; gap: 4px; padding: 0 2px; transition: opacity .15s ease; }
+.pop-ma-row.is-off { opacity: .48; }
+.pop-ma-input { width: 100% !important; height: 30px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12px; }
+.pop-ma-hint { font-size: 10.5px; color: var(--muted); }
 /* 「⚙ 缠论设置」浮层 */
 .indicator-pop { min-width: 284px; }
 .pop-foot { font-size: 10.5px; color: var(--muted); padding: 0 2px; }
@@ -121,34 +170,22 @@ body.trainer-blind #manualAddToolbar, body.trainer-blind #annBtn { display: none
 .top-pos-act-btn.is-up { border-color: var(--up-border) !important; background: var(--up-soft) !important; color: var(--up) !important; }
 .top-pos-act-btn.is-dn { border-color: var(--down-border) !important; background: var(--down-soft) !important; color: var(--down) !important; }
 #focusChartBtn.active { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-/* 1440px 及中等桌面宽度自动收紧次要文字，防止右侧工具图标（含主题切换）被挤出视口 */
-@media (min-width: 769px) and (max-width: 1560px) {
-  .tb-main { flex-wrap: nowrap; gap: 4px; padding: 4px 8px; }
-  .brand { gap: 6px; }
-  .tb-sep, .tb-view-sep { display: none; }
-  #practiceCount { display: none; }
-  .sym-trigger .sym-name, .sym-trigger .sym-kbd { display: none; }
-  .tb-fit-lbl, .tb-side-lbl, .tb-focus-lbl { display: none; }
-  .tb-overlays #maPeriods, .tb-ma-inline { width: 64px !important; }
-  .tb-modes { gap: 4px; }
-  .tb-main .btn { padding: 4px 7px; }
-  .seg button { padding: 3px 7px; }
-  .seg-mode button { padding: 4px 8px; }
-  .tb-view-tools .btn { padding: 4px 5px; }
-}
-/* 1000–1380px 紧凑桌面宽度进一步精简次要标签，确保全部右侧工具图标完整可见 */
+/* 中等桌面 (<=1380px): 仅收敛品种副名与快捷键胶囊，仍保持宽敞呼吸感 */
 @media (min-width: 769px) and (max-width: 1380px) {
-  .tb-main { gap: 3px; padding: 4px 6px; overflow-x: auto; scrollbar-width: none; }
+  .tb-main { gap: 5px; padding: 6px 10px; }
+  .sym-trigger .sym-name, .sym-trigger .sym-kbd { display: none; }
+  .tb-modes { gap: 4px; }
+  .seg-mode button, .btn-mode-pill, .btn-review-cal, .tb-pop-btn { padding: 0 8px; }
+}
+/* 窄分屏桌面 (<=1120px): 精简次要文字与分隔线，确保全部按钮 0 裁切 */
+@media (min-width: 769px) and (max-width: 1120px) {
+  .tb-main { gap: 4px; padding: 5px 8px; overflow-x: auto; scrollbar-width: none; }
   .tb-main::-webkit-scrollbar { display: none; }
-  .tb-overlays #maPeriods, .tb-ma-inline { display: none !important; }
-  .tb-pop-btn .tb-lbl { display: none; }
+  .tb-sep, .tb-mode-sep, .tb-view-sep { display: none; }
   .sym-trigger .sym-mkt { display: none; }
-  .btn-logic-studio, .btn-tag-studio, .btn-review-cal { padding: 4px 6px; }
-  .tb-modes .btn { padding: 4px 6px; }
-  .seg button { padding: 3px 6px; }
-  .seg-mode button { padding: 4px 7px; }
-  .tb-view-tools { gap: 1px; }
-  .tb-view-tools .btn { padding: 3px 4px; }
+  #indicatorPopBtn .tb-lbl, #drawPopBtn .tb-lbl { display: none; }
+  .tb-overlays .seg button { padding: 0 6px; font-size: 11.5px; }
+  .seg-mode button, .btn-mode-pill, .btn-review-cal, .btn-workspace-pop { padding: 0 7px; font-size: 11.5px; }
 }
 body.mode-replay .toolbar { box-shadow: inset 0 -2px 0 var(--accent); }
 body.mode-trainer .toolbar { box-shadow: inset 0 -2px 0 var(--mode-trainer); }
@@ -470,44 +507,9 @@ body.theme-switching, body.theme-switching .toolbar, body.theme-switching .side,
 *::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 #trHistory { max-height: 320px; overflow-y: auto; }
 /* ---- 响应式 ---- */
-@media (max-width: 1480px) {
-  .sym-name, .sym-kbd { display: none; }
-  .sym-select { max-width: 150px; }
-  .tb-main { gap: 3px; padding: 3px 8px; }
-  .tb-main .btn { padding: 3px 5px; font-size: 11.5px; }
-  .tb-main .seg button { padding: 3px 5px; font-size: 11.5px; }
-  .tb-modes { gap: 3px; }
-  .tb-modes .ui-ico { display: none; }
-  .tb-modes .seg-mode button { padding: 3px 7px; }
-  .tb-sep { margin: 0; }
-  .tb-view-tools { gap: 2px; }
-  .tb-view-tools .btn { padding: 3px 4px; }
-  .tb-fit-lbl, .tb-side-lbl, .tb-focus-lbl { display: none; }
-  .tb-ma-inline { width: 58px !important; }
-  .cov-pill { padding: 0 6px 0 4px; gap: 4px; }
-  .cov-pill .cov-mini-dna { display: none; }
-}
 @media (max-width: 1280px) {
-  .tb-row { padding: 0 8px; gap: 4px 5px; }
   .side { flex-basis: 316px; width: 316px; }
-  .sym-name, .tb-fit-lbl, .tb-side-lbl { display: none; }
-  .tb-ma-inline { width: 72px !important; }
-  .tb-main { flex-wrap: nowrap; }
-  .tb-main .btn { padding: 4px 6px; }
-  .tb-main .seg button { padding: 3px 6px; }
-  .tb-modes .seg-mode button { padding: 4px 9px; }
   .chart-hud-tl { max-width: calc(100% - 340px); }
-}
-@media (max-width: 1180px) {
-  .tb-main { gap: 3px; padding: 3px 6px; }
-  .sym-kbd, .tb-view-sep, #drawPopBtn .tb-lbl { display: none; }
-  .tb-sep { margin: 0 1px; }
-  .tb-ma-inline { width: 62px !important; }
-  #overlayToggle button { padding: 3px 5px; }
-  .tb-view-tools { gap: 1px; }
-  .tb-view-tools .btn { padding: 3px 5px; }
-  .tb-modes { gap: 4px; }
-  .practice-count { padding: 2px 7px; }
 }
 @media (max-width: 900px) {
   .layout { flex-direction: column; }
@@ -975,9 +977,9 @@ body.mode-replay .tb-ctx, body.mode-trainer .tb-ctx { display: flex; }
 .seg-col { flex-direction: column; align-items: stretch; gap: 2px; background: transparent; border: none; padding: 0; }
 .seg-col button { text-align: left; padding: 5px 8px; border-radius: 6px; }
 .draw-clear-btn { width: 100%; justify-content: center; margin-top: 2px; }
-.btn-logic-studio { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 7px; font-weight: 700; padding: 4px 11px; }
-.btn-logic-studio:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
-.btn-logic-studio:hover .pop-count { background: #fff; color: var(--accent); }
+.btn-logic-studio:not(.ws-item) { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 7px; font-weight: 700; padding: 4px 11px; }
+.btn-logic-studio:not(.ws-item):hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn-logic-studio:not(.ws-item):hover .pop-count { background: #fff; color: var(--accent); }
 #sideTabLogicBadge.on { background: var(--mode-trainer-soft); color: var(--mode-trainer); }
 /* 右侧边栏拖拽调宽分隔条 */
 .side-resizer { position: relative; flex: 0 0 5px; width: 5px; background: var(--plane); cursor: ew-resize; touch-action: none; user-select: none; z-index: 10; }
@@ -1735,11 +1737,12 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   body.mode-replay .sym-trigger .sym-mkt, body.mode-trainer .sym-trigger .sym-mkt { display: none; }
   .sym-trigger .sym-mkt { font-size: 10px; padding: 1px 4px; flex: 0 0 auto; }
   .sym-trigger .sym-code { font-size: 14px; }
-  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #logicStudioBtn, #tagStudioBtn, #reviewCalendarBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
+  .sym-trigger .sym-name, .sym-trigger .sym-kbd, .brand-sub, #splitToggleBtn, .tb-overlays, .tb-sep, .tb-mode-sep, .tb-view-sep, .tb-view-tools, #indicatorPop > .tb-pop-btn, #drawPop > .tb-pop-btn, #workspacePop, #viewToolsPop, #logicStudioBtn, #tagStudioBtn, #reviewCalendarBtn, #traderReplayBtn, #cryptoDrillBtn, #replayToggle, #coveragePill, #practiceCount, #ctxBar { display: none !important; }
   /* 保留 indicatorPop / drawPop 包装器本身（以便内部 .pop-panel 作为底部抽屉弹出） */
   #indicatorPop, #drawPop { position: static; width: 0; height: 0; overflow: visible; margin: 0; padding: 0; }
   #tfWrap { flex: 0 0 auto; }
-  #tfToggle button { min-height: 34px; padding: 4px 10px; font-size: 13px; font-weight: 700; }
+  #tfToggle { height: auto; }
+  #tfToggle button { height: auto; min-height: 34px; padding: 4px 10px; font-size: 13px; font-weight: 700; }
   #trainerToggle button { min-height: 36px; padding: 5px 11px; font-size: 13px; font-weight: 700; white-space: nowrap; }
   .mob-more-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; flex: 0 0 38px; border-radius: 9px; }
   .mode-badge:not(:empty) { font-size: 10.5px; padding: 2px 6px; white-space: nowrap; flex: 0 0 auto; }
@@ -1934,8 +1937,8 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 .qb-prompt-box .qbp-close { padding: 3px 9px; font-size: 12px; }
 .qb-prompt-box .qbp-text { line-height: 1.55; }
 .qb-prompt-box .qbp-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
-.btn-tag-studio, .btn-review-cal { background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 7px; font-weight: 600; padding: 4px 10px; gap: 5px; display: inline-flex; align-items: center; }
-.btn-tag-studio:hover, .btn-tag-studio.open, .btn-review-cal:hover, .btn-review-cal.open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.btn-tag-studio:not(.ws-item) { background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 7px; font-weight: 600; padding: 4px 10px; gap: 5px; display: inline-flex; align-items: center; }
+.btn-tag-studio:not(.ws-item):hover, .btn-tag-studio:not(.ws-item).open { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
 .btn-tag-studio .pop-count.is-warn { background: var(--mode-trainer); color: #fff; }
 /* 8 种暗/亮高对比语义色变量 */
 .tone-blue { --tg: #3b82f6; }
