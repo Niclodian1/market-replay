@@ -1443,6 +1443,31 @@ function updateTrainerUI(){
   syncBtn();
 })();
 
+(function wireTradeMarksToggle(){
+  const syncBtn = () => {
+    const TM = window.MarketShared?.TradeMarks;
+    const m = TM ? TM.meta() : { id: 'subtle', short: '淡', label: '智能防遮挡', desc: '' };
+    const btn = document.getElementById('tradeMarksBtn');
+    const st = document.getElementById('tradeMarksState');
+    if (btn) btn.title = `已平仓交易标注：${m.label}（${m.desc}）· 点击切换 淡/隐/显`;
+    if (st) { st.textContent = m.short; st.classList.toggle('is-on', m.id !== 'hidden'); }
+  };
+  document.getElementById('tradeMarksBtn')?.addEventListener('click', () => {
+    const TM = window.MarketShared?.TradeMarks;
+    if (!TM) return;
+    const next = TM.cycleMode();
+    const m = TM.meta(next);
+    syncBtn();
+    window.refreshMainTradeVisuals?.();
+    window.showToast?.(`已平交易标注：${m.label}（${m.desc}）`, 'info', 2200);
+  });
+  window.addEventListener('chanlun:trade-marks-changed', () => {
+    syncBtn();
+    window.refreshMainTradeVisuals?.();
+  });
+  syncBtn();
+})();
+
 // Display completed positions, not individual exit operations.
 function currentPracticeStats(){
   const st=TR_EMPTY();
@@ -2765,18 +2790,19 @@ function getCachedMainTimelines(session) {
 let _mainTradePrim = null;
 if (typeof window !== 'undefined' && window.MarketShared?.createTradeVisualPrimitive && typeof candleSeries !== 'undefined' && typeof chart !== 'undefined') {
   _mainTradePrim = window.MarketShared.createTradeVisualPrimitive(chart, candleSeries, {
-    getData: () => {
+    getState: () => {
       const reviewSes = window._mainReviewSession;
       const inMatchTrainer = !!(TR.active && currentSym === TR.sym && activeTF === TR.tf);
       const inMatchReview = !!(reviewSes && currentSym === reviewSes.sym && activeTF === reviewSes.tf);
-      if (!inMatchTrainer && !inMatchReview) return null;
+      if (!inMatchTrainer && !inMatchReview) return {};
       const ses = getActiveMainAuditSession();
-      if (!ses) return null;
+      if (!ses) return {};
       const vis = TR.auditVisual || window.ReviewAuditUI?.getVisualState?.('main') || {};
       const tfSec = activeTF === '1W' ? 604800 : 86400;
       const isAuditBlind = Number.isFinite(vis.visibleEndSec);
       const openPos = inMatchTrainer && !TR.revealed
         ? positions.filter(p => posLayoutOk(p)).map(p => ({
+            id: p.id,
             sym: currentSym,
             side: p.side,
             stop: p.stop,
@@ -2788,17 +2814,26 @@ if (typeof window !== 'undefined' && window.MarketShared?.createTradeVisualPrimi
         bars: curBars,
         tfSec,
         revealed: isAuditBlind ? false : (!!TR.revealed || inMatchReview),
+        closedMode: window.MarketShared?.TradeMarks?.getMode?.() || 'subtle',
         visibleEndSec: vis.visibleEndSec ?? (typeof replayT === 'number' ? replayT : null),
         timelines: getCachedMainTimelines(ses),
         openPositions: openPos,
         missedSpots: Array.isArray(ses.missedSpots) ? ses.missedSpots : [],
         focusedPosKey: vis.focusedPosKey || null,
         activeStepKey: vis.activeStepKey || null,
-        isLight: document.documentElement.getAttribute('data-theme') === 'light',
+        light: document.documentElement.getAttribute('data-theme') === 'light',
       };
     },
   });
-  if (_mainTradePrim) candleSeries.attachPrimitive(_mainTradePrim);
+  if (_mainTradePrim && typeof chart.subscribeCrosshairMove === 'function') {
+    chart.subscribeCrosshairMove(param => {
+      if (param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
+        _mainTradePrim.setHoverPoint?.(param.point.x, param.point.y);
+      } else {
+        _mainTradePrim.clearHover?.();
+      }
+    });
+  }
 }
 
 window.refreshMainTradeVisuals = function refreshMainTradeVisuals() {

@@ -12,9 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-weight='800' fill='%23fff' font-family='sans-serif'%3E%E9%80%BB%3C/text%3E%3C/svg%3E">
 <title>行情复盘与逻辑工坊 · BTC/USD · 1D</title>
-<link rel="stylesheet" href="dist/main.min.css?v=20261224t1">
+<link rel="stylesheet" href="dist/main.min.css?v=20261224t2">
 <link rel="preload" as="script" href="lightweight-charts-v5.standalone.production.js">
-<link rel="preload" as="script" href="dist/core.bundle.js?v=20261224t1">
+<link rel="preload" as="script" href="dist/core.bundle.js?v=20261224t2">
 </head>
 <body class="lwc-v5-multipane">
 <div id="app">
@@ -255,6 +255,7 @@
               <button type="button" class="btn vm-item" id="snapshotBtn" title="复制当前图表快照到剪贴板" aria-label="图表快照"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.5 5.2A1.2 1.2 0 0 1 3.7 4h1.6l.9-1.5h3.6l.9 1.5h1.6a1.2 1.2 0 0 1 1.2 1.2v6.6a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V5.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8.4" r="2.2" fill="none" stroke="currentColor" stroke-width="1.35"/></svg></span><span class="vm-lbl">复制图表快照</span></button>
               <button type="button" class="btn vm-item" id="kbdHelpBtn" title="键盘快捷键速查 (?)" aria-label="键盘快捷键速查"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.35"/><path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.7c0 1-1.6 1.3-1.6 2.4" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="8" cy="11.6" r=".8" fill="currentColor"/></svg></span><span class="vm-lbl">键盘快捷键</span><kbd class="ws-kbd">?</kbd></button>
               <button type="button" class="btn vm-item" id="weekendHighlightBtn" aria-pressed="true" title="在练习模式与加密复盘中高亮提醒北京时间 周六 10:00 – 周一 16:00 周末低流动性区间"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M12.6 10.3A5.3 5.3 0 0 1 5.7 3.4a5.5 5.5 0 1 0 6.9 6.9Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg></span><span class="vm-lbl">周末区间高亮</span><span class="vm-state is-on" id="weekendHighlightState">开</span></button>
+              <button type="button" class="btn vm-item" id="tradeMarksBtn" title="切换已平仓交易在图上的标注模式：淡（平仓退淡不挡K线）/ 隐（平仓隐藏）/ 显（始终高亮）"><span class="vm-ico" aria-hidden="true"><svg class="ui-ico" viewBox="0 0 16 16"><path d="M2.2 8s2.2-4 5.8-4 5.8 4 5.8 4-2.2 4-5.8 4-5.8-4-5.8-4Z" fill="none" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="8" r="1.7" fill="none" stroke="currentColor" stroke-width="1.35"/></svg></span><span class="vm-lbl">已平交易标注</span><span class="vm-state is-on" id="tradeMarksState">淡</span></button>
             </div>
             <div class="ws-div"></div>
             <div class="pop-title">均线周期设置</div>
@@ -661,7 +662,7 @@
 
 <!-- 极速首屏壳 (LW v5 原生 Multi-Pane + 零拷贝 KBIN 核心合包); 重型模块与历史数据全部按需懒加载 -->
 <script defer src="lightweight-charts-v5.standalone.production.js"></script>
-<script defer src="dist/core.bundle.js?v=20261224t1"></script>
+<script defer src="dist/core.bundle.js?v=20261224t2"></script>
 <script>
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update?.()).catch(() => {}));

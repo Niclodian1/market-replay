@@ -344,6 +344,7 @@
       if (typeof _refreshChartGeom === 'function') _refreshChartGeom();
       if (typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event('resize'));
       root.MobileUX?.sync?.();
+      root.PosManager?.sync?.();
       root._runChartHealthCheck?.();
     } catch (e) {
       console.warn('[HomeHub.resizeChart]', e);
@@ -380,6 +381,7 @@
     const host = ensureHost();
     if (host) host.hidden = false;
     root.MobileUX?.sync?.();
+    root.PosManager?.sync?.();
     refresh();
     return true;
   }

@@ -1605,6 +1605,8 @@
           timelines,
           openPositions,
           missedSpots,
+          revealed: ST.auditBlindSec != null ? false : !!ST.revealed,
+          closedMode: MS.TradeMarks?.getMode?.() || 'subtle',
           focusedPosKey: vis.focusedPosKey || null,
           activeStepKey: vis.activeStepKey || null,
           visibleEndSec: Number.isFinite(vis.visibleEndSec) ? vis.visibleEndSec : (ST.auditBlindSec != null ? ST.auditBlindSec : null),
@@ -1617,8 +1619,15 @@
       attachDrawingManagerToInst(inst);
     }
 
-      // 1) 多品种同步十字光标 + 三档止损线悬浮手势 + 右侧价格轴距最新价波幅浮标
+      // 1) 多品种同步十字光标 + 三档止损线悬浮手势 + 右侧价格轴距最新价波幅浮标 + 悬停提亮已平交易
       chart.subscribeCrosshairMove(param => {
+        if (inst.tradePrim) {
+          if (param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
+            inst.tradePrim.setHoverPoint?.(param.point.x, param.point.y);
+          } else {
+            inst.tradePrim.clearHover?.();
+          }
+        }
         if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool && param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
           host.classList.toggle('cd-stop-hover', qoHitStopLine(sym, param.point.y) != null);
         } else {
@@ -3493,6 +3502,13 @@
     setToggle('cd1dBtn', ST.showDailyCtx);
     setToggle('cdSyncZoomBtn', ST.syncZoom);
     setToggle('cdWeekendBtn', MS.Weekend ? MS.Weekend.isEnabled() : true);
+    const tmBtn = document.getElementById('cdTradeMarksBtn');
+    if (tmBtn && MS.TradeMarks) {
+      const m = MS.TradeMarks.meta();
+      tmBtn.textContent = `标:${m.short}`;
+      tmBtn.title = `已平仓交易标注：${m.label}（${m.desc}）· 点击切换 淡/隐/显`;
+      tmBtn.classList.toggle('is-active', m.id !== 'hidden');
+    }
     const anonBtn = document.getElementById('cdAnonBtn');
     if (anonBtn) {
       anonBtn.hidden = ST.mode !== 'blind';
@@ -5832,6 +5848,7 @@
               <button type="button" id="cdPolyBtn" title="折线（逐点单击，双击结束）">⌇折线</button>
               <button type="button" id="cdClearDrawBtn" title="清除本局全部手绘画线" hidden>清线</button>
             </span>
+            <button type="button" class="cd-btn" id="cdTradeMarksBtn" title="切换已平仓交易在图上的标注模式：淡（平仓退淡不挡K线）/ 隐（平仓隐藏）/ 显（始终高亮）">标:淡</button>
 
             <div class="cd-spacer"></div>
 
@@ -6012,6 +6029,17 @@
         renderPaneHud(sym);
       }
       renderTransport();
+    });
+    document.getElementById('cdTradeMarksBtn')?.addEventListener('click', () => {
+      if (!MS.TradeMarks) return;
+      const next = MS.TradeMarks.cycleMode();
+      const m = MS.TradeMarks.meta(next);
+      root.showToast?.(`已平交易标注：${m.label}（${m.desc}）`, 'info', 2200);
+    });
+    window.addEventListener('chanlun:trade-marks-changed', () => {
+      if (!ST.open) return;
+      renderHeader();
+      refreshTradeVisuals();
     });
     document.getElementById('cdAnonBtn')?.addEventListener('click', () => {
       ST.anonSyms = !ST.anonSyms; savePrefs(); renderHeader(); renderFrame({ fitMode: 'none' });

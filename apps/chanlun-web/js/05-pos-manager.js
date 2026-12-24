@@ -153,6 +153,12 @@
     };
   }
 
+  function isAdapterAllowed(adapter) {
+    if (!adapter || !adapter.isActive?.()) return false;
+    if (adapter.isOverCrypto?.()) return true;
+    return !document.body.classList.contains('is-home');
+  }
+
   function applyDesktopPosition() {
     if (isMobile()) return;
     const adapter = getAdapter();
@@ -165,8 +171,10 @@
     // 默认放图表左上角图例/HUD 下方，同时远离右侧最新 K 线与价格轴
     const raw = ST.savedPos || { left: 14, top: adapter.isOverCrypto?.() ? 58 : 96 };
     const cl = clampToBounds(raw.left, raw.top, boxW, boxH, bounds);
-    box.style.left = `${Math.round(bounds.left + cl.left)}px`;
-    box.style.top = `${Math.round(bounds.top + cl.top)}px`;
+    const absL = Math.max(8, Math.min(Math.max(8, window.innerWidth - boxW - 8), bounds.left + cl.left));
+    const absT = Math.max(8, Math.min(Math.max(8, window.innerHeight - boxH - 8), bounds.top + cl.top));
+    box.style.left = `${Math.round(absL)}px`;
+    box.style.top = `${Math.round(absT)}px`;
   }
 
   // ==================== 拖拽（桌面 Pointer Capture + 移动端 Sheet 下滑关闭） ====================
@@ -511,7 +519,7 @@
   function renderFull(force = false) {
     const rootEl = ensureRoot();
     const adapter = getAdapter();
-    const active = Boolean(adapter && adapter.isActive?.() && !document.body.classList.contains('is-home'));
+    const active = isAdapterAllowed(adapter);
 
     if (!active) {
       rootEl.hidden = true;
@@ -876,7 +884,7 @@
 
   function toggle(forceOpen) {
     const adapter = getAdapter();
-    if (!adapter || !adapter.isActive?.() || document.body.classList.contains('is-home')) return false;
+    if (!isAdapterAllowed(adapter)) return false;
     const next = typeof forceOpen === 'boolean' ? forceOpen : !ST.expanded;
     ST.expanded = next;
     ST.userCollapsed = !next;
@@ -887,7 +895,7 @@
 
   function openQuickClose() {
     const adapter = getAdapter();
-    if (!adapter || !adapter.isActive?.() || document.body.classList.contains('is-home')) return false;
+    if (!isAdapterAllowed(adapter)) return false;
     const posList = adapter.getPositions?.() || [];
     if (!posList.length) {
       root.showToast?.('当前无持仓可平', 'info', 1400);
@@ -910,7 +918,7 @@
 
   function openTab(tab) {
     const adapter = getAdapter();
-    if (!adapter || !adapter.isActive?.() || document.body.classList.contains('is-home')) return false;
+    if (!isAdapterAllowed(adapter)) return false;
     ST.tab = tab === 'closed' ? 'closed' : 'positions';
     ST.expanded = true;
     ST.userCollapsed = false;

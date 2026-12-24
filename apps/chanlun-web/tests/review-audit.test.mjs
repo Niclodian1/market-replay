@@ -366,3 +366,17 @@ test('PracticeSyncCore: 完整保留 drillEval / tradeAudits / missedSpots / rep
   assert.equal(merged.toWriteLocal[0].drillEval?.valueTier, 'core');
   assert.equal(merged.toWriteLocal[0].missedSpots?.length, 1);
 });
+
+test('MarketShared.TradeMarks: 默认淡标防遮挡，支持 淡→隐→显 循环切换与非法值回退', () => {
+  const { TradeMarks } = MarketShared;
+  assert.ok(TradeMarks, 'MarketShared.TradeMarks should be exported');
+  assert.equal(TradeMarks.getMode(), 'subtle');
+  assert.equal(TradeMarks.meta().short, '淡');
+  assert.equal(TradeMarks.cycleMode(), 'hidden');
+  assert.equal(TradeMarks.meta().short, '隐');
+  assert.equal(TradeMarks.cycleMode(), 'full');
+  assert.equal(TradeMarks.meta().short, '显');
+  assert.equal(TradeMarks.cycleMode(), 'subtle');
+  assert.equal(TradeMarks.setMode('invalid_xyz'), 'subtle');
+});
+

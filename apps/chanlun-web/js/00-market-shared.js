@@ -2517,6 +2517,56 @@
 
   // ==================== 高显眼 Canvas 交易买卖/加仓点与轨迹渲染原语（主图 + 加密复盘共用） ====================
 
+  // ==================== 交易买卖点标注显隐模式管理（淡 / 隐 / 显） ====================
+  // subtle (默认): 交易一结束在练习中即自动缩为极淡微点（不挡 K 线）；揭示后以半透明小胶囊展示，悬停单笔即刻提亮；进入盲视重审焦点单 100% 高亮
+  // hidden:       除盲视重审焦点单外，已结束交易完全隐藏，纯看 K 线
+  // full:         所有已结束交易始终高亮展示
+  const TRADE_MARKS_KEY = 'chanlun.tradeMarks.mode.v1';
+  const TRADE_MARKS_MODES = Object.freeze([
+    { id: 'subtle', short: '淡', label: '智能防遮挡', desc: '平仓后自动退淡不挡 K 线；揭示后半透明展示，悬停/重审时自动提亮' },
+    { id: 'hidden', short: '隐', label: '已平隐藏', desc: '平仓结束的交易自动隐藏（仅在「逐笔盲视重审」聚焦该笔时显示）' },
+    { id: 'full',   short: '显', label: '始终高亮', desc: '所有开平仓胶囊始终高对比度显示' },
+  ]);
+  const _tmModeSet = new Set(TRADE_MARKS_MODES.map(m => m.id));
+  let _tmModeCache = null;
+
+  const TradeMarks = {
+    MODES: TRADE_MARKS_MODES,
+    getMode() {
+      if (_tmModeCache) return _tmModeCache;
+      let val = 'subtle';
+      try {
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(TRADE_MARKS_KEY) : null;
+        if (raw && _tmModeSet.has(raw)) val = raw;
+      } catch {}
+      _tmModeCache = val;
+      return val;
+    },
+    setMode(mode) {
+      const next = _tmModeSet.has(mode) ? mode : 'subtle';
+      _tmModeCache = next;
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem(TRADE_MARKS_KEY, next);
+      } catch {}
+      try {
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('chanlun:trade-marks-changed', { detail: { mode: next } }));
+        }
+      } catch {}
+      return next;
+    },
+    cycleMode() {
+      const cur = TradeMarks.getMode();
+      const idx = TRADE_MARKS_MODES.findIndex(m => m.id === cur);
+      const next = TRADE_MARKS_MODES[(idx + 1) % TRADE_MARKS_MODES.length].id;
+      return TradeMarks.setMode(next);
+    },
+    meta(mode) {
+      const id = _tmModeSet.has(mode) ? mode : TradeMarks.getMode();
+      return TRADE_MARKS_MODES.find(m => m.id === id) || TRADE_MARKS_MODES[0];
+    },
+  };
+
   function createTradeVisualPrimitive(chart, series, opts = {}) {
     if (!chart || !series || typeof series.attachPrimitive !== 'function') return null;
     const getState = typeof opts.getState === 'function' ? opts.getState : () => ({});
@@ -2525,6 +2575,7 @@
       : (ts, clockEndSec) => (Number.isFinite(ts) ? ts : null);
     let reqUpdate = null;
     let hitBoxes = [];
+    let hoveredPosKey = null;
 
     function drawRoundRect(ctx, x, y, w, h, r) {
       const rad = Math.min(r, w * 0.5, h * 0.5);
@@ -2700,6 +2751,8 @@
         const cutoffSec = Number.isFinite(st.visibleEndSec) ? st.visibleEndSec : null;
         const pal = computePalette(!!st.light);
         const dimOthers = !!focusedKey;
+        const revealed = st.revealed !== false;
+        const closedMode = st.closedMode || TradeMarks.getMode();
 
         target.useMediaCoordinateSpace(scope => {
           const ctx = scope.context;
@@ -2710,18 +2763,21 @@
           const placed = [];
           const nextHitBoxes = [];
           ctx.save();
-          ctx.font = '700 11px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
 
           const placePill = (cx, anchorY, preferAbove, text, style, meta) => {
-            const padX = 7;
-            const ph = 20;
+            const compact = !!style.compact;
+            ctx.font = compact
+              ? '600 10px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif'
+              : '700 11px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif';
+            const padX = compact ? 5 : 7;
+            const ph = compact ? 16 : 19;
             const tw = ctx.measureText(text).width;
             const pw = Math.ceil(tw + padX * 2);
             let px = Math.round(cx - pw * 0.5);
             px = Math.max(4, Math.min(W - pw - 4, px));
-            const stemGap = 18;
+            const stemGap = compact ? 22 : 20;
             let py = preferAbove ? Math.round(anchorY - stemGap - ph) : Math.round(anchorY + stemGap);
 
             const collides = (x1, y1, w1, h1) => placed.some(b =>
@@ -2750,7 +2806,7 @@
             const stemY = py + ph < anchorY ? py + ph : (py > anchorY ? py : anchorY);
             ctx.save();
             ctx.strokeStyle = style.border;
-            ctx.lineWidth = meta?.isFocusNode ? 2 : 1.3;
+            ctx.lineWidth = meta?.isFocusNode ? 2 : (compact ? 1 : 1.3);
             ctx.globalAlpha = style.alpha ?? 1;
             ctx.beginPath();
             ctx.moveTo(cx, anchorY);
@@ -2759,9 +2815,9 @@
 
             // 胶囊底色 + 边框 + 文字
             ctx.fillStyle = style.bg;
-            drawRoundRect(ctx, px, py, pw, ph, 6);
+            drawRoundRect(ctx, px, py, pw, ph, compact ? 5 : 6);
             ctx.fill();
-            ctx.lineWidth = meta?.isFocusNode ? 2 : 1.1;
+            ctx.lineWidth = meta?.isFocusNode ? 2 : 1;
             ctx.strokeStyle = meta?.isFocusNode ? '#fbbf24' : style.border;
             ctx.stroke();
 
@@ -2774,7 +2830,7 @@
             }
           };
 
-          const drawAnchor = (x, y, shape, fill, alpha, highlightRing) => {
+          const drawAnchor = (x, y, shape, fill, alpha, highlightRing, mini = false) => {
             ctx.save();
             ctx.globalAlpha = alpha;
             if (highlightRing) {
@@ -2786,19 +2842,19 @@
             }
             ctx.fillStyle = fill;
             ctx.strokeStyle = pal.halo;
-            ctx.lineWidth = 1.6;
+            ctx.lineWidth = mini ? 1 : 1.5;
             if (shape === 'diamond') {
-              const s = highlightRing ? 6.5 : 5;
+              const s = highlightRing ? 6.5 : (mini ? 3.2 : 4.5);
               ctx.beginPath();
               ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y);
               ctx.closePath();
               ctx.fill(); ctx.stroke();
             } else if (shape === 'square') {
-              const s = highlightRing ? 5.2 : 4.2;
+              const s = highlightRing ? 5.2 : (mini ? 2.6 : 3.8);
               ctx.fillRect(x - s, y - s, s * 2, s * 2);
               ctx.strokeRect(x - s, y - s, s * 2, s * 2);
             } else {
-              const r = highlightRing ? 5.8 : 4.6;
+              const r = highlightRing ? 5.8 : (mini ? 2.8 : 4.2);
               ctx.beginPath();
               ctx.arc(x, y, r, 0, Math.PI * 2);
               ctx.fill(); ctx.stroke();
@@ -2806,16 +2862,37 @@
             ctx.restore();
           };
 
-          // 先画非聚焦交易，再画聚焦交易置顶
+          // 先画非聚焦交易，再画悬停交易，最后画聚焦交易置顶
           const ordered = timelines.slice().sort((a, b) => {
-            const af = a.posKey === focusedKey ? 1 : 0;
-            const bf = b.posKey === focusedKey ? 1 : 0;
-            return af - bf;
+            const ar = a.posKey === focusedKey ? 2 : (a.posKey === hoveredPosKey ? 1 : 0);
+            const br = b.posKey === focusedKey ? 2 : (b.posKey === hoveredPosKey ? 1 : 0);
+            return ar - br;
           });
 
           for (const tl of ordered) {
             const isFocus = tl.posKey === focusedKey;
-            const alpha = isFocus ? 1 : (dimOthers ? 0.24 : 0.94);
+            const isHover = !isFocus && hoveredPosKey === tl.posKey;
+
+            // 「隐」模式：非盲视重审焦点单彻底隐藏，纯看 K 线
+            if (!isFocus && closedMode === 'hidden') continue;
+
+            // 视觉降噪分级：
+            // 1) 聚焦/悬停单：100% 高亮全胶囊
+            // 2) 盲视重审期间的其他非焦点单：仅极淡微点（无胶囊不挡图）
+            // 3) 「淡」模式 + 练习推进中（尚未揭晓）：已平仓单自动缩为极淡微点（不挡 K 线），悬停可临时提亮查看
+            // 4) 「淡」模式 + 揭示后：半透明紧凑胶囊（alpha 0.44），不糊住 K 线，悬停瞬间提亮至 100%
+            // 5) 「显」模式：清晰展示（alpha 0.88）
+            const dotsOnly = !isFocus && !isHover && (
+              dimOthers || (closedMode === 'subtle' && !revealed)
+            );
+            const compactPill = !isFocus && !isHover && closedMode === 'subtle';
+            const alpha = (isFocus || isHover)
+              ? 1
+              : (dimOthers ? 0.16 : (dotsOnly ? 0.28 : (closedMode === 'subtle' ? 0.44 : 0.88)));
+            const lineAlpha = (isFocus || isHover)
+              ? 0.92
+              : (dimOthers ? 0.10 : (dotsOnly ? 0.16 : (closedMode === 'subtle' ? 0.30 : 0.68)));
+
             const isLong = tl.dir !== -1;
             const isWin = (tl.pnlU || 0) >= 0;
             const lineCol = isWin ? pal.winLine : pal.lossLine;
@@ -2851,20 +2928,22 @@
             // 1) 开→加→平连线
             if (pts.length >= 2) {
               ctx.save();
-              ctx.globalAlpha = isFocus ? 0.95 : (dimOthers ? 0.20 : 0.72);
-              // 底层衬光描边增强辨识度
-              ctx.strokeStyle = pal.halo;
-              ctx.lineWidth = isFocus ? 4.4 : 3;
-              ctx.lineCap = 'round';
-              ctx.lineJoin = 'round';
-              ctx.beginPath();
-              pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-              ctx.stroke();
+              ctx.globalAlpha = lineAlpha;
+              if (isFocus || isHover || closedMode === 'full') {
+                // 聚焦/高亮时叠加衬光描边增强辨识度
+                ctx.strokeStyle = pal.halo;
+                ctx.lineWidth = (isFocus || isHover) ? 4.2 : 2.6;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+                ctx.stroke();
+              }
 
               ctx.strokeStyle = lineCol;
-              ctx.lineWidth = isFocus ? 2.6 : 1.7;
+              ctx.lineWidth = (isFocus || isHover) ? 2.4 : (dotsOnly ? 1.1 : 1.4);
               const finalEx = pts[pts.length - 1]?.ex;
-              if (finalEx?.isStopLike && !isWin) ctx.setLineDash([6, 4]);
+              if (dotsOnly || (finalEx?.isStopLike && !isWin)) ctx.setLineDash([4, 4]);
               ctx.beginPath();
               pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
               ctx.stroke();
@@ -2878,29 +2957,40 @@
               const isFocusNode = isFocus && activeStepKey === pt.stepKey;
               const meta = { kind: 'trade', posKey: tl.posKey, stepKey: pt.stepKey, isFocusNode };
 
+              // 锚点本身也注册热区，方便微点态悬停提亮或点击直达重审
+              nextHitBoxes.push({ x: pt.x - 9, y: pt.y - 9, w: 18, h: 18, ...meta });
+
               if (pt.kind === 'entry') {
                 const bg = isLong ? pal.longBg : pal.shortBg;
                 const border = isLong ? pal.longBorder : pal.shortBorder;
-                drawAnchor(pt.x, pt.y, 'circle', bg, alpha, isFocusNode);
-                const lbl = `${isLong ? '▲ 多' : '▼ 空'}#${tl.posNum}`;
-                placePill(pt.x, pt.y, !isLong, lbl, { bg, border, alpha }, meta);
+                drawAnchor(pt.x, pt.y, 'circle', bg, alpha, isFocusNode, dotsOnly);
+                if (!dotsOnly) {
+                  const lbl = `${isLong ? '▲ 多' : '▼ 空'}#${tl.posNum}`;
+                  placePill(pt.x, pt.y, !isLong, lbl, { bg, border, alpha, compact: compactPill }, meta);
+                }
               } else if (pt.kind === 'add') {
-                drawAnchor(pt.x, pt.y, 'diamond', pal.addBg, alpha, isFocusNode);
-                placePill(pt.x, pt.y, !isLong, `+加${pt.legIdx}`, { bg: pal.addBg, border: pal.addBorder, alpha }, meta);
+                drawAnchor(pt.x, pt.y, 'diamond', pal.addBg, alpha, isFocusNode, dotsOnly);
+                if (!dotsOnly) {
+                  placePill(pt.x, pt.y, !isLong, `+加${pt.legIdx}`, { bg: pal.addBg, border: pal.addBorder, alpha, compact: compactPill }, meta);
+                }
               } else if (pt.kind === 'partial') {
-                drawAnchor(pt.x, pt.y, 'diamond', pal.partBg, alpha, isFocusNode);
-                const pct = Math.round((pt.ex?.ratio || 0.5) * 100);
-                const pTxt = pct === 33 ? '减1/3' : (pct === 50 ? '减半' : `减${pct}%`);
-                placePill(pt.x, pt.y, isLong, pTxt, { bg: pal.partBg, border: pal.partBorder, alpha }, meta);
+                drawAnchor(pt.x, pt.y, 'diamond', pal.partBg, alpha, isFocusNode, dotsOnly);
+                if (!dotsOnly) {
+                  const pct = Math.round((pt.ex?.ratio || 0.5) * 100);
+                  const pTxt = pct === 33 ? '减1/3' : (pct === 50 ? '减半' : `减${pct}%`);
+                  placePill(pt.x, pt.y, isLong, pTxt, { bg: pal.partBg, border: pal.partBorder, alpha, compact: compactPill }, meta);
+                }
               } else {
                 const ex = pt.ex;
                 const isBe = ex?.isStopLike && Math.abs(tl.pnlU || 0) < Math.max(5, (tl.r0 || 100) * 0.15);
                 const bg = isBe ? pal.beBg : (isWin ? pal.longBg : pal.shortBg);
                 const border = isBe ? pal.beBorder : (isWin ? pal.longBorder : pal.shortBorder);
-                drawAnchor(pt.x, pt.y, 'square', bg, alpha, isFocusNode);
-                const prefix = isBe ? '保' : (ex?.isStopLike && !isWin ? '损' : '平');
-                const valTxt = fmtBadgeVal(tl);
-                placePill(pt.x, pt.y, isLong, `${prefix}${valTxt ? ' ' + valTxt : ''}`, { bg, border, alpha }, meta);
+                drawAnchor(pt.x, pt.y, 'square', bg, alpha, isFocusNode, dotsOnly);
+                if (!dotsOnly) {
+                  const prefix = isBe ? '保' : (ex?.isStopLike && !isWin ? '损' : '平');
+                  const valTxt = fmtBadgeVal(tl);
+                  placePill(pt.x, pt.y, isLong, `${prefix}${valTxt ? ' ' + valTxt : ''}`, { bg, border, alpha, compact: compactPill }, meta);
+                }
               }
             }
 
@@ -2917,7 +3007,8 @@
             }
           }
 
-          // 4) 在仓活跃持仓开仓/加仓标记（实盘练习推进中依然高显眼）
+          // 4) 在仓活跃持仓开仓/加仓标记（紧凑半透明，提示仓位但不遮挡 K 线）
+          const openAlpha = closedMode === 'hidden' ? 0.55 : (closedMode === 'full' ? 0.90 : 0.72);
           for (const p of openPos) {
             const isLong = p.side !== '空';
             const entries = Array.isArray(p.entries) ? p.entries : [];
@@ -2929,15 +3020,18 @@
               pts.push({ x, y, idx });
               const bg = idx === 0 ? (isLong ? pal.longBg : pal.shortBg) : pal.addBg;
               const border = idx === 0 ? (isLong ? pal.longBorder : pal.shortBorder) : pal.addBorder;
-              drawAnchor(x, y, idx === 0 ? 'circle' : 'diamond', bg, 0.98, false);
+              drawAnchor(x, y, idx === 0 ? 'circle' : 'diamond', bg, openAlpha, false, false);
               if (x >= -30 && x <= W + 30) {
-                placePill(x, y, !isLong, idx === 0 ? `${isLong ? '▲ 开多' : '▼ 开空'}#${p.id}` : `+加${idx}`, { bg, border, alpha: 0.98 }, null);
+                placePill(x, y, !isLong, idx === 0 ? `${isLong ? '▲ 多' : '▼ 空'}#${p.id}` : `+加${idx}`, {
+                  bg, border, alpha: openAlpha, compact: true,
+                }, null);
               }
             });
             if (pts.length >= 2) {
               ctx.save();
+              ctx.globalAlpha = openAlpha * 0.7;
               ctx.strokeStyle = pal.addBorder;
-              ctx.lineWidth = 1.6;
+              ctx.lineWidth = 1.4;
               ctx.setLineDash([4, 3]);
               ctx.beginPath();
               pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
@@ -2946,18 +3040,21 @@
             }
           }
 
-          // 5) 补标的「踏空漏单 / 精彩忍手」点位（盲视遮蔽期间仅展示已发生点）
-          for (const sp of missedSpots) {
-            if (!isBeforeCutoff(sp.ts, null, cutoffSec)) continue;
-            const x = resolveNodeX(timeScale, sp.ts, null, bars);
-            const y = series.priceToCoordinate(sp.price);
-            if (x == null || y == null || x < -30 || x > W + 30) continue;
-            const isSkip = sp.kind === 'good_skip';
-            const bg = isSkip ? pal.skipBg : pal.missBg;
-            const border = isSkip ? pal.skipBorder : pal.missBorder;
-            drawAnchor(x, y, 'diamond', bg, dimOthers ? 0.55 : 0.96, false);
-            const lbl = isSkip ? '🛡 忍手' : `★ 漏${sp.side || '单'}`;
-            placePill(x, y, sp.side === '空', lbl, { bg, border, alpha: dimOthers ? 0.55 : 0.96 }, { kind: 'missed', spotId: sp.id });
+          // 5) 补标的「踏空漏单 / 精彩忍手」点位（盲视遮蔽期间仅展示已发生点；「隐」模式仅重审时展示）
+          if (closedMode !== 'hidden' || focusedKey) {
+            const spotAlpha = dimOthers ? 0.45 : (closedMode === 'subtle' ? 0.62 : 0.92);
+            for (const sp of missedSpots) {
+              if (!isBeforeCutoff(sp.ts, null, cutoffSec)) continue;
+              const x = resolveNodeX(timeScale, sp.ts, null, bars);
+              const y = series.priceToCoordinate(sp.price);
+              if (x == null || y == null || x < -30 || x > W + 30) continue;
+              const isSkip = sp.kind === 'good_skip';
+              const bg = isSkip ? pal.skipBg : pal.missBg;
+              const border = isSkip ? pal.skipBorder : pal.missBorder;
+              drawAnchor(x, y, 'diamond', bg, spotAlpha, false, false);
+              const lbl = isSkip ? '🛡 忍手' : `★ 漏${sp.side || '单'}`;
+              placePill(x, y, sp.side === '空', lbl, { bg, border, alpha: spotAlpha, compact: true }, { kind: 'missed', spotId: sp.id });
+            }
           }
 
           ctx.restore();
@@ -2971,28 +3068,46 @@
 
     const primitive = {
       attached(param) { reqUpdate = param?.requestUpdate || null; },
-      detached() { reqUpdate = null; hitBoxes = []; },
+      detached() { reqUpdate = null; hitBoxes = []; hoveredPosKey = null; },
       updateAllViews() {},
       paneViews() { return [bgView, fgView]; },
     };
 
     series.attachPrimitive(primitive);
 
+    function hitTest(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      for (let i = hitBoxes.length - 1; i >= 0; i--) {
+        const b = hitBoxes[i];
+        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+      }
+      return null;
+    }
+
     return {
       primitive,
       refresh() { try { reqUpdate?.(); } catch {} },
-      hitTest(x, y) {
-        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-        for (let i = hitBoxes.length - 1; i >= 0; i--) {
-          const b = hitBoxes[i];
-          if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+      hitTest,
+      setHoverPoint(x, y) {
+        const hit = (Number.isFinite(x) && Number.isFinite(y)) ? hitTest(x, y) : null;
+        const nextKey = hit?.kind === 'trade' ? (hit.posKey || null) : null;
+        if (nextKey !== hoveredPosKey) {
+          hoveredPosKey = nextKey;
+          try { reqUpdate?.(); } catch {}
         }
-        return null;
+        return hit;
+      },
+      clearHover() {
+        if (hoveredPosKey != null) {
+          hoveredPosKey = null;
+          try { reqUpdate?.(); } catch {}
+        }
       },
       detach() {
         try { series.detachPrimitive?.(primitive); } catch {}
         reqUpdate = null;
         hitBoxes = [];
+        hoveredPosKey = null;
       },
     };
   }
@@ -3015,7 +3130,7 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt,
     posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posBaseOnlyPnlAt,
     ensurePosRisk, posRAt, posBeState, addBudgetOf, maxDrawdownPct,
-    QO, Weekend, createTradeVisualPrimitive,
+    QO, Weekend, TradeMarks, createTradeVisualPrimitive,
     STOP_RISK_PRESETS, STOP_RISK_STORAGE_KEY, fmtLev, loadStopRiskPct, saveStopRiskPct, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
     WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,
