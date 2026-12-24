@@ -213,6 +213,7 @@ function syncTopBeButtons(){
       closeQuickPosPop();
     }
   }
+  window.PosManager?.sync?.();
 }
 function pushPosBreakeven(pos){
   if (!pos || !posLayoutOk(pos)) return false;
@@ -498,7 +499,7 @@ function renderJournal(){
         </div>
         <div class="pos-form-grid2">
           <label class="field">本金 U<input type="number" class="inp-add-cap" min="0" step="0.01" placeholder="≤${bdInit.avail.toFixed(0)}"></label>
-          <label class="field">杠杆<input type="number" class="inp-add-lev" value="${lastLev}" min="1" max="125"></label>
+          <label class="field">杠杆<input type="number" class="inp-add-lev" value="${lastLev}" min="0.01" step="any"></label>
           <label class="field">加仓价<input type="number" class="inp-add-price" placeholder="收盘"></label>
           <label class="field">新止损<input type="number" class="inp-add-stop" placeholder="${pos.stop ?? '不变'}"></label>
         </div>
@@ -779,7 +780,7 @@ function updateStopLossEstimate(){
   const entry = entryRaw ? +entryRaw : (bar ? bar.close : null);
   if (entry == null || !isFinite(entry) || !entry){ el.textContent = ''; return; }
   const cap = +document.getElementById('jCapital').value || 0;
-  const lev = Math.min(125, Math.max(1, +document.getElementById('jLeverage').value || 1));
+  const lev = Math.max(0.01, +document.getElementById('jLeverage').value || 1);
   const side = document.getElementById('jSide').value;
   const dir = side === '多' ? 1 : -1;
   const pnl = (stop - entry) / entry * dir * lev * cap;   // 止损触发时盈亏(应为负)
@@ -818,7 +819,7 @@ function addPosFromCard(pos, card, fillMax){
     t: bar.time,
     price: trLocked() ? bar.close : (+q('.inp-add-price').value || bar.close),
     capital: fillMax ? +bd.avail.toFixed(6) : wantCap,
-    leverage: Math.min(125, Math.max(1, +q('.inp-add-lev').value || pos.entries[pos.entries.length-1].leverage)),
+    leverage: Math.max(0.01, +q('.inp-add-lev').value || pos.entries[pos.entries.length-1].leverage || 1),
     logic,
     step: TR.active && !TR.revealed ? TR.step : null,
   });
@@ -1307,7 +1308,7 @@ function openJournalPosition(opts = {}){
   const capPct = Number(document.getElementById('jRiskCap')?.value || 0);
   if (capPct){
     if (!stop || !positions.every(posLayoutOk)) return fail('风险限额模式需要有效止损和同图权益');
-    const lev = Math.min(125, Math.max(1, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 10)));
+    const lev = Math.max(0.01, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 1));
     if (Math.abs(price-stop)*lev >= price) return fail('以当前杠杆，保证金可能先于止损耗尽，请降低杠杆。');
     const eqRef = window.isDrillEntryOpen?.() ? window.DrillJournalBridge.getEquity(price) : acctEquity();
     margin = QuickCore.capMargin(margin, lev, price, stop, eqRef, capPct);
@@ -1317,7 +1318,7 @@ function openJournalPosition(opts = {}){
   const expectRaw = opts.expect || document.getElementById('jExpect')?.value || '中线';
   const expect = POS_EXPECTS.includes(expectRaw) ? expectRaw : '中线';
   const entryDayT = opts.barTime != null ? opts.barTime : bar.time;
-  const entryLev = Math.min(125, Math.max(1, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 10)));
+  const entryLev = Math.max(0.01, opts.leverage != null ? +opts.leverage : (+document.getElementById('jLeverage').value || 1));
   const entryStep = opts.stepOverride != null ? opts.stepOverride : (trLocked() ? TR.step : null);
   const entryTagList = Array.isArray(opts.entryTags) ? opts.entryTags : ltSelected('entry');
   const np = {
@@ -1467,8 +1468,10 @@ function setupJournal(){
   document.getElementById('jOpen').addEventListener('click', () => openJournalPosition());
   document.getElementById('replayPosActBtn')?.addEventListener('click', e => {
     e.stopPropagation();
+    if (window.PosManager?.openQuickClose?.()) return;
     openQuickPosPop(e.currentTarget);
   });
+  registerMainPosManagerAdapter();
   // 持仓卡事件委托: 加仓/平仓表单切换 + 确认动作 + 重置本金 + 空闲快捷入口
   document.getElementById('jPositions').addEventListener('click', e => {
     const jTagBtn = e.target.closest('[data-jtag-idx]');
@@ -2094,8 +2097,8 @@ window.DrillJournalBridge = {
       }
     }
     const cap = +(Math.min(wantCap, bd.avail)).toFixed(6);
-    const lastLev = pos.entries[pos.entries.length - 1]?.leverage || 5;
-    const lev = Math.min(125, Math.max(1, Number(opts.leverage) || lastLev));
+    const lastLev = pos.entries[pos.entries.length - 1]?.leverage || 1;
+    const lev = Math.max(0.01, Number(opts.leverage) || lastLev);
     const entryTf = opts.entryTf || null;
     const logic = String(opts.logic || (entryTf ? `下钻 ${entryTf} 浮盈加仓` : "下钻浮盈加仓")).trim();
     const wasTrainer = !!(TR.active && !TR.revealed);
@@ -2221,3 +2224,169 @@ window.DrillJournalBridge = {
     return { ok: true, avg };
   },
 };
+
+// ---- 注册全模式统一悬浮仓位窗 'main' 适配器（日线练习 + 手动复盘） ----
+function registerMainPosManagerAdapter(){
+  if (!window.PosManager?.registerAdapter) return;
+  const findPos = pid => positions.find(p => String(p.id) === String(pid) && posLayoutOk(p)) || null;
+  const weightedLev = pos => {
+    const m = posMargin(pos);
+    if (!(m > 0)) return Number(pos.entries?.[0]?.leverage) || 1;
+    return +(pos.entries.reduce((a, e) => a + (Number(e.capital) || 0) * (Number(e.leverage) || 1), 0) / m).toFixed(2);
+  };
+  window.PosManager.registerAdapter('main', {
+    isActive() {
+      return typeof inReplay === 'function' && inReplay()
+        && !(typeof TR !== 'undefined' && TR.active && TR.revealed)
+        && !window.isCryptoDrillOpen?.();
+    },
+    getBoundsEl() {
+      return document.getElementById('chartWrap') || document.getElementById('chart') || document.querySelector('.chart-area') || document.body;
+    },
+    isOverCrypto() { return false; },
+    getAccount() {
+      const trOn = typeof TR !== 'undefined' && TR.active;
+      return {
+        equity: acctEquity(),
+        avail: acctBal(),
+        capital0: INIT_CAPITAL,
+        label: trOn ? '日线盲测持仓' : '手动复盘持仓',
+      };
+    },
+    getPositions() {
+      const bar = curBar();
+      const px = bar?.close;
+      const blind = typeof trLocked === 'function' && trLocked();
+      return positions.filter(p => posLayoutOk(p)).map(p => {
+        const avg = posAvgEntry(p);
+        const margin = posMargin(p);
+        const pnlU = Number.isFinite(px) ? pnlOf(p, px) : 0;
+        const pnlPct = margin > 0 ? (pnlU / margin) * 100 : 0;
+        const rVal = Number.isFinite(px) ? rNow(p, px) : null;
+        const st = posBeState(p, bar);
+        const prec = Math.abs(avg) >= 1000 ? 1 : Math.abs(avg) >= 1 ? 2 : Math.abs(avg) >= 0.01 ? 4 : 6;
+        return {
+          id: p.id,
+          sym: p.sym,
+          symLabel: blind ? `盲测 #${p.id}` : `${p.sym} #${p.id}`,
+          side: p.side,
+          leverage: weightedLev(p),
+          margin,
+          avgEntry: avg,
+          curPrice: px,
+          prec,
+          pnlU,
+          pnlPct,
+          rVal,
+          stop: p.stop ?? null,
+          tp: null,
+          supportsTp: false,
+          canBe: st.canBe,
+          beReady: st.ready,
+          beProtected: st.protected,
+          canCancel: canCancelOpenPos(p),
+          addBudget: addBudget(p),
+          adds: Math.max(0, (p.entries?.length || 1) - 1),
+          expect: p.expect || '中线',
+          entries: p.entries || [],
+        };
+      });
+    },
+    getClosedTrades() {
+      const blind = typeof trLocked === 'function' && trLocked();
+      const list = (typeof TR !== 'undefined' && TR.active)
+        ? (TR.session || [])
+        : jLoad().filter(r => r.mode !== 'trainer' && (!currentSym || r.sym === currentSym)).slice(-20);
+      return list.map(r => ({
+        sym: r.sym || '',
+        symLabel: blind ? '盲测' : (r.sym || ''),
+        side: r.side,
+        entry: r.entry,
+        exitPrice: r.exit_price,
+        ratio: r.ratio ?? 1,
+        partial: !!r.partial,
+        pnlU: r.pnl_u,
+        rFinal: r.r_final,
+        exitReason: r.exit_reason || r.exit_logic || '',
+        exitTime: r.exit_time || '',
+      }));
+    },
+    actions: {
+      pushBe(posId) {
+        const pos = findPos(posId);
+        return pos ? pushPosBreakeven(pos) : false;
+      },
+      pushBeAll() {
+        return pushAllBreakeven();
+      },
+      cancel(posId) {
+        return cancelOpenPosition(Number(posId));
+      },
+      reduce(posId, ratio, reason) {
+        const pos = findPos(posId);
+        if (!pos) return false;
+        const frac = Math.min(1, Math.max(0.01, Number(ratio) || 1));
+        const rsn = reason || (frac >= 0.999 ? '手动平仓' : `减仓 ${Math.round(frac * 100)}%`);
+        return closePosObj(pos, frac, rsn, frac >= 0.999 ? '手动平仓' : '部分平仓');
+      },
+      add(posId, { capital, logic }) {
+        const pos = findPos(posId);
+        const bar = curBar();
+        if (!pos || !bar) return false;
+        const bd = addBudget(pos);
+        const wantCap = Number(capital);
+        if (!Number.isFinite(wantCap) || wantCap <= 0){
+          window.showToast?.('⚠ 请输入有效的加仓本金', 'warn', 2000);
+          return false;
+        }
+        if (wantCap > bd.avail + 0.01){
+          window.showToast?.(`⚠ 浮盈可加预算仅剩 ${bd.avail.toFixed(1)}U`, 'warn', 2400);
+          return false;
+        }
+        const cap = +Math.min(wantCap, bd.avail).toFixed(6);
+        const useLogic = String(logic || '').trim() || '浮盈加仓';
+        const lastLev = Math.max(0.01, Number(pos.entries[pos.entries.length - 1]?.leverage) || 1);
+        pos.entries.push({
+          t: bar.time,
+          price: bar.close,
+          capital: cap,
+          leverage: lastLev,
+          logic: useLogic,
+          step: TR.active && !TR.revealed ? TR.step : null,
+        });
+        ensureRisk(pos);
+        if (TR.active && !TR.revealed){
+          TR.hadAdds = true;
+          prEvent('add', pos, { price: bar.close, capital: cap, leverage: lastLev, reason: useLogic });
+          if (typeof recordEquity === 'function') recordEquity();
+        }
+        prCheckpoint();
+        renderJournal();
+        refreshAll({ light: true });
+        window.showToast?.(`✓ 已浮盈加仓 ${cap.toFixed(1)}U · 新均价 ${posAvgEntry(pos).toPrecision(6)}`, 'ok', 2000);
+        return true;
+      },
+      updateStopTp(posId, { stop, reason }) {
+        const pos = findPos(posId);
+        const bar = curBar();
+        if (!pos || !bar) return false;
+        if (stop != null){
+          if (!Number.isFinite(stop) || stop <= 0 || (pos.side === '多' ? stop >= bar.close : stop <= bar.close)){
+            window.showToast?.(`⚠ 止损须在现价${pos.side === '多' ? '下方' : '上方'}`, 'warn', 2200);
+            return false;
+          }
+        }
+        updatePositionStop(pos, stop, reason || '悬浮窗调损');
+        ensureRisk(pos);
+        prCheckpoint();
+        renderJournal();
+        refreshAll({ light: true });
+        window.showToast?.(stop != null ? `✓ 止损已更新为 ${stop}` : '✓ 已清除止损', 'ok', 1800);
+        return true;
+      },
+      openHistory() {
+        if (typeof setSideTab === 'function') setSideTab('trade');
+      },
+    },
+  });
+}

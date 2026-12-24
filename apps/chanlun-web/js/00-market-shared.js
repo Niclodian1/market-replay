@@ -847,23 +847,53 @@
     if (distEl.style.display !== 'block') distEl.style.display = 'block';
   }
 
-  // ==================== 统一止损定仓 / 开仓保证金反算引擎 ====================
-  // 主图快速下单条、加密演练、下钻开单三端共用单一真理：
+  // ==================== 统一「以损定杠杆（不限倍数）」开仓算仓引擎 ====================
+  // 主图快速下单条、加密复盘、下钻开单三端共用单一真理：
   // 1) 目标止损额 = 账户净值 * (riskPct / 100)，名义仓位 = 目标止损额 / 止损距离
-  // 2) 当前杠杆够用（所需保证金 <= 可用保证金且不先于止损爆仓）时保持当前杠杆，仅反算保证金
-  // 3) 当前杠杆不够用时自动提高杠杆至刚好够用（最高不超过 maxLeverage 与防先爆仓上限 safeMaxLev）
-  // 4) 若当前杠杆过高会在触及止损前先爆仓（stopDist * lev >= 1），自动压低至安全杠杆
-  const STOP_RISK_PRESETS = Object.freeze([10, 20, 25]);
+  // 2) 基准保证金 = targetMargin > 0 ? min(avail, targetMargin) : avail
+  // 3) 逐仓防先爆仓保护：若基准保证金 <= 目标止损额，自动抬升至 min(avail, round(targetLossU * 1.05))
+  // 4) 直接以损定杠杆（无倍数上限）：
+  //    - 若 notionalU <= marginBase：leverage = 1，margin 缩至 notionalU（宽损不白锁多余本金）
+  //    - 若 notionalU > marginBase：margin = marginBase，leverage = +(notionalU / margin).toFixed(2)
+  //      数学保证 stopDist * leverage = targetLossU / margin < 1，永不先于止损爆仓
+  const STOP_RISK_PRESETS = Object.freeze([2, 5, 10, 20, 25]);
+  const STOP_RISK_STORAGE_KEY = 'chanlun.qo.riskPct.v1';
+
+  function fmtLev(lev) {
+    const n = Number(lev);
+    if (!Number.isFinite(n) || n <= 0) return '1x';
+    const rounded = +n.toFixed(2);
+    return `${rounded}x`;
+  }
+
+  function loadStopRiskPct(fallback = 10) {
+    try {
+      if (typeof localStorage === 'undefined') return fallback;
+      const v = Number(localStorage.getItem(STOP_RISK_STORAGE_KEY));
+      if (Number.isFinite(v) && v > 0 && v <= 100) return +v.toFixed(2);
+    } catch {}
+    return fallback;
+  }
+
+  function saveStopRiskPct(pct) {
+    const v = Number(pct);
+    if (!Number.isFinite(v) || v <= 0 || v > 100) return;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STOP_RISK_STORAGE_KEY, String(+v.toFixed(2)));
+      }
+    } catch {}
+  }
 
   function calcStopRiskSizing({
     equity,
     availMargin = null,
+    targetMargin = null,
     riskPct,
     entry,
     stop,
     side = '多',
-    currentLeverage = 5,
-    maxLeverage = 50,
+    maxLeverage = Infinity,
     minMargin = 1,
     marginDecimals = 0,
   } = {}) {
@@ -871,8 +901,9 @@
     const rp = Number(riskPct);
     const en = Number(entry);
     const st = Number(stop);
-    const maxLev = Math.max(1, Math.floor(Number(maxLeverage) || 50));
-    const curLev = Math.max(1, Math.min(maxLev, Math.round(Number(currentLeverage) || 1)));
+    const maxLev = (maxLeverage === Infinity || maxLeverage == null)
+      ? Infinity
+      : Math.max(1, Number(maxLeverage) || Infinity);
     const availRaw = availMargin != null && Number.isFinite(Number(availMargin)) ? Number(availMargin) : eq;
     const dec = Math.max(0, Math.min(2, Math.floor(Number(marginDecimals) || 0)));
     const pow = Math.pow(10, dec);
@@ -885,7 +916,7 @@
     if (!Number.isFinite(eq) || eq <= 0) return { valid: false, error: '当前账户净值无效' };
     if (!(avail > 0) || avail < Math.min(minM, 1)) return { valid: false, error: `可用保证金不足（可用 ${avail}U）` };
     if (!Number.isFinite(en) || en <= 0 || !Number.isFinite(st) || st <= 0) {
-      return { valid: false, error: '请先选择有效止损位再按止损比例算保证金' };
+      return { valid: false, error: '请先选择有效止损位再按止损比例定杠杆' };
     }
     const riskPerUnit = (en - st) * dir;
     if (riskPerUnit <= 0) {
@@ -898,31 +929,49 @@
     const targetLossU = eq * (rp / 100);
     const notionalU = targetLossU / stopDist;
 
-    // 逐仓保护：杠杆须满足 stopDist * lev < 1，防止保证金先于止损爆仓
-    const safeMaxLev = Math.min(maxLev, Math.max(1, Math.floor((1 - 1e-6) / stopDist)));
-    let lev = Math.min(curLev, safeMaxLev);
-    const levLoweredForSafety = lev < curLev;
+    const rawTargetM = (targetMargin != null && targetMargin !== '' && Number.isFinite(Number(targetMargin)) && Number(targetMargin) > 0)
+      ? Number(targetMargin)
+      : null;
+    let marginBase = rawTargetM != null ? Math.min(avail, rawTargetM) : avail;
 
-    let rawMargin = notionalU / lev;
-    let levRaised = false;
-    if (rawMargin > avail + 1e-6) {
-      const neededLev = Math.ceil(notionalU / avail - 1e-9);
-      const nextLev = Math.min(safeMaxLev, Math.max(lev, neededLev));
-      if (nextLev > lev) {
-        lev = nextLev;
-        levRaised = true;
-        rawMargin = notionalU / lev;
+    // 逐仓防先爆仓保护：若基准保证金 <= 目标止损额，自动抬升保证金至 targetLossU * 1.05（不超过可用余额）
+    let marginLiftedForSafety = false;
+    if (marginBase <= targetLossU + 1e-9) {
+      const lifted = Math.min(avail, Math.max(minM, roundM(targetLossU * 1.05)));
+      if (lifted > marginBase + 1e-9) {
+        marginBase = lifted;
+        marginLiftedForSafety = true;
       }
     }
 
-    const cappedByAvail = rawMargin > avail + Math.max(0.5 / pow, 1e-6);
-    let margin = cappedByAvail ? avail : roundM(rawMargin);
-    if (margin > avail) margin = avail;
-    if (margin < minM) margin = Math.min(avail, minM);
+    const availInsufficientForLoss = avail <= targetLossU + 1e-9;
+    let margin;
+    let lev;
+    let cappedByMaxLev = false;
+
+    if (notionalU <= marginBase + 1e-9) {
+      // 止损较宽：1x 即可覆盖且只锁所需本金，不白占多余保证金
+      lev = 1;
+      margin = Math.max(minM, Math.min(avail, roundM(notionalU)));
+    } else {
+      margin = Math.max(minM, Math.min(avail, roundM(marginBase)));
+      let desiredLev = notionalU / margin;
+      // 若连全部可用保证金都不及目标止损额，压到逐仓安全上限（0.99 / stopDist）防先于止损爆仓，并标记 cappedByAvail
+      if (availInsufficientForLoss) {
+        const safeCapLev = Math.max(1, +((0.99 / stopDist).toFixed(2)));
+        if (desiredLev > safeCapLev) desiredLev = safeCapLev;
+      }
+      if (Number.isFinite(maxLev) && desiredLev > maxLev + 1e-6) {
+        desiredLev = maxLev;
+        cappedByMaxLev = true;
+      }
+      lev = Math.max(1, +desiredLev.toFixed(2));
+    }
 
     const actualNotionalU = margin * lev;
     const actualLossU = actualNotionalU * stopDist;
     const actualRiskPct = eq > 0 ? (actualLossU / eq) * 100 : 0;
+    const cappedByAvail = availInsufficientForLoss || cappedByMaxLev;
     const liqBeforeStop = stopDist * lev >= 1 - 1e-9;
 
     return {
@@ -935,12 +984,9 @@
       margin,
       actualLossU: +actualLossU.toFixed(2),
       actualRiskPct: +actualRiskPct.toFixed(2),
-      levRaised,
-      levLoweredForSafety,
-      levAdjusted: lev !== curLev,
       cappedByAvail,
       liqBeforeStop,
-      safeMaxLev,
+      marginLiftedForSafety,
     };
   }
 
@@ -952,17 +998,16 @@
   }
 
   function formatStopRiskToast(sz, extra = '') {
-    if (!sz || !sz.valid) return sz?.error || '无法按止损比例算仓';
+    if (!sz || !sz.valid) return sz?.error || '无法按止损比例定杠杆';
     const mTxt = `${sz.margin.toLocaleString('en-US')}U`;
+    const levTxt = fmtLev(sz.leverage);
     const lossTxt = `${Math.round(sz.actualLossU).toLocaleString('en-US')}U (${sz.actualRiskPct.toFixed(1)}%)`;
     const suffix = extra ? ` · ${extra}` : '';
     if (sz.cappedByAvail) {
-      return `⚠ 止损 ${sz.riskPct}% 联动：可用保证金封顶 ${mTxt} · ${sz.leverage}x，实际触损约 ${lossTxt}${suffix}`;
+      return `⚠ 止损 ${sz.riskPct}% 定杠杆：可用本金封顶 ${mTxt} · ${levTxt}，实际触损约 ${lossTxt}${suffix}`;
     }
-    const levNote = sz.levRaised
-      ? `自动提至 ${sz.leverage}x`
-      : (sz.levLoweredForSafety ? `防先爆仓调至 ${sz.leverage}x` : `${sz.leverage}x`);
-    return `✓ 止损 ${sz.riskPct}% 联动：保证金 ${mTxt} · ${levNote}（触损约亏 ${lossTxt}）${suffix}`;
+    const liftNote = sz.marginLiftedForSafety ? '（已自动抬升本金防先爆仓）' : '';
+    return `✓ 止损 ${sz.riskPct}% 定杠杆：本金 ${mTxt} · 自动 ${levTxt}（触损约亏 ${lossTxt}）${liftNote}${suffix}`;
   }
 
   function niceAxisTicks(minV, maxV, targetCount = 5) {
@@ -1627,10 +1672,10 @@
       '</div>';
   }
 
-  function qoRenderRiskBtns({ prefix = 'qo', riskPct = null, presets = STOP_RISK_PRESETS } = {}) {
-    return `<div class="seg qo-risk-pills" role="group" aria-label="按账户净值止损比例反算开仓保证金" title="选中后按账户净值止损比例反算开仓保证金（拖止损线/切三档/换杠杆实时联动；再点或手改本金退出）">` +
+  function qoRenderRiskBtns({ prefix = 'qo', riskPct = 10, presets = STOP_RISK_PRESETS } = {}) {
+    return `<div class="seg qo-risk-pills" role="group" aria-label="以损定杠杆：按账户净值止损比例自动反算无限杠杆" title="以损定杠杆：按账户净值止损比例自动反算杠杆（拖止损线/切三档/改本金实时联动，无倍数上限）">` +
       presets.map((p, idx) => {
-        const on = riskPct === p;
+        const on = Number(riskPct) === p;
         return `<button type="button" data-${prefix}-stop-risk="${p}" class="${on ? 'active' : ''}" aria-pressed="${on}">${idx === 0 ? `损${p}%` : `${p}%`}</button>`;
       }).join('') + '</div>';
   }
@@ -1719,6 +1764,8 @@
     const moreOpen = !!o.moreOpen;
     const sigCount = o.sigLabels?.length || 0;
     const submitAct = o.submitAct || 'buy';
+    const levTxt = fmtLev(o.lev);
+    const riskVal = o.riskPct != null && Number.isFinite(Number(o.riskPct)) ? String(o.riskPct) : '';
     return `
       <div class="qo-mob-handle" data-${p}-drag aria-label="下滑取消开仓" title="下滑收起或取消"><span></span></div>
       ${o.topBannerHtml || ''}
@@ -1730,20 +1777,18 @@
         ${o.stopControlHtml}
         <button type="button" class="btn qo-mob-more-btn${moreOpen ? ' active' : ''}" data-${p}-act="toggle-mob-more" aria-expanded="${moreOpen}">${moreOpen ? '收起 ▴' : '更多 ▾'}</button>
       </div>
-      <div class="qo-mob-strip">
-        ${o.levBtnsHtml}
+      <div class="qo-mob-strip qo-mob-risk-row">
+        ${o.riskBtnsHtml}
         <button type="button" class="qo-mob-sig-pill${sigCount ? ' has-sig' : (o.requireSig ? ' is-req' : ' is-empty')}" data-${p}-act="toggle-mob-more" title="${sigCount ? '已选入场信号：' + esc(o.sigLabels.join('、')) : '点击选择入场标签'}">
           ${sigCount || o.requireSig ? '<span class="qo-mob-sig-dot" aria-hidden="true"></span>' : ''}
           <span class="qo-mob-sig-txt">${sigCount ? esc(o.sigLabels[0]) : (o.requireSig ? '选入场信号' : '+ 入场标签')}</span>
           ${sigCount > 1 ? `<span class="qo-mob-sig-cnt">+${sigCount - 1}</span>` : ''}
         </button>
       </div>
-      <div class="qo-mob-risk-row">
-        ${o.riskBtnsHtml}
-        <span class="qo-mob-margin-val tnum">保证金 <b>${fmtCompactMargin(o.displayMargin)}</b></span>
-      </div>
       <div class="qo-mob-meta tnum">
-        <span class="qo-mob-stop-info"><span class="qo-mob-meta-k">止损</span><b>${o.stopPxTxt}</b><em class="qo-dim">${o.stopPctShort}</em>${o.tpMetaTxt || ''}</span>
+        <span class="qo-mob-stop-info"><span class="qo-mob-meta-k">止损</span><b class="qo-mob-stop-px">${o.stopPxTxt}</b><em class="qo-dim qo-stop-pct">${o.stopPctShort}</em>${o.tpMetaTxt || ''}</span>
+        <span class="qo-auto-lev tnum" title="根据账户止损比例与止损距离自动计算（不限倍数）">杠杆 <b>${levTxt}</b></span>
+        <span class="qo-mob-margin-val tnum">仓 <b>${fmtCompactMargin(o.displayMargin)}</b></span>
         <span class="qo-risk">${o.mobRiskTxt}</span>
       </div>
       ${moreOpen ? `
@@ -1755,7 +1800,7 @@
           <div class="qo-mob-exp-row">${o.expBtnsHtml}</div>
           <div class="qo-mob-grid">
             <label class="qo-mob-field"><span>本金 U</span><input class="qo-inp qo-margin" type="number" min="${o.marginMin ?? 1}" max="${o.marginMax ?? ''}" value="${o.margin}"></label>
-            <label class="qo-mob-field"><span>杠杆 x</span><input class="qo-inp qo-lev" type="number" min="1" max="${o.levMax ?? 125}" value="${o.lev}"></label>
+            <label class="qo-mob-field"><span>止损% (自动 <b class="qo-live-lev">${levTxt}</b>)</span><input class="qo-inp qo-risk-inp" type="number" step="0.5" min="0.1" max="100" value="${esc(riskVal)}" placeholder="10"></label>
             ${o.entryFieldHtml}
             <label class="qo-mob-field"><span>止损价（可在图上拖动）</span><input class="qo-inp qo-stop" type="number" step="${o.stopStep || 'any'}" value="${o.stop ?? ''}" ${o.stopDisabled ? 'disabled' : ''}></label>
           </div>
@@ -1768,7 +1813,7 @@
       <div class="qo-mob-actions">
         <button type="button" class="btn qo-mob-cancel" data-${p}-act="close">取消</button>
         ${o.mobAuxActionsHtml || ''}
-        <button type="button" class="btn qo-mob-submit qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${o.lev}x</button>
+        <button type="button" class="btn qo-mob-submit qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${levTxt}</button>
       </div>`;
   }
 
@@ -1777,6 +1822,7 @@
     const isLong = o.side !== '空';
     const sigCount = o.sigLabels?.length || 0;
     const submitAct = o.submitAct || 'buy';
+    const levTxt = fmtLev(o.lev);
     const sigHtml = sigCount
       ? `<span class="qo-sig" title="${esc(o.sigLabels.join('、'))}">⚡ ${esc(o.sigLabels.join('、'))}</span>`
       : (o.requireSig ? '<span class="qo-sig qo-warn">未选信号</span>' : '<span class="qo-sig qo-sig-fast">快速开单</span>');
@@ -1789,13 +1835,12 @@
           <button type="button" data-${p}-side="空" class="${!isLong ? 'active short' : ''}">做空 <kbd>S</kbd></button>
         </div>
         ${o.stopControlHtml}
-        ${o.levBtnsHtml}
         ${o.riskBtnsHtml}
-        ${o.sizeRiskBtnHtml}
+        <span class="qo-auto-lev tnum" title="以损定杠杆自动反算（不限倍数，数学保证永不先于止损爆仓）">杠杆 <b>${levTxt}</b></span>
         <span class="qo-sep"></span>
         <span class="qo-dock-meta tnum">
           <span class="qo-k">价</span><b class="qo-num">${o.entryTxt}</b>
-          <span class="qo-k">损</span><b class="qo-num">${o.stopTxt}</b><span class="qo-dim">${o.stopPct}</span>
+          <span class="qo-k">损</span><b class="qo-num">${o.stopTxt}</b><span class="qo-dim qo-stop-pct">${o.stopPct}</span>
           <span class="qo-k">仓</span><b class="qo-num" title="${esc(o.marginTitle || '')}">${fmtCompactMargin(o.displayMargin)}</b>
           <span class="qo-risk">${o.riskTxt}</span>
         </span>
@@ -1804,7 +1849,7 @@
           <button type="button" class="btn qo-btn qo-more-toggle" data-${p}-act="toggle-min" title="${esc(o.moreBtnTitle || '展开全部信号/参数设置 (H)')}">⚙ 更多 <kbd>H</kbd></button>
           ${o.auxActionsHtml || ''}
           <button type="button" class="btn qo-btn" data-${p}-act="close" title="取消 (Esc)">取消</button>
-          <button type="button" class="btn qo-btn qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${o.lev}x <kbd>Enter</kbd></button>
+          <button type="button" class="btn qo-btn qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${levTxt} <kbd>Enter</kbd></button>
         </span>
       </div>
       <div class="qo-err" role="status">${esc(o.err || '')}</div>`;
@@ -1814,6 +1859,8 @@
     const p = o.prefix || 'qo';
     const isLong = o.side !== '空';
     const submitAct = o.submitAct || 'buy';
+    const levTxt = fmtLev(o.lev);
+    const riskVal = o.riskPct != null && Number.isFinite(Number(o.riskPct)) ? String(o.riskPct) : '';
     return `
       ${o.topBannerHtml || ''}
       <div class="qo-row qo-top">
@@ -1827,14 +1874,13 @@
         <span class="qo-k">价</span>${o.entryControlHtml}
         <span class="qo-k">损</span>
         <input class="qo-inp qo-stop" type="number" step="${o.stopStep || 'any'}" value="${o.stop ?? ''}" ${o.stopInputExtra || ''}>
-        <span class="qo-dim">${o.stopPct}</span>
+        <span class="qo-dim qo-stop-pct">${o.stopPct}</span>
         ${o.stopBtnsHtml}
         <span class="qo-sep"></span>
         <label class="qo-k" title="${esc(o.marginLabelTitle || '')}">本金<input class="qo-inp qo-margin" type="number" min="${o.marginMin ?? 1}" max="${o.marginMax ?? ''}" value="${o.margin}"></label>
-        <label class="qo-k">杠杆<input class="qo-inp qo-lev" type="number" min="1" max="${o.levMax ?? 125}" value="${o.lev}"></label>
-        ${o.levBtnsHtml}
         ${o.riskBtnsHtml}
-        ${o.sizeRiskBtnHtml}
+        <label class="qo-k" title="自定义单笔止损占账户净值百分比">止损%<input class="qo-inp qo-risk-inp" type="number" step="0.5" min="0.1" max="100" value="${esc(riskVal)}" placeholder="10"></label>
+        <span class="qo-auto-lev tnum" title="以损定杠杆自动反算（不限倍数，永不先于止损爆仓）">杠杆 <b>${levTxt}</b></span>
         ${o.topExtraControlsHtml || ''}
         <span class="qo-risk">${o.riskTxt}</span>
         <button type="button" class="qo-x qo-minbtn" data-${p}-act="toggle-min" title="收起为极简栏 (H)">▾ 精简 <kbd>H</kbd></button>
@@ -1846,7 +1892,7 @@
         <input class="qo-inp qo-note" maxlength="${o.noteMaxLen || 300}" value="${esc(o.note || '')}" placeholder="${esc(o.notePlaceholder || '备注（可选）')}">
         <button type="button" class="btn qo-btn" data-${p}-act="close" title="取消 (Esc)">取消</button>
         ${o.bottomAuxActionsHtml || ''}
-        <button type="button" class="btn qo-btn qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${o.lev}x <kbd>Enter</kbd></button>
+        <button type="button" class="btn qo-btn qo-go ${isLong ? 'long' : 'short'}" data-${p}-act="${submitAct}">确认${isLong ? '开多' : '开空'} · ${levTxt} <kbd>Enter</kbd></button>
       </div>
       <div class="qo-err" role="status">${esc(o.err || '')}</div>`;
   }
@@ -2125,6 +2171,7 @@
     resolveTemplateSelection: qoResolveTemplateSelection,
     deleteTemplateWithUndo: qoDeleteTemplateWithUndo,
     fmtPx: qoFmtPx,
+    fmtLev,
     fmtRiskHtml: qoFmtRiskHtml,
     fmtMobRiskHtml: qoFmtMobRiskHtml,
     renderStopBtns: qoRenderStopBtns,
@@ -2487,7 +2534,7 @@
     posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posBaseOnlyPnlAt,
     ensurePosRisk, posRAt, posBeState, addBudgetOf, maxDrawdownPct,
     QO, Weekend,
-    STOP_RISK_PRESETS, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
+    STOP_RISK_PRESETS, STOP_RISK_STORAGE_KEY, fmtLev, loadStopRiskPct, saveStopRiskPct, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
     WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,
   };

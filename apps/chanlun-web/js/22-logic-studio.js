@@ -601,7 +601,7 @@
     const counter = (sbg.bias === 'bear' && d.side === '多') || (sbg.bias === 'bull' && d.side === '空');
     const sizing = LogicCore.calcRiskSizing({
       equity: d.equity, riskPct: d.riskPct, entry: d.entryPrice,
-      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: 10,
+      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: Infinity,
     });
     const swan = LogicCore.evalBlackSwanGate({ ...d.blackSwan, side: d.side });
 
@@ -924,7 +924,7 @@
     const d = LS.draft;
     const sizing = LogicCore.calcRiskSizing({
       equity: d.equity, riskPct: d.riskPct, entry: d.entryPrice,
-      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: 10,
+      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: Infinity,
     });
     const liveBox = LS.rootEl.querySelector('#lsSizingLive');
     if (liveBox) liveBox.innerHTML = renderGateSizingSummary(sizing);
@@ -942,7 +942,7 @@
     const swan = LogicCore.evalBlackSwanGate({ ...d.blackSwan, side: d.side });
     const sizing = LogicCore.calcRiskSizing({
       equity: d.equity, riskPct: d.riskPct, entry: d.entryPrice,
-      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: 10,
+      stop: d.stopPrice, target: d.targetPrice, side: d.side, maxLeverage: Infinity,
     });
     const inRep = typeof inReplay === 'function' && inReplay();
 

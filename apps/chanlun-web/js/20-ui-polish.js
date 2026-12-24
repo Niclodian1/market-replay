@@ -820,14 +820,16 @@
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
             </div>
             <div class="km-sec">
-              <h4>快速下单（复盘 / 练习）</h4>
+              <h4>快速下单与持仓管理（复盘 / 练习）</h4>
               <div class="km-row"><span>快速做多 / 做空（再按收回）</span><span><kbd>B</kbd> / <kbd>S</kbd></span></div>
-              <div class="km-row"><span>按 10% / 20% / 25% 止损定仓</span><span>下单条点击预设</span></div>
+              <div class="km-row"><span>以损定杠杆（2%–25% / 自定义止损%，不限倍数）</span><span>下单条点击预设</span></div>
+              <div class="km-row"><span>展开 / 收起悬浮仓位管理窗</span><span><kbd>V</kbd></span></div>
+              <div class="km-row"><span>快捷平仓（高亮当前焦点持仓操作栏）</span><span><kbd>X</kbd></span></div>
               <div class="km-row"><span>一键将浮盈持仓推至保本</span><span><kbd>E</kbd></span></div>
               <div class="km-row"><span>切换止损：本根 / 波段 / ATR</span><span><kbd>L</kbd> / <kbd>P</kbd> / <kbd>A</kbd></span></div>
-              <div class="km-row"><span>图上直接拖拽止损线调价</span><span>按住止损线拖动</span></div>
+              <div class="km-row"><span>图上直接拖拽止损线调价（自动反算杠杆）</span><span>按住止损线拖动</span></div>
               <div class="km-row"><span>确认开仓 / 展开更多设置</span><span><kbd>Enter</kbd> / <kbd>H</kbd></span></div>
-              <div class="km-row"><span>练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
+              <div class="km-row"><span>开仓条内练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
               <div class="km-row"><span>套用下单信号模板</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
             </div>
             <div class="km-sec">
@@ -1745,6 +1747,9 @@
         if (typeof closePosPopup === 'function' && typeof posPopup !== 'undefined' && posPopup) {
           e.preventDefault(); closePosPopup(); return;
         }
+        if (window.PosManager?.isOpen?.()) {
+          e.preventDefault(); window.PosManager.toggle(false); return;
+        }
         if (_focusChartOn) {
           e.preventDefault(); setFocusChart(false); return;
         }
@@ -1835,6 +1840,19 @@
         e.preventDefault();
         if (typeof window.PracticeGoals?.startTodayDrill === 'function') window.PracticeGoals.startTodayDrill();
         else window.LazyFeatures?.ensure('goals').then(() => window.PracticeGoals?.startTodayDrill?.());
+      } else if (e.key.toLowerCase() === 'v') {
+        if (anyOverlayOpen || document.body.classList.contains('is-home')) return;
+        if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+        if (window.PosManager?.toggle?.() !== undefined) {
+          e.preventDefault();
+        }
+      } else if (e.key.toLowerCase() === 'x') {
+        if (anyOverlayOpen || document.body.classList.contains('is-home')) return;
+        if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+        if (typeof positions !== 'undefined' && Array.isArray(positions) && positions.length > 0 && window.PosManager?.openQuickClose) {
+          e.preventDefault();
+          window.PosManager.openQuickClose();
+        }
       } else if (typeof inReplay === 'function' && inReplay() && !(typeof trLocked === 'function' && trLocked())) {
         // 普通复盘模式键盘控制：← / → 前后步进，Space 播放/暂停（无弹层打开时）
         if (anyOverlayOpen) return;

@@ -463,11 +463,10 @@
     const sp = parseFloat(ST.stopStr);
     const eq = B()?.getEquity?.(px) || 0;
     const bal = B()?.getBalance?.() || 0;
-    const curLev = ST.riskBaseLev ?? Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
     const sz = MS.calcStopRiskSizing({
       equity: eq, availMargin: bal, riskPct: ST.riskPct,
       entry: px, stop: sp, side: ST.side,
-      currentLeverage: curLev, maxLeverage: 50, minMargin: 1, marginDecimals: 0,
+      maxLeverage: Infinity, minMargin: 1, marginDecimals: 0,
     });
     if (!sz.valid) {
       if (notify) root.showToast?.(`⚠ ${sz.error}`, 'warn', 2000);
@@ -662,15 +661,14 @@
           const sz = MS.calcStopRiskSizing({
             equity: eq, availMargin: bal, riskPct: ST.riskPct,
             entry: d.entry, stop: snapped, side: ST.side,
-            currentLeverage: ST.riskBaseLev ?? Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1)),
-            maxLeverage: 50, minMargin: 1, marginDecimals: 0,
+            maxLeverage: Infinity, minMargin: 1, marginDecimals: 0,
           });
           badge.textContent = sz.valid
-            ? `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · 仓 ${MS.fmtCompactMargin(sz.margin)} · ${sz.leverage}x · 亏 ${Math.round(sz.actualLossU)}U)`
+            ? `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · 仓 ${MS.fmtCompactMargin(sz.margin)} · ${MS.fmtLev ? MS.fmtLev(sz.leverage) : sz.leverage + 'x'} · 亏 ${Math.round(sz.actualLossU)}U)`
             : `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
         } else {
           const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
-          const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+          const lev = Math.max(1, parseFloat(ST.levStr) || 1);
           const risk = margin > 0 ? margin * lev * Math.abs(d.entry - snapped) / d.entry : null;
           badge.textContent = `↕ 止损 ${fmtPx(snapped, ST.precision)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%${risk != null ? ` · 亏 ${risk.toFixed(0)}U` : ''})`;
         }
@@ -1313,7 +1311,7 @@
 
   function buildAddPreviewText(pos, px) {
     const cap = Math.max(0, parseFloat(ST.addCapStr) || 0);
-    const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+    const lev = Math.max(0.01, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5));
     const pv = previewAddAvg(pos, cap, lev, px);
     if (!(cap > 0) || !(pv.avg > 0)) return `<span>输入加仓额后预览新均价</span><span></span>`;
     return `<span>加后均价 <b>${fmtPx(pv.avg, ST.precision)}</b></span><span>总名义 <b>${fmtU(pv.notional)}</b></span>`;
@@ -1343,7 +1341,7 @@
     const remDays = Math.max(0, (ST.ctx?.remainSteps || 0) - plan.daysAdvanced);
     const isShort = ST.side === '空';
     const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
-    const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+    const lev = Math.max(0.01, parseFloat(ST.levStr) || 1);
     const stopPx = parseFloat(ST.stopStr);
     const stopValid = Number.isFinite(stopPx) && stopPx > 0 && px > 0 && (isShort ? stopPx > px : stopPx < px);
     const distPct = stopValid ? Math.abs(px - stopPx) / px * 100 : null;
@@ -1410,8 +1408,8 @@
               <input type="number" step="any" min="0.01" class="de-inp" id="drillAddCapInp" value="${esc(ST.addCapStr)}" placeholder="≤ ${bd.avail.toFixed(1)}">
             </label>
             <label class="de-field">
-              <span>杠杆 (1–125x)</span>
-              <input type="number" step="1" min="1" max="125" class="de-inp" id="drillAddLevInp" value="${esc(ST.addLevStr)}">
+              <span>杠杆 (不限倍数)</span>
+              <input type="number" step="any" min="0.01" class="de-inp" id="drillAddLevInp" value="${esc(ST.addLevStr)}">
             </label>
           </div>
           <div class="de-inp-wrap">
@@ -1807,7 +1805,7 @@
     const px = currentPrice();
     if (!bridge || !ST.data || !(px > 0)) return;
     const margin = parseFloat(ST.marginStr);
-    const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+    const lev = Math.max(0.01, +(parseFloat(ST.levStr) || 1).toFixed(2));
     const stopRaw = ST.stopStr.trim();
     const stop = stopRaw ? parseFloat(stopRaw) : null;
     const isShort = ST.side === '空';
@@ -1852,7 +1850,7 @@
       shape: isShort ? 'arrowDown' : 'arrowUp',
       text: `#${pos.id}${ST.side}`,
     });
-    logEvent('open', `#${pos.id} ${ST.side} ${ST.tf} @ ${fmtPx(px, ST.precision)} · 损 ${stop != null ? fmtPx(stop, ST.precision) : '未设'} · ${fmtU(margin)}×${lev}x`);
+    logEvent('open', `#${pos.id} ${ST.side} ${ST.tf} @ ${fmtPx(px, ST.precision)} · 损 ${stop != null ? fmtPx(stop, ST.precision) : '未设'} · ${fmtU(margin)}×${MS?.fmtLev ? MS.fmtLev(lev) : lev + 'x'}`);
     ST.stopStr = '';
     ST.stopMethod = null;
     ST.pickingStop = null;
@@ -1870,7 +1868,7 @@
     const pos = bridge.getPositions().find(p => p.id === pid);
     if (!pos) return;
     const cap = parseFloat(ST.addCapStr);
-    const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+    const lev = Math.max(0.01, +(parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)).toFixed(2));
     const stopRaw = ST.addStopStr.trim();
     const newStop = stopRaw ? parseFloat(stopRaw) : null;
     const { bar, stepSec } = latestStateBar();
@@ -2130,7 +2128,7 @@
     ST.distNodes = null;
     const bal = B()?.getBalance?.() || ctx.defaultMargin;
     ST.marginStr = String(Math.max(100, Math.min(Math.round(bal), Math.round(ctx.defaultMargin || 10000))));
-    ST.levStr = String(Math.min(50, Math.max(1, Math.round(ctx.defaultLeverage || 5))));
+    ST.levStr = String(Math.max(1, +(ctx.defaultLeverage || 5).toFixed(2)));
     ST.riskPct = null;
     ST.riskBaseLev = null;
     ST.selectedTags = new Set();
@@ -2210,7 +2208,7 @@
     } else if (act === 'stop-bar') {
       selectStopTier('bar', true);
     } else if (act === 'lev') {
-      const nextLev = Math.min(50, Math.max(1, Number(btn.dataset.val) || 5));
+      const nextLev = Math.max(0.01, Number(btn.dataset.val) || 5);
       ST.levStr = String(nextLev);
       if (ST.riskPct != null) {
         ST.riskBaseLev = nextLev;
@@ -2226,7 +2224,7 @@
           renderSide();
           root.showToast?.(`已关闭 ${pct}% 止损比例联动（保持当前保证金）`, 'info', 1600);
         } else {
-          if (ST.riskBaseLev == null) ST.riskBaseLev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 5));
+          if (ST.riskBaseLev == null) ST.riskBaseLev = Math.max(0.01, parseFloat(ST.levStr) || 5);
           ST.riskPct = pct;
           const sz = applyLinkedRiskSizing({ notify: true });
           if (sz && !sz.valid) { ST.riskPct = null; ST.riskBaseLev = null; }
@@ -2238,14 +2236,13 @@
       ST.riskBaseLev = null;
       const px = currentPrice();
       const sp = parseFloat(ST.stopStr);
-      const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
       const pct = Number(btn.dataset.pct) || 1;
       const eq = B()?.getEquity?.(px) || 0;
       const bal = B()?.getBalance?.() || 0;
       const sz = MS.calcStopRiskSizing({
         equity: eq, availMargin: bal, riskPct: pct,
         entry: px, stop: sp, side: ST.side,
-        currentLeverage: lev, maxLeverage: 50, minMargin: 1, marginDecimals: 2,
+        maxLeverage: Infinity, minMargin: 1, marginDecimals: 2,
       });
       if (!sz.valid) { root.showToast?.(`⚠ ${sz.error}`, 'warn', 2000); return; }
       ST.marginStr = String(sz.margin);
@@ -2297,7 +2294,7 @@
       const px = currentPrice();
       if (pos && px > 0) {
         const cap = Math.max(0, parseFloat(ST.addCapStr) || 0);
-        const lev = Math.min(125, Math.max(1, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5)));
+        const lev = Math.max(0.01, parseFloat(ST.addLevStr) || (pos.entries.at(-1)?.leverage || 5));
         const pv = previewAddAvg(pos, cap, lev, px);
         if (pv.avg > 0) {
           ST.addStopStr = String(+pv.avg.toFixed(ST.precision));
@@ -2385,8 +2382,8 @@
       ST.levStr = t.value;
       if (ST.riskPct != null) {
         const lv = parseFloat(t.value);
-        if (Number.isFinite(lv) && lv >= 1) {
-          ST.riskBaseLev = Math.min(50, Math.max(1, Math.round(lv)));
+        if (Number.isFinite(lv) && lv > 0) {
+          ST.riskBaseLev = Math.max(0.01, +lv.toFixed(2));
           const sz = applyLinkedRiskSizing();
           if (sz?.valid) {
             const mInp = document.getElementById('drillMarginInp');
@@ -2423,7 +2420,7 @@
     const eq = B()?.getEquity?.(px) || 0;
     const isShort = ST.side === '空';
     const margin = Math.max(0, parseFloat(ST.marginStr) || 0);
-    const lev = Math.min(50, Math.max(1, parseFloat(ST.levStr) || 1));
+    const lev = Math.max(0.01, parseFloat(ST.levStr) || 1);
     const stopPx = parseFloat(ST.stopStr);
     const stopValid = Number.isFinite(stopPx) && stopPx > 0 && px > 0 && (isShort ? stopPx > px : stopPx < px);
     const distPct = stopValid ? Math.abs(px - stopPx) / px * 100 : null;

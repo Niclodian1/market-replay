@@ -1666,12 +1666,12 @@
     _ms().computeThreeTierStops(bars, cutIdx, side, entryPx, { round: true, precMode: 'crypto' });
   const riskAt = (entry, stopPx, side, margin, leverage) => _ms().riskAt(entry, stopPx, side, margin, leverage);
 
-  function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, side = '多', maxLeverage = 10, availMargin = null }) {
+  function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, side = '多', maxLeverage = Infinity, availMargin = null }) {
     const eq = Number(equity);
     const rp = Number(riskPct);
     const en = Number(entry);
     const st = Number(stop);
-    const maxLev = Math.max(1, Math.min(50, Number(maxLeverage) || 10));
+    const maxLev = (maxLeverage === Infinity || maxLeverage == null) ? Infinity : Math.max(1, Number(maxLeverage) || Infinity);
     const dir = side === '空' ? -1 : 1;
 
     if (!Number.isFinite(eq) || eq <= 0 || !Number.isFinite(en) || en <= 0 || !Number.isFinite(st) || st <= 0) {
@@ -1689,7 +1689,7 @@
     const maxLossU = +(eq * (rp / 100)).toFixed(2);
     const notionalU = maxLossU / (stopDistPct / 100);
     const effectiveLev = notionalU / eq;
-    const suggestedLev = Math.min(maxLev, Math.max(1, Math.ceil(effectiveLev)));
+    const suggestedLev = Math.min(maxLev, Math.max(1, +effectiveLev.toFixed(2)));
     let suggestedMargin = Math.max(1, Math.round(notionalU / suggestedLev));
     if (Number.isFinite(availMargin) && availMargin > 0) {
       suggestedMargin = Math.min(Math.floor(availMargin), suggestedMargin);
@@ -1788,7 +1788,8 @@
       const sd = side === '空' ? '空' : '多';
       const px = Number(price);
       const cap = Number(capital);
-      const lev = Math.max(1, Math.min(50, Number(leverage) || 5));
+      const rawLev = Number(leverage);
+      const lev = Number.isFinite(rawLev) && rawLev > 0 ? Math.max(0.01, +rawLev.toFixed(2)) : 5;
       if (!Number.isFinite(px) || px <= 0) return { ok: false, error: '无效成交价' };
       if (!Number.isFinite(cap) || cap <= 0) return { ok: false, error: '开仓保证金必须大于 0' };
       if (cap > balance + 1e-6) return { ok: false, error: `可用余额不足（可用 ${balance.toFixed(1)}U）` };
@@ -1840,7 +1841,8 @@
       const cap = Number(capital);
       if (!Number.isFinite(cap) || cap <= 0) return { ok: false, error: '加仓额必须大于 0' };
       if (cap > budget.avail + 1e-6) return { ok: false, error: `加仓额超出可用浮盈预算（可加 ${budget.avail.toFixed(1)}U）` };
-      const lev = Math.max(1, Math.min(50, Number(leverage) || pos.entries[0].leverage));
+      const rawLev = Number(leverage);
+      const lev = Number.isFinite(rawLev) && rawLev > 0 ? Math.max(0.01, +rawLev.toFixed(2)) : (pos.entries[0].leverage || 5);
       const useCap = Math.min(cap, budget.avail);
       const addClk = Number.isFinite(clockEndSec) ? Number(clockEndSec) : null;
       // 浮盈加仓不从可用余额划扣（与 05-journal.js 口径完全一致）

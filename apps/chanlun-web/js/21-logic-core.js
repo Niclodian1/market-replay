@@ -344,13 +344,13 @@
   }
 
   // ---- 4. 以损定仓与预期盈亏比引擎 ----
-  function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, target = null, side = '多', maxLeverage = 10 }) {
+  function calcRiskSizing({ equity, riskPct = 1.5, entry, stop, target = null, side = '多', maxLeverage = Infinity }) {
     const eq = Number(equity);
     const rp = Number(riskPct);
     const en = Number(entry);
     const st = Number(stop);
     const tg = target != null && target !== '' ? Number(target) : null;
-    const maxLev = Math.max(1, Number(maxLeverage) || 10);
+    const maxLev = (maxLeverage === Infinity || maxLeverage == null) ? Infinity : Math.max(1, Number(maxLeverage) || Infinity);
     const dir = side === '空' ? -1 : 1;
 
     if (!Number.isFinite(eq) || eq <= 0 || !Number.isFinite(en) || en <= 0 || !Number.isFinite(st) || st <= 0) {
@@ -371,7 +371,7 @@
     const maxLossU = eq * (rp / 100);
     const notionalU = maxLossU / (stopDistPct / 100);
     const effectiveLev = notionalU / eq;
-    const suggestedLev = Math.min(maxLev, Math.max(1, Math.ceil(effectiveLev)));
+    const suggestedLev = Math.min(maxLev, Math.max(1, +effectiveLev.toFixed(2)));
     const suggestedMargin = notionalU / suggestedLev;
     const qty = notionalU / en;
 

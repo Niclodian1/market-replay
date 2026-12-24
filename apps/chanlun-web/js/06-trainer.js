@@ -1342,6 +1342,7 @@ function updateTrainerUI(){
   renderLiveCurve();
   window.refreshWeekendOverlay?.();
   if (typeof window.renderLegendBar === 'function') window.renderLegendBar();
+  window.PosManager?.sync?.();
   if (window.MirrorDrawer?.isOpen?.() && typeof window.getVisibleRightBar === 'function'){
     const ctx = window.getVisibleRightBar(220);
     if (ctx) window.MirrorDrawer.refresh(ctx);

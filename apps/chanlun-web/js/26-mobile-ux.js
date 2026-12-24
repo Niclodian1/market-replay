@@ -255,6 +255,7 @@
       bar.hidden = true;
       stopHoldRepeat();
       if (inHome && (state.sheetOpen || state.moreOpen)) closeAllSheets();
+      window.PosManager?.sync?.();
       return;
     }
     const trOn = isTrainerActiveMode();
@@ -263,7 +264,10 @@
     const prevActive = document.body.classList.contains('mob-active-mode');
     document.body.classList.toggle('mob-active-mode', active);
     bar.hidden = !active;
-    if (prevActive !== active) triggerResizeChart();
+    if (prevActive !== active) {
+      triggerResizeChart();
+      window.PosManager?.sync?.();
+    }
     if (!active) { stopHoldRepeat(); return; }
 
     // Fast path during stepping when no open positions exist and thumb bar buttons are unchanged
@@ -447,7 +451,7 @@
       }
       if (act === 'long') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('多'); }
       else if (act === 'short') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('空'); }
-      else if (act === 'pos-pop') { e.stopPropagation(); window.openQuickPosPop?.(btn); }
+      else if (act === 'pos-pop') { e.stopPropagation(); if (!window.PosManager?.openQuickClose?.()) window.openQuickPosPop?.(btn); }
       else if (act === 'cancel-open') { const p = window.latestCancellableOpenPos?.(); if (p) window.cancelOpenPosition?.(p.id); }
       else if (act === 'zoom-in') window.trainerZoomBy?.(0.72);
       else if (act === 'zoom-out') window.trainerZoomBy?.(1.38);
