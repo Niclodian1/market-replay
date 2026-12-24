@@ -38,6 +38,8 @@
     modeFilter: ['all', 'trainer', 'crypto', 'manual'].includes(P0.modeFilter) ? P0.modeFilter : 'all',
     pnlBasis: ['session', 'trade', 'total'].includes(P0.pnlBasis) ? P0.pnlBasis : 'session',
     selectedYmd: null,
+    viewMode: 'month',     // 'month' (完整月历) | 'day' (单日明细聚焦视图)
+    expandAll: false,
     dataset: null,
     monthView: null,
     unsubStore: null,
@@ -326,6 +328,24 @@
       .rc-empty { padding: 20px 12px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; background: var(--plane); line-height: 1.7; font-size: 12px; }
       .rc-pnl-mob { display: none; }
 
+      /* 单日明细聚焦视图（从首页日历点选具体某天进入，不展示月度总览） */
+      .rc-modal.is-day-only { width: min(780px, 100%); height: min(88vh, 840px); }
+      .rc-date-pick { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 6px; font-weight: 800; font-size: 13.5px; color: var(--ink); cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .rc-date-pick:hover { background: var(--hover); }
+      .rc-date-pick input[type="date"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+      .rc-day-body { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 14px 18px 20px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
+      .rc-det-kpis.is-4col { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+      .rc-modal.is-day-only .rc-det-kpi { padding: 9px 11px; }
+      .rc-modal.is-day-only .rc-det-kpi b { font-size: 15.5px; }
+      .rc-modal.is-day-only .rc-sess summary { padding: 10px 12px; gap: 5px; }
+      .rc-modal.is-day-only .rc-sess-body { padding: 8px 12px 10px; }
+      .rc-day-sec-right { display: inline-flex; align-items: center; gap: 8px; }
+      .rc-day-empty { padding: 34px 18px; text-align: center; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--plane); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+      .rc-day-empty-ico { font-size: 28px; line-height: 1; opacity: .8; }
+      .rc-day-empty b { font-size: 14px; color: var(--ink); }
+      .rc-day-empty p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.6; max-width: 420px; }
+      .rc-day-empty-acts { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+
       /* 平板 (<=1060px)：隐藏第 8 列周汇总保持 7 列宽敞 */
       @media (max-width: 1060px) {
         .rc-weekdays, .rc-week-row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -337,7 +357,7 @@
       /* 移动端 (<=768px)：全屏铺开，上月历 + 下日详情，0 横向溢出 */
       @media (max-width: 768px) {
         #reviewCalendarRoot { padding: 0; }
-        .rc-modal { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
+        .rc-modal, .rc-modal.is-day-only { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
         .rc-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; gap: 6px; }
         .rc-title { font-size: 14px; }
         .rc-head-right { width: 100%; margin-left: 0; justify-content: space-between; }
@@ -365,6 +385,10 @@
         .rc-pnl-mob { display: inline; }
         .rc-c-wr { font-size: 9.5px; }
         .rc-detail { overflow: visible; flex: 0 0 auto; padding: 10px 10px calc(18px + env(safe-area-inset-bottom, 0px)); }
+        .rc-day-body { padding: 10px 10px calc(18px + env(safe-area-inset-bottom, 0px)); gap: 9px; }
+        .rc-det-kpis.is-4col { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+        .rc-s-r1 { flex-wrap: wrap; row-gap: 4px; }
+        .rc-s-sym { overflow: visible; flex-shrink: 0; }
       }
     `;
     if (MS?.injectStyleOnce) MS.injectStyleOnce('rcCalendarStyles', css);
@@ -413,6 +437,9 @@
       pnlBasis: ST.pnlBasis,
     });
 
+    // 若处于单日聚焦视图，严格锁定选定日期（绝不自动改跳其他日期）
+    if (ST.viewMode === 'day' && ST.selectedYmd) return;
+
     // 若未指定选定日或选定日不在当前月，自动选中当月最近有复盘的一天（方便右侧立即可见明细）
     const curYm = ST.monthView.ym;
     if (opts.autoSelectDay || (ST.selectedYmd && !ST.selectedYmd.startsWith(curYm))) {
@@ -448,6 +475,50 @@
     render();
   }
 
+  function shiftDay(delta) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ST.selectedYmd || ''));
+    const base = m
+      ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + delta))
+      : new Date();
+    const y = base.getUTCFullYear();
+    const mo = base.getUTCMonth() + 1;
+    const d = base.getUTCDate();
+    ST.year = y;
+    ST.month = mo;
+    ST.selectedYmd = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    ST.expandAll = false;
+    recompute({ autoSelectDay: false });
+    render();
+  }
+
+  function jumpToDate(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    if (!m) return;
+    ST.year = Number(m[1]);
+    ST.month = Number(m[2]);
+    ST.selectedYmd = ymd;
+    ST.expandAll = false;
+    recompute({ autoSelectDay: false });
+    render();
+  }
+
+  function findNeighborActiveDays(ymd) {
+    const daysMap = ST.dataset?.daysByYmd || {};
+    const activeKeys = Object.keys(daysMap)
+      .filter(k => {
+        const d = daysMap[k];
+        return d && (d.reviewCount > 0 || d.abortedCount > 0);
+      })
+      .sort();
+    let prev = null;
+    let next = null;
+    for (const k of activeKeys) {
+      if (k < ymd) prev = { ymd: k, count: daysMap[k].reviewCount || daysMap[k].abortedCount || 0 };
+      else if (k > ymd) { next = { ymd: k, count: daysMap[k].reviewCount || daysMap[k].abortedCount || 0 }; break; }
+    }
+    return { prev, next };
+  }
+
   function renderSymbolOptionsHtml(catalogMap) {
     const avail = ST.dataset?.availableSymbols || [];
     const availSet = new Set(avail.map(x => x.sym));
@@ -478,6 +549,81 @@
     return html;
   }
 
+  function renderSessionCardsHtml(dayObj, opts = {}) {
+    const forceExpand = !!opts.expandAll;
+    const autoOpen = !forceExpand && dayObj.items.length <= (opts.autoOpenMax ?? 2);
+    return dayObj.items.map((it, idx) => {
+      const hasCurve = Array.isArray(it.raw?.curve) && it.raw.curve.length >= 2;
+      const canCurate = it.sessionId != null && it.isValid && it.orders > 0;
+      const tradesHtml = it.trades.length
+        ? it.trades.map(tr => `
+            <div class="rc-tr-row">
+              <span class="rc-side ${tr.side === '空' ? 'is-short' : 'is-long'}">${tr.side}</span>
+              ${ST.symFilter === 'ALL' && it.isMultiSym ? `<b>${esc(tr.sym)}</b>` : ''}
+              <span class="rc-tr-px" title="${esc(tr.entryTime)} → ${esc(tr.exitTime)}">${fmtPx(tr.entry)} → ${fmtPx(tr.exitPrice)}</span>
+              ${tr.rFinal != null ? `<span class="${tr.rFinal >= 0 ? 'rc-up' : 'rc-dn'}">${tr.rFinal >= 0 ? '+' : ''}${tr.rFinal}R</span>` : ''}
+              <span class="rc-tr-pnl ${pnlCls(tr.pnlU)}">${fmtExactU(tr.pnlU)}</span>
+            </div>`).join('')
+        : `<div class="rc-tr-row"><span class="rc-tr-px">${it.isValid ? '本场无平仓交易（空仓观望）' : `未计入统计（状态：${esc(it.cond)}）`}</span></div>`;
+
+      const scoreHtml = (it.isValid && it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderScoreBadgeHtml)
+        ? root.PracticeGoals.renderScoreBadgeHtml(it.raw, { compact: true, hideWatch: true })
+        : '';
+      const regimeHtml = (it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderRegimeBadgeHtml)
+        ? root.PracticeGoals.renderRegimeBadgeHtml(it.raw, { compact: true })
+        : '';
+      const valHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderValueBadgeHtml)
+        ? root.ReviewAuditUI.renderValueBadgeHtml(it.raw, { compact: true })
+        : '';
+      const auditProgHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderAuditProgressBadgeHtml)
+        ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(it.raw)
+        : '';
+      const drillTagsHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderDrillTagsHtml)
+        ? root.ReviewAuditUI.renderDrillTagsHtml(it.raw, { max: 3 })
+        : '';
+      const evalNoteHtml = it.raw?.drillEval?.note
+        ? `<div class="rc-s-note">📝 ${esc(it.raw.drillEval.note)}</div>`
+        : '';
+      const canReplaySess = it.sessionId != null && it.raw && it.mode !== 'manual' && Number.isFinite(Number(it.raw.startTs));
+      const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0);
+      const isOpen = forceExpand || (autoOpen && idx < (opts.autoOpenMax ?? 2));
+      return `
+        <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${isOpen ? ' open' : ''}>
+          <summary>
+            <div class="rc-s-r1">
+              ${modeBadgeHtml(it.mode)}
+              <span class="rc-s-sym">${esc(it.symLabel)}</span>
+              <span class="rc-s-tf">${esc(it.tf)}</span>
+              ${valHtml}
+              ${regimeHtml}
+              ${scoreHtml}
+              ${auditProgHtml}
+              ${!valHtml && it.flag ? '<span title="已标记错题">🚩</span>' : ''}
+              <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
+            </div>
+            ${drillTagsHtml ? `<div class="rc-s-r2">${drillTagsHtml}</div>` : ''}
+            <div class="rc-s-r2">
+              <span>${esc(it.hm || '—')}</span>
+              <span>· ${it.orders}笔${it.winRate != null ? ` (胜 ${it.winRate.toFixed(0)}%)` : ''}</span>
+              ${it.durSec ? `<span>· ${fmtDur(it.durSec)}</span>` : ''}
+              ${it.drill ? `<span>· ${esc(it.drill)}</span>` : ''}
+            </div>
+          </summary>
+          <div class="rc-sess-body">
+            ${evalNoteHtml}
+            ${tradesHtml}
+            ${(hasCurve || canCurate || canAuditSess || canReplaySess) ? `
+              <div class="rc-sess-acts">
+                ${canAuditSess ? `<button type="button" class="rc-act-btn is-audit" data-rc-audit="${esc(String(it.sessionId))}" title="回到原图隐藏未来K线，逐笔重审买卖点">🎯 盲视重审</button>` : ''}
+                ${canReplaySess ? `<button type="button" class="rc-act-btn" data-rc-retry="${esc(String(it.sessionId))}" title="同区间隐藏答案二刷，揭晓后自动对照">🔄 二刷</button>` : ''}
+                ${hasCurve ? `<button type="button" class="rc-act-btn" data-rc-curve="${esc(it.id)}">📈 资金曲线</button>` : ''}
+                ${canCurate ? `<button type="button" class="rc-act-btn" data-rc-curate="${esc(String(it.sessionId))}">📥 核对入题库</button>` : ''}
+              </div>` : ''}
+          </div>
+        </details>`;
+    }).join('');
+  }
+
   function renderDetailHtml(catalogMap) {
     const mv = ST.monthView;
     const sum = mv.summary;
@@ -496,7 +642,7 @@
         ? `<div class="rc-det-sec">当日涉及品种<span>点击切单品种视图</span></div>
            <div class="rc-sym-chips">
              ${dayObj.symbols.map(sb => `
-               <button type="button" class="rc-sym-chip" data-rc-sym="${esc(sb.sym)}" title="点击切换到「${esc(sb.sym)}」单品种日历">
+               <button type="button" class="rc-sym-chip" data-rc-sym="${esc(sb.sym)}" title="点击切换到「${esc(sb.sym)}」单品种视图">
                  <b>${esc(sb.sym)}</b>
                  <span>${sb.reviews}次</span>
                  <span class="${pnlCls(sb.pnl)}">${fmtCompactU(sb.pnl)}</span>
@@ -505,76 +651,7 @@
            </div>`
         : '';
 
-      const autoOpen = dayObj.items.length <= 2;
-      const sessionsHtml = dayObj.items.map((it, idx) => {
-        const hasCurve = Array.isArray(it.raw?.curve) && it.raw.curve.length >= 2;
-        const canCurate = it.sessionId != null && it.isValid && it.orders > 0;
-        const tradesHtml = it.trades.length
-          ? it.trades.map(tr => `
-              <div class="rc-tr-row">
-                <span class="rc-side ${tr.side === '空' ? 'is-short' : 'is-long'}">${tr.side}</span>
-                ${ST.symFilter === 'ALL' && it.isMultiSym ? `<b>${esc(tr.sym)}</b>` : ''}
-                <span class="rc-tr-px" title="${esc(tr.entryTime)} → ${esc(tr.exitTime)}">${fmtPx(tr.entry)} → ${fmtPx(tr.exitPrice)}</span>
-                ${tr.rFinal != null ? `<span class="${tr.rFinal >= 0 ? 'rc-up' : 'rc-dn'}">${tr.rFinal >= 0 ? '+' : ''}${tr.rFinal}R</span>` : ''}
-                <span class="rc-tr-pnl ${pnlCls(tr.pnlU)}">${fmtExactU(tr.pnlU)}</span>
-              </div>`).join('')
-          : `<div class="rc-tr-row"><span class="rc-tr-px">${it.isValid ? '本场无平仓交易（空仓观望）' : `未计入统计（状态：${esc(it.cond)}）`}</span></div>`;
-
-        const scoreHtml = (it.isValid && it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderScoreBadgeHtml)
-          ? root.PracticeGoals.renderScoreBadgeHtml(it.raw, { compact: true, hideWatch: true })
-          : '';
-        const regimeHtml = (it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderRegimeBadgeHtml)
-          ? root.PracticeGoals.renderRegimeBadgeHtml(it.raw, { compact: true })
-          : '';
-        const valHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderValueBadgeHtml)
-          ? root.ReviewAuditUI.renderValueBadgeHtml(it.raw, { compact: true })
-          : '';
-        const auditProgHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderAuditProgressBadgeHtml)
-          ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(it.raw)
-          : '';
-        const drillTagsHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderDrillTagsHtml)
-          ? root.ReviewAuditUI.renderDrillTagsHtml(it.raw, { max: 3 })
-          : '';
-        const evalNoteHtml = it.raw?.drillEval?.note
-          ? `<div class="rc-s-note">📝 ${esc(it.raw.drillEval.note)}</div>`
-          : '';
-        const canReplaySess = it.sessionId != null && it.raw && it.mode !== 'manual' && Number.isFinite(Number(it.raw.startTs));
-        const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0);
-        return `
-          <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${autoOpen && idx < 2 ? ' open' : ''}>
-            <summary>
-              <div class="rc-s-r1">
-                ${modeBadgeHtml(it.mode)}
-                <span class="rc-s-sym">${esc(it.symLabel)}</span>
-                <span class="rc-s-tf">${esc(it.tf)}</span>
-                ${valHtml}
-                ${regimeHtml}
-                ${scoreHtml}
-                ${auditProgHtml}
-                ${!valHtml && it.flag ? '<span title="已标记错题">🚩</span>' : ''}
-                <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
-              </div>
-              ${drillTagsHtml ? `<div class="rc-s-r2">${drillTagsHtml}</div>` : ''}
-              <div class="rc-s-r2">
-                <span>${esc(it.hm || '—')}</span>
-                <span>· ${it.orders}笔${it.winRate != null ? ` (胜 ${it.winRate.toFixed(0)}%)` : ''}</span>
-                ${it.durSec ? `<span>· ${fmtDur(it.durSec)}</span>` : ''}
-                ${it.drill ? `<span>· ${esc(it.drill)}</span>` : ''}
-              </div>
-            </summary>
-            <div class="rc-sess-body">
-              ${evalNoteHtml}
-              ${tradesHtml}
-              ${(hasCurve || canCurate || canAuditSess || canReplaySess) ? `
-                <div class="rc-sess-acts">
-                  ${canAuditSess ? `<button type="button" class="rc-act-btn is-audit" data-rc-audit="${esc(String(it.sessionId))}" title="回到原图隐藏未来K线，逐笔重审买卖点">🎯 盲视重审</button>` : ''}
-                  ${canReplaySess ? `<button type="button" class="rc-act-btn" data-rc-retry="${esc(String(it.sessionId))}" title="同区间隐藏答案二刷，揭晓后自动对照">🔄 二刷</button>` : ''}
-                  ${hasCurve ? `<button type="button" class="rc-act-btn" data-rc-curve="${esc(it.id)}">📈 资金曲线</button>` : ''}
-                  ${canCurate ? `<button type="button" class="rc-act-btn" data-rc-curate="${esc(String(it.sessionId))}">📥 核对入题库</button>` : ''}
-                </div>` : ''}
-            </div>
-          </details>`;
-      }).join('');
+      const sessionsHtml = renderSessionCardsHtml(dayObj, { autoOpenMax: 2 });
 
       return `
         <div class="rc-det-head">
@@ -666,12 +743,151 @@
       ${auditProfileHtml}`;
   }
 
+  function renderDayOnlyModal(catalogMap) {
+    const ymd = ST.selectedYmd || `${ST.year}-${String(ST.month).padStart(2, '0')}-01`;
+    const wd = weekdayLabel(ymd);
+    const dayObj = ST.dataset?.daysByYmd?.[ymd] || null;
+    const hasData = !!(dayObj && (dayObj.reviewCount > 0 || dayObj.abortedCount > 0));
+    const neighbors = findNeighborActiveDays(ymd);
+
+    // 品种筛选栏：优先展示当日涉及品种，若当前已锁定单品种也保持高亮可见
+    const pillSyms = [];
+    const seenSym = new Set();
+    if (dayObj?.symbols?.length) {
+      for (const s of dayObj.symbols) {
+        if (!seenSym.has(s.sym)) { seenSym.add(s.sym); pillSyms.push({ sym: s.sym, count: s.reviews }); }
+      }
+    }
+    if (ST.symFilter !== 'ALL' && !seenSym.has(ST.symFilter)) {
+      seenSym.add(ST.symFilter);
+      pillSyms.unshift({ sym: ST.symFilter, count: dayObj?.reviewCount || 0 });
+    }
+    if (!pillSyms.length) {
+      for (const s of (ST.dataset?.availableSymbols || []).slice(0, 5)) {
+        if (!seenSym.has(s.sym)) { seenSym.add(s.sym); pillSyms.push({ sym: s.sym, count: 0 }); }
+      }
+    }
+
+    let bodyHtml = '';
+    if (hasData) {
+      const modeParts = [];
+      if (dayObj.byMode.trainer) modeParts.push(`盲测 ${dayObj.byMode.trainer}`);
+      if (dayObj.byMode.crypto) modeParts.push(`加密 ${dayObj.byMode.crypto}`);
+      if (dayObj.byMode.manual) modeParts.push(`手动 ${dayObj.byMode.manual}`);
+      const modeBreak = modeParts.length ? modeParts.join(' · ') : '暂无完成局';
+
+      const symChipsHtml = (ST.symFilter === 'ALL' && dayObj.symbols.length > 1)
+        ? `<div class="rc-det-sec">当日涉及品种<span>点击只看单品种明细</span></div>
+           <div class="rc-sym-chips">
+             ${dayObj.symbols.map(sb => `
+               <button type="button" class="rc-sym-chip" data-rc-sym="${esc(sb.sym)}" title="仅查看当日「${esc(sb.sym)}」明细">
+                 <b>${esc(sb.sym)}</b>
+                 <span>${sb.reviews}次</span>
+                 <span class="${pnlCls(sb.pnl)}">${fmtCompactU(sb.pnl)}</span>
+                 ${sb.winRate != null ? `<span class="${wrCls(sb.winRate)}">${sb.winRate.toFixed(0)}%</span>` : ''}
+               </button>`).join('')}
+           </div>`
+        : '';
+
+      const expandBtnHtml = dayObj.items.length > 3
+        ? `<button type="button" class="rc-act-btn" data-rc-act="toggle-expand-all">${ST.expandAll ? '全部收起' : '全部展开'}</button>`
+        : '';
+      const sessionsHtml = renderSessionCardsHtml(dayObj, { expandAll: ST.expandAll, autoOpenMax: 3 });
+
+      bodyHtml = `
+        <div class="rc-det-kpis is-4col">
+          <div class="rc-det-kpi">
+            <span>当日复盘</span>
+            <b>${dayObj.reviewCount} 次</b>
+            <small>${esc(modeBreak)}${dayObj.abortedCount ? ` · +${dayObj.abortedCount}未完成` : ''}</small>
+          </div>
+          <div class="rc-det-kpi">
+            <span>局均盈亏</span>
+            <b class="${pnlCls(dayObj.avgSessionPnl)}">${fmtExactU(dayObj.avgSessionPnl)}</b>
+            <small>日总 ${fmtExactU(dayObj.totalPnl)}</small>
+          </div>
+          <div class="rc-det-kpi">
+            <span>平均胜率</span>
+            <b class="${wrCls(dayObj.winRate)}">${dayObj.winRate != null ? `${dayObj.winRate.toFixed(1)}%` : '—'}</b>
+            <small>${dayObj.orders ? `${dayObj.wins}胜 / ${dayObj.orders}笔` : '当日无平仓'}</small>
+          </div>
+          <div class="rc-det-kpi">
+            <span>笔均盈亏</span>
+            <b class="${pnlCls(dayObj.avgTradePnl)}">${fmtExactU(dayObj.avgTradePnl)}</b>
+            <small>总耗时 ${fmtDur(dayObj.durSec)}</small>
+          </div>
+        </div>
+        ${symChipsHtml}
+        <div class="rc-det-sec">
+          <span>当日复盘明细（共 ${dayObj.items.length} 条 · 点击单条展开逐笔）</span>
+          <span class="rc-day-sec-right">${expandBtnHtml}</span>
+        </div>
+        <div class="rc-sess-list">${sessionsHtml}</div>`;
+    } else {
+      const scopeHint = (ST.symFilter !== 'ALL' || ST.modeFilter !== 'all')
+        ? `当前筛选：${ST.symFilter === 'ALL' ? '全部品种' : ST.symFilter} · ${MODE_LABELS[ST.modeFilter] || '全部'}，可放宽筛选或切换到最近有复盘的日期。`
+        : '这一天没有已记录的复盘场次，可直接切换相邻有复盘的日期查看。';
+      bodyHtml = `
+        <div class="rc-day-empty">
+          <div class="rc-day-empty-ico" aria-hidden="true">📭</div>
+          <b>${esc(ymd)} · ${esc(wd)} 暂无复盘记录</b>
+          <p>${esc(scopeHint)}</p>
+          <div class="rc-day-empty-acts">
+            ${ST.symFilter !== 'ALL' ? '<button type="button" class="rc-act-btn" data-rc-sym="ALL">切换全部品种</button>' : ''}
+            ${ST.modeFilter !== 'all' ? '<button type="button" class="rc-act-btn" data-rc-mode="all">切换全部模式</button>' : ''}
+            ${neighbors.prev ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.prev.ymd)}">◀ ${esc(neighbors.prev.ymd)} (${neighbors.prev.count}次)</button>` : ''}
+            ${neighbors.next ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.next.ymd)}">${esc(neighbors.next.ymd)} (${neighbors.next.count}次) ▶</button>` : ''}
+            <button type="button" class="rc-act-btn" data-rc-act="show-month">📅 查看完整月历</button>
+          </div>
+        </div>`;
+    }
+
+    return `
+      <section class="rc-modal is-day-only">
+        <header class="rc-head">
+          <div class="rc-title">📅 当日复盘明细</div>
+          <div class="rc-month-nav" role="group" aria-label="日期切换">
+            <button type="button" class="rc-nav-btn" data-rc-act="prev-day" title="前一天 (←)" aria-label="前一天">◀</button>
+            <label class="rc-date-pick" title="点击快速选择任意日期">
+              <span>${esc(ymd)} · ${esc(wd)}</span>
+              <input type="date" id="rcDateInput" value="${esc(ymd)}" aria-label="选择日期">
+            </label>
+            <button type="button" class="rc-nav-btn" data-rc-act="next-day" title="后一天 (→)" aria-label="后一天">▶</button>
+          </div>
+          <div class="rc-head-right">
+            <button type="button" class="rc-today-btn" data-rc-act="show-month" title="切换到完整月度复盘日历">完整月历 ↗</button>
+            <button type="button" class="rc-close" data-rc-act="close" title="关闭 (Esc)" aria-label="关闭当日复盘明细">✕</button>
+          </div>
+        </header>
+
+        <div class="rc-filters">
+          <div class="rc-sym-pills" role="group" aria-label="当日品种筛选">
+            <button type="button" class="rc-sym-pill${ST.symFilter === 'ALL' ? ' is-on' : ''}" data-rc-sym="ALL">全部品种</button>
+            ${pillSyms.map(s => `<button type="button" class="rc-sym-pill${ST.symFilter === s.sym ? ' is-on' : ''}" data-rc-sym="${esc(s.sym)}">${esc(s.sym)}${s.count ? ` <em>${s.count}</em>` : ''}</button>`).join('')}
+          </div>
+          <div class="rc-filter-right">
+            <div class="seg" role="group" aria-label="按复盘模式筛选">
+              ${['all', 'trainer', 'crypto', 'manual'].map(m => `<button type="button" data-rc-mode="${m}" class="${ST.modeFilter === m ? 'active' : ''}">${MODE_LABELS[m]}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="rc-day-body" aria-label="当日复盘明细">
+          ${bodyHtml}
+        </div>
+      </section>`;
+  }
+
   function render() {
     const el = ensureRoot();
     if (!ST.open || !ST.dataset || !ST.monthView) return;
+    const catalogMap = readCatalogSymbols();
+    if (ST.viewMode === 'day') {
+      el.innerHTML = renderDayOnlyModal(catalogMap);
+      return;
+    }
     const mv = ST.monthView;
     const sum = mv.summary;
-    const catalogMap = readCatalogSymbols();
     const topSyms = (ST.dataset.availableSymbols || []).slice(0, 6);
     const totalAll = ST.dataset.allSymbolsReviewCount ?? ST.dataset.totalReviewsAll ?? 0;
     const basisTitle = ST.pnlBasis === 'trade' ? '笔均盈亏' : (ST.pnlBasis === 'total' ? '月总盈亏' : '局均盈亏');
@@ -883,7 +1099,16 @@
       if (act === 'close') closeReviewCalendar();
       else if (act === 'prev-month') shiftMonth(-1);
       else if (act === 'next-month') shiftMonth(1);
-      else if (act === 'go-today') {
+      else if (act === 'prev-day') shiftDay(-1);
+      else if (act === 'next-day') shiftDay(1);
+      else if (act === 'show-month') {
+        ST.viewMode = 'month';
+        recompute({ autoSelectDay: !ST.selectedYmd });
+        render();
+      } else if (act === 'toggle-expand-all') {
+        ST.expandAll = !ST.expandAll;
+        render();
+      } else if (act === 'go-today') {
         const d = new Date();
         ST.year = d.getFullYear();
         ST.month = d.getMonth() + 1;
@@ -901,7 +1126,7 @@
     if (symBtn) {
       ST.symFilter = Core().normalizeTickerSym(symBtn.dataset.rcSym) || 'ALL';
       if (symBtn.dataset.rcSym === 'ALL') ST.symFilter = 'ALL';
-      recompute({ autoSelectDay: !ST.selectedYmd });
+      recompute({ autoSelectDay: ST.viewMode !== 'day' && !ST.selectedYmd });
       render();
       return;
     }
@@ -910,7 +1135,7 @@
     if (modeBtn) {
       ST.modeFilter = modeBtn.dataset.rcMode || 'all';
       savePrefs();
-      recompute({ autoSelectDay: !ST.selectedYmd });
+      recompute({ autoSelectDay: ST.viewMode !== 'day' && !ST.selectedYmd });
       render();
       return;
     }
@@ -927,6 +1152,12 @@
     const jumpBtn = t.closest('[data-rc-jump-ym]');
     if (jumpBtn) {
       jumpToYm(jumpBtn.dataset.rcJumpYm);
+      return;
+    }
+
+    const jumpDayBtn = t.closest('[data-rc-jump-day]');
+    if (jumpDayBtn) {
+      jumpToDate(jumpDayBtn.dataset.rcJumpDay);
       return;
     }
 
@@ -1044,15 +1275,42 @@
     const t = e.target;
     if (t.id === 'rcSymSel') {
       ST.symFilter = t.value || 'ALL';
-      recompute({ autoSelectDay: true });
+      recompute({ autoSelectDay: ST.viewMode !== 'day' });
       render();
     } else if (t.id === 'rcMonthInput' && t.value) {
       jumpToYm(t.value);
+    } else if (t.id === 'rcDateInput' && t.value) {
+      jumpToDate(t.value);
     }
   }
 
+  let _rcKeyWired = false;
+  function wireKeyHandler() {
+    if (_rcKeyWired) return;
+    _rcKeyWired = true;
+    window.addEventListener('keydown', e => {
+      if (!ST.open) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeReviewCalendar();
+      } else if (ST.viewMode === 'day' && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        shiftDay(-1);
+      } else if (ST.viewMode === 'day' && e.key === 'ArrowRight') {
+        e.preventDefault();
+        shiftDay(1);
+      }
+    });
+  }
+
   function openReviewCalendar(opts = {}) {
+    wireKeyHandler();
     let explicitYmd = null;
+    let wantsDayOnly = false;
     if (opts && typeof opts === 'object') {
       const symArg = opts.symFilter !== undefined ? opts.symFilter : opts.sym;
       if (symArg != null) ST.symFilter = String(symArg || 'ALL').trim().toUpperCase() || 'ALL';
@@ -1068,13 +1326,16 @@
           explicitYmd = opts.ymd;
         }
       }
+      wantsDayOnly = !!(opts.dayOnly && explicitYmd);
     }
     const wasOpen = ST.open;
     ST.open = true;
+    ST.viewMode = wantsDayOnly ? 'day' : 'month';
+    ST.expandAll = false;
     ST.overCd = !!root.isCryptoDrillOpen?.();
     const el = ensureRoot();
     el.classList.toggle('is-over-cd', ST.overCd);
-    recompute({ autoSelectDay: !explicitYmd });
+    recompute({ autoSelectDay: !explicitYmd && ST.viewMode !== 'day' });
     if (explicitYmd) ST.selectedYmd = explicitYmd;
     render();
     document.getElementById('reviewCalendarBtn')?.classList.add('open');

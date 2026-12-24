@@ -252,6 +252,7 @@
         month: opts.month ?? ST.calMonth,
         ymd: opts.ymd || null,
         symFilter: opts.symFilter ?? ST.calSymFilter,
+        dayOnly: !!opts.dayOnly,
       });
     }
   }
@@ -953,7 +954,7 @@
     }
     if (act === 'cal-day') {
       const ymd = el.dataset.ymd;
-      if (ymd) await launchCalendar({ ymd, year: ST.calYear, month: ST.calMonth, symFilter: ST.calSymFilter });
+      if (ymd) await launchCalendar({ ymd, year: ST.calYear, month: ST.calMonth, symFilter: ST.calSymFilter, dayOnly: true });
       return;
     }
     if (act === 'ws') {
