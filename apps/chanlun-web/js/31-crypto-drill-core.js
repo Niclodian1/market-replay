@@ -1817,6 +1817,7 @@
         tf: tf || '1H',
         side: sd,
         stop: stp,
+        originStop: stp,
         tp: take,
         r0: null,
         maxR: null,
@@ -1856,6 +1857,7 @@
       if (!pos) return { ok: false, error: '持仓不存在' };
       if (stop !== undefined) {
         pos.stop = (stop != null && stop !== '' && Number.isFinite(Number(stop)) && Number(stop) > 0) ? Number(stop) : null;
+        if (pos.originStop == null && pos.stop != null) pos.originStop = pos.stop;
         ensurePosRisk(pos);
       }
       if (tp !== undefined) {
@@ -1940,7 +1942,10 @@
         pnl_pct: pnlPct,
         adds: Math.max(0, pos.entries.length - 1),
         add_pnl: addPnl,
-        initial_stop: pos.stop ?? null,
+        origin_stop: pos.originStop ?? pos.stop ?? null,
+        initial_stop: pos.originStop ?? pos.stop ?? null,
+        final_stop: pos.stop ?? null,
+        tp: pos.tp ?? null,
         r0: r0 != null ? +r0.toFixed(6) : null,
         r_final: rFinal,
         max_r: maxR,

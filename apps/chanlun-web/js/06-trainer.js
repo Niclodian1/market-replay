@@ -728,10 +728,17 @@ async function enterTrainer(opts = {}){
       const tf = tfSel || ok[randInt(ok.length)];
       const fit = fitFor(tf);
       if (!fit) continue;
+      if (window.ReviewAuditUI?.isActiveFor?.('main')) window.ReviewAuditUI.closeAuditDock();
+      window._mainReviewSession = null;
       TR.LOOKBACK = fit.lookback;
       TR.maxStep = fit.maxStep;
       TR.step = 0; TR.session = []; TR.revealed = false; TR.active = true;
-      TR.research = null; TR.archiveId = null; prCloseDecision();
+      TR.research = null; TR.archiveId = null; TR.archivedRow = null; prCloseDecision();
+      TR.repeatOfSessionId = rep?.id ?? null;
+      TR.autoStats = null;
+      TR.auditVisual = null;
+      TR.spotPickCb = null;
+      window._mainSpotPickActive = false;
       TR.startWallTs = Date.now();
       TR.endCapital = cap0;
       TR.drill = drill;
@@ -956,6 +963,24 @@ function revealTrainer(auto, note){
   _trUserSpan = null;
   applyBlind(false);
   TR.endCapital = endCapital;
+  try {
+    const rawBars = typeof candlesFor === 'function' ? candlesFor('raw') : [];
+    if (rawBars.length && window.ReviewAuditCore?.analyzeDrillWindow) {
+      const sIdx = Math.max(0, Number(TR.startIdx) || 0);
+      const walked = Number(TR.step) || 0;
+      const span = walked >= 12 ? walked : Math.max(walked, Number(TR.maxStep) || 20);
+      const eIdx = Math.min(rawBars.length - 1, sIdx + Math.max(12, span));
+      const winBars = rawBars.slice(sIdx, eIdx + 1);
+      const tfSec = TR.tf === '1W' ? 604800 : 86400;
+      TR.autoStats = window.ReviewAuditCore.analyzeDrillWindow(winBars, {
+        tfSec,
+        isCrypto: false,
+        trades: TR.session || [],
+        cond: TR.endReason === '账户爆仓' ? '爆仓' : '完成',
+        liquidated: TR.endReason === '账户爆仓',
+      });
+    }
+  } catch {}
   archiveSession(TR.endReason === '账户爆仓' ? '爆仓' : '完成');
   if (TR.caseRef && typeof window.QBankUI?.recordMainTrainerRun === 'function'){
     window.QBankUI.recordMainTrainerRun(TR.caseRef.id, {
@@ -970,6 +995,8 @@ function revealTrainer(auto, note){
   showAnswerBanner();
   updateTrainerUI();
   if (typeof setSideTab === 'function') setSideTab('practice');
+  window.PosManager?.toggle?.(false);
+  if (window.isPostTradeTagOpen?.()) window.PostTradeTagCard?.close?.(false);
   renderJournal();
   refreshAll();
   if (typeof window.syncCasePriceLines === 'function') window.syncCasePriceLines();
@@ -981,10 +1008,16 @@ function revealTrainer(auto, note){
 function endTrainer(){
   if (typeof prFlushCheckpoint === 'function') prFlushCheckpoint();
   window.closeDrillEntry?.({ force: true });
+  if (window.ReviewAuditUI?.isActiveFor?.('main')) window.ReviewAuditUI.closeAuditDock();
+  window._mainReviewSession = null;
+  TR.auditVisual = null;
+  TR.spotPickCb = null;
+  window._mainSpotPickActive = false;
   const wasCaseDataset = !!DATA?._isCaseDataset;
   prCloseDecision();
   PracticeStore.active(null);
   TR.active = false; TR.revealed = false; TR.session = []; TR.startTs = null; TR.endTs = null; TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
+  TR.archivedRow = null; TR.autoStats = null; TR.repeatOfSessionId = null;
   hideQbankPrompt();
   stopTrainerTimer();
   TR.marks = [];   // 清掉信号K/观察标记, 避免结束后残留到复盘图表
@@ -1184,10 +1217,26 @@ function showAnswerBanner(extra){
       : `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>`) +
       `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">📝 打开复盘卡</button></span>`
     : '';
-  const scoreRow = (TR.archiveId && typeof PracticeStore !== 'undefined' ? PracticeStore.list().find(s => s.id === TR.archiveId) : null)
-    || { cond: TR.endReason === '账户爆仓' ? '爆仓' : '完成', steps: TR.step, maxSteps: TR.maxStep, sym: TR.sym || DATA?.meta?.symbol, trades: TR.session };
+  const scoreRow = (TR.archiveId && typeof PracticeStore !== 'undefined' ? PracticeStore.list(true).find(s => s.id === TR.archiveId) : null)
+    || TR.archivedRow
+    || { id: TR.archiveId, cond: TR.endReason === '账户爆仓' ? '爆仓' : '完成', steps: TR.step, maxSteps: TR.maxStep, sym: TR.sym || DATA?.meta?.symbol, tf: TR.tf, trades: TR.session, drillEval: TR.autoStats ? { autoStats: TR.autoStats } : null, repeatOfSessionId: TR.repeatOfSessionId || null };
   const scoreBadgeHtml = window.PracticeGoals?.renderScoreBadgeHtml
     ? window.PracticeGoals.renderScoreBadgeHtml(scoreRow)
+    : '';
+  const tls = window.ReviewAuditCore?.buildPositionTimelines ? window.ReviewAuditCore.buildPositionTimelines(scoreRow) : [];
+  const auditDone = tls.filter(t => scoreRow?.tradeAudits?.[t.posKey]?.completed || scoreRow?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
+  const auditBtnHtml = tls.length
+    ? `<span><button type="button" class="btn tr-audit-cta" id="trStartAuditBtn" title="隐藏未来K线，逐笔回到买点/加仓点/卖点复核决策">🎯 逐笔盲视重审 (${auditDone}/${tls.length})</button></span>`
+    : '';
+  const spotBtnHtml = TR.archiveId
+    ? `<span><button type="button" class="btn btn-outline" id="trSpotPickBtn" title="在图上点击K线补标「踏空漏单」或「精彩忍手」">★ 补标漏单/忍手</button></span>`
+    : '';
+  const prevRepeatId = scoreRow?.repeatOfSessionId || TR.repeatOfSessionId || null;
+  const prevRepeatRow = prevRepeatId && typeof PracticeStore !== 'undefined'
+    ? PracticeStore.list(true).find(s => String(s?.id) === String(prevRepeatId))
+    : null;
+  const repeatCmpHtml = prevRepeatRow && window.ReviewAuditUI?.renderRepeatCompareHtml
+    ? window.ReviewAuditUI.renderRepeatCompareHtml(prevRepeatRow, scoreRow)
     : '';
   el.innerHTML =
     `<b class="tb-title">本局答案：${DATA.meta.symbol} · ${TR.tf}</b>` +
@@ -1203,19 +1252,33 @@ function showAnswerBanner(extra){
     ((sigN || watN) ? `<span class="tb-item">信号K <b>${sigN}</b> · 观察 <b>${watN}</b></span>` : '') +
     `<button type="button" class="eq-zoom-wrap" id="trBannerCurveBtn" title="点击放大查看本局资金曲线">净值 ${equitySparkSvg(TR.curve, 168, 34, TR.capital0)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` +
     (TR.hadAdds ? `<span class="tb-item" title="对照口径: 仅首仓、出场时点/比例与实际一致">加仓效果: 贡献 <b class="tnum" style="color:${(TR.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(TR.addGain || 0) >= 0 ? '+' : ''}${(TR.addGain || 0).toFixed(1)}U</b> · 回撤 实际 ${(TR.ddActual || 0).toFixed(1)}% vs 不加仓 ${(TR.ddCf || 0).toFixed(1)}%</span>` : '') +
+    auditBtnHtml +
+    spotBtnHtml +
     (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">本局复盘</button></span>` : '') +
     (n > 0 && TR.archiveId ? `<span><button class="btn btn-outline" id="trCurateBtn" title="人工核对本局有价值的交易收入题库">📥 核对入题库</button></span>` : '') +
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
+    repeatCmpHtml +
     (TR.archiveId ? `<div class="pg-regime-slot" id="trBannerRegimeSlot"></div>` : '');
   const mountTrRegime = () => {
     const regSlot = document.getElementById('trBannerRegimeSlot');
-    if (regSlot && TR.archiveId && window.PracticeGoals?.mountRegimeConfirm) {
+    if (!regSlot || !TR.archiveId) return;
+    if (window.ReviewAuditUI?.mountDrillEvalBar && window.PracticeGoalsCore) {
+      window.ReviewAuditUI.mountDrillEvalBar(regSlot, scoreRow, {
+        sessionId: TR.archiveId,
+        onChange: (_reg, ev) => {
+          if (TR.archivedRow && String(TR.archivedRow.id) === String(TR.archiveId)) {
+            TR.archivedRow.regimeTag = _reg;
+            TR.archivedRow.drillEval = { ...(TR.archivedRow.drillEval || {}), ...ev };
+          }
+        },
+      });
+    } else if (window.PracticeGoals?.mountRegimeConfirm) {
       window.PracticeGoals.mountRegimeConfirm(regSlot, scoreRow, { sessionId: TR.archiveId });
     }
   };
-  if (window.PracticeGoals?.mountRegimeConfirm) {
+  if (window.PracticeGoalsCore && (window.ReviewAuditUI?.mountDrillEvalBar || window.PracticeGoals?.mountRegimeConfirm)) {
     mountTrRegime();
   } else if (window.LazyFeatures?.ensure) {
     const aid = TR.archiveId;
@@ -1232,6 +1295,14 @@ function showAnswerBanner(extra){
   el.classList.remove('banner-in');
   requestAnimationFrame(() => el.classList.add('banner-in'));
   document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
+  document.getElementById('trStartAuditBtn')?.addEventListener('click', () => {
+    registerMainAuditAdapter();
+    window.ReviewAuditUI?.openAuditDock?.('main', { session: getActiveMainAuditSession() });
+  });
+  document.getElementById('trSpotPickBtn')?.addEventListener('click', () => {
+    registerMainAuditAdapter();
+    window.ReviewAuditUI?.openAuditDock?.('main', { session: getActiveMainAuditSession(), startSpotPick: true });
+  });
   document.getElementById('trBannerCurveBtn')?.addEventListener('click', () => {
     openTrainerCurveModal({
       curve: TR.curve,
@@ -1401,6 +1472,17 @@ function trSessionRow(cond){
   const liveEnd=(cb&&Number.isFinite(cb.time)&&cb.time>=(TR.startTs||0))?cb.time:TR.startTs;
   const endTs=(!isLive&&Number.isFinite(TR.endTs)&&TR.endTs>=(TR.startTs||0))?TR.endTs:liveEnd;
   const liveDur = isLive ? Math.max(0, Math.round((Date.now() - (TR.startWallTs || Date.now())) / 1000)) : (TR.durSec || 0);
+  const existingEval = TR.archivedRow?.drillEval || null;
+  const drillEval = (!isLive && (TR.autoStats || existingEval))
+    ? {
+        valueTier: existingEval?.valueTier || '',
+        structTags: Array.isArray(existingEval?.structTags) ? existingEval.structTags : [],
+        focusTags: Array.isArray(existingEval?.focusTags) ? existingEval.focusTags : [],
+        note: existingEval?.note || '',
+        autoStats: TR.autoStats || existingEval?.autoStats || null,
+        updatedAt: Date.now(),
+      }
+    : undefined;
   return { id:TR.archiveId??Date.now(), ts:TR.startWallTs||Date.now(),
     sym:TR.sym, tf:TR.tf, startTs:TR.startTs, endTs, steps:TR.step, maxSteps:TR.maxStep,
     capital:cap0, capital0:cap0, endCapital:+endCapital.toFixed(2), pnl:+(endCapital-cap0).toFixed(2),
@@ -1408,6 +1490,8 @@ function trSessionRow(cond){
     durSec:liveDur, marks:(TR.marks||[]).slice(), curve:(TR.curve||[]).slice(),
     addGain:TR.addGain||0, ddActual:TR.ddActual||0, ddCf:TR.ddCf||0, hadAdds:!!TR.hadAdds,
     flag:false, trades:TR.session.slice(), research:TR.research||null,
+    ...(TR.repeatOfSessionId ? { repeatOfSessionId: TR.repeatOfSessionId } : {}),
+    ...(drillEval ? { drillEval } : {}),
     openPositions:isLive?positions:[],
     ...(isLive ? {
       availBal: +acctBal().toFixed(6),
@@ -1585,7 +1669,10 @@ window.resumeInterruptedTrainer = resumeInterruptedTrainer;
 let _archiveUiTimer = 0, _archiveUiRaf = 0;
 function archiveSession(cond){
   if(!TR.sym)return;
-  PracticeStore.put(trSessionRow(cond));
+  const row = trSessionRow(cond);
+  TR.archiveId = row.id;
+  TR.archivedRow = row;
+  PracticeStore.put(row);
   if (_archiveUiRaf){ cancelAnimationFrame(_archiveUiRaf); _archiveUiRaf = 0; }
   if (_archiveUiTimer){ clearTimeout(_archiveUiTimer); _archiveUiTimer = 0; }
   _archiveUiRaf = requestAnimationFrame(() => {
@@ -1734,6 +1821,18 @@ function renderTrainerSessions(){
     const regimeBadge = window.PracticeGoals?.renderRegimeBadgeHtml
       ? window.PracticeGoals.renderRegimeBadgeHtml(s, { compact: true })
       : '';
+    const valBadge = window.ReviewAuditUI?.renderValueBadgeHtml
+      ? window.ReviewAuditUI.renderValueBadgeHtml(s, { compact: true })
+      : '';
+    const progBadge = window.ReviewAuditUI?.renderAuditProgressBadgeHtml
+      ? window.ReviewAuditUI.renderAuditProgressBadgeHtml(s)
+      : '';
+    const dTagsHtml = window.ReviewAuditUI?.renderDrillTagsHtml
+      ? window.ReviewAuditUI.renderDrillTagsHtml(s, { max: 3, includeFocus: false })
+      : '';
+    const evalNoteHtml = s.drillEval?.note
+      ? `<div class="ts-eval-note">📝 ${prEscape(s.drillEval.note)}</div>`
+      : '';
     const dt = s.ts ? new Date(s.ts).toLocaleString('zh-CN', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
     const nPos = PracticeCore.positions(s.trades || []).filter(p=>p.closed).length;
     const cap = Number.isFinite(Number(s.capital)) && Number(s.capital) > 0 ? Number(s.capital) : INIT_CAPITAL;
@@ -1743,9 +1842,10 @@ function renderTrainerSessions(){
     return `<div class="ts-item" data-tsid="${s.id}">
       <div class="ts-head" data-toggle="1">
         <div class="ts-head-top">
-          <span class="ts-sym"><span class="ts-chev" aria-hidden="true">▸</span>${dt} · <b>${prEscape(s.sym || '?')}</b> ${prEscape(s.tf)}${drillTag}${regimeBadge ? ' ' + regimeBadge : ''}${flagTag}</span>
+          <span class="ts-sym"><span class="ts-chev" aria-hidden="true">▸</span>${dt} · <b>${prEscape(s.sym || '?')}</b> ${prEscape(s.tf)}${drillTag}${valBadge ? ' ' + valBadge : ''}${regimeBadge ? ' ' + regimeBadge : ''}${progBadge ? ' ' + progBadge : ''}${!valBadge ? flagTag : ''}</span>
           <span>${addTag}${condTag}</span>
         </div>
+        ${dTagsHtml ? `<div class="ts-head-tags">${dTagsHtml}</div>` : ''}
         <div class="ts-head-sub">
           <span class="ts-muted">${nPos} 个完整持仓 / ${(s.trades || []).length} 次平仓 · 回撤 ${(Number(s.ddActual) || 0).toFixed(1)}%</span>
           <b class="tnum ts-pnl" style="color:${col}">${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(1)}U (${pnlVal >= 0 ? '+' : ''}${(pnlVal / Math.max(cap, 1) * 100).toFixed(1)}%)</b>
@@ -1753,6 +1853,7 @@ function renderTrainerSessions(){
       </div>
       <div class="ts-detail" style="display:none;">
         <div class="ts-muted">本金 ${cap.toLocaleString()}U → 终值 <b>${endCap.toLocaleString()}U</b> · ${pnlVal >= 0 ? '+' : ''}${pnlVal.toFixed(1)}U (${pnlVal >= 0 ? '+' : ''}${(pnlVal / Math.max(cap, 1) * 100).toFixed(2)}%) · 步数 ${stepsVal}${ddTxt}</div>
+        ${evalNoteHtml}
         ${descRow}
         ${curveRow}
         ${addRow}
@@ -1761,7 +1862,8 @@ function renderTrainerSessions(){
         ${table}
         <div class="ts-actions">
           ${s.cond === '中断' && s.mode !== 'crypto_intraday' ? '<button class="btn btn-primary ts-mini" data-act="resume" title="从上次中断的进度与在仓持仓无缝继续本局盲测">▶ 继续本局</button>' : ''}
-          <button class="btn ts-mini" data-act="retry" title="用同一品种/级别/起点再盲练一局">🔄 同区间重练</button>
+          ${(s.cond === '完成' || s.cond === '爆仓') && (s.trades || []).length > 0 ? '<button class="btn ts-mini ts-audit-mini" data-act="audit" title="回到原图并隐藏未来K线，逐笔盲视复核买/加/卖决策">🎯 盲视重审</button>' : ''}
+          <button class="btn ts-mini" data-act="retry" title="用同一品种/级别/起点再盲练一局（揭晓后自动对照本次战绩）">🔄 同区间二刷</button>
           <button class="btn ts-mini" data-act="flag">${s.flag ? '☆ 取消错题' : '⭐ 标记错题'}</button>
           ${nPos > 0 ? `<button class="btn ts-mini" data-act="curate" title="挑选本局有价值的交易，经人工核对收入题库">📥 核对入题库</button>` : ''}
           <button class="btn ts-mini ts-del-btn" data-act="delete" title="删除本局记录（支持 6 秒内撤销）">🗑 删除</button>
@@ -1845,6 +1947,9 @@ function renderTrainerStats(){
   const regimeBoardHtml = window.PracticeGoals?.renderRegimeStatsHtml
     ? window.PracticeGoals.renderRegimeStatsHtml(tsLoad(), { collapsible: true, title: '分行情表现统计' })
     : '';
+  const auditProfileHtml = window.ReviewAuditUI?.renderAuditProfileHtml
+    ? window.ReviewAuditUI.renderAuditProfileHtml(tsLoad(), { title: '三阶段决策失误画像' })
+    : '';
   g.innerHTML =
     cell('完整持仓', `<strong>${st.orders}</strong> · ${st.exits}次`) +
     cell('胜率', `<strong>${(st.wins/st.orders*100).toFixed(1)}%</strong>`) +
@@ -1856,7 +1961,8 @@ function renderTrainerStats(){
     cell('总盈/总亏', `<strong>${st.grossWin.toFixed(0)} / ${st.grossLoss.toFixed(0)}</strong>`) +
     totalCurveBtn +
     symBoardHtml +
-    regimeBoardHtml;
+    regimeBoardHtml +
+    auditProfileHtml;
   document.getElementById('trTotalCurveBtn')?.addEventListener('click', () => {
     window.openEquityCurveModal?.({
       title: '练习战绩 · 累计资金曲线',
@@ -2096,17 +2202,31 @@ function setupTrainer(){
         const full = typeof PracticeStore.getFull === 'function' ? (await PracticeStore.getFull(s.id)) || s : s;
         await PracticeStore.put({...full, flag: !full.flag});
         renderTrainerSessions();
+      } else if (act.dataset.act === 'audit'){
+        const full = typeof PracticeStore.getFull === 'function' ? ((await PracticeStore.getFull(s.id)) || s) : s;
+        if (full.mode === 'crypto_intraday') {
+          if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('cryptoDrill').then(() => window.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true }));
+          else window.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true });
+        } else {
+          openMainReviewSession(full, { openAudit: true });
+        }
       } else if (act.dataset.act === 'curate'){
         if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(s.id));
         else window.QBankUI?.curateSession(s.id);
       } else if (act.dataset.act === 'resume'){
         resumeInterruptedTrainer(s.id);
       } else if (act.dataset.act === 'retry'){
+        const full = typeof PracticeStore.getFull === 'function' ? ((await PracticeStore.getFull(s.id)) || s) : s;
+        if (full.mode === 'crypto_intraday') {
+          if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('cryptoDrill').then(() => window.CryptoDrillUI?.openReviewSession?.(full, { repractice: true }));
+          else window.CryptoDrillUI?.openReviewSession?.(full, { repractice: true });
+          return;
+        }
         if (TR.active){ window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
         if (positions.length){ window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
-        const steps = s.maxSteps || s.steps;
+        const steps = full.maxSteps || full.steps;
         TR.maxStep = Math.min(500, Math.max(20, +steps || 200));
-        enterTrainer({ repeat: { sym: s.sym, tf: s.tf, startTs: s.startTs, steps, capital0: s.capital0 || s.capital, id:s.id, mode:s.research?.mode, rule:s.research?.rule } });
+        enterTrainer({ repeat: { sym: full.sym, tf: full.tf, startTs: full.startTs, steps, capital0: full.capital0 || full.capital, id: full.id, mode: full.research?.mode, rule: full.research?.rule } });
       }
       return;
     }
@@ -2590,3 +2710,322 @@ window.updateReplayDrillUI = updateReplayDrillUI;
 window.getTrainerDrillState = getTrainerDrillState;
 window.getTrainerDrillContext = getTrainerDrillContext;
 window.commitTrainerDrillAdvance = commitDrillAdvance;
+
+// ==================== 主图高可视买卖点 Canvas Primitive & 逐笔盲视重审适配器 ('main') ====================
+
+let _mainTlCacheKey = '';
+let _mainTlCacheVal = [];
+
+function getActiveMainAuditSession() {
+  if (window._mainReviewSession) return window._mainReviewSession;
+  if (TR.archiveId && typeof PracticeStore !== 'undefined') {
+    const found = PracticeStore.list(true).find(s => String(s?.id) === String(TR.archiveId));
+    if (found) return found;
+  }
+  if (TR.archivedRow) return TR.archivedRow;
+  if (!TR.active) return null;
+  return {
+    id: TR.archiveId,
+    sym: TR.sym || currentSym,
+    tf: TR.tf || activeTF,
+    startTs: TR.startTs,
+    endTs: TR.endTs,
+    steps: TR.step,
+    maxSteps: TR.maxStep,
+    trades: TR.session || [],
+    missedSpots: [],
+  };
+}
+
+function getMainBarsObjArray() {
+  const arr = L()?.candles || [];
+  if (!arr.length) return [];
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i];
+    out[i] = { time: c[0], open: c[1], high: c[2], low: c[3], close: c[4] };
+  }
+  return out;
+}
+
+function getCachedMainTimelines(session) {
+  const core = window.ReviewAuditCore;
+  if (!core || !session) return [];
+  const trades = session.trades || [];
+  const key = `${session.id ?? 'live'}|${currentSym}|${activeTF}|${trades.length}|${trades[trades.length - 1]?.exit_ts || 0}|${TR.revealed ? 1 : 0}`;
+  if (_mainTlCacheKey === key) return _mainTlCacheVal;
+  const tfSec = activeTF === '1W' ? 604800 : 86400;
+  const bars = getMainBarsObjArray();
+  const barsBySym = bars.length ? { [session.sym || currentSym]: bars, [currentSym]: bars } : null;
+  _mainTlCacheVal = core.buildPositionTimelines(session, barsBySym, { tfSec });
+  _mainTlCacheKey = key;
+  return _mainTlCacheVal;
+}
+
+let _mainTradePrim = null;
+if (typeof window !== 'undefined' && window.MarketShared?.createTradeVisualPrimitive && typeof candleSeries !== 'undefined' && typeof chart !== 'undefined') {
+  _mainTradePrim = window.MarketShared.createTradeVisualPrimitive(chart, candleSeries, {
+    getData: () => {
+      const reviewSes = window._mainReviewSession;
+      const inMatchTrainer = !!(TR.active && currentSym === TR.sym && activeTF === TR.tf);
+      const inMatchReview = !!(reviewSes && currentSym === reviewSes.sym && activeTF === reviewSes.tf);
+      if (!inMatchTrainer && !inMatchReview) return null;
+      const ses = getActiveMainAuditSession();
+      if (!ses) return null;
+      const vis = TR.auditVisual || window.ReviewAuditUI?.getVisualState?.('main') || {};
+      const tfSec = activeTF === '1W' ? 604800 : 86400;
+      const isAuditBlind = Number.isFinite(vis.visibleEndSec);
+      const openPos = inMatchTrainer && !TR.revealed
+        ? positions.filter(p => posLayoutOk(p)).map(p => ({
+            sym: currentSym,
+            side: p.side,
+            stop: p.stop,
+            entries: (p.entries || []).map(e => ({ t: e.t, price: e.price, capital: e.capital, leverage: e.leverage })),
+          }))
+        : [];
+      const curBars = typeof candlesFor === 'function' ? candlesFor(activeView) : [];
+      return {
+        bars: curBars,
+        tfSec,
+        revealed: isAuditBlind ? false : (!!TR.revealed || inMatchReview),
+        visibleEndSec: vis.visibleEndSec ?? (typeof replayT === 'number' ? replayT : null),
+        timelines: getCachedMainTimelines(ses),
+        openPositions: openPos,
+        missedSpots: Array.isArray(ses.missedSpots) ? ses.missedSpots : [],
+        focusedPosKey: vis.focusedPosKey || null,
+        activeStepKey: vis.activeStepKey || null,
+        isLight: document.documentElement.getAttribute('data-theme') === 'light',
+      };
+    },
+  });
+  if (_mainTradePrim) candleSeries.attachPrimitive(_mainTradePrim);
+}
+
+window.refreshMainTradeVisuals = function refreshMainTradeVisuals() {
+  _mainTlCacheKey = '';
+  _mainTradePrim?.refresh?.();
+};
+
+if (typeof chart !== 'undefined' && typeof chart.subscribeClick === 'function') {
+  chart.subscribeClick(param => {
+    if (typeof TR.spotPickCb === 'function') {
+      const bars = typeof candlesFor === 'function' ? candlesFor(activeView) : [];
+      if (!bars.length) return;
+      let hitBar = null;
+      if (typeof param?.time === 'number') {
+        hitBar = bars.find(b => b.time === param.time) || null;
+      }
+      if (!hitBar && param?.point) {
+        const logical = chart.timeScale().coordinateToLogical(param.point.x);
+        if (logical != null) {
+          const idx = Math.max(0, Math.min(bars.length - 1, Math.round(logical)));
+          hitBar = bars[idx];
+        }
+      }
+      if (hitBar) {
+        const cb = TR.spotPickCb;
+        TR.spotPickCb = null;
+        window._mainSpotPickActive = false;
+        const chartEl = document.getElementById('chart');
+        if (chartEl) chartEl.style.cursor = '';
+        cb({ sym: currentSym, tf: activeTF, ts: hitBar.time, price: hitBar.close });
+      }
+      return;
+    }
+    if (!param?.point || !_mainTradePrim?.hitTest) return;
+    if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
+    if (typeof trLocked === 'function' && trLocked()) return;
+    const canAudit = !!(TR.revealed || window._mainReviewSession);
+    if (!canAudit) return;
+    const hit = _mainTradePrim.hitTest(param.point.x, param.point.y);
+    if (hit && hit.posKey && window.ReviewAuditUI?.openAuditDock) {
+      registerMainAuditAdapter();
+      window.ReviewAuditUI.openAuditDock('main', {
+        session: getActiveMainAuditSession(),
+        posKey: hit.posKey,
+        stepKey: hit.stepKey || null,
+      });
+    }
+  });
+}
+
+function focusMainTradeWindow(tl) {
+  if (!tl || typeof chart === 'undefined') return;
+  const bars = typeof candlesFor === 'function' ? candlesFor(activeView) : [];
+  if (!bars.length) return;
+  const findIdx = ts => {
+    if (!Number.isFinite(ts)) return 0;
+    let lo = 0, hi = bars.length - 1, ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (bars[mid].time <= ts) { ans = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return ans;
+  };
+  const i0 = findIdx(tl.entryTs);
+  const i1 = findIdx(tl.exitTs || tl.entryTs);
+  const span = Math.max(20, i1 - i0);
+  const padL = Math.max(12, Math.round(span * 0.45));
+  const padR = Math.max(20, Math.round(span * 0.65));
+  const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+  const from = Math.max(0, i0 - padL - winOff);
+  const to = Math.min(bars.length - winOff + 6, i1 + padR - winOff);
+  try { chart.timeScale().setVisibleLogicalRange({ from, to }); } catch {}
+}
+
+let _mainAuditRegistered = false;
+function registerMainAuditAdapter() {
+  if (_mainAuditRegistered || typeof window.ReviewAuditUI?.registerAdapter !== 'function') return;
+  _mainAuditRegistered = true;
+  window.ReviewAuditUI.registerAdapter('main', {
+    isActive: () => !!(TR.revealed || window._mainReviewSession),
+    isOverCrypto: () => false,
+    getContainerRect: () => {
+      const el = document.getElementById('chartWrap') || document.getElementById('chart');
+      return el ? el.getBoundingClientRect() : { left: 0, top: 56, width: window.innerWidth, height: window.innerHeight - 56 };
+    },
+    getSession: () => getActiveMainAuditSession(),
+    getBarsBySym: () => {
+      const bars = getMainBarsObjArray();
+      const ses = getActiveMainAuditSession();
+      const map = {};
+      if (currentSym) map[currentSym] = bars;
+      if (ses?.sym) map[ses.sym] = bars;
+      return map;
+    },
+    setBlindCursor: (step, tl, { cutoffSec } = {}) => {
+      const cut = Number.isFinite(step?.ts) ? step.ts : (Number.isFinite(cutoffSec) ? cutoffSec : null);
+      if (cut == null) return;
+      replayT = cut;
+      refreshAll();
+      const winOff = typeof chartWinOffset === 'function' ? chartWinOffset() : 0;
+      const len = Math.max(0, (typeof visibleFrameInfo === 'function' ? visibleFrameInfo(activeView).len : candlesFor(activeView).length) - winOff);
+      const span = window.innerWidth <= 768 ? 50 : 75;
+      try { chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, len - span), to: len + 10 }); } catch {}
+    },
+    restoreFullReveal: (tl, { keepRange = false, focusTrade = false } = {}) => {
+      const wasBlind = replayT != null;
+      replayT = null;
+      if (wasBlind || !keepRange) refreshAll();
+      if (focusTrade && tl) {
+        focusMainTradeWindow(tl);
+      } else if (!keepRange) {
+        const ses = getActiveMainAuditSession();
+        if (ses?.startTs != null && typeof locateIdx === 'function') {
+          const pos = locateIdx(ses.startTs);
+          if (pos != null) {
+            const steps = Math.max(30, Number(ses.steps || ses.maxSteps) || 120);
+            if (typeof setVisibleAbsLogicalRange === 'function') {
+              setVisibleAbsLogicalRange(Math.max(0, pos - 40), pos + steps + 20);
+            }
+          }
+        }
+      }
+    },
+    refreshVisuals: vis => {
+      TR.auditVisual = vis || { focusedPosKey: null, activeStepKey: null, visibleEndSec: null };
+      window.refreshMainTradeVisuals?.();
+    },
+    onSessionUpdated: updated => {
+      if (!updated) return;
+      if (TR.archivedRow && String(TR.archivedRow.id) === String(updated.id)) TR.archivedRow = updated;
+      if (window._mainReviewSession && String(window._mainReviewSession.id) === String(updated.id)) {
+        window._mainReviewSession = updated;
+      }
+      window.refreshMainTradeVisuals?.();
+      if (TR.active && TR.revealed) showAnswerBanner();
+      renderTrainerSessions();
+      renderTrainerStats();
+    },
+    startSpotPick: cb => {
+      TR.spotPickCb = cb;
+      window._mainSpotPickActive = true;
+      const chartEl = document.getElementById('chart');
+      if (chartEl) chartEl.style.cursor = 'crosshair';
+    },
+    cancelSpotPick: () => {
+      TR.spotPickCb = null;
+      window._mainSpotPickActive = false;
+      const chartEl = document.getElementById('chart');
+      if (chartEl) chartEl.style.cursor = '';
+    },
+  });
+}
+
+async function openMainReviewSession(row, opts = {}) {
+  if (!row || !row.sym || !Number.isFinite(Number(row.startTs))) {
+    window.showToast?.('该练习记录缺少标的或起点信息，无法定位回看', 'warn', 2400);
+    return false;
+  }
+  if (TR.active && !TR.revealed) {
+    window.showToast?.('⚠ 当前有进行中的盲测，请先结束或揭示后再回看历史局', 'warn', 2600);
+    return false;
+  }
+  if (TR.active && TR.revealed) endTrainer();
+  if (typeof window.HomeHub?.isHome === 'function' && window.HomeHub.isHome()) {
+    window.HomeHub.enterWorkspace?.();
+  }
+  if (typeof window.closeReviewCalendar === 'function' && window.isReviewCalendarOpen?.()) {
+    window.closeReviewCalendar();
+  }
+  if (typeof window.QBankUI?.closeStudio === 'function') {
+    const qbRoot = document.getElementById('qbankStudioRoot');
+    if (qbRoot && !qbRoot.hidden) window.QBankUI.closeStudio();
+  }
+  try {
+    if (currentSym !== row.sym) await switchSymbol(row.sym, true, { deferRender: true });
+    const tf = (row.tf === '1W' || row.tf === '1D') ? row.tf : '1D';
+    if (activeTF !== tf) await setTF(tf, { deferRender: true });
+    window._mainReviewSession = row;
+    replayT = null;
+    refreshAll();
+    const pos = typeof locateIdx === 'function' ? locateIdx(row.startTs) : null;
+    if (pos != null && typeof setVisibleAbsLogicalRange === 'function') {
+      setVisibleAbsLogicalRange(Math.max(0, pos - 40), pos + Math.max(40, Number(row.steps || row.maxSteps) || 120) + 20);
+    }
+    const el = document.getElementById('trainerBanner');
+    if (el) {
+      const tls = window.ReviewAuditCore?.buildPositionTimelines ? window.ReviewAuditCore.buildPositionTimelines(row) : [];
+      const done = tls.filter(t => row?.tradeAudits?.[t.posKey]?.completed || row?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
+      el.innerHTML =
+        `<b class="tb-title">📼 历史局复盘：${prEscape(row.sym)} · ${prEscape(tf)}</b>` +
+        `<span class="tb-item">起点 <b>${fmtTimeReal(row.startTs)}</b> · 步数 ${row.steps || 0}</span>` +
+        `<span class="tb-item">净盈亏 <b class="tnum" style="color:${(row.pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(row.pnl || 0) >= 0 ? '+' : ''}${(Number(row.pnl) || 0).toFixed(1)}U</b></span>` +
+        (tls.length ? `<span><button type="button" class="btn tr-audit-cta" id="trStartAuditBtn">🎯 逐笔盲视重审 (${done}/${tls.length})</button></span>` : '') +
+        `<span><button type="button" class="btn btn-outline" id="trSpotPickBtn">★ 补标漏单/忍手</button></span>` +
+        `<button type="button" class="btn tr-banner-close" id="trBannerClose" aria-label="关闭历史复盘">✕</button>` +
+        `<div class="pg-regime-slot" id="trBannerRegimeSlot"></div>`;
+      el.style.display = 'flex';
+      const slot = document.getElementById('trBannerRegimeSlot');
+      if (slot && window.ReviewAuditUI?.mountDrillEvalBar && window.PracticeGoalsCore) {
+        window.ReviewAuditUI.mountDrillEvalBar(slot, row, { sessionId: row.id });
+      }
+      document.getElementById('trBannerClose')?.addEventListener('click', () => {
+        if (window.ReviewAuditUI?.isActiveFor?.('main')) window.ReviewAuditUI.closeAuditDock();
+        window._mainReviewSession = null;
+        el.style.display = 'none';
+        window.refreshMainTradeVisuals?.();
+      });
+      document.getElementById('trStartAuditBtn')?.addEventListener('click', () => {
+        registerMainAuditAdapter();
+        window.ReviewAuditUI?.openAuditDock?.('main', { session: window._mainReviewSession });
+      });
+      document.getElementById('trSpotPickBtn')?.addEventListener('click', () => {
+        registerMainAuditAdapter();
+        window.ReviewAuditUI?.openAuditDock?.('main', { session: window._mainReviewSession, startSpotPick: true });
+      });
+    }
+    window.refreshMainTradeVisuals?.();
+    registerMainAuditAdapter();
+    if (opts.openAudit && window.ReviewAuditUI?.openAuditDock) {
+      requestAnimationFrame(() => window.ReviewAuditUI.openAuditDock('main', { session: row, posKey: opts.auditPosKey || null }));
+    }
+    return true;
+  } catch (err) {
+    window.showToast?.(`⚠ 载入历史复盘失败：${err?.message || err}`, 'warn', 2600);
+    return false;
+  }
+}
+window.openMainReviewSession = openMainReviewSession;
+registerMainAuditAdapter();

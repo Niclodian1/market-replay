@@ -220,7 +220,8 @@
     drawerTab: 'positions', // 'positions' | 'history'
     historyTfFilter: 'ALL',
     historySymFilter: 'ALL',
-
+    historyValFilter: 'ALL',
+    historyStructFilter: 'ALL',
     loading: false,
     loadMsg: '',
     loadError: '',
@@ -249,8 +250,12 @@
     drawTool: null,         // null | 'hline' | 'trend' | 'fib' | 'poly'
     revealBannerHidden: false,
     replayReviewSession: null, // 若是回看历史局，保存原会话数据
+    repeatOfSessionId: null,   // 若本局为二刷高价值/错题，记录原局 ID 用于揭示对照
+    auditBlindSec: null,       // 逐笔盲视重审时的零未来时钟覆盖（UTC 秒）
+    auditVisual: null,         // { focusedPosKey, activeStepKey, visibleEndSec }
+    spotPickCb: null,          // 补标踏空漏单/精彩忍手时的图上点选回调
 
-    charts: Object.create(null), // sym -> { chart, candle, vol, maSeries, macd, markersApi, drawWrap, priceLines, bars, hoverBar, host, hud }
+    charts: Object.create(null), // sym -> { chart, candle, vol, maSeries, macd, markersApi, drawWrap, tradePrim, priceLines, bars, hoverBar, host, hud }
     syncingCross: false,
     syncingRange: false,
     qo: {
@@ -403,10 +408,15 @@
     ST.loadError = '';
     ST.loadMsg = `正在为 ${syms.join(' / ')} 生成 ${tf} ${ST.mode === 'blind' ? '盲测练习题' : '自由复盘'}…`;
     qoClose();
+    if (root.ReviewAuditUI?.isActiveFor?.('crypto')) root.ReviewAuditUI.closeAuditDock();
+    ST.auditBlindSec = null;
+    ST.auditVisual = null;
+    ST.spotPickCb = null;
     ST.addPopPosId = null;
     cancelActiveDrawingState();
     ST.revealBannerHidden = false;
     ST.replayReviewSession = opts.reviewSession || null;
+    ST.repeatOfSessionId = opts.repeatOfSessionId ?? null;
     renderHeader();
     renderOverlay();
 
@@ -615,6 +625,9 @@
         }
       } else if (opts.reviewSession) {
         root.showToast?.(`📼 已载入历史回看：${opts.reviewSession.sym} · ${opts.reviewSession.tf}`, 'info', 2400);
+        if (opts.openAudit && root.ReviewAuditUI?.openAuditDock) {
+          requestAnimationFrame(() => root.ReviewAuditUI.openAuditDock('crypto', { posKey: opts.auditPosKey || null }));
+        }
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
@@ -812,7 +825,9 @@
     const drillRef = ST.drill;
     const prevTf = ST.tf;
     const seq = ++ST.tfSwitchSeq;
-    const alreadyCovered = isTfFullyCovered(drillRef, targetTf, ST.cursorEndSec, { revealed: ST.revealed });
+    const effClock = ST.auditBlindSec != null ? ST.auditBlindSec : ST.cursorEndSec;
+    const effRevealed = ST.auditBlindSec != null ? false : ST.revealed;
+    const alreadyCovered = isTfFullyCovered(drillRef, targetTf, effClock, { revealed: effRevealed });
 
     if (!alreadyCovered) {
       ST.tfSwitching = true;
@@ -822,7 +837,7 @@
 
     try {
       if (!alreadyCovered) {
-        await ensureTfCoverage(drillRef, targetTf, ST.cursorEndSec, { revealed: ST.revealed });
+        await ensureTfCoverage(drillRef, targetTf, effClock, { revealed: effRevealed });
       }
       if (ST.drill !== drillRef || ST.tfSwitchSeq !== seq) return;
 
@@ -837,7 +852,7 @@
       }
       updateTimeAxisMode();
       renderHeader({ skipMob: true, skipCov: alreadyCovered });
-      renderFrame({ fitMode: ST.revealed ? 'reveal' : 'start' });
+      renderFrame({ fitMode: ST.auditBlindSec != null ? 'audit-blind' : (ST.revealed ? 'reveal' : 'start') });
       if (ST.qo.open) qoSyncBar(true);
       if (ST.revealed) renderRevealBanner();
       if (ST.isCompact && ST.mobSheet === 'setup') closeMobSheets();
@@ -1183,6 +1198,33 @@
         walk: C().cloneWalk(ST.walk),
         research,
       });
+      if (ST.repeatOfSessionId != null) row.repeatOfSessionId = ST.repeatOfSessionId;
+      if (root.ReviewAuditCore?.analyzeDrillWindow) {
+        const anchorSym = d.symbols.includes('BTC') ? 'BTC' : d.symbols[0];
+        const alignedAnchor = d.aligned?.[anchorSym] || [];
+        const walked = ST.cursorIdx - d.startIdx;
+        const targetEnd = walked >= 11
+          ? ST.cursorIdx
+          : Math.min(alignedAnchor.length - 1, d.startIdx + Math.max(12, Number(d.forward) || 200));
+        const winBars = alignedAnchor.slice(d.startIdx, Math.min(alignedAnchor.length, targetEnd + 1));
+        if (winBars.length >= 12) {
+          const autoStats = root.ReviewAuditCore.analyzeDrillWindow(winBars, {
+            tfSec: d.baseTfSec || C().H1_SEC,
+            isCrypto: true,
+            trades: ST.portfolio.closedTrades,
+            cond: row.cond,
+            liquidated: ST.portfolio.liquidated,
+          });
+          row.drillEval = {
+            valueTier: '',
+            structTags: [],
+            focusTags: [],
+            note: '',
+            autoStats,
+            updatedAt: Date.now(),
+          };
+        }
+      }
       ST.archivedRow = row;
       psStore.put(row);
       try {
@@ -1196,6 +1238,8 @@
     renderHeader();
     renderFrame({ fitMode: 'reveal' });
     renderRevealBanner(reason);
+    root.PosManager?.toggle?.(false);
+    if (root.isPostTradeTagOpen?.()) root.PostTradeTagCard?.close?.(false);
     if (ST.drawerOpen) renderDrawer();
 
     // 若揭示时处于非主周期且尾部尚未拉满，后台补全赛后 +tail K 线并平滑刷新
@@ -1532,7 +1576,7 @@
     const { chart, candle, vol, maSeries, macd, markersApi } = c;
     const inst = {
       sym, prec, chart, candle, vol, maSeries, macd, markersApi,
-      priceLines: [], drawWrap: null, weekendPrim: null, bars: [], hoverBar: null, host, hud,
+      priceLines: [], drawWrap: null, weekendPrim: null, tradePrim: null, bars: [], hoverBar: null, host, hud,
       distEl, distNodes: null,
       hasSized: host.clientWidth > 0 && host.clientHeight > 0,
       needsRangeSync: false,
@@ -1541,7 +1585,32 @@
       getBars: () => inst.bars,
       getTfSec: () => ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill?.baseTfSec || C().H1_SEC,
       isEnabled: () => !!MS.Weekend?.isEnabled?.(),
-      getClockEndSec: () => (ST.revealed ? null : ST.cursorEndSec),
+      getClockEndSec: () => (ST.auditBlindSec != null ? ST.auditBlindSec : (ST.revealed ? null : ST.cursorEndSec)),
+    }) || null;
+    inst.tradePrim = MS.createTradeVisualPrimitive?.(chart, candle, {
+      mapTime: (ts, clk) => {
+        const viewTfSec = ST.lastFrame?.tfSec || C().TF_SEC[ST.tf] || ST.drill?.baseTfSec || C().H1_SEC;
+        const target = Number.isFinite(clk) ? (clk - 1) : ts;
+        return C().mapTimestampToBarTime(target, inst.bars, viewTfSec);
+      },
+      getState: () => {
+        const vis = ST.auditVisual || root.ReviewAuditUI?.getVisualState?.('crypto') || {};
+        const openPositions = (ST.portfolio?.positions || []).filter(p => p.sym === sym);
+        const curSession = getActiveAuditSession();
+        const allTls = getCachedCryptoTimelines(curSession);
+        const timelines = allTls.filter(t => t.sym === sym);
+        const missedSpots = (curSession?.missedSpots || []).filter(sp => (sp.sym || sym) === sym);
+        return {
+          bars: inst.bars,
+          timelines,
+          openPositions,
+          missedSpots,
+          focusedPosKey: vis.focusedPosKey || null,
+          activeStepKey: vis.activeStepKey || null,
+          visibleEndSec: Number.isFinite(vis.visibleEndSec) ? vis.visibleEndSec : (ST.auditBlindSec != null ? ST.auditBlindSec : null),
+          light: MS.isLightTheme(),
+        };
+      },
     }) || null;
     ST.charts[sym] = inst;
     if (typeof root.LightweightChartsDrawing !== 'undefined') {
@@ -1658,11 +1727,32 @@
         },
       });
 
-      // 4) 图表单击交互：切焦点 + 开仓点选止损 + 水平参考线 / 趋势线绘制
+      // 4) 图表单击交互：补标漏单点选 + 点击交易徽标进入重审 + 切焦点 + 开仓点选止损
       chart.subscribeClick(param => {
         setFocusSym(sym);
         if (!param?.point) return;
         if (param.paneIndex != null && param.paneIndex !== 0) return;
+
+        // 4a) 局后补标「踏空漏单 / 精彩忍手」模式：点击任意 K 线直接采点
+        if (typeof ST.spotPickCb === 'function') {
+          const tSec = Number(param.time);
+          const bar = Number.isFinite(tSec) ? findBarByTime(inst.bars, tSec) : null;
+          if (bar) {
+            const cb = ST.spotPickCb;
+            ST.spotPickCb = null;
+            cb({ sym, tf: ST.tf, ts: bar.time, price: bar.close });
+          }
+          return;
+        }
+
+        // 4b) 揭示/回看态下点击图上交易胶囊徽标，直接定位该笔交易进入盲视重审
+        if (ST.revealed && !ST.qo.open && !ST.drawTool && inst.tradePrim?.hitTest) {
+          const hit = inst.tradePrim.hitTest(param.point.x, param.point.y);
+          if (hit?.kind === 'trade' && hit.posKey && root.ReviewAuditUI?.openAuditDock) {
+            root.ReviewAuditUI.openAuditDock('crypto', { posKey: hit.posKey, stepKey: hit.stepKey });
+            return;
+          }
+        }
 
         // 开仓卡打开且未激活画线工具：支持点击吸附三档虚线或点击任意不利价位设止损
         if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool) {
@@ -1827,6 +1917,46 @@
     }
   }
 
+  let _cdTlCacheKey = '';
+  let _cdTlCacheVal = [];
+
+  function getActiveAuditSession() {
+    if (ST.replayReviewSession) return ST.replayReviewSession;
+    if (ST.archivedRow) return ST.archivedRow;
+    if (!ST.drill) return null;
+    return {
+      id: ST.archivedId,
+      mode: 'crypto_intraday',
+      sym: ST.drill.symbols.join('+'),
+      symbols: ST.drill.symbols,
+      tf: ST.drill.baseTf,
+      trades: ST.portfolio?.closedTrades || [],
+      missedSpots: [],
+    };
+  }
+
+  function getCachedCryptoTimelines(session) {
+    const core = root.ReviewAuditCore;
+    if (!core || !session) return [];
+    const trades = session.trades || [];
+    const key = `${session.id ?? 'live'}|${ST.drill?.baseTf || ''}|${trades.length}|${trades[trades.length - 1]?.exit_ts || 0}|${ST.revealed ? 1 : 0}`;
+    if (_cdTlCacheKey === key) return _cdTlCacheVal;
+    const barsBySym = ST.drill?.aligned || ST.drill?.tfStore?.[ST.drill?.baseTf]?.barsBySym || null;
+    _cdTlCacheVal = core.buildPositionTimelines(session, barsBySym, { tfSec: ST.drill?.baseTfSec || C().H1_SEC });
+    _cdTlCacheKey = key;
+    return _cdTlCacheVal;
+  }
+
+  function refreshTradeVisuals(onlySyms = null) {
+    if (!ST.drill) return;
+    _cdTlCacheKey = '';
+    const visSet = onlySyms ? new Set(onlySyms) : _getVisibleSymSet();
+    for (const sym of ST.drill.symbols) {
+      if (!visSet.has(sym)) continue;
+      ST.charts[sym]?.tradePrim?.refresh?.();
+    }
+  }
+
   function renderMarkers(onlySyms = null) {
     if (!ST.drill) return;
     const d = ST.drill;
@@ -1835,18 +1965,24 @@
     const tradesToMark = ST.replayReviewSession?.trades || ST.portfolio?.closedTrades || [];
     const openPos = ST.portfolio?.positions || [];
     const visSet = onlySyms ? new Set(onlySyms) : _getVisibleSymSet();
+    const effRevealed = ST.auditBlindSec != null ? false : ST.revealed;
 
     for (const sym of d.symbols) {
       if (!visSet.has(sym)) continue;
       const inst = ST.charts[sym];
       if (!inst?.markersApi || !inst.bars.length) continue;
 
+      if (inst.tradePrim) inst.tradePrim.refresh();
+
       // Signature check: avoid rebuilding & setting identical markers every step
-      let sig = `${ST.tf}|${ST.revealed ? 1 : 0}|${d.startEndSec}|${pal.up}|${pal.down}|${pal.refLine}`;
-      if (ST.revealed) sig += `|R:${ST.cursorEndSec}`;
+      const usePrim = !!inst.tradePrim;
+      let sig = `${ST.tf}|${effRevealed ? 1 : 0}|${usePrim ? 1 : 0}|${d.startEndSec}|${pal.up}|${pal.down}|${pal.refLine}`;
+      if (effRevealed) sig += `|R:${ST.cursorEndSec}`;
       for (const m of ST.marks) if (m.sym === sym) sig += `|M:${m.time}:${m.kind}`;
-      for (const p of openPos) if (p.sym === sym) sig += `|O:${p.id}:${p.entries.length}`;
-      for (const tr of tradesToMark) if (tr.symbol === sym) sig += `|C:${tr.exit_ts}:${tr.pnl_u}`;
+      if (!usePrim) {
+        for (const p of openPos) if (p.sym === sym) sig += `|O:${p.id}:${p.entries.length}`;
+        for (const tr of tradesToMark) if (tr.symbol === sym) sig += `|C:${tr.exit_ts}:${tr.pnl_u}`;
+      }
       if (inst._lastMarkersSig === sig) continue;
       inst._lastMarkersSig = sig;
 
@@ -1865,8 +2001,8 @@
         });
       }
 
-      // 揭示终点标记（揭示后可见，便于一眼分辨练习终点与赛后走势）
-      if (ST.revealed) {
+      // 揭示终点标记（非盲视遮蔽态下显示，便于一眼分辨练习终点与赛后走势）
+      if (effRevealed) {
         const endT = snap(d.timeline?.[ST.cursorIdx], ST.cursorEndSec);
         if (endT != null && (t0Time == null || endT > t0Time)) {
           markers.push({
@@ -1879,6 +2015,7 @@
       // 用户信号K / 观察标记
       for (const m of ST.marks) {
         if (m.sym !== sym) continue;
+        if (ST.auditBlindSec != null && Number.isFinite(m.time) && m.time > ST.auditBlindSec) continue;
         const mt = snap(m.time, m.clockEndSec);
         if (mt == null) continue;
         markers.push({
@@ -1890,48 +2027,49 @@
         });
       }
 
-      // 在仓开仓/加仓箭头
-      for (const p of openPos) {
-        if (p.sym !== sym) continue;
-        p.entries.forEach((e, idx) => {
-          const et = snap(e.t, e.clockEndSec);
-          if (et == null) return;
-          const isLong = p.side !== '空';
-          markers.push({
-            time: et,
-            position: isLong ? 'belowBar' : 'aboveBar',
-            color: isLong ? pal.up : pal.down,
-            shape: isLong ? 'arrowUp' : 'arrowDown',
-            text: idx === 0 ? (isLong ? '开多' : '开空') : '加仓',
-          });
-        });
-      }
-
-      // 已平仓开/平箭头
-      for (const tr of tradesToMark) {
-        if (tr.symbol !== sym) continue;
-        const isLong = tr.side !== '空';
-        if (!tr.partial) {
-          const entT = snap(tr.entry_ts, tr.entry_clock_end_sec);
-          if (entT != null) {
+      // 当 TradeVisualPrimitive 可用时，开仓/加仓/减仓/平仓由高显眼 Canvas 胶囊原语接管；仅兜底回退旧箭头
+      if (!usePrim) {
+        for (const p of openPos) {
+          if (p.sym !== sym) continue;
+          p.entries.forEach((e, idx) => {
+            const et = snap(e.t, e.clockEndSec);
+            if (et == null) return;
+            const isLong = p.side !== '空';
             markers.push({
-              time: entT,
+              time: et,
               position: isLong ? 'belowBar' : 'aboveBar',
               color: isLong ? pal.up : pal.down,
               shape: isLong ? 'arrowUp' : 'arrowDown',
-              text: isLong ? '多' : '空',
+              text: idx === 0 ? (isLong ? '开多' : '开空') : '加仓',
+            });
+          });
+        }
+
+        for (const tr of tradesToMark) {
+          if (tr.symbol !== sym) continue;
+          const isLong = tr.side !== '空';
+          if (!tr.partial) {
+            const entT = snap(tr.entry_ts, tr.entry_clock_end_sec);
+            if (entT != null) {
+              markers.push({
+                time: entT,
+                position: isLong ? 'belowBar' : 'aboveBar',
+                color: isLong ? pal.up : pal.down,
+                shape: isLong ? 'arrowUp' : 'arrowDown',
+                text: isLong ? '多' : '空',
+              });
+            }
+          }
+          const exT = snap(tr.exit_ts, tr.exit_clock_end_sec);
+          if (exT != null) {
+            markers.push({
+              time: exT,
+              position: isLong ? 'aboveBar' : 'belowBar',
+              color: tr.pnl_u >= 0 ? '#10b981' : '#f43f5e',
+              shape: isLong ? 'arrowDown' : 'arrowUp',
+              text: `${tr.partial ? '减' : '平'}${tr.pnl_u >= 0 ? '+' : ''}${Math.round(tr.pnl_u)}`,
             });
           }
-        }
-        const exT = snap(tr.exit_ts, tr.exit_clock_end_sec);
-        if (exT != null) {
-          markers.push({
-            time: exT,
-            position: isLong ? 'aboveBar' : 'belowBar',
-            color: tr.pnl_u >= 0 ? '#10b981' : '#f43f5e',
-            shape: isLong ? 'arrowDown' : 'arrowUp',
-            text: `${tr.partial ? '减' : '平'}${tr.pnl_u >= 0 ? '+' : ''}${Math.round(tr.pnl_u)}`,
-          });
         }
       }
 
@@ -2113,17 +2251,20 @@
     const feedMeta = {
       drill: ST.drill,
       tf: ST.tf,
-      revealed: !!ST.revealed,
+      revealed: ST.auditBlindSec != null ? false : !!ST.revealed,
+      auditBlindSec: ST.auditBlindSec ?? null,
       volOn: !!ST.volOn,
       maOn: !!ST.maOn,
       maKey: ST.maPeriods.join(','),
       macdOn: !!ST.macdOn,
       palKey: `${pal.upVol}|${pal.downVol}|${pal.macdUp}|${pal.macdDn}`,
     };
-    const frame = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
+    const effClock = ST.auditBlindSec != null ? ST.auditBlindSec : ST.cursorEndSec;
+    const effRevealed = ST.auditBlindSec != null ? false : ST.revealed;
+    const frame = C().buildMultiTfCausalFrame(ST.drill, effClock, {
       viewTf: ST.tf,
       maPeriods: ST.maPeriods,
-      revealed: ST.revealed,
+      revealed: effRevealed,
       showDailyCtx: ST.showDailyCtx,
       includeMa: ST.maOn,
       includeMacd: ST.macdOn,
@@ -2162,10 +2303,13 @@
     if (!ST.drill) return;
     const pal = chartPalette();
     const visSet = _getVisibleSymSet();
+    const effClock = ST.auditBlindSec != null ? ST.auditBlindSec : ST.cursorEndSec;
+    const effRevealed = ST.auditBlindSec != null ? false : !!ST.revealed;
     const feedMeta = {
       drill: ST.drill,
       tf: ST.tf,
-      revealed: !!ST.revealed,
+      revealed: effRevealed,
+      auditBlindSec: ST.auditBlindSec ?? null,
       volOn: !!ST.volOn,
       maOn: !!ST.maOn,
       maKey: ST.maPeriods.join(','),
@@ -2174,13 +2318,14 @@
     };
 
     // Use zero-copy tailOnly frame when all visible charts are already primed and eligible for incremental update
-    let allVisCanInc = fitMode !== 'start' && fitMode !== 'reveal';
+    let allVisCanInc = fitMode !== 'start' && fitMode !== 'reveal' && fitMode !== 'audit-blind' && ST.auditBlindSec == null;
     if (allVisCanInc) {
       for (const sym of visSet) {
         const inst = ST.charts[sym];
         const prev = inst?._feedState;
         if (!inst?.candle || inst._dirtyFrame || !prev
             || prev.drill !== feedMeta.drill || prev.tf !== feedMeta.tf || prev.revealed !== feedMeta.revealed
+            || prev.auditBlindSec !== feedMeta.auditBlindSec
             || prev.volOn !== feedMeta.volOn || prev.maOn !== feedMeta.maOn || prev.maKey !== feedMeta.maKey
             || prev.macdOn !== feedMeta.macdOn || prev.palKey !== feedMeta.palKey) {
           allVisCanInc = false;
@@ -2199,10 +2344,10 @@
       }
     }
 
-    const frame = C().buildMultiTfCausalFrame(ST.drill, ST.cursorEndSec, {
+    const frame = C().buildMultiTfCausalFrame(ST.drill, effClock, {
       viewTf: ST.tf,
       maPeriods: ST.maPeriods,
-      revealed: ST.revealed,
+      revealed: effRevealed,
       showDailyCtx: ST.showDailyCtx,
       includeMa: ST.maOn,
       includeMacd: ST.macdOn,
@@ -2226,15 +2371,17 @@
           continue;
         }
 
-        const didInc = (fitMode !== 'start' && fitMode !== 'reveal')
-          && _tryIncrementalUpdateChart(inst, fs, pal, feedMeta);
+        const didInc = allVisCanInc && _tryIncrementalUpdateChart(inst, fs, pal, feedMeta);
         if (!didInc) {
           _applyFullSeriesToChart(inst, fs, pal, feedMeta);
         }
 
         const len = inst.bars.length;
         if (len > 0) {
-          if (fitMode === 'start') {
+          if (fitMode === 'audit-blind') {
+            const span = ST.isCompact ? 55 : 75;
+            try { inst.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, len - span), to: len + 12 }); } catch {}
+          } else if (fitMode === 'start') {
             const visN = ST.symbols.length;
             const span = visN === 3 ? 85 : visN === 2 ? 105 : 130;
             try { inst.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, len - span), to: len + 8 }); } catch {}
@@ -3655,6 +3802,18 @@
       ? root.PracticeGoals.renderScoreBadgeHtml(scoreTargetRow)
       : '';
 
+    const timelines = getCachedCryptoTimelines(scoreTargetRow);
+    const auditedDone = timelines.filter(t => scoreTargetRow.tradeAudits?.[t.posKey]?.completed || scoreTargetRow.tradeAudits?.[t.posKey]?.entry?.verdict).length;
+    const missedCnt = Array.isArray(scoreTargetRow.missedSpots) ? scoreTargetRow.missedSpots.length : 0;
+
+    // 若本局是「二刷高价值/错题」，拉取原局展示前后战绩对比与上次本题看点
+    const repeatRefId = scoreTargetRow.repeatOfSessionId ?? ST.repeatOfSessionId ?? null;
+    let repeatCmpHtml = '';
+    if (repeatRefId != null && root.ReviewAuditUI?.renderRepeatCompareHtml) {
+      const prevRow = getCryptoHistory().find(x => String(x.id) === String(repeatRefId)) || null;
+      if (prevRow) repeatCmpHtml = root.ReviewAuditUI.renderRepeatCompareHtml(prevRow, scoreTargetRow);
+    }
+
     el.hidden = false;
     el.innerHTML = `
       <div class="cd-rev-main">
@@ -3664,9 +3823,12 @@
         <span class="cd-rev-pnl">净盈亏 <b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(pnl)} (${fmtPct(pct)})</b> · 最大回撤 ${ddAct.toFixed(1)}%${hadAdds ? ` · 加仓贡献 <b class="${addGain >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(addGain)}</b> (不加仓回撤 ${ddCf.toFixed(1)}%)` : ''}</span>
         ${sparkSvg ? `<button type="button" class="eq-zoom-wrap" id="cdRevCurveBtn" title="点击放大查看本局资金曲线">${sparkSvg}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` : ''}
       </div>
+      ${repeatCmpHtml}
       <div class="cd-rev-sub">
         <div class="cd-rev-chips">${mktChips}</div>
         <div class="cd-rev-acts">
+          ${timelines.length > 0 ? `<button type="button" class="cd-btn is-audit-cta" id="cdStartAuditBtn" title="回到每笔交易的买点→加仓点→卖点（遮蔽后续K线）逐点人工重审">🎯 逐笔盲视重审 <b class="tnum">${auditedDone}/${timelines.length}</b></button>` : ''}
+          <button type="button" class="cd-btn" id="cdSpotPickBtn" title="点击图上任意K线补标踏空漏单或精彩忍手">★ 补标漏单${missedCnt ? ` (${missedCnt})` : ''}</button>
           ${canCurate ? '<button type="button" class="cd-btn" id="cdCurateBtn">📥 核对入题库</button>' : ''}
           <span class="pg-next-soft-hint" id="cdRevRegimeHint" hidden>未确认行情</span>
           <button type="button" class="cd-btn is-primary" id="cdRevNextBtn">🔄 下一题 <kbd>N</kbd></button>
@@ -3675,10 +3837,27 @@
       </div>
       <div class="pg-regime-slot" id="cdRevRegimeSlot"></div>`;
 
-    const mountRegimeBar = () => {
+    const anchorSym = d.symbols.includes('BTC') ? 'BTC' : d.symbols[0];
+    const alignedAnchor = d.aligned?.[anchorSym] || [];
+    const winBars = alignedAnchor.slice(d.startIdx, Math.min(alignedAnchor.length, ST.cursorIdx + 1));
+
+    const mountEvalBar = () => {
       const regSlot = document.getElementById('cdRevRegimeSlot');
       const hintEl = document.getElementById('cdRevRegimeHint');
-      if (regSlot && root.PracticeGoals?.mountRegimeConfirm && ST.archivedId != null) {
+      if (!regSlot || ST.archivedId == null) return;
+      if (root.ReviewAuditUI?.mountDrillEvalBar && root.PracticeGoalsCore) {
+        root.ReviewAuditUI.mountDrillEvalBar(regSlot, scoreTargetRow, {
+          sessionId: ST.archivedId,
+          windowBars: winBars,
+          tfSec: d.baseTfSec || C().H1_SEC,
+          isCrypto: true,
+          onChange(tag, ev) {
+            if (hintEl) hintEl.hidden = !!tag;
+            if (ST.archivedRow) { ST.archivedRow.regimeTag = tag; ST.archivedRow.drillEval = ev; }
+            if (ST.replayReviewSession) { ST.replayReviewSession.regimeTag = tag; ST.replayReviewSession.drillEval = ev; }
+          },
+        });
+      } else if (root.PracticeGoals?.mountRegimeConfirm) {
         root.PracticeGoals.mountRegimeConfirm(regSlot, scoreTargetRow, {
           sessionId: ST.archivedId,
           onChange(tag) {
@@ -3689,8 +3868,8 @@
         });
       }
     };
-    if (root.PracticeGoals?.mountRegimeConfirm) {
-      mountRegimeBar();
+    if (root.PracticeGoalsCore) {
+      mountEvalBar();
     } else if (root.LazyFeatures?.ensure) {
       const drillRef = d;
       root.LazyFeatures.ensure('goals').then(() => {
@@ -3699,10 +3878,16 @@
         if (slot && !scoreBadgeHtml && root.PracticeGoals?.renderScoreBadgeHtml) {
           slot.innerHTML = root.PracticeGoals.renderScoreBadgeHtml(scoreTargetRow);
         }
-        mountRegimeBar();
+        mountEvalBar();
       }).catch(() => {});
     }
 
+    document.getElementById('cdStartAuditBtn')?.addEventListener('click', () => {
+      root.ReviewAuditUI?.openAuditDock?.('crypto', { session: scoreTargetRow });
+    });
+    document.getElementById('cdSpotPickBtn')?.addEventListener('click', () => {
+      root.ReviewAuditUI?.openAuditDock?.('crypto', { session: scoreTargetRow, startSpotPick: true });
+    });
     document.getElementById('cdRevCurveBtn')?.addEventListener('click', () => {
       root.openEquityCurveModal?.({
         title: `加密复盘资金曲线 · ${d.symbols.join('/')} ${d.baseTf}`,
@@ -4782,13 +4967,16 @@
 
       const closedHtml = closedList.length
         ? `<table class="cd-tbl"><thead><tr><th>品种</th><th>向</th><th>入→出</th><th>比例</th><th class="num">盈亏</th></tr></thead><tbody>` +
-          closedList.slice().reverse().map(t => `<tr>
+          closedList.slice().reverse().map((t, idx) => {
+            const pk = root.ReviewAuditCore?.posKeyOfTrade ? root.ReviewAuditCore.posKeyOfTrade(t, t.symbol, idx) : '';
+            return `<tr${ST.revealed && pk ? ` data-dr-audit-pk="${esc(pk)}" style="cursor:pointer" title="点击进入该笔交易的逐点盲视重审"` : ''}>
             <td><b>${esc(displaySymLabel(t.symbol))}</b></td>
             <td>${esc(t.side)}${t.adds ? `+${t.adds}` : ''}</td>
             <td class="tnum">${t.entry}→${t.exit_price}</td>
             <td class="tnum">${t.partial ? `${Math.round(t.ratio * 100)}%` : '100%'}</td>
             <td class="num tnum ${t.pnl_u >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(t.pnl_u)}</td>
-          </tr>`).join('') + '</tbody></table>'
+          </tr>`;
+          }).join('') + '</tbody></table>'
         : '<div class="cd-empty">本局暂无已平仓记录。</div>';
 
       bodyHtml = `
@@ -4797,14 +4985,25 @@
           ${openHtml}
         </div>
         <div class="cd-dr-sec">
-          <div class="cd-dr-sec-t">本局已平仓明细 (${closedList.length})</div>
+          <div class="cd-dr-sec-t">本局已平仓明细 (${closedList.length})${ST.revealed && closedList.length ? ' <small style="opacity:.7">· 点击行重审</small>' : ''}</div>
           ${closedHtml}
         </div>`;
     } else {
       const allHist = getCryptoHistory();
+      const drillCat = root.TagStore?.getDrillCatalog?.() || { struct: root.ReviewAuditCore?.FALLBACK_DRILL_STRUCT || [] };
+      const repracticePool = root.ReviewAuditCore?.listRepracticeCandidates
+        ? root.ReviewAuditCore.listRepracticeCandidates(allHist, { mode: 'crypto', sym: ST.historySymFilter, tf: ST.historyTfFilter })
+        : [];
       const filtered = allHist.filter(s => {
         if (ST.historyTfFilter !== 'ALL' && s.tf !== ST.historyTfFilter) return false;
         if (ST.historySymFilter !== 'ALL' && !(s.symbols || String(s.sym).split('+')).includes(ST.historySymFilter)) return false;
+        const tier = root.ReviewAuditCore?.normalizeValueTier?.(s.drillEval?.valueTier) || (s.flag ? 'mistake' : '');
+        if (ST.historyValFilter === 'repractice' && tier !== 'core' && tier !== 'mistake') return false;
+        if ((ST.historyValFilter === 'core' || ST.historyValFilter === 'mistake' || ST.historyValFilter === 'normal' || ST.historyValFilter === 'noise') && tier !== ST.historyValFilter) return false;
+        if (ST.historyStructFilter !== 'ALL') {
+          const stags = Array.isArray(s.drillEval?.structTags) ? s.drillEval.structTags : [];
+          if (!stags.includes(ST.historyStructFilter)) return false;
+        }
         return true;
       });
       const finished = filtered.filter(s => s.cond === '完成' || s.cond === '爆仓');
@@ -4853,6 +5052,10 @@
            </button>`
         : '';
 
+      const auditProfileHtml = root.ReviewAuditUI?.renderAuditProfileHtml
+        ? root.ReviewAuditUI.renderAuditProfileHtml(finished, { title: '三阶段决策失误画像' })
+        : '';
+
       const listHtml = filtered.length
         ? filtered.slice(0, 60).map(s => {
             const dt = new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -4863,22 +5066,34 @@
             const regimeTagHtml = root.PracticeGoals?.renderRegimeBadgeHtml
               ? root.PracticeGoals.renderRegimeBadgeHtml(s, { compact: true })
               : '';
+            const valBadgeHtml = root.ReviewAuditUI?.renderValueBadgeHtml
+              ? root.ReviewAuditUI.renderValueBadgeHtml(s, { compact: true })
+              : '';
+            const structTagsHtml = root.ReviewAuditUI?.renderDrillTagsHtml
+              ? root.ReviewAuditUI.renderDrillTagsHtml(s, { max: 3 })
+              : '';
+            const auditProgHtml = root.ReviewAuditUI?.renderAuditProgressBadgeHtml
+              ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(s)
+              : '';
             return `<div class="cd-hist-item">
               <div class="cd-hi-top">
-                <span><b>${esc(symsStr)}</b> · <span class="cd-tag">${esc(s.tf)}</span> <span class="cd-cond ${condCls}">${esc(s.cond)}</span> ${regimeTagHtml}</span>
+                <span><b>${esc(symsStr)}</b> · <span class="cd-tag">${esc(s.tf)}</span> <span class="cd-cond ${condCls}">${esc(s.cond)}</span> ${valBadgeHtml} ${regimeTagHtml} ${auditProgHtml}</span>
                 <b class="tnum ${(s.pnl || 0) >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(s.pnl || 0)}</b>
               </div>
-              <div class="cd-hi-meta">${esc(s.drill || '')} · ${s.steps}/${s.maxSteps}根 · ${dt}</div>
+              <div class="cd-hi-meta">${esc(s.drill || '')} · ${s.steps}/${s.maxSteps}根 · ${dt}${s.repeatOfSessionId ? ' · 🔄二刷' : ''}</div>
+              ${structTagsHtml ? `<div class="cd-hi-tags">${structTagsHtml}</div>` : ''}
+              ${s.drillEval?.note ? `<div class="cd-hi-note">“${esc(s.drillEval.note)}”</div>` : ''}
               <div class="cd-hi-acts" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
                 <button type="button" class="cd-mini-btn" data-replay-sid="${s.id}" title="载入揭示态完整回看">📼 回看</button>
-                <button type="button" class="cd-mini-btn" data-retry-sid="${s.id}" title="用同一品种与起点重新盲练一局">🔄 重练</button>
+                ${hasTrades ? `<button type="button" class="cd-mini-btn is-audit-mini" data-audit-sid="${s.id}" title="载入并直接开启逐笔盲视决策重审">🎯 重审</button>` : ''}
+                <button type="button" class="cd-mini-btn" data-retry-sid="${s.id}" title="用同一品种与起点重新盲练二刷（揭示时自动对比前后战绩）">🔄 二刷</button>
                 ${hasCurve ? `<button type="button" class="cd-mini-btn" data-curve-sid="${s.id}" title="放大查看本局资金曲线">📈 曲线</button>` : ''}
                 ${hasTrades ? `<button type="button" class="cd-mini-btn" data-curate-sid="${s.id}" title="将本局交易核对收入题库">📥 入题库</button>` : ''}
                 <button type="button" class="cd-mini-btn" data-del-sid="${s.id}" style="margin-left:auto" title="删除本局记录（6 秒内可撤销）">🗑</button>
               </div>
             </div>`;
           }).join('')
-        : '<div class="cd-empty">暂无加密货币小周期练习记录。完成一局盲测后会自动归档于此。</div>';
+        : '<div class="cd-empty">当前筛选下暂无记录。可切换筛选或完成新盲测后归档于此。</div>';
 
       bodyHtml = `
         <div class="cd-dr-sec">
@@ -4891,8 +5106,21 @@
               <option value="ALL"${ST.historySymFilter === 'ALL' ? ' selected' : ''}>全部品种</option>
               ${C().SYMBOL_ORDER.map(s => `<option value="${s}"${ST.historySymFilter === s ? ' selected' : ''}>${s}</option>`).join('')}
             </select>
+            <select id="cdHistVal" class="cd-sel">
+              <option value="ALL"${ST.historyValFilter === 'ALL' ? ' selected' : ''}>全部价值</option>
+              <option value="repractice"${ST.historyValFilter === 'repractice' ? ' selected' : ''}>🔥 精选+错题</option>
+              <option value="core"${ST.historyValFilter === 'core' ? ' selected' : ''}>⭐ 必刷精选</option>
+              <option value="mistake"${ST.historyValFilter === 'mistake' ? ' selected' : ''}>⚑ 错题警示</option>
+              <option value="normal"${ST.historyValFilter === 'normal' ? ' selected' : ''}>✓ 常规样本</option>
+              <option value="noise"${ST.historyValFilter === 'noise' ? ' selected' : ''}>✕ 噪音行情</option>
+            </select>
+            <select id="cdHistStruct" class="cd-sel">
+              <option value="ALL"${ST.historyStructFilter === 'ALL' ? ' selected' : ''}>全部结构</option>
+              ${(drillCat.struct || []).map(it => `<option value="${esc(it.key || it.id)}"${ST.historyStructFilter === (it.key || it.id) ? ' selected' : ''}>${esc(it.label)}</option>`).join('')}
+            </select>
             <button type="button" class="cd-btn" id="cdHistCalBtn" title="打开复盘日历按月查看每日复盘次数、平均盈亏与胜率">📅 日历</button>
           </div>
+          ${repracticePool.length ? `<button type="button" class="cd-btn is-repractice-cta" id="cdStartRepracticeBtn" style="width:100%;margin-bottom:8px">🔥 二刷精选/错题盲测（待刷 ${repracticePool.length} 题 · 揭示自动对照上次战绩）</button>` : ''}
           <div class="cd-stat-grid">
             <div class="cd-stat-box"><span>完赛局数</span><b>${finished.length}</b></div>
             <div class="cd-stat-box"><span>总盈亏</span><b class="${totPnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(totPnl)}</b></div>
@@ -4905,6 +5133,7 @@
             }).join('')}
           </div>
           ${totalCurveHtml}
+          ${auditProfileHtml}
         </div>
         <div class="cd-dr-sec">
           <div class="cd-dr-sec-t">历史记录 (${filtered.length})</div>
@@ -4919,6 +5148,12 @@
     el.querySelectorAll('[data-dr-tab]').forEach(b => b.addEventListener('click', () => {
       ST.drawerTab = b.dataset.drTab;
       renderDrawer();
+    }));
+
+    el.querySelectorAll('[data-dr-audit-pk]').forEach(tr => tr.addEventListener('click', () => {
+      ST.drawerOpen = false;
+      renderDrawer();
+      root.ReviewAuditUI?.openAuditDock?.('crypto', { posKey: tr.dataset.drAuditPk });
     }));
 
     el.querySelectorAll('[data-save-sltp]').forEach(b => b.addEventListener('click', () => {
@@ -4937,6 +5172,13 @@
 
     document.getElementById('cdHistTf')?.addEventListener('change', e => { ST.historyTfFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdHistSym')?.addEventListener('change', e => { ST.historySymFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistVal')?.addEventListener('change', e => { ST.historyValFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistStruct')?.addEventListener('change', e => { ST.historyStructFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdStartRepracticeBtn')?.addEventListener('click', () => {
+      ST.drawerOpen = false;
+      renderDrawer();
+      launchRepracticeDrill({ sym: ST.historySymFilter, tf: ST.historyTfFilter });
+    });
     document.getElementById('cdHistCalBtn')?.addEventListener('click', async () => {
       const opts = { sym: ST.historySymFilter || 'ALL', mode: 'crypto' };
       if (typeof root.openReviewCalendar === 'function') root.openReviewCalendar(opts);
@@ -4984,6 +5226,23 @@
         reviewSession: row,
       });
     }));
+    el.querySelectorAll('[data-audit-sid]').forEach(b => b.addEventListener('click', () => {
+      const sid = Number(b.dataset.auditSid);
+      const row = getCryptoHistory().find(x => x.id === sid);
+      if (!row || !Number.isFinite(row.startTs)) return;
+      ST.drawerOpen = false;
+      renderDrawer();
+      startNewDrill({
+        symbols: row.symbols || String(row.sym || 'BTC').split('+'),
+        tf: row.tf || '1H',
+        mode: 'blind',
+        forward: row.maxSteps || 200,
+        targetStartSec: row.startTs,
+        startRevealed: true,
+        reviewSession: row,
+        openAudit: true,
+      });
+    }));
     el.querySelectorAll('[data-retry-sid]').forEach(b => b.addEventListener('click', () => {
       const sid = Number(b.dataset.retrySid);
       const row = getCryptoHistory().find(x => x.id === sid);
@@ -4997,8 +5256,9 @@
         forward: row.maxSteps || 200,
         targetStartSec: row.startTs,
         startRevealed: false,
+        repeatOfSessionId: row.id,
       });
-      root.showToast?.('🔄 已载入同区间盲测重练', 'info', 2000);
+      root.showToast?.('🔄 已载入盲测二刷（揭示答案后自动对照上次战绩）', 'info', 2400);
     }));
     el.querySelectorAll('[data-curve-sid]').forEach(b => b.addEventListener('click', () => {
       const sid = Number(b.dataset.curveSid);
@@ -5064,7 +5324,7 @@
   function onKeyDown(e) {
     if (!ST.open) return;
     if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.() || root.isReviewCalendarOpen?.()
-      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
+      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.() || root.isReviewAuditOpen?.()
       || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
       || !!document.getElementById('qbankModalBackdrop')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -5207,6 +5467,10 @@
       html[data-theme="light"] .cd-btn.is-active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
       .cd-btn.is-primary { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
       .cd-btn.is-primary:hover:not(:disabled) { background: #1d4ed8; }
+      .cd-btn.is-audit-cta { background: linear-gradient(135deg, #f59e0b 0%, #ea580c 55%, #dc2626 100%); border-color: #f59e0b; color: #fff; font-weight: 800; padding: 5px 12px; font-size: 12.5px; box-shadow: 0 3px 14px rgba(245,158,11,.42), 0 0 0 1px rgba(254,240,138,.35) inset; letter-spacing: .2px; }
+      .cd-btn.is-audit-cta:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 5px 18px rgba(245,158,11,.55); }
+      .cd-btn.is-repractice-cta { background: linear-gradient(135deg, #2563eb, #7c3aed); border-color: #6366f1; color: #fff; font-weight: 700; width: 100%; justify-content: center; padding: 6px 10px; margin-bottom: 8px; }
+      .cd-btn.is-repractice-cta:hover:not(:disabled) { filter: brightness(1.08); }
       .cd-btn.is-long-cta { background: #0d9f86; border-color: #0d9f86; color: #fff; font-weight: 600; }
       .cd-btn.is-short-cta { background: #e11d48; border-color: #e11d48; color: #fff; font-weight: 600; }
       .cd-btn.is-ready { background: rgba(16,185,129,.22); border-color: #10b981; color: #10b981; }
@@ -5286,6 +5550,8 @@
       .cd-mini-btn:disabled { opacity: .4; cursor: not-allowed; }
       .cd-mini-btn.is-ready { border-color: #10b981; color: #10b981; }
       .cd-mini-btn.is-danger { border-color: rgba(244,63,94,.45); color: #f43f5e; }
+      .cd-mini-btn.is-audit-mini { background: linear-gradient(135deg, rgba(245,158,11,.24), rgba(234,88,12,.22)); border-color: #f59e0b; color: #fbbf24; font-weight: 700; }
+      html[data-theme="light"] .cd-mini-btn.is-audit-mini { background: #fef3c7; border-color: #d97706; color: #b45309; }
       .cd-chart-wrap { position: relative; flex: 1; min-height: 0; }
       .cd-chart-host { position: absolute; inset: 0; }
       .cd-chart-hud { position: absolute; top: 4px; left: 8px; z-index: 5; pointer-events: none; display: flex; gap: 7px; flex-wrap: wrap; font-size: 11px; background: rgba(11,14,20,.72); padding: 2px 6px; border-radius: 4px; }
@@ -5310,7 +5576,8 @@
       .cd-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
       .cd-tbl th, .cd-tbl td { padding: 4px 4px; border-bottom: 1px solid rgba(148,163,184,.12); text-align: left; }
       .cd-tbl .num { text-align: right; }
-      .cd-hist-filters { display: flex; gap: 6px; margin-bottom: 8px; }
+      .cd-hist-filters { display: flex; gap: 5px; margin-bottom: 8px; flex-wrap: wrap; }
+      .cd-hist-filters .cd-sel { flex: 1 1 70px; min-width: 0; }
       .cd-stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
       .cd-stat-box { padding: 6px 8px; border-radius: 6px; background: rgba(148,163,184,.08); display: flex; flex-direction: column; gap: 2px; }
       .cd-stat-box span { font-size: 10.5px; opacity: .7; }
@@ -5318,8 +5585,10 @@
       .cd-sym-stats { display: flex; gap: 6px; flex-wrap: wrap; }
       .cd-ss-pill { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(148,163,184,.1); display: inline-flex; align-items: center; gap: 4px; }
       .cd-hist-item { border: 1px solid var(--border, #283246); border-radius: 7px; padding: 7px 8px; margin-bottom: 7px; display: flex; flex-direction: column; gap: 4px; }
-      .cd-hi-top { display: flex; justify-content: space-between; align-items: center; }
+      .cd-hi-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: wrap; }
       .cd-hi-meta { font-size: 11px; opacity: .72; }
+      .cd-hi-tags { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .cd-hi-note { font-size: 11px; opacity: .82; line-height: 1.4; padding: 2px 6px; border-left: 2px solid rgba(59,130,246,.55); background: rgba(148,163,184,.06); border-radius: 0 4px 4px 0; }
       .cd-tag { font-size: 10.5px; padding: 1px 5px; border-radius: 4px; background: rgba(59,130,246,.18); color: #60a5fa; }
       .cd-cond { font-size: 10.5px; padding: 1px 5px; border-radius: 4px; }
       .cd-cond.is-ok { background: rgba(16,185,129,.16); color: #10b981; }
@@ -6030,11 +6299,178 @@
     });
   }
 
+  // ==================== 逐笔盲视重审 & 间隔二刷适配器（ReviewAuditUI: 'crypto'） ====================
+
+  let _cryptoAuditRegistered = false;
+  function focusTradeWindowOnChart(tl) {
+    if (!tl || !ST.charts[tl.sym]) return;
+    const inst = ST.charts[tl.sym];
+    const bars = inst.bars || [];
+    if (!bars.length) return;
+    const findIdx = ts => {
+      if (!Number.isFinite(ts)) return -1;
+      let lo = 0, hi = bars.length - 1, ans = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (bars[mid].time <= ts) { ans = mid; lo = mid + 1; }
+        else hi = mid - 1;
+      }
+      return ans;
+    };
+    const i0 = findIdx(tl.entryTs);
+    const i1 = findIdx(tl.exitTs || tl.entryTs);
+    const span = Math.max(24, i1 - i0);
+    const padL = Math.max(14, Math.round(span * 0.45));
+    const padR = Math.max(22, Math.round(span * 0.65));
+    const from = Math.max(0, i0 - padL);
+    const to = Math.min(bars.length + 6, i1 + padR);
+    try { inst.chart.timeScale().setVisibleLogicalRange({ from, to }); } catch {}
+  }
+
+  function registerCryptoAuditAdapter() {
+    if (_cryptoAuditRegistered || typeof root.ReviewAuditUI?.registerAdapter !== 'function') return;
+    _cryptoAuditRegistered = true;
+    root.ReviewAuditUI.registerAdapter('crypto', {
+      isActive: () => !!(ST.open && ST.drill && ST.revealed),
+      isOverCrypto: () => true,
+      getContainerRect: () => {
+        const el = document.getElementById('cdStage') || document.getElementById('cryptoDrillModal');
+        return el ? el.getBoundingClientRect() : { left: 0, top: 48, width: window.innerWidth, height: window.innerHeight - 48 };
+      },
+      getSession: () => getActiveAuditSession(),
+      getBarsBySym: () => ST.drill?.aligned || ST.drill?.tfStore?.[ST.drill?.baseTf]?.barsBySym || null,
+      setBlindCursor: (step, tl, { cutoffSec } = {}) => {
+        if (!ST.drill) return;
+        if (tl?.sym && ST.symbols.includes(tl.sym) && ST.focusSym !== tl.sym) {
+          setFocusSym(tl.sym);
+        }
+        const tfSec = ST.drill.baseTfSec || C().H1_SEC;
+        const cut = Number.isFinite(cutoffSec) ? cutoffSec : (Number.isFinite(step?.ts) ? step.ts + tfSec : ST.cursorEndSec);
+        ST.auditBlindSec = cut;
+        const covered = isTfFullyCovered(ST.drill, ST.tf, cut, { revealed: false });
+        if (covered) {
+          renderFrame({ fitMode: 'audit-blind' });
+        } else {
+          const drillRef = ST.drill;
+          const viewTf = ST.tf;
+          ensureTfCoverage(drillRef, viewTf, cut, { revealed: false })
+            .then(() => {
+              if (ST.drill === drillRef && ST.tf === viewTf && ST.auditBlindSec === cut) {
+                renderFrame({ fitMode: 'audit-blind' });
+              }
+            })
+            .catch(() => renderFrame({ fitMode: 'audit-blind' }));
+        }
+      },
+      restoreFullReveal: (tl, { keepRange = false, focusTrade = false } = {}) => {
+        const hadBlind = ST.auditBlindSec != null;
+        ST.auditBlindSec = null;
+        if (tl?.sym && ST.symbols.includes(tl.sym) && ST.focusSym !== tl.sym) {
+          setFocusSym(tl.sym);
+        }
+        if (hadBlind || !keepRange) {
+          renderFrame({ fitMode: focusTrade ? 'none' : (keepRange ? 'none' : 'reveal') });
+        }
+        if (focusTrade && tl) {
+          focusTradeWindowOnChart(tl);
+        }
+      },
+      refreshVisuals: vis => {
+        ST.auditVisual = vis || { focusedPosKey: null, activeStepKey: null, visibleEndSec: null };
+        refreshTradeVisuals();
+      },
+      onSessionUpdated: updated => {
+        if (!updated) return;
+        if (ST.replayReviewSession && String(ST.replayReviewSession.id) === String(updated.id)) {
+          ST.replayReviewSession = updated;
+        }
+        if (ST.archivedRow && String(ST.archivedRow.id) === String(updated.id)) {
+          ST.archivedRow = updated;
+        }
+        refreshTradeVisuals();
+        renderRevealBanner();
+        if (ST.drawerOpen) renderDrawer();
+      },
+      startSpotPick: cb => {
+        cancelActiveDrawingState();
+        ST.spotPickCb = cb;
+        for (const s of Object.keys(ST.charts)) {
+          const host = ST.charts[s]?.host;
+          if (host) host.style.cursor = 'crosshair';
+        }
+      },
+      cancelSpotPick: () => {
+        ST.spotPickCb = null;
+        for (const s of Object.keys(ST.charts)) {
+          const host = ST.charts[s]?.host;
+          if (host) host.style.cursor = '';
+        }
+      },
+    });
+  }
+
+  function launchRepracticeDrill(opts = {}) {
+    const core = root.ReviewAuditCore;
+    const all = getCryptoHistory();
+    const rawList = core?.listRepracticeCandidates
+      ? core.listRepracticeCandidates(all, { mode: 'crypto', sym: opts.sym || 'ALL', tf: opts.tf || 'ALL' }).map(x => x.session)
+      : all.filter(s => s.drillEval?.valueTier === 'core' || s.drillEval?.valueTier === 'mistake' || s.flag);
+    const valid = rawList.filter(s => s && Number.isFinite(Number(s.startTs)));
+    if (!valid.length) {
+      root.showToast?.('暂无标记为「⭐ 必刷精选 / ⚑ 错题警示」的加密历史题，可先在揭晓后给题目评级', 'info', 2800);
+      return false;
+    }
+    const target = opts.sessionId != null
+      ? (valid.find(x => String(x.id) === String(opts.sessionId)) || valid[0])
+      : valid[0];
+    if (!ST.open) openStudio({ fresh: true, repracticeTarget: target });
+    else {
+      startNewDrill({
+        symbols: target.symbols || String(target.sym || 'BTC').split('+'),
+        tf: target.tf || '1H',
+        mode: 'blind',
+        forward: target.maxSteps || 200,
+        targetStartSec: target.startTs,
+        startRevealed: false,
+        repeatOfSessionId: target.id,
+      });
+      const tierLbl = root.ReviewAuditCore?.valueTierInfo?.(target.drillEval?.valueTier)?.label || '精选/错题';
+      root.showToast?.(`🔥 已抽取「${tierLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
+    }
+    return true;
+  }
+
+  function openReviewSession(row, opts = {}) {
+    if (!row || !Number.isFinite(Number(row.startTs))) {
+      root.showToast?.('该记录缺少起始时间戳，无法回到原图回看', 'warn', 2200);
+      return false;
+    }
+    const startOpts = {
+      symbols: row.symbols || String(row.sym || 'BTC').split('+'),
+      tf: row.tf || '1H',
+      mode: 'blind',
+      forward: row.maxSteps || 200,
+      targetStartSec: row.startTs,
+      startRevealed: !opts.repractice,
+      reviewSession: opts.repractice ? null : row,
+      repeatOfSessionId: opts.repractice ? row.id : null,
+      openAudit: !!opts.openAudit && !opts.repractice,
+      auditPosKey: opts.auditPosKey || null,
+    };
+    if (!ST.open) {
+      openStudio({ fresh: true, reviewOpts: startOpts });
+    } else {
+      startNewDrill(startOpts);
+    }
+    return true;
+  }
+
   // ==================== 打开 / 关闭 / 初始化 ====================
 
   function openStudio(opts = {}) {
     if (!ST.booted) setupCryptoDrill();
     registerCryptoPosAdapter();
+    registerCryptoAuditAdapter();
     const modal = document.getElementById('cryptoDrillModal');
     if (!modal) return;
     ST.open = true;
@@ -6053,6 +6489,31 @@
     } catch {}
     syncViewportMode(true);
     ensureDrawLibLoaded().catch(() => {});
+    if (opts.reviewOpts) {
+      ST.pendingDraft = null;
+      startNewDrill(opts.reviewOpts);
+      return;
+    }
+    if (opts.repracticeTarget) {
+      ST.pendingDraft = null;
+      const t = opts.repracticeTarget;
+      startNewDrill({
+        symbols: t.symbols || String(t.sym || 'BTC').split('+'),
+        tf: t.tf || '1H',
+        mode: 'blind',
+        forward: t.maxSteps || 200,
+        targetStartSec: t.startTs,
+        startRevealed: false,
+        repeatOfSessionId: t.id,
+      });
+      const tierLbl = root.ReviewAuditCore?.valueTierInfo?.(t.drillEval?.valueTier)?.label || '精选/错题';
+      root.showToast?.(`🔥 已抽取「${tierLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
+      return;
+    }
+    if (opts.repractice) {
+      ST.pendingDraft = null;
+      if (launchRepracticeDrill(opts)) return;
+    }
     const wantsFresh = !!(opts.fresh || opts.mode || opts.tf || opts.symbols || opts.freeDateStr);
     if (!ST.drill && !wantsFresh) {
       const savedDraft = loadBlindDraft();
@@ -6080,6 +6541,9 @@
     saveBlindDraft();
     qoClose();
     closeMobSheets();
+    if (root.ReviewAuditUI?.isActiveFor?.('crypto')) root.ReviewAuditUI.closeAuditDock();
+    ST.auditBlindSec = null;
+    ST.spotPickCb = null;
     if (root.MirrorDrawer?.isOpen?.()) root.MirrorDrawer.close();
     if (ST.abortCtrl) { try { ST.abortCtrl.abort(); } catch {} ST.abortCtrl = null; }
     ST.open = false;
@@ -6112,6 +6576,7 @@
     ST.focusSym = ST.symbols[0];
     buildDom();
     registerCryptoPosAdapter();
+    registerCryptoAuditAdapter();
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pagehide', saveBlindDraft);
     document.addEventListener('visibilitychange', () => {
@@ -6163,6 +6628,8 @@
     setup: setupCryptoDrill,
     open: openStudio,
     close: closeStudio,
+    openRepractice: launchRepracticeDrill,
+    openReviewSession,
     state: ST,
     getPendingDraft: () => loadBlindDraft(),
     archivePendingDraft: () => {

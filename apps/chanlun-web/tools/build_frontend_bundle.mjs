@@ -67,6 +67,9 @@ const BUNDLES = {
     'js/06-quick-order.js',
     'js/05-journal.js',
     'js/05-pos-manager.js',
+    'js/34-practice-goals-core.js',
+    'js/36-review-audit-core.js',
+    'js/36-review-audit-ui.js',
     'js/06-trainer.js',
     'js/06-tag-store.js',
     'js/23-market-context.js',
@@ -97,7 +100,6 @@ const BUNDLES = {
     'js/33-review-calendar-ui.js',
   ],
   'feat-goals.bundle.js': [
-    'js/34-practice-goals-core.js',
     'js/34-practice-goals-ui.js',
   ],
   'feat-drill.bundle.js': [

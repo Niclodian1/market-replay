@@ -1702,7 +1702,7 @@
           <input class="qb-input" id="ibNote" style="flex:1;min-width:220px" value="${esc(meta.text || '')}" placeholder="一句话教训（会作为参考答案），可留空">
         </div>
         <div class="qb-row qb-between" style="margin-top:12px">
-          <div class="qb-row"><button type="button" class="qb-btn" id="ibPreview">📊 主图预览 <span class="qbs-kbd">Space</span></button><span class="qb-dim">原备注：${esc(c.note || '无')}</span></div>
+          <div class="qb-row"><button type="button" class="qb-btn" id="ibPreview">📊 主图预览 <span class="qbs-kbd">Space</span></button>${c.source === 'practice' && c.sessionId != null ? '<button type="button" class="qb-btn" id="ibBlindAudit" title="回到原图隐藏未来K线，逐点盲视重审本笔交易">🎯 图上盲视重审</button>' : ''}<span class="qb-dim">原备注：${esc(c.note || '无')}</span></div>
           <div class="qb-row">
             ${statusOf(c) === 'skipped' ? '<button type="button" class="qb-btn" id="ibRestore">退回待处理</button>' : '<button type="button" class="qb-btn" id="ibSkip">跳过 <span class="qbs-kbd">S</span></button>'}
             <button type="button" class="qb-btn ok" id="ibOk">✓ 收入 <span class="qbs-kbd">A</span></button>
@@ -1745,6 +1745,21 @@
       }
     });
     document.getElementById('ibPreview').onclick = () => launchMainReplay(c);
+    document.getElementById('ibBlindAudit')?.addEventListener('click', async () => {
+      const ps = typeof PracticeStore !== 'undefined' ? PracticeStore : root.PracticeStore;
+      if (!ps) return;
+      const full = typeof ps.getFull === 'function'
+        ? ((await ps.getFull(c.sessionId)) || ps.list(true).find(s => String(s?.id) === String(c.sessionId)))
+        : ps.list(true).find(s => String(s?.id) === String(c.sessionId));
+      if (!full) { root.showToast?.('未找到原练习局记录', 'warn', 2000); return; }
+      closeStudio();
+      if (full.mode === 'crypto_intraday') {
+        if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, { openAudit: true, auditPosKey: c.posKey || null });
+        else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null }));
+      } else {
+        root.openMainReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null });
+      }
+    });
     document.getElementById('ibOk').onclick = () => inboxApprove(c);
     document.getElementById('ibSkip')?.addEventListener('click', () => inboxSkip(c));
     document.getElementById('ibRestore')?.addEventListener('click', () => { progress.curation[c.id] = 'pending'; saveProgress(); renderInbox(); });
@@ -2598,11 +2613,164 @@
     return item;
   }
 
+  function _toTupleBars(bars, anchorStart, anchorEnd) {
+    if (!Array.isArray(bars) || !bars.length) return [];
+    const tuples = [];
+    for (const b of bars) {
+      if (Array.isArray(b) && b.length >= 5) {
+        tuples.push([Number(b[0]), Number(b[1]), Number(b[2]), Number(b[3]), Number(b[4]), Number(b[5] || 0)]);
+      } else if (b && Number.isFinite(Number(b.time))) {
+        tuples.push([Number(b.time), Number(b.open), Number(b.high), Number(b.low), Number(b.close), Number(b.volume || 0)]);
+      }
+    }
+    if (!tuples.length) return [];
+    if (!Number.isFinite(anchorStart)) return tuples.slice(-180);
+    let i0 = 0;
+    for (let i = 0; i < tuples.length; i++) {
+      if (tuples[i][0] <= anchorStart) i0 = i;
+      else break;
+    }
+    let i1 = i0;
+    const endRef = Number.isFinite(anchorEnd) ? anchorEnd : anchorStart;
+    for (let i = i0; i < tuples.length; i++) {
+      if (tuples[i][0] <= endRef) i1 = i;
+      else break;
+    }
+    const lo = Math.max(0, i0 - 80);
+    const hi = Math.min(tuples.length, i1 + 50);
+    return tuples.slice(lo, hi);
+  }
+
+  function _snapToBarTs(tuples, rawTs) {
+    const t = Math.round(Number(rawTs) || 0);
+    if (!Array.isArray(tuples) || !tuples.length) return t;
+    let best = tuples[0][0];
+    let bestDiff = Math.abs(best - t);
+    for (let i = 1; i < tuples.length; i++) {
+      const bt = tuples[i][0];
+      const d = Math.abs(bt - t);
+      if (d < bestDiff) { bestDiff = d; best = bt; }
+      if (bt > t && d > bestDiff) break;
+    }
+    return Math.round(best);
+  }
+
+  async function approveFromAudit(session, tl, audit, diag, bars) {
+    if (!session || !tl) return { ok: false, error: 'missing timeline' };
+    await syncStore();
+    const sym = String(tl.sym || session.sym || 'BTC').split('+')[0].toUpperCase();
+    const tf = tl.tf || session.tf || '1H';
+    const dir = tl.side === '空' ? -1 : 1;
+    const barTuples = _toTupleBars(bars, tl.entryTs, tl.exitTs);
+    const openedRaw = _snapToBarTs(barTuples, tl.entryTs);
+    const closedRaw = _snapToBarTs(barTuples, tl.exitTs || tl.entryTs);
+    const opened = Math.min(openedRaw, closedRaw);
+    const closed = Math.max(openedRaw, closedRaw);
+    const clampT = ts => Math.max(opened, Math.min(closed, _snapToBarTs(barTuples, ts)));
+    const legs = [];
+    for (const e of (tl.entryLegs || [])) {
+      const px = Number(e.price);
+      if (Number.isFinite(e.ts) && px > 0) {
+        legs.push({ t: clampT(e.ts), price: px, role: e.isAdd ? '加' : '开' });
+      }
+    }
+    if (!legs.length && Number.isFinite(opened) && Number(tl.avgEntry) > 0) {
+      legs.push({ t: opened, price: Number(tl.avgEntry), role: '开' });
+    }
+    for (const x of (tl.exitLegs || [])) {
+      const px = Number(x.price);
+      if (Number.isFinite(x.ts) && px > 0) {
+        legs.push({ t: clampT(x.ts), price: px, role: x.partial ? '减' : '平' });
+      }
+    }
+    const qId = audit?.quadrant || diag?.recommendedQuadrant || '';
+    const quadLbl = {
+      gg: '教科书好单',
+      gb: '好决策坏运气',
+      wr: '毒药单（警惕）',
+      bb: '典型错题',
+    }[qId] || '高价值复盘';
+    const noteParts = [];
+    if (audit?.lesson) noteParts.push(audit.lesson);
+    if (diag?.suggestedAnswerText) noteParts.push(diag.suggestedAnswerText);
+    const stopVal = Number(tl.initialStop ?? tl.finalStop);
+    const payload = {
+      id: `pr-audit-${session.id || Date.now()}-${String(tl.posKey || tl.pid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28)}`,
+      source: 'practice',
+      sessionId: session.id ?? null,
+      posKey: tl.posKey || '',
+      sym,
+      tf,
+      dir,
+      opened,
+      closed,
+      avg: Number(tl.avgEntry),
+      exit: Number(tl.exitPrice || tl.avgEntry),
+      stop: Number.isFinite(stopVal) && stopVal > 0 ? stopVal : null,
+      pnl: Number(tl.pnlU) || 0,
+      legs,
+      bars: barTuples,
+      entryTags: Array.isArray(tl.entryTags) ? tl.entryTags.slice() : [],
+      exitTags: Array.isArray(tl.exitTags) ? tl.exitTags.slice() : [],
+      reviewNote: noteParts.join(' · ') || tl.reviewNote || '',
+      note: `[${quadLbl}] ${noteParts.join(' · ') || '盲视重审收录'}`.trim(),
+      flagged: qId === 'bb' || qId === 'wr',
+    };
+    const item = await importExternalCase(payload);
+    setNote(item.id, {
+      tag: quadLbl,
+      text: noteParts.join(' · ') || noteOf(item)?.text || '',
+    });
+    const qs = questionsOf(item);
+    return { ok: true, id: item.id, qCount: qs.length || 1 };
+  }
+
+  async function importMissedSpot(session, spot, bars) {
+    if (!session || !spot || !Number.isFinite(Number(spot.ts))) return { ok: false, error: 'missing spot' };
+    await syncStore();
+    const sym = String(spot.sym || session.sym || 'BTC').split('+')[0].toUpperCase();
+    const tf = spot.tf || session.tf || '1H';
+    const dir = spot.side === '空' ? -1 : 1;
+    const barTuples = _toTupleBars(bars, spot.ts, spot.ts);
+    const spotTs = _snapToBarTs(barTuples, spot.ts);
+    const spotPx = Number(spot.price);
+    if (!(spotPx > 0)) return { ok: false, error: '无效价格' };
+    const kindLbl = spot.kind === 'good_skip' ? '精彩忍手' : '踏空漏单';
+    const payload = {
+      id: `pr-spot-${session.id || Date.now()}-${String(spot.id || spotTs).replace(/[^a-zA-Z0-9_-]/g, '')}`,
+      source: 'practice',
+      sessionId: session.id ?? null,
+      replaySpot: true,
+      sym,
+      tf,
+      dir,
+      opened: spotTs,
+      closed: spotTs,
+      avg: spotPx,
+      exit: spotPx,
+      stop: null,
+      pnl: 0,
+      legs: [{ t: spotTs, price: spotPx, role: spot.kind === 'good_skip' ? '忍手' : '漏单' }],
+      bars: barTuples,
+      entryTags: [],
+      exitTags: [],
+      reviewNote: spot.note || '',
+      note: `[${kindLbl}] ${spot.note || `${sym} ${tf} ${spot.side}机会点`}`,
+      flagged: spot.kind !== 'good_skip',
+    };
+    const item = await importExternalCase(payload);
+    setNote(item.id, {
+      tag: kindLbl,
+      text: spot.note || `${kindLbl}（${spot.side} · ${spotPx}）`,
+    });
+    return { ok: true, id: item.id };
+  }
+
   root.QBankUI = {
     setup: () => { ensureStyles(); return renderSideTab(); },
     renderSideTab, openStudio, closeStudio, openRag, curateSession, openReplayCaptureModal,
     startBankDrill, startTraining, launchMainPractice, launchMainReplay,
     recordMainTrainerRun, gradeQuestion, hasNextInQueue, nextInQueue, syncStore,
-    importExternalCase, openInboxRetag,
+    importExternalCase, openInboxRetag, approveFromAudit, importMissedSpot,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

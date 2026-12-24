@@ -327,16 +327,18 @@
     { id: 'exec:strict', facet: 'exec', label: '严格执行', aliases: ['严格执行', '纪律执行'], source: 'manual', tier: 'review', tone: 'teal', desc: '完全按开仓计划止盈或止损' },
     { id: 'exec:early_tp', facet: 'exec', label: '提前止盈', aliases: ['提前止盈'], source: 'manual', tier: 'review', tone: 'amber', desc: '未到目标位主动止盈离场' },
     { id: 'exec:early_sl', facet: 'exec', label: '提前止损', aliases: ['提前止损', '提前砍仓'], source: 'manual', tier: 'review', tone: 'rose', desc: '未触及计划止损提前砍仓' },
-    { id: 'exec:cant_hold', facet: 'exec', label: '拿不住', aliases: ['拿不住', '拿不住早平'], source: 'manual', tier: 'review', tone: 'amber', desc: '持仓中途心态波动过早离场' },
+    { id: 'exec:cant_hold', facet: 'exec', label: '拿不住', aliases: ['拿不住', '拿不住早平', '拿不住卖飞'], source: 'manual', tier: 'review', tone: 'amber', desc: '持仓中途心态波动过早离场' },
     { id: 'exec:carry_loss', facet: 'exec', label: '扛单', aliases: ['扛单', '逆势扛单', '情绪化违纪离场/扛单'], source: 'manual', tier: 'review', tone: 'rose', desc: '未按纪律止损、逆势硬扛' },
-    { id: 'exec:fomo', facet: 'exec', label: '情绪追单', aliases: ['情绪追单', 'FOMO追高', '抢跑'], source: 'manual', tier: 'review', tone: 'rose', desc: 'FOMO 追高杀跌或未等信号成熟抢跑' },
+    { id: 'exec:fomo', facet: 'exec', label: '情绪追单', aliases: ['情绪追单', 'FOMO追高', '抢跑', '情绪追单/抢跑'], source: 'manual', tier: 'review', tone: 'rose', desc: 'FOMO 追高杀跌或未等信号成熟抢跑' },
     { id: 'exec:revenge', facet: 'exec', label: '报复反手', aliases: ['报复反手', '心急反手'], source: 'manual', tier: 'review', tone: 'rose', desc: '亏损/回吐后情绪化立刻反手' },
     { id: 'exec:falsified', facet: 'exec', label: '逻辑证伪离场', aliases: ['逻辑证伪', '逻辑证伪离场'], source: 'manual', tier: 'review', tone: 'cyan', desc: '开仓逻辑被盘面证伪后主动离场' },
-    { id: 'exec:entry_precise', facet: 'exec', label: '买点完美', aliases: ['买点完美'], source: 'manual', tier: 'review', tone: 'teal', desc: '入场位置与时机把握极佳' },
+    { id: 'exec:entry_precise', facet: 'exec', label: '买点完美', aliases: ['买点完美', '结构清晰'], source: 'manual', tier: 'review', tone: 'teal', desc: '入场位置与时机把握极佳' },
+    { id: 'exec:stop_tight', facet: 'exec', label: '止损放太紧', aliases: ['止损太紧', '止损放太紧', '放进噪音区被扫'], source: 'manual', tier: 'review', tone: 'amber', desc: '止损位未给足呼吸空间被毛刺扫出' },
+    { id: 'exec:be_early', facet: 'exec', label: '保本推太早', aliases: ['保本推太早', '过早推保本'], source: 'manual', tier: 'review', tone: 'amber', desc: '未脱离成本区过早推保本被震出' },
 
     // ---- pm (position management, NON-causal) ----
-    { id: 'pm:add_good', facet: 'pm', label: '加仓成功', aliases: ['加仓成功'], source: 'auto', tier: 'auto', tone: 'emerald', desc: '浮盈加仓放大了最终收益' },
-    { id: 'pm:add_bad', facet: 'pm', label: '加仓拖累', aliases: ['加仓拖累'], source: 'auto', tier: 'auto', tone: 'amber', desc: '加仓拉高成本或放大回撤' },
+    { id: 'pm:add_good', facet: 'pm', label: '加仓成功', aliases: ['加仓成功', '滚仓节奏好'], source: 'auto', tier: 'auto', tone: 'emerald', desc: '浮盈加仓放大了最终收益' },
+    { id: 'pm:add_bad', facet: 'pm', label: '加仓拖累', aliases: ['加仓拖累', '追高拉高成本', '未推保本就加仓', '逆势摊平'], source: 'auto', tier: 'auto', tone: 'amber', desc: '加仓拉高成本或放大回撤' },
     { id: 'pm:pyramid', facet: 'pm', label: '滚仓加仓', aliases: ['滚仓加仓', '浮盈加仓'], source: 'manual', tier: 'review', tone: 'blue' },
 
     // ---- rule (auto discipline flags, NON-causal) ----
@@ -351,11 +353,27 @@
     { id: 'judg:wl', facet: 'judg', label: '错单(逻辑错+亏)', aliases: ['wl', '逻辑错 + 亏钱', '错单', '认知/违纪错单'], source: 'manual', tier: 'review', tone: 'rose' },
     { id: 'judg:wr', facet: 'judg', label: '毒药单(逻辑错+赚)', aliases: ['wr', '逻辑错 + 赚钱', '毒药单', '☠️ 高危毒药单', '高危毒药单'], source: 'manual', tier: 'review', tone: 'amber' },
 
-    // ---- value (unified sample value merging 4 legacy systems) ----
-    { id: 'value:core', facet: 'value', label: '★ 核心样本', aliases: ['star', '★ 核心样本', '核心样本', '高价值复盘', '典型好机会', '典型行情', '精选练习', '值得复盘'], source: 'manual', tier: 'review', tone: 'blue', desc: '高质量典型样本，检索优先展示' },
-    { id: 'value:normal', facet: 'value', label: '☆ 普通样本', aliases: ['normal', '☆ 普通样本', '普通样本'], source: 'manual', tier: 'review', tone: 'slate' },
-    { id: 'value:noise', facet: 'value', label: '✕ 噪音单', aliases: ['noise', '✕ 噪音/运气', '噪音单', '噪音/运气'], source: 'manual', tier: 'review', tone: 'slate', desc: '形态模棱两可的边缘/运气交易，检索降权' },
-    { id: 'value:mistake', facet: 'value', label: '⚑ 错题样本', aliases: ['错题', '错题局', '经典错题', '典型错误'], source: 'manual', tier: 'review', tone: 'rose', desc: '典型误判或违纪错题，重点警戒复盘' },
+    // ---- value (unified sample value merging 4 legacy systems + 200-bar drill tiers) ----
+    { id: 'value:core', facet: 'value', label: '★ 核心样本', aliases: ['star', '★ 核心样本', '核心样本', '高价值复盘', '典型好机会', '典型行情', '精选练习', '值得复盘', '必刷精选', '⭐ 必刷精选'], source: 'manual', tier: 'review', tone: 'blue', desc: '高质量典型样本，检索与二刷优先展示' },
+    { id: 'value:normal', facet: 'value', label: '☆ 普通样本', aliases: ['normal', '☆ 普通样本', '普通样本', '常规样本'], source: 'manual', tier: 'review', tone: 'slate' },
+    { id: 'value:noise', facet: 'value', label: '✕ 噪音单', aliases: ['noise', '✕ 噪音/运气', '噪音单', '噪音/运气', '噪音行情', '垃圾行情'], source: 'manual', tier: 'review', tone: 'slate', desc: '形态模棱两可或死水噪音样本，检索与二刷降权' },
+    { id: 'value:mistake', facet: 'value', label: '⚑ 错题样本', aliases: ['错题', '错题局', '经典错题', '典型错误', '错题警示', '⚑ 错题警示'], source: 'manual', tier: 'review', tone: 'rose', desc: '典型误判或违纪错题，重点警戒二刷复盘' },
+
+    // ---- 200-bar drill structure & training focus (strictly NON-causal, tier: review) ----
+    { id: 'rg.post:smooth_trend', facet: 'rg.post', label: '顺滑单边', aliases: ['顺滑单边', '流畅趋势'], source: 'manual', scope: 'drill', tier: 'review', tone: 'emerald', desc: '结构干净、均线发散、回踩给标准顺势机会' },
+    { id: 'rg.post:fakeout_sweep', facet: 'rg.post', label: '假突破洗盘', aliases: ['假突破洗盘', '假突破/扫损', '扫流动性洗盘'], source: 'manual', scope: 'drill', tier: 'review', tone: 'violet', desc: '上下插针扫流动性后走真方向，考验识别陷阱能力' },
+    { id: 'rg.post:squeeze_break', facet: 'rg.post', label: '收敛蓄势爆发', aliases: ['收敛蓄势爆发', '收敛蓄势/突破', '压缩爆发'], source: 'manual', scope: 'drill', tier: 'review', tone: 'blue', desc: '窄幅箱体或均线粘合末端放量启动' },
+    { id: 'rg.post:whipsaw_chop', facet: 'rg.post', label: '宽幅拉锯绞肉', aliases: ['宽幅拉锯绞肉', '宽幅拉锯/绞肉机', '无序拉锯'], source: 'manual', scope: 'drill', tier: 'review', tone: 'rose', desc: '无序来回打脸，考验识别边界与空仓忍手' },
+    { id: 'rg.post:spike_vrev', facet: 'rg.post', label: '急拉急砸插针', aliases: ['急拉急砸插针', '急拉急砸/画门插针', '画门V反'], source: 'manual', scope: 'drill', tier: 'review', tone: 'amber', desc: '消息面脉冲、画门或 V 反极端波动，考验风控' },
+    { id: 'rg.post:step_pullback', facet: 'rg.post', label: '阶梯回踩滚仓', aliases: ['阶梯回踩滚仓', '阶梯回踩/滚仓机会', '多次二三买'], source: 'manual', scope: 'drill', tier: 'review', tone: 'teal', desc: '趋势中给出多次教科书式回踩买点与加仓窗口' },
+    { id: 'rg.post:key_level', facet: 'rg.post', label: '关键位博弈', aliases: ['关键位博弈', '关键位反复测试'], source: 'manual', scope: 'drill', tier: 'review', tone: 'cyan', desc: '前高/前低/箱体上下沿或大级别均线反复测试' },
+    { id: 'rg.post:weekend_grind', facet: 'rg.post', label: '周末磨盘弱流', aliases: ['周末磨盘弱流', '周末磨盘/弱流动', '低波磨盘'], source: 'manual', scope: 'drill', tier: 'review', tone: 'slate', desc: '低波动横盘/周末低流动性磨损行情' },
+    { id: 'value:focus_entry', facet: 'value', label: '练入场识别', aliases: ['练入场识别'], source: 'manual', scope: 'drill', tier: 'review', tone: 'blue', desc: '重点训练买点信号辨识与止损定位' },
+    { id: 'value:focus_fakeout', facet: 'value', label: '练防假突破', aliases: ['练防假突破'], source: 'manual', scope: 'drill', tier: 'review', tone: 'violet', desc: '重点训练识破扫流动性假突破与等待确认' },
+    { id: 'value:focus_hold', facet: 'value', label: '练持仓拿住', aliases: ['练持仓拿住'], source: 'manual', scope: 'drill', tier: 'review', tone: 'emerald', desc: '重点训练趋势持仓定力、不被小回撤洗出' },
+    { id: 'value:focus_pyramid', facet: 'value', label: '练浮盈加仓', aliases: ['练浮盈加仓'], source: 'manual', scope: 'drill', tier: 'review', tone: 'teal', desc: '重点训练顺势回踩滚仓与保护成本' },
+    { id: 'value:focus_exit', facet: 'value', label: '练逃顶止盈', aliases: ['练逃顶止盈'], source: 'manual', scope: 'drill', tier: 'review', tone: 'amber', desc: '重点训练分批止盈与趋势转弱兑现' },
+    { id: 'value:focus_sit', facet: 'value', label: '练空仓忍手', aliases: ['练空仓忍手'], source: 'manual', scope: 'drill', tier: 'review', tone: 'slate', desc: '重点训练垃圾/绞肉行情中克制开仓冲动' },
 
     // ---- skip (annotation / wait / skip rejection reasons) ----
     { id: 'skip:weak_trigger', facet: 'skip', label: '力度不足', aliases: ['力度不够', '力度不足', '区域成立，触发不足', '区域成立但触发不足', '不是有效突破', '阴线突破', '插针'], source: 'manual', tier: 'review', tone: 'amber' },

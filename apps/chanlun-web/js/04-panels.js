@@ -337,6 +337,7 @@ function refreshAll(opts = {}){
     refreshPanels();
   }
   if (typeof window.syncWeeklySplitChart === 'function' && !opts.light) window.syncWeeklySplitChart();
+  if (typeof window.refreshMainTradeVisuals === 'function') window.refreshMainTradeVisuals();
   // 练习视口锁定: 任何刷新(fitContent/切视图/步进)后都把可视范围拉回锁定窗口(trainerStep 内部已同步调用一次 lockViewport，避免同帧双调用)
   if (trLocked() && !opts.fromTrainerStep) requestAnimationFrame(lockViewport);
 }

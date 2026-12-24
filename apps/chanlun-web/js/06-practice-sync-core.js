@@ -253,6 +253,15 @@
     if (rTrades > lTrades) return { winner: remote, source: 'remote' };
     if (lTrades > rTrades) return { winner: local, source: 'local' };
     if (remote.flag && !local.flag) return { winner: remote, source: 'remote' };
+    const reviewRichness = s =>
+      (s?.drillEval?.valueTier ? 2 : 0) +
+      (s?.drillEval?.structTags?.length || 0) +
+      (s?.tradeAudits ? Object.keys(s.tradeAudits).length * 3 : 0) +
+      (s?.missedSpots?.length || 0) +
+      (s?.regimeTag ? 1 : 0);
+    const lRich = reviewRichness(local);
+    const rRich = reviewRichness(remote);
+    if (rRich > lRich) return { winner: remote, source: 'remote' };
     return { winner: local, source: 'local' };
   }
 

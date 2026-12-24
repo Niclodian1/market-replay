@@ -554,6 +554,7 @@
     const sig = structSignature(adapter, posList, closedList);
     if (!force && sig === ST.lastStructSig && rootEl.firstElementChild) {
       patchLiveMetrics(acct, posList);
+      if (!isMobile()) applyDesktopPosition();
       return;
     }
     ST.lastStructSig = sig;

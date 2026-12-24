@@ -803,6 +803,7 @@ function qoTopModalOpen(){
     window.isTrainerConfigOpen?.() ||
     window.isTagStudioOpen?.() ||
     window.isPostTradeTagOpen?.() ||
+    window.isReviewAuditOpen?.() ||
     window.isDrillEntryOpen?.() ||
     window.isTraderReplayOpen?.() ||
     window.isCryptoDrillOpen?.() ||

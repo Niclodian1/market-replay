@@ -1451,7 +1451,7 @@ function setupJournal(){
     const lsRoot = document.getElementById('logicStudioRoot');
     if (lsRoot && !lsRoot.hidden) return;
     if (window.isTopModalBlocking?.({ includeOverlays: true })
-      || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
+      || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isReviewAuditOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
       || window.isEquityCurveModalOpen?.() || window.isCryptoDrillOpen?.() || window.isCoverageAtlasOpen?.() || window.isReviewCalendarOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
@@ -1815,6 +1815,7 @@ let _posDragSuppressClickUntil = 0;
 // 点击命中检测: 视口 y 与各持仓入场/止损线的像素距离 <7px 视为点击该线；历史镜像打开且处于普通看图时点击 K 线钉住 T0
 chart.subscribeClick(param => {
   if (Date.now() < _posDragSuppressClickUntil) return;
+  if (window._mainSpotPickActive) return;
   if (prChartPicking()) return;
   if (typeof qoIsOpen === 'function' && qoIsOpen()) return;   // 快速下单条打开时, 点图 = 设止损
   if (window.MirrorDrawer?.isOpen?.() && !inReplay() && !(typeof TR !== 'undefined' && TR.active) && param?.time != null){

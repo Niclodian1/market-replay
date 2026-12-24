@@ -70,10 +70,14 @@
   };
 
   function defaultGroupFor(phase) {
-    return phase === 'exit' ? '主观执行' : '自定义';
+    if (phase === 'exit') return '主观执行';
+    if (phase === 'drill') return '行情结构';
+    return '自定义';
   }
   function defaultToneFor(phase) {
-    return phase === 'exit' ? 'amber' : 'blue';
+    if (phase === 'exit') return 'amber';
+    if (phase === 'drill') return 'violet';
+    return 'blue';
   }
 
   function resetCreateDraft(phase) {
@@ -147,11 +151,11 @@
   function openTagStudio(opts = {}) {
     if (opts && typeof opts === 'object') {
       if (opts.tab === 'manage' || opts.tab === 'stats') ST.tab = opts.tab;
-      if (opts.phase === 'entry' || opts.phase === 'exit' || opts.phase === 'all') {
+      if (opts.phase === 'entry' || opts.phase === 'exit' || opts.phase === 'drill' || opts.phase === 'all') {
         if (ST.tab === 'manage' && opts.phase !== 'all') {
           ST.managePhase = opts.phase;
           resetCreateDraft(opts.phase);
-        } else {
+        } else if (opts.phase !== 'drill') {
           ST.filters.phase = opts.phase;
         }
       }
@@ -651,31 +655,58 @@
       .filter(it => it.phase === phase)
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const items = ST.manageTier === 'all'
+    const items = (phase === 'drill' || ST.manageTier === 'all')
       ? phaseItems
       : phaseItems.filter(it => (it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'))) === ST.manageTier);
 
     const entryCnt = catalog.items.filter(it => it.phase === 'entry').length;
     const exitCnt = catalog.items.filter(it => it.phase === 'exit').length;
+    const drillCnt = catalog.items.filter(it => it.phase === 'drill').length;
     const cd = ST.createDraft;
     const useNewGrp = cd.group === '__new__';
 
-    // 按 3 层结构（Setup 决策 / 复盘定性 / 自动指纹）汇总分组展示
-    const byTier = new Map([
-      ['setup', { title: 'Setup 决策层（开仓位置与触发 · 参与检索匹配）', items: [] }],
-      ['review', { title: '复盘定性层（主观执行与价值 · 仅统计不参与形态打分）', items: [] }],
-      ['auto', { title: '✦ 自动指纹层（客观路径/离场 · 系统自动生效免手打）', items: [] }],
-    ]);
+    // 统计 200 根行情标签在历史会话中的使用局数
+    const drillUsageById = Object.create(null);
+    if (phase === 'drill' && typeof PracticeStore !== 'undefined' && typeof PracticeStore.list === 'function') {
+      const sessions = PracticeStore.list() || [];
+      for (const s of sessions) {
+        const ev = s?.drillEval;
+        if (!ev) continue;
+        const used = [...(ev.structTags || []), ...(ev.focusTags || [])];
+        for (const token of used) {
+          const hit = catalog.items.find(it => it.phase === 'drill' && (it.id === token || it.id === `drill:${token}` || it.label === token));
+          if (hit) drillUsageById[hit.id] = (drillUsageById[hit.id] || 0) + 1;
+        }
+      }
+    }
+
+    // 200根行情标签按分组（行情结构 / 训练焦点 / 自定义）展示；开平仓标签按 3 层规范结构展示
+    const byTier = phase === 'drill'
+      ? new Map([
+          ['行情结构', { title: '行情结构特征（描述这 200 根走势特征与博弈难度 · 可自由删减）', items: [] }],
+          ['训练焦点', { title: '训练焦点（标注本题最适合打磨的交易肌肉 · 可自由删减）', items: [] }],
+        ])
+      : new Map([
+          ['setup', { title: 'Setup 决策层（开仓位置与触发 · 参与检索匹配）', items: [] }],
+          ['review', { title: '复盘定性层（主观执行与价值 · 仅统计不参与形态打分）', items: [] }],
+          ['auto', { title: '✦ 自动指纹层（客观路径/离场 · 系统自动生效免手打）', items: [] }],
+        ]);
     for (const it of items) {
-      const t = it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'));
-      if (!byTier.has(t)) byTier.set(t, { title: t, items: [] });
-      byTier.get(t).items.push(it);
+      if (phase === 'drill') {
+        const gk = it.group || (it.drillKind === 'focus' ? '训练焦点' : '行情结构');
+        if (!byTier.has(gk)) byTier.set(gk, { title: `${gk}（自定义 200 根行情分组）`, items: [] });
+        byTier.get(gk).items.push(it);
+      } else {
+        const t = it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'));
+        if (!byTier.has(t)) byTier.set(t, { title: t, items: [] });
+        byTier.get(t).items.push(it);
+      }
     }
 
     const orphans = usage.orphans.filter(o => o.phase === phase);
-    const uncategorized = c.listUncategorizedCustomTags ? c.listUncategorizedCustomTags(allPos, catalog) : [];
+    const uncategorized = phase === 'drill' ? [] : (c.listUncategorizedCustomTags ? c.listUncategorizedCustomTags(allPos, catalog) : []);
     const customAliasMap = reg?.getCustomAliasMap?.() || {};
-    const customAliasEntries = Object.entries(customAliasMap);
+    const customAliasEntries = phase === 'drill' ? [] : Object.entries(customAliasMap);
 
     const tierCounts = reg ? {
       setup: reg.listByTier('setup').length,
@@ -689,13 +720,14 @@
           <div class="seg">
             <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前标签 · Setup (${entryCnt})</button>
             <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后标签 · 执行与复盘 (${exitCnt})</button>
+            <button type="button" class="${phase === 'drill' ? 'active' : ''}" data-ts="m-phase" data-val="drill">200根行情标签 (${drillCnt})</button>
           </div>
-          <div class="seg" title="按 3 层规范体系过滤">
+          ${phase !== 'drill' ? `<div class="seg" title="按 3 层规范体系过滤">
             <button type="button" class="${ST.manageTier === 'all' ? 'active' : ''}" data-ts="m-tier" data-val="all">全层级</button>
             <button type="button" class="${ST.manageTier === 'setup' ? 'active' : ''}" data-ts="m-tier" data-val="setup">Setup (${tierCounts.setup})</button>
             <button type="button" class="${ST.manageTier === 'auto' ? 'active' : ''}" data-ts="m-tier" data-val="auto">✦ 自动 (${tierCounts.auto})</button>
             <button type="button" class="${ST.manageTier === 'review' ? 'active' : ''}" data-ts="m-tier" data-val="review">复盘 (${tierCounts.review})</button>
-          </div>
+          </div>` : ''}
           <div class="tagst-m-tools">
             <button type="button" class="btn btn-outline tagst-mini" data-ts="restore-def" title="仅补回缺失的默认预设标签，不会删除你的自定义标签">↺ 恢复默认预设</button>
             <button type="button" class="btn btn-outline tagst-mini" data-ts="exp-cat">导出配置</button>
@@ -704,7 +736,7 @@
         </div>
 
         <div class="tagst-create-card">
-          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : '平仓后 (主观复盘)'}标签</div>
+          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : (phase === 'drill' ? '200根行情 (结构/训练焦点)' : '平仓后 (主观复盘)')}标签</div>
           <div class="tagst-cc-grid">
             <input id="tagstNewLabel" class="tagst-inp" maxlength="${c.MAX_LABEL_LEN}" value="${esc(cd.label)}" placeholder="标签名称（必填，≤${c.MAX_LABEL_LEN}字）">
             <select id="tagstNewGroup" class="tagst-sel" data-ts-ch="newGroupSel">
@@ -769,7 +801,8 @@
               <div class="tagst-mg-head"><b>${esc(block.title)}</b><span class="tnum">${list.length}</span></div>
               <div class="tagst-mg-list">
                 ${list.map((it, idx) => {
-                  const cnt = usage.byId[it.id] || 0;
+                  const cnt = phase === 'drill' ? (drillUsageById[it.id] || 0) : (usage.byId[it.id] || 0);
+                  const unitLbl = phase === 'drill' ? '局' : '笔';
                   if (ST.editingId === it.id && ST.editDraft) {
                     const ed = ST.editDraft;
                     const edNewGrp = ed.group === '__new__';
@@ -785,7 +818,7 @@
                         ${renderTonePicker('ed-tone', ed.tone)}
                       </div>
                       <div class="tagst-mi-edit-foot">
-                        <span class="tagst-muted">改名后自动保留旧名别名映射，历史 ${cnt} 笔存档无损兼容、不原地改写</span>
+                        <span class="tagst-muted">改名后自动保留旧名别名映射，历史 ${cnt} ${unitLbl}存档无损兼容、不原地改写</span>
                         ${ed.error ? `<span class="tagst-err">${esc(ed.error)}</span>` : ''}
                         <span class="tagst-pos-spacer"></span>
                         <button type="button" class="btn tagst-mini" data-ts="ed-cancel">取消</button>
@@ -795,7 +828,7 @@
                   }
                   if (ST.deletingId === it.id) {
                     return `<div class="tagst-mi is-deleting">
-                      <div class="tagst-del-msg">确认从目录隐藏/删除标签 <b>「${esc(it.label)}」</b>？（历史 ${cnt} 笔交易原文字将完整保留，不破坏历史存档）${it.builtin ? ' 内置标签可随时通过「恢复默认预设」找回。' : ''}</div>
+                      <div class="tagst-del-msg">确认从目录隐藏/删除标签 <b>「${esc(it.label)}」</b>？（历史 ${cnt} ${unitLbl}记录原文字将完整保留，不破坏历史存档）${it.builtin ? ' 内置标签可随时通过「恢复默认预设」找回。' : ''}</div>
                       <div class="tagst-mi-edit-foot">
                         <span class="tagst-pos-spacer"></span>
                         <button type="button" class="btn tagst-mini" data-ts="del-cancel">取消</button>
@@ -810,7 +843,9 @@
                     ${it.maLevels ? '<span class="tagst-bi is-ma" title="支持 MA 级别属性">MA</span>' : ''}
                     ${it.desc ? `<span class="tagst-mi-desc" title="${esc(it.desc)}">${esc(it.desc)}</span>` : ''}
                     <span class="tagst-pos-spacer"></span>
-                    <button type="button" class="tagst-cnt-link tnum" data-ts="goto-tag" data-key="${esc(phase + ':' + it.label)}" title="查看该标签统计与单子">${cnt} 笔 ▸</button>
+                    ${phase === 'drill'
+                      ? `<span class="tagst-muted tnum" style="margin-right:6px">${cnt} 局</span>`
+                      : `<button type="button" class="tagst-cnt-link tnum" data-ts="goto-tag" data-key="${esc(phase + ':' + it.label)}" title="查看该标签统计与单子">${cnt} 笔 ▸</button>`}
                     <button type="button" class="btn tagst-ico-btn" data-ts="move-up" data-id="${esc(it.id)}"${idx === 0 ? ' disabled' : ''} title="上移">↑</button>
                     <button type="button" class="btn tagst-ico-btn" data-ts="move-dn" data-id="${esc(it.id)}"${idx === list.length - 1 ? ' disabled' : ''} title="下移">↓</button>
                     <button type="button" class="btn tagst-mini" data-ts="ed-start" data-id="${esc(it.id)}">编辑</button>
@@ -1027,7 +1062,8 @@
       return;
     }
     if (act === 'm-phase') {
-      ST.managePhase = el.dataset.val === 'entry' ? 'entry' : 'exit';
+      const v = el.dataset.val;
+      ST.managePhase = (v === 'entry' || v === 'drill') ? v : 'exit';
       ST.editingId = null; ST.deletingId = null;
       resetCreateDraft(ST.managePhase);
       renderFull();

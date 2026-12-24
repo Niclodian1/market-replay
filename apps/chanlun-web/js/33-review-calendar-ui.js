@@ -526,6 +526,20 @@
         const regimeHtml = (it.raw && it.mode !== 'manual' && root.PracticeGoals?.renderRegimeBadgeHtml)
           ? root.PracticeGoals.renderRegimeBadgeHtml(it.raw, { compact: true })
           : '';
+        const valHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderValueBadgeHtml)
+          ? root.ReviewAuditUI.renderValueBadgeHtml(it.raw, { compact: true })
+          : '';
+        const auditProgHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderAuditProgressBadgeHtml)
+          ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(it.raw)
+          : '';
+        const drillTagsHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderDrillTagsHtml)
+          ? root.ReviewAuditUI.renderDrillTagsHtml(it.raw, { max: 3 })
+          : '';
+        const evalNoteHtml = it.raw?.drillEval?.note
+          ? `<div class="rc-s-note">📝 ${esc(it.raw.drillEval.note)}</div>`
+          : '';
+        const canReplaySess = it.sessionId != null && it.raw && it.mode !== 'manual' && Number.isFinite(Number(it.raw.startTs));
+        const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0);
         return `
           <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${autoOpen && idx < 2 ? ' open' : ''}>
             <summary>
@@ -533,11 +547,14 @@
                 ${modeBadgeHtml(it.mode)}
                 <span class="rc-s-sym">${esc(it.symLabel)}</span>
                 <span class="rc-s-tf">${esc(it.tf)}</span>
+                ${valHtml}
                 ${regimeHtml}
                 ${scoreHtml}
-                ${it.flag ? '<span title="已标记错题">🚩</span>' : ''}
+                ${auditProgHtml}
+                ${!valHtml && it.flag ? '<span title="已标记错题">🚩</span>' : ''}
                 <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
               </div>
+              ${drillTagsHtml ? `<div class="rc-s-r2">${drillTagsHtml}</div>` : ''}
               <div class="rc-s-r2">
                 <span>${esc(it.hm || '—')}</span>
                 <span>· ${it.orders}笔${it.winRate != null ? ` (胜 ${it.winRate.toFixed(0)}%)` : ''}</span>
@@ -546,9 +563,12 @@
               </div>
             </summary>
             <div class="rc-sess-body">
+              ${evalNoteHtml}
               ${tradesHtml}
-              ${(hasCurve || canCurate) ? `
+              ${(hasCurve || canCurate || canAuditSess || canReplaySess) ? `
                 <div class="rc-sess-acts">
+                  ${canAuditSess ? `<button type="button" class="rc-act-btn is-audit" data-rc-audit="${esc(String(it.sessionId))}" title="回到原图隐藏未来K线，逐笔重审买卖点">🎯 盲视重审</button>` : ''}
+                  ${canReplaySess ? `<button type="button" class="rc-act-btn" data-rc-retry="${esc(String(it.sessionId))}" title="同区间隐藏答案二刷，揭晓后自动对照">🔄 二刷</button>` : ''}
                   ${hasCurve ? `<button type="button" class="rc-act-btn" data-rc-curve="${esc(it.id)}">📈 资金曲线</button>` : ''}
                   ${canCurate ? `<button type="button" class="rc-act-btn" data-rc-curate="${esc(String(it.sessionId))}">📥 核对入题库</button>` : ''}
                 </div>` : ''}
@@ -591,7 +611,7 @@
         <div class="rc-sess-list">${sessionsHtml}</div>`;
     }
 
-    // 未选中活跃日期 → 展示本月各品种聚合表现榜 + 本月 9 类行情表现统计
+    // 未选中活跃日期 → 展示本月各品种聚合表现榜 + 本月 9 类行情表现统计 + 三阶段决策失误画像
     const monthRawSessions = [];
     for (const w of (mv.weeks || [])) {
       for (const c of (w.days || [])) {
@@ -606,6 +626,11 @@
           symFilter: ST.symFilter,
           modeFilter: ST.modeFilter,
           title: '本月分行情统计',
+        })
+      : '';
+    const auditProfileHtml = root.ReviewAuditUI?.renderAuditProfileHtml
+      ? root.ReviewAuditUI.renderAuditProfileHtml(monthRawSessions, {
+          title: '本月决策一致性与失误画像',
         })
       : '';
 
@@ -637,7 +662,8 @@
       </div>
       <div class="rc-det-sec">本月分品种统计<span>列：品种 · 次数 · 胜率 · 局均盈亏</span></div>
       ${listHtml}
-      ${regimeStatsHtml}`;
+      ${regimeStatsHtml}
+      ${auditProfileHtml}`;
   }
 
   function render() {
@@ -945,6 +971,62 @@
           })),
         });
       }
+      return;
+    }
+
+    const auditBtn = t.closest('[data-rc-audit]');
+    if (auditBtn) {
+      const sid = Number(auditBtn.dataset.rcAudit);
+      if (!Number.isFinite(sid)) return;
+      const ps = getPracticeStore();
+      const launch = async () => {
+        const full = ps && typeof ps.getFull === 'function'
+          ? ((await ps.getFull(sid)) || readSessions().find(s => String(s?.id) === String(sid)))
+          : readSessions().find(s => String(s?.id) === String(sid));
+        if (!full) return;
+        closeReviewCalendar();
+        if (full.mode === 'crypto_intraday') {
+          if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, { openAudit: true });
+          else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true })).catch(() => {});
+        } else {
+          root.openMainReviewSession?.(full, { openAudit: true });
+        }
+      };
+      launch();
+      return;
+    }
+
+    const retryBtn = t.closest('[data-rc-retry]');
+    if (retryBtn) {
+      const sid = Number(retryBtn.dataset.rcRetry);
+      if (!Number.isFinite(sid)) return;
+      const ps = getPracticeStore();
+      const launch = async () => {
+        const full = ps && typeof ps.getFull === 'function'
+          ? ((await ps.getFull(sid)) || readSessions().find(s => String(s?.id) === String(sid)))
+          : readSessions().find(s => String(s?.id) === String(sid));
+        if (!full) return;
+        closeReviewCalendar();
+        if (full.mode === 'crypto_intraday') {
+          if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, { repractice: true });
+          else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, { repractice: true })).catch(() => {});
+        } else {
+          if (root.HomeHub?.isHome?.()) await root.HomeHub.enterWorkspace?.();
+          if (typeof root.enterTrainer === 'function') {
+            root.enterTrainer({
+              repeat: {
+                sym: full.sym,
+                tf: full.tf,
+                startTs: full.startTs,
+                steps: full.maxSteps || full.steps,
+                capital0: full.capital0 || full.capital,
+                id: full.id,
+              },
+            });
+          }
+        }
+      };
+      launch();
       return;
     }
 

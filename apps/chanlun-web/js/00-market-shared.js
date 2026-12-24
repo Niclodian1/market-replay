@@ -2515,6 +2515,488 @@
     createBandPrimitive: wkCreateBandPrimitive,
   });
 
+  // ==================== 高显眼 Canvas 交易买卖/加仓点与轨迹渲染原语（主图 + 加密复盘共用） ====================
+
+  function createTradeVisualPrimitive(chart, series, opts = {}) {
+    if (!chart || !series || typeof series.attachPrimitive !== 'function') return null;
+    const getState = typeof opts.getState === 'function' ? opts.getState : () => ({});
+    const mapTime = typeof opts.mapTime === 'function'
+      ? opts.mapTime
+      : (ts, clockEndSec) => (Number.isFinite(ts) ? ts : null);
+    let reqUpdate = null;
+    let hitBoxes = [];
+
+    function drawRoundRect(ctx, x, y, w, h, r) {
+      const rad = Math.min(r, w * 0.5, h * 0.5);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, rad);
+      } else {
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+    }
+
+    function fmtBadgeVal(tl) {
+      if (Number.isFinite(tl?.rFinal)) return `${tl.rFinal >= 0 ? '+' : ''}${tl.rFinal.toFixed(1)}R`;
+      const u = Number(tl?.pnlU);
+      if (!Number.isFinite(u)) return '';
+      const abs = Math.abs(u);
+      const s = abs >= 1000 ? `${(abs / 1000).toFixed(1)}k` : `${Math.round(abs)}`;
+      return `${u >= 0 ? '+' : '-'}${s}U`;
+    }
+
+    function resolveNodeX(timeScale, ts, clk, bars) {
+      const mapped = mapTime(ts, clk, bars);
+      if (mapped == null) return null;
+      const x = timeScale.timeToCoordinate(mapped);
+      return Number.isFinite(x) ? x : null;
+    }
+
+    function computePalette(light) {
+      return {
+        longBg: light ? '#047857' : '#059669',
+        longBorder: light ? '#065f46' : '#34d399',
+        shortBg: light ? '#be123c' : '#e11d48',
+        shortBorder: light ? '#9f1239' : '#fb7185',
+        addBg: light ? '#1d4ed8' : '#2563eb',
+        addBorder: light ? '#1e40af' : '#60a5fa',
+        partBg: light ? '#b45309' : '#d97706',
+        partBorder: light ? '#92400e' : '#fbbf24',
+        beBg: light ? '#0e7490' : '#0891b2',
+        beBorder: light ? '#155e75' : '#22d3ee',
+        winLine: light ? '#059669' : '#34d399',
+        lossLine: light ? '#e11d48' : '#fb7185',
+        halo: light ? 'rgba(255,255,255,0.92)' : 'rgba(11,16,24,0.92)',
+        stopLine: light ? 'rgba(225,29,72,0.72)' : 'rgba(251,113,133,0.78)',
+        stopFill: light ? 'rgba(225,29,72,0.08)' : 'rgba(244,63,94,0.12)',
+        bandFill: light ? 'rgba(37,99,235,0.06)' : 'rgba(59,130,246,0.09)',
+        bandEdge: light ? 'rgba(37,99,235,0.22)' : 'rgba(96,165,250,0.28)',
+        mfeBg: light ? '#fffbeb' : '#1e293b',
+        mfeBorder: light ? '#d97706' : '#fbbf24',
+        mfeTxt: light ? '#92400e' : '#fde68a',
+        missBg: light ? '#6d28d9' : '#7c3aed',
+        missBorder: light ? '#5b21b6' : '#c4b5fd',
+        skipBg: light ? '#0f766e' : '#0d9488',
+        skipBorder: light ? '#115e59' : '#5eead4',
+        beacon: light ? 'rgba(245,158,11,0.55)' : 'rgba(251,191,36,0.65)',
+        text: '#ffffff',
+      };
+    }
+
+    function isBeforeCutoff(ts, clk, cutoffSec) {
+      if (!Number.isFinite(cutoffSec)) return true;
+      if (Number.isFinite(clk)) return clk <= cutoffSec + 1;
+      if (Number.isFinite(ts)) return ts <= cutoffSec;
+      return true;
+    }
+
+    const bgRenderer = {
+      draw(target) {
+        const st = getState() || {};
+        const timelines = Array.isArray(st.timelines) ? st.timelines : [];
+        const focusedKey = st.focusedPosKey || null;
+        if (!timelines.length || !focusedKey) return;
+        const focusTl = timelines.find(t => t.posKey === focusedKey);
+        if (!focusTl) return;
+
+        const timeScale = chart.timeScale();
+        const bars = st.bars || null;
+        const cutoffSec = Number.isFinite(st.visibleEndSec) ? st.visibleEndSec : null;
+        const pal = computePalette(!!st.light);
+
+        target.useMediaCoordinateSpace(scope => {
+          const ctx = scope.context;
+          const W = scope.mediaSize.width;
+          const H = scope.mediaSize.height;
+          if (!(W > 0 && H > 0)) return;
+
+          const e0 = focusTl.entryLegs?.[0];
+          if (!e0 || !isBeforeCutoff(e0.ts, e0.clockEndSec, cutoffSec)) return;
+          const x0 = resolveNodeX(timeScale, e0.ts, e0.clockEndSec, bars);
+          const yEntry = series.priceToCoordinate(focusTl.entryPrice);
+          const lastEx = focusTl.exitLegs?.[focusTl.exitLegs.length - 1];
+          const showExit = lastEx && isBeforeCutoff(lastEx.ts, lastEx.clockEndSec, cutoffSec);
+          const x1 = showExit ? resolveNodeX(timeScale, lastEx.ts, lastEx.clockEndSec, bars) : null;
+
+          ctx.save();
+          // 1) 聚焦交易垂直光带
+          if (x0 != null && x1 != null && x1 >= x0) {
+            const left = Math.max(0, Math.min(x0, x1) - 6);
+            const right = Math.min(W, Math.max(x0, x1) + 6);
+            if (right > left) {
+              ctx.fillStyle = pal.bandFill;
+              ctx.fillRect(left, 0, right - left, H);
+              ctx.strokeStyle = pal.bandEdge;
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 4]);
+              ctx.beginPath();
+              ctx.moveTo(x0, 0); ctx.lineTo(x0, H);
+              ctx.moveTo(x1, 0); ctx.lineTo(x1, H);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          } else if (x0 != null) {
+            // 盲视重审中：单点垂直引导光柱
+            ctx.strokeStyle = pal.bandEdge;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(x0, 0); ctx.lineTo(x0, H);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          // 2) 初始 1R 止损风险带（聚焦单专属）
+          if (Number.isFinite(focusTl.initialStop) && focusTl.initialStop > 0 && yEntry != null && x0 != null) {
+            const yStop = series.priceToCoordinate(focusTl.initialStop);
+            if (yStop != null) {
+              const rx0 = Math.max(0, x0 - 4);
+              const rx1 = x1 != null ? Math.min(W, Math.max(x0 + 24, x1 + 4)) : Math.min(W, x0 + 110);
+              const top = Math.min(yEntry, yStop);
+              const height = Math.abs(yStop - yEntry);
+              if (rx1 > rx0 && height >= 1) {
+                ctx.fillStyle = pal.stopFill;
+                ctx.fillRect(rx0, top, rx1 - rx0, height);
+              }
+              ctx.strokeStyle = pal.stopLine;
+              ctx.lineWidth = 1.25;
+              ctx.setLineDash([5, 3]);
+              ctx.beginPath();
+              ctx.moveTo(rx0, yStop);
+              ctx.lineTo(rx1, yStop);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          }
+          ctx.restore();
+        });
+      },
+    };
+
+    const fgRenderer = {
+      draw(target) {
+        const st = getState() || {};
+        const timelines = Array.isArray(st.timelines) ? st.timelines : [];
+        const openPos = Array.isArray(st.openPositions) ? st.openPositions : [];
+        const missedSpots = Array.isArray(st.missedSpots) ? st.missedSpots : [];
+        if (!timelines.length && !openPos.length && !missedSpots.length) {
+          hitBoxes = [];
+          return;
+        }
+
+        const timeScale = chart.timeScale();
+        const bars = st.bars || null;
+        const focusedKey = st.focusedPosKey || null;
+        const activeStepKey = st.activeStepKey || null;
+        const cutoffSec = Number.isFinite(st.visibleEndSec) ? st.visibleEndSec : null;
+        const pal = computePalette(!!st.light);
+        const dimOthers = !!focusedKey;
+
+        target.useMediaCoordinateSpace(scope => {
+          const ctx = scope.context;
+          const W = scope.mediaSize.width;
+          const H = scope.mediaSize.height;
+          if (!(W > 0 && H > 0)) return;
+
+          const placed = [];
+          const nextHitBoxes = [];
+          ctx.save();
+          ctx.font = '700 11px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+
+          const placePill = (cx, anchorY, preferAbove, text, style, meta) => {
+            const padX = 7;
+            const ph = 20;
+            const tw = ctx.measureText(text).width;
+            const pw = Math.ceil(tw + padX * 2);
+            let px = Math.round(cx - pw * 0.5);
+            px = Math.max(4, Math.min(W - pw - 4, px));
+            const stemGap = 18;
+            let py = preferAbove ? Math.round(anchorY - stemGap - ph) : Math.round(anchorY + stemGap);
+
+            const collides = (x1, y1, w1, h1) => placed.some(b =>
+              x1 < b.x + b.w + 3 && x1 + w1 + 3 > b.x && y1 < b.y + b.h + 3 && y1 + h1 + 3 > b.y
+            );
+
+            let tries = 0;
+            const dir = preferAbove ? -1 : 1;
+            while (tries < 6 && collides(px, py, pw, ph)) {
+              py += dir * (ph + 4);
+              tries++;
+            }
+            if (py < 6) {
+              py = Math.min(H - ph - 6, Math.round(anchorY + stemGap));
+              let t2 = 0;
+              while (t2 < 4 && collides(px, py, pw, ph)) { py += ph + 4; t2++; }
+            } else if (py > H - ph - 6) {
+              py = Math.max(6, Math.round(anchorY - stemGap - ph));
+              let t2 = 0;
+              while (t2 < 4 && collides(px, py, pw, ph)) { py -= ph + 4; t2++; }
+            }
+            py = Math.max(4, Math.min(H - ph - 4, py));
+            placed.push({ x: px, y: py, w: pw, h: ph });
+
+            // 引导茎（连接锚点与胶囊）
+            const stemY = py + ph < anchorY ? py + ph : (py > anchorY ? py : anchorY);
+            ctx.save();
+            ctx.strokeStyle = style.border;
+            ctx.lineWidth = meta?.isFocusNode ? 2 : 1.3;
+            ctx.globalAlpha = style.alpha ?? 1;
+            ctx.beginPath();
+            ctx.moveTo(cx, anchorY);
+            ctx.lineTo(Math.max(px + 6, Math.min(px + pw - 6, cx)), stemY);
+            ctx.stroke();
+
+            // 胶囊底色 + 边框 + 文字
+            ctx.fillStyle = style.bg;
+            drawRoundRect(ctx, px, py, pw, ph, 6);
+            ctx.fill();
+            ctx.lineWidth = meta?.isFocusNode ? 2 : 1.1;
+            ctx.strokeStyle = meta?.isFocusNode ? '#fbbf24' : style.border;
+            ctx.stroke();
+
+            ctx.fillStyle = style.txt || pal.text;
+            ctx.fillText(text, px + padX, py + ph * 0.5 + 0.5);
+            ctx.restore();
+
+            if (meta) {
+              nextHitBoxes.push({ x: px - 2, y: py - 2, w: pw + 4, h: ph + 4, ...meta });
+            }
+          };
+
+          const drawAnchor = (x, y, shape, fill, alpha, highlightRing) => {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            if (highlightRing) {
+              ctx.strokeStyle = pal.beacon;
+              ctx.lineWidth = 2.5;
+              ctx.beginPath();
+              ctx.arc(x, y, 10, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            ctx.fillStyle = fill;
+            ctx.strokeStyle = pal.halo;
+            ctx.lineWidth = 1.6;
+            if (shape === 'diamond') {
+              const s = highlightRing ? 6.5 : 5;
+              ctx.beginPath();
+              ctx.moveTo(x, y - s); ctx.lineTo(x + s, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s, y);
+              ctx.closePath();
+              ctx.fill(); ctx.stroke();
+            } else if (shape === 'square') {
+              const s = highlightRing ? 5.2 : 4.2;
+              ctx.fillRect(x - s, y - s, s * 2, s * 2);
+              ctx.strokeRect(x - s, y - s, s * 2, s * 2);
+            } else {
+              const r = highlightRing ? 5.8 : 4.6;
+              ctx.beginPath();
+              ctx.arc(x, y, r, 0, Math.PI * 2);
+              ctx.fill(); ctx.stroke();
+            }
+            ctx.restore();
+          };
+
+          // 先画非聚焦交易，再画聚焦交易置顶
+          const ordered = timelines.slice().sort((a, b) => {
+            const af = a.posKey === focusedKey ? 1 : 0;
+            const bf = b.posKey === focusedKey ? 1 : 0;
+            return af - bf;
+          });
+
+          for (const tl of ordered) {
+            const isFocus = tl.posKey === focusedKey;
+            const alpha = isFocus ? 1 : (dimOthers ? 0.24 : 0.94);
+            const isLong = tl.dir !== -1;
+            const isWin = (tl.pnlU || 0) >= 0;
+            const lineCol = isWin ? pal.winLine : pal.lossLine;
+
+            // 收集可见时间线节点
+            const pts = [];
+            for (const e of (tl.entryLegs || [])) {
+              if (!isBeforeCutoff(e.ts, e.clockEndSec, cutoffSec)) continue;
+              const x = resolveNodeX(timeScale, e.ts, e.clockEndSec, bars);
+              const y = series.priceToCoordinate(e.price);
+              if (x == null || y == null) continue;
+              pts.push({
+                kind: e.legIdx === 0 ? 'entry' : 'add',
+                stepKey: e.legIdx === 0 ? 'entry' : `add:${e.legIdx}`,
+                legIdx: e.legIdx,
+                x, y, price: e.price,
+              });
+            }
+            for (const ex of (tl.exitLegs || [])) {
+              if (!isBeforeCutoff(ex.ts, ex.clockEndSec, cutoffSec)) continue;
+              const x = resolveNodeX(timeScale, ex.ts, ex.clockEndSec, bars);
+              const y = series.priceToCoordinate(ex.price);
+              if (x == null || y == null) continue;
+              pts.push({
+                kind: ex.partial ? 'partial' : 'exit',
+                stepKey: `exit:${ex.legIdx}`,
+                legIdx: ex.legIdx,
+                x, y, price: ex.price, ex,
+              });
+            }
+            if (!pts.length) continue;
+
+            // 1) 开→加→平连线
+            if (pts.length >= 2) {
+              ctx.save();
+              ctx.globalAlpha = isFocus ? 0.95 : (dimOthers ? 0.20 : 0.72);
+              // 底层衬光描边增强辨识度
+              ctx.strokeStyle = pal.halo;
+              ctx.lineWidth = isFocus ? 4.4 : 3;
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.beginPath();
+              pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+              ctx.stroke();
+
+              ctx.strokeStyle = lineCol;
+              ctx.lineWidth = isFocus ? 2.6 : 1.7;
+              const finalEx = pts[pts.length - 1]?.ex;
+              if (finalEx?.isStopLike && !isWin) ctx.setLineDash([6, 4]);
+              ctx.beginPath();
+              pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+
+            // 2) 各节点锚点与胶囊徽标
+            for (const pt of pts) {
+              if (pt.x < -30 || pt.x > W + 30) continue;
+              const isFocusNode = isFocus && activeStepKey === pt.stepKey;
+              const meta = { kind: 'trade', posKey: tl.posKey, stepKey: pt.stepKey, isFocusNode };
+
+              if (pt.kind === 'entry') {
+                const bg = isLong ? pal.longBg : pal.shortBg;
+                const border = isLong ? pal.longBorder : pal.shortBorder;
+                drawAnchor(pt.x, pt.y, 'circle', bg, alpha, isFocusNode);
+                const lbl = `${isLong ? '▲ 多' : '▼ 空'}#${tl.posNum}`;
+                placePill(pt.x, pt.y, !isLong, lbl, { bg, border, alpha }, meta);
+              } else if (pt.kind === 'add') {
+                drawAnchor(pt.x, pt.y, 'diamond', pal.addBg, alpha, isFocusNode);
+                placePill(pt.x, pt.y, !isLong, `+加${pt.legIdx}`, { bg: pal.addBg, border: pal.addBorder, alpha }, meta);
+              } else if (pt.kind === 'partial') {
+                drawAnchor(pt.x, pt.y, 'diamond', pal.partBg, alpha, isFocusNode);
+                const pct = Math.round((pt.ex?.ratio || 0.5) * 100);
+                const pTxt = pct === 33 ? '减1/3' : (pct === 50 ? '减半' : `减${pct}%`);
+                placePill(pt.x, pt.y, isLong, pTxt, { bg: pal.partBg, border: pal.partBorder, alpha }, meta);
+              } else {
+                const ex = pt.ex;
+                const isBe = ex?.isStopLike && Math.abs(tl.pnlU || 0) < Math.max(5, (tl.r0 || 100) * 0.15);
+                const bg = isBe ? pal.beBg : (isWin ? pal.longBg : pal.shortBg);
+                const border = isBe ? pal.beBorder : (isWin ? pal.longBorder : pal.shortBorder);
+                drawAnchor(pt.x, pt.y, 'square', bg, alpha, isFocusNode);
+                const prefix = isBe ? '保' : (ex?.isStopLike && !isWin ? '损' : '平');
+                const valTxt = fmtBadgeVal(tl);
+                placePill(pt.x, pt.y, isLong, `${prefix}${valTxt ? ' ' + valTxt : ''}`, { bg, border, alpha }, meta);
+              }
+            }
+
+            // 3) 聚焦单全貌时的 MFE 峰值菱形（盲视遮蔽期间不绘制，防泄露）
+            if (isFocus && cutoffSec == null && tl.mfeR != null && tl.mfeR >= 0.4 && Number.isFinite(tl.mfeTs) && Number.isFinite(tl.mfePx)) {
+              const mx = resolveNodeX(timeScale, tl.mfeTs, null, bars);
+              const my = series.priceToCoordinate(tl.mfePx);
+              if (mx != null && my != null && mx >= 0 && mx <= W) {
+                drawAnchor(mx, my, 'diamond', pal.mfeBorder, 0.98, false);
+                placePill(mx, my, isLong, `★峰值 +${tl.mfeR.toFixed(1)}R`, {
+                  bg: pal.mfeBg, border: pal.mfeBorder, txt: pal.mfeTxt, alpha: 0.96,
+                }, null);
+              }
+            }
+          }
+
+          // 4) 在仓活跃持仓开仓/加仓标记（实盘练习推进中依然高显眼）
+          for (const p of openPos) {
+            const isLong = p.side !== '空';
+            const entries = Array.isArray(p.entries) ? p.entries : [];
+            const pts = [];
+            entries.forEach((e, idx) => {
+              const x = resolveNodeX(timeScale, e.t, e.clockEndSec, bars);
+              const y = series.priceToCoordinate(e.price);
+              if (x == null || y == null) return;
+              pts.push({ x, y, idx });
+              const bg = idx === 0 ? (isLong ? pal.longBg : pal.shortBg) : pal.addBg;
+              const border = idx === 0 ? (isLong ? pal.longBorder : pal.shortBorder) : pal.addBorder;
+              drawAnchor(x, y, idx === 0 ? 'circle' : 'diamond', bg, 0.98, false);
+              if (x >= -30 && x <= W + 30) {
+                placePill(x, y, !isLong, idx === 0 ? `${isLong ? '▲ 开多' : '▼ 开空'}#${p.id}` : `+加${idx}`, { bg, border, alpha: 0.98 }, null);
+              }
+            });
+            if (pts.length >= 2) {
+              ctx.save();
+              ctx.strokeStyle = pal.addBorder;
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath();
+              pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
+          // 5) 补标的「踏空漏单 / 精彩忍手」点位（盲视遮蔽期间仅展示已发生点）
+          for (const sp of missedSpots) {
+            if (!isBeforeCutoff(sp.ts, null, cutoffSec)) continue;
+            const x = resolveNodeX(timeScale, sp.ts, null, bars);
+            const y = series.priceToCoordinate(sp.price);
+            if (x == null || y == null || x < -30 || x > W + 30) continue;
+            const isSkip = sp.kind === 'good_skip';
+            const bg = isSkip ? pal.skipBg : pal.missBg;
+            const border = isSkip ? pal.skipBorder : pal.missBorder;
+            drawAnchor(x, y, 'diamond', bg, dimOthers ? 0.55 : 0.96, false);
+            const lbl = isSkip ? '🛡 忍手' : `★ 漏${sp.side || '单'}`;
+            placePill(x, y, sp.side === '空', lbl, { bg, border, alpha: dimOthers ? 0.55 : 0.96 }, { kind: 'missed', spotId: sp.id });
+          }
+
+          ctx.restore();
+          hitBoxes = nextHitBoxes;
+        });
+      },
+    };
+
+    const bgView = { zOrder() { return 'bottom'; }, update() {}, renderer() { return bgRenderer; } };
+    const fgView = { zOrder() { return 'top'; }, update() {}, renderer() { return fgRenderer; } };
+
+    const primitive = {
+      attached(param) { reqUpdate = param?.requestUpdate || null; },
+      detached() { reqUpdate = null; hitBoxes = []; },
+      updateAllViews() {},
+      paneViews() { return [bgView, fgView]; },
+    };
+
+    series.attachPrimitive(primitive);
+
+    return {
+      primitive,
+      refresh() { try { reqUpdate?.(); } catch {} },
+      hitTest(x, y) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        for (let i = hitBoxes.length - 1; i >= 0; i--) {
+          const b = hitBoxes[i];
+          if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b;
+        }
+        return null;
+      },
+      detach() {
+        try { series.detachPrimitive?.(primitive); } catch {}
+        reqUpdate = null;
+        hitBoxes = [];
+      },
+    };
+  }
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
@@ -2533,7 +3015,7 @@
     STOP_TIER_ORDER, STOP_TIER_SPEC, computeThreeTierStops, riskAt,
     posMarginOf, posAvgEntryOf, posNotionalOf, posPnlAt, posBaseOnlyPnlAt,
     ensurePosRisk, posRAt, posBeState, addBudgetOf, maxDrawdownPct,
-    QO, Weekend,
+    QO, Weekend, createTradeVisualPrimitive,
     STOP_RISK_PRESETS, STOP_RISK_STORAGE_KEY, fmtLev, loadStopRiskPct, saveStopRiskPct, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
     WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,

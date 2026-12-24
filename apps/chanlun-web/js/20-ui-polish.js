@@ -1576,6 +1576,7 @@
     const base = eqmOpen
       || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
       || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+      || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
       || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
       || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
       || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
@@ -1800,6 +1801,7 @@
         }
       } else if (e.key.toLowerCase() === 't') {
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
@@ -1813,6 +1815,7 @@
         else window.LazyFeatures?.ensure('tags').then(() => window.toggleTagStudio?.());
       } else if (e.key.toLowerCase() === 'c') {
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
           || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
@@ -1827,6 +1830,7 @@
       } else if (e.key.toLowerCase() === 'j') {
         if (anyOverlayOpen || eqmOpen
           || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
+          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
           || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())

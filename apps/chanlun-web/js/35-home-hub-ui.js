@@ -738,7 +738,17 @@
             </div>
             <div class="hh-act-foot">
               <span class="hh-act-hint">盲测推进 · 覆盖沉淀 · 镜像对照</span>
-              <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (快捷键 J)">▶ 今日一局 <kbd class="hh-desk-only">J</kbd></button>
+              <span class="hh-act-btns">
+                ${(() => {
+                  const poolN = root.ReviewAuditCore?.listRepracticeCandidates
+                    ? root.ReviewAuditCore.listRepracticeCandidates(readSessions(), { mode: 'crypto' }).length
+                    : 0;
+                  return poolN > 0
+                    ? `<button type="button" class="hh-repractice-btn" data-hh="launch-repractice" title="随机盲测二刷已标记的「⭐ 必刷精选 / ⚑ 错题警示」题池">🔥 二刷 (${poolN})</button>`
+                    : '';
+                })()}
+                <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (快捷键 J)">▶ 今日一局 <kbd class="hh-desk-only">J</kbd></button>
+              </span>
             </div>
           </div>
 
@@ -867,6 +877,13 @@
   // ==================== 交互事件 ====================
   async function onHostClick(e) {
     // 独立按钮优先级高于外层卡片
+    const repBtn = e.target.closest('[data-hh="launch-repractice"]');
+    if (repBtn) {
+      e.stopPropagation();
+      if (root.LazyFeatures?.ensure) await root.LazyFeatures.ensure('cryptoDrill').catch(() => {});
+      root.CryptoDrillUI?.openRepractice?.();
+      return;
+    }
     const todayBtn = e.target.closest('[data-hh="launch-today"]');
     if (todayBtn) {
       e.stopPropagation();

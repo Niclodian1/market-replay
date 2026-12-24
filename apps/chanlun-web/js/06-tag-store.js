@@ -68,6 +68,7 @@
     if (typeof prDraft !== 'undefined' && prDraft && typeof prRenderSignals === 'function') safe(() => prRenderSignals());
     if (typeof window.refreshTagStudio === 'function' && window.isTagStudioOpen?.()) safe(() => window.refreshTagStudio());
     if (PostTradeTagCard.isOpen()) safe(() => PostTradeTagCard.refreshCatalog());
+    if (typeof root.ReviewAuditUI?.refreshCatalog === 'function') safe(() => root.ReviewAuditUI.refreshCatalog());
     safe(() => refreshTagBadges());
     safe(() => window.MobileUX?.sync?.());
   }
@@ -109,6 +110,12 @@
     const c = Core();
     if (!c) return root.QuickCore?.SIGNAL_CATALOG || [];
     return c.getEntryCatalogForQuickOrder(getCatalog());
+  }
+
+  function getDrillCatalog() {
+    const c = Core();
+    if (!c || typeof c.getDrillCatalog !== 'function') return { struct: [], focus: [], all: [] };
+    return c.getDrillCatalog(getCatalog());
   }
 
   function findItem(phase, idOrLabel) {
@@ -1191,6 +1198,7 @@
     applyRemoteCatalog,
     mergeImportedCatalog,
     getEntryCatalog,
+    getDrillCatalog,
     findItem,
     resolveEntryId,
     formatEntry,
