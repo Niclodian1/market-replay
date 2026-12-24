@@ -4,7 +4,7 @@
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-  const POS_STORE_KEY = 'chanlun.posWidget.pos.v1';
+  const POS_STORE_KEY = 'chanlun.posWidget.pos.v2';
   const MS = () => root.MarketShared;
   const esc = s => (MS()?.esc ? MS().esc(s) : String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const isMobile = () => !!window.matchMedia?.('(max-width: 768px)')?.matches;
@@ -168,8 +168,20 @@
     const boxRect = box.getBoundingClientRect();
     const boxW = boxRect.width || (ST.expanded ? 344 : 184);
     const boxH = boxRect.height || (ST.expanded ? 220 : 36);
-    // 默认放图表左上角图例/HUD 下方，同时远离右侧最新 K 线与价格轴
-    const raw = ST.savedPos || { left: 14, top: adapter.isOverCrypto?.() ? 58 : 96 };
+    // 默认停靠图表右上角（避开右侧价格轴、顶部状态栏/图例及手动复盘定调卡，展开向左延展、收起贴齐右上角）
+    const overCrypto = !!adapter.isOverCrypto?.();
+    const rightPad = overCrypto ? 74 : 78;
+    let defaultTop = overCrypto ? 60 : 48;
+    if (!overCrypto) {
+      const sbg = document.getElementById('sBgFloat');
+      if (sbg && !sbg.hidden) {
+        const sr = sbg.getBoundingClientRect();
+        if (sr.height > 10 && sr.right > bounds.left + bounds.width * 0.5 && sr.top < bounds.top + 80) {
+          defaultTop = Math.max(defaultTop, Math.min(bounds.height - boxH - 12, Math.round(sr.bottom - bounds.top + 8)));
+        }
+      }
+    }
+    const raw = ST.savedPos || { left: Math.max(10, bounds.width - boxW - rightPad), top: defaultTop };
     const cl = clampToBounds(raw.left, raw.top, boxW, boxH, bounds);
     const absL = Math.max(8, Math.min(Math.max(8, window.innerWidth - boxW - 8), bounds.left + cl.left));
     const absT = Math.max(8, Math.min(Math.max(8, window.innerHeight - boxH - 8), bounds.top + cl.top));
