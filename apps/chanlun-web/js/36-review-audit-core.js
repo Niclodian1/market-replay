@@ -1048,8 +1048,15 @@
 
   // ==================== 7. 高价值/错题二刷队列与前后对照 ====================
 
+  function isSessionStarred(s) {
+    if (!s || typeof s !== 'object') return false;
+    const ev = s.drillEval;
+    if (ev && typeof ev.starred === 'boolean') return ev.starred;
+    return normalizeValueTier(ev?.valueTier) === 'core';
+  }
+
   function listRepracticeCandidates(sessions = [], opts = {}) {
-    const tierFilter = opts.tier || 'repractice'; // 'repractice' (core + mistake) | 'core' | 'mistake' | 'all'
+    const tierFilter = opts.tier || 'repractice'; // 'starred' | 'repractice' (core + mistake) | 'core' | 'mistake' | 'all'
     const modeFilter = opts.mode || 'all';        // 'all' | 'crypto' | 'trainer'
     const symFilter = String(opts.sym || 'ALL').trim().toUpperCase() || 'ALL';
     const tfFilter = String(opts.tf || 'ALL').trim() || 'ALL';
@@ -1083,8 +1090,10 @@
         if (!syms.includes(symFilter)) continue;
       }
 
+      const starred = isSessionStarred(s);
       const tier = normalizeValueTier(s.drillEval?.valueTier) || (s.flag ? 'mistake' : '');
-      if (tierFilter === 'repractice' && tier !== 'core' && tier !== 'mistake') continue;
+      if (tierFilter === 'starred' && !starred) continue;
+      if (tierFilter === 'repractice' && tier !== 'core' && tier !== 'mistake' && !starred) continue;
       if (tierFilter === 'core' && tier !== 'core') continue;
       if (tierFilter === 'mistake' && tier !== 'mistake') continue;
 
@@ -1092,11 +1101,12 @@
       if (structFilter && !sTags.includes(structFilter)) continue;
 
       const rep = repeatMap.get(String(s.id)) || { count: 0, lastTs: 0 };
-      // 优先推荐：错题优先、二刷次数少优先、距上次练习越久越靠前
+      // 优先推荐：二刷次数少优先、距上次练习越久越靠前
       const priority = (tier === 'mistake' ? 20 : 10) - rep.count * 6;
       out.push({
         session: s,
         tier,
+        starred,
         repeatCount: rep.count,
         lastRepeatTs: rep.lastTs,
         priority,
@@ -1141,6 +1151,7 @@
       scoreDelta: (prevSc?.score != null && curSc?.score != null) ? (curSc.score - prevSc.score) : null,
       prevRegime: prevSession.regimeTag || '',
       prevTier: normalizeValueTier(prevSession.drillEval?.valueTier),
+      prevStarred: isSessionStarred(prevSession),
       prevNote: String(prevSession.drillEval?.note || '').trim(),
       prevStructTags: Array.isArray(prevSession.drillEval?.structTags) ? prevSession.drillEval.structTags : [],
       improved: (curPnl > prevPnl) || ((curSc?.score ?? -1) > (prevSc?.score ?? 999)),
@@ -1158,6 +1169,7 @@
     FALLBACK_DRILL_FOCUS,
     normalizeSym,
     normalizeValueTier,
+    isSessionStarred,
     valueTierInfo,
     verdictInfo,
     posKeyOfTrade,

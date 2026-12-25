@@ -1255,7 +1255,6 @@ function showAnswerBanner(extra){
     auditBtnHtml +
     spotBtnHtml +
     (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">本局复盘</button></span>` : '') +
-    (n > 0 && TR.archiveId ? `<span><button class="btn btn-outline" id="trCurateBtn" title="人工核对本局有价值的交易收入题库">📥 核对入题库</button></span>` : '') +
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
@@ -1317,12 +1316,6 @@ function showAnswerBanner(extra){
     const item = document.querySelector(`#trHistory [data-tsid="${TR.archiveId}"]`);
     const detail = item?.querySelector('.ts-detail');
     if (detail){detail.style.display='block';item.classList.add('is-expanded');detail.querySelector('.pr-review')?.setAttribute('open','');item.scrollIntoView({block:'nearest'});}
-  };
-  const curate = document.getElementById('trCurateBtn');
-  if (curate) curate.onclick = () => {
-    const sid = TR.archiveId;
-    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.curateSession(sid));
-    else window.QBankUI?.curateSession(sid);
   };
   const openCardBtn = document.getElementById('trOpenCaseCardBtn');
   if (openCardBtn && origCase) openCardBtn.onclick = () => {
@@ -2343,12 +2336,12 @@ function setupTrainer(){
   });
   document.getElementById('trOpenBankManage')?.addEventListener('click', () => {
     closeTrainerConfig(true);
-    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ tab: 'workbench' }));
-    else window.QBankUI?.openStudio({ tab: 'workbench' });
+    if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ tab: 'train' }));
+    else window.QBankUI?.openStudio({ tab: 'train' });
   });
   document.getElementById('trCfgStart').addEventListener('click', () => {
     if (trSrcMode === 'bank') {
-      const pool = document.getElementById('trBankPool')?.value || 'live';
+      const pool = document.getElementById('trBankPool')?.value || 'all';
       closeTrainerConfig(true);
       if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.startBankDrill(pool));
       else window.QBankUI?.startBankDrill(pool);

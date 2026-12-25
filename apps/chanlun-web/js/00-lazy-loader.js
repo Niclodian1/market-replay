@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const BUNDLE_V = '20261224t4';
+  const BUNDLE_V = '20261225t1';
   const DEV_MODE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('dev') === '1';
 
   const FEATURES = {
@@ -294,7 +294,39 @@
       btn.click();
     }, true);
 
-    // 5b. 题库侧栏 Tab、实盘/题库工作台与光标 RAG 按钮
+    // 5b. 题库顶栏一级按钮、侧栏 Tab、实盘档案与历史镜像按钮
+    const syncQBankBadgeFast = () => {
+      try {
+        if (window.QBankUI?.getSummaryCounts) {
+          const s = window.QBankUI.getSummaryCounts();
+          const txt = s.due > 99 ? '99+' : (s.due ? String(s.due) : '');
+          const tb = document.getElementById('qbankTopBadge');
+          if (tb) { tb.textContent = txt; tb.hidden = !txt; }
+          const sb = document.getElementById('sideTabQbankBadge');
+          if (sb) sb.textContent = txt;
+          return;
+        }
+        const qs = JSON.parse(localStorage.getItem('chan.qbank.questions.v1') || '[]');
+        const now = Date.now();
+        const dueN = Array.isArray(qs) ? qs.filter(q => q && q.id && (Number(q.due) || 0) <= now).length : 0;
+        const txt = dueN > 99 ? '99+' : (dueN ? String(dueN) : '');
+        const tb = document.getElementById('qbankTopBadge');
+        if (tb) { tb.textContent = txt; tb.hidden = !txt; }
+        const sb = document.getElementById('sideTabQbankBadge');
+        if (sb) sb.textContent = txt;
+      } catch {}
+    };
+    syncQBankBadgeFast();
+    window.addEventListener('chanlun:qbank-changed', syncQBankBadgeFast);
+
+    const qbankTopBtn = document.getElementById('qbankTopBtn');
+    if (qbankTopBtn) {
+      qbankTopBtn.addEventListener('pointerenter', () => { ensure('qbank').catch(() => {}); }, { once: true, passive: true });
+      qbankTopBtn.addEventListener('click', async () => {
+        await ensure('qbank');
+        window.QBankUI?.openStudio({ tab: 'train' });
+      });
+    }
     document.querySelector('[data-side-tab="qbank"]')?.addEventListener('click', () => {
       ensure('qbank').then(() => window.QBankUI?.renderSideTab?.()).catch(() => {});
     });
@@ -306,19 +338,9 @@
         else window.QBankUI?.openRag?.();
       });
     });
-    ['qbankStudioBtn', 'jWorkbenchBtn'].forEach(id => {
-      document.getElementById(id)?.addEventListener('click', async () => {
-        await ensure('qbank');
-        window.QBankUI?.openStudio({ tab: 'ledger' });
-      });
-    });
-    document.getElementById('prOpenInboxBtn')?.addEventListener('click', async () => {
+    document.getElementById('jWorkbenchBtn')?.addEventListener('click', async () => {
       await ensure('qbank');
-      window.QBankUI?.openStudio({ tab: 'inbox' });
-    });
-    document.getElementById('prOpenStatsBtn')?.addEventListener('click', async () => {
-      await ensure('qbank');
-      window.QBankUI?.openStudio({ tab: 'stats' });
+      window.QBankUI?.openStudio({ tab: 'ledger' });
     });
 
     // 5c. 交易员实盘三周期逐根回放工坊按钮与深链接 (#trader-replay / ?view=trader-replay)
@@ -395,9 +417,6 @@
         }
         if (localStorage.getItem('chan_drawings_v2') || localStorage.getItem('chan_drawings_v2:BTC')) {
           ensure('draw').catch(() => {});
-        }
-        if (localStorage.getItem('chanlun.struct.v1')) {
-          ensure('struct').catch(() => {});
         }
       } catch {}
     });

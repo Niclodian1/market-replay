@@ -47,6 +47,19 @@ function normalize(c, opts = {}){
     delete out.barsError;
     return out;
   }
+  if(c.source === 'trader'){
+    const allowTraderNoBars = !!opts.allowNoBars || c.barsStatus === 'none';
+    const normId = (typeof c.id === 'string' && c.id.startsWith('tr-'))
+      ? c.id
+      : ('tr-' + String(c.traderRef?.datasetId || 'ext') + '-' + String(c.traderRef?.tradeId || (c.sym + '-' + c.opened + '-' + c.dir)));
+    if(!validBars(c.bars)){
+      if(!allowTraderNoBars) throw Error('交易员行情不完整');
+      return {...c, id: normId, tf: c.tf || '15m', bars: [], barsStatus: 'none'};
+    }
+    const out = {...c, id: normId, tf: c.tf || '15m', barsStatus: 'ready'};
+    delete out.barsError;
+    return out;
+  }
   const allowPracticeNoBars = !!opts.allowNoBars || c.barsStatus === 'none';
   if(c.source !== 'practice' || typeof c.id !== 'string' || !c.id.startsWith('pr-'))
     throw Error('练习行情不完整');

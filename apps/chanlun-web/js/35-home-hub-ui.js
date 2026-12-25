@@ -267,11 +267,48 @@
     root.CoverageUI?.openAtlas?.(opts);
   }
 
+  function readQBankSummaryFast() {
+    if (root.QBankUI?.getSummaryCounts) {
+      try { return root.QBankUI.getSummaryCounts(); } catch {}
+    }
+    try {
+      const qs = JSON.parse(localStorage.getItem('chan.qbank.questions.v1') || '[]');
+      const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || '{}') || {};
+      const notes = prog.notes && typeof prog.notes === 'object' ? prog.notes : {};
+      const qTb = prog.tombstones?.questions && typeof prog.tombstones.questions === 'object' ? prog.tombstones.questions : {};
+      const arr = Array.isArray(qs) ? qs.filter(q => q && q.id && !qTb[q.id]) : [];
+      const now = Date.now();
+      let due = 0, mistake = 0, core = 0;
+      for (const q of arr) {
+        if ((Number(q.due) || 0) <= now) due++;
+        const tier = notes[q.caseId]?.valueTier;
+        if (tier === 'mistake') mistake++;
+        else if (tier === 'core') core++;
+      }
+      return { total: arr.length, due, mistake, core };
+    } catch {
+      return { total: 0, due: 0, mistake: 0, core: 0 };
+    }
+  }
+
+  async function launchQBank(opts = {}) {
+    closePopover();
+    await ensureFeature('qbank');
+    if (opts.startTraining) {
+      const counts = root.QBankUI?.getSummaryCounts?.() || readQBankSummaryFast();
+      if (counts.due > 0 && typeof root.QBankUI?.startTraining === 'function') {
+        await enterWorkspace({ action: 'chart' });
+        await root.QBankUI.startTraining();
+        return;
+      }
+    }
+    root.QBankUI?.openStudio?.({ tab: opts.tab || 'train', trainFilter: opts.trainFilter });
+  }
+
   async function launchWorkshop(target) {
     closePopover();
     if (target === 'qbank') {
-      await ensureFeature('qbank');
-      root.QBankUI?.openStudio?.({ tab: 'ledger' });
+      await launchQBank({ tab: 'train' });
       return;
     }
     if (target === 'tags') {
@@ -457,7 +494,7 @@
               <button type="button" class="hh-btn is-danger${ST.syncDisconnectArmed ? ' is-armed' : ''}" data-hh="sync-disconnect">${ST.syncDisconnectArmed ? '确认断开？' : '断开'}</button>
             </div>
           ` : `
-            <div class="hh-pop-desc">通过私有 GitHub Gist 同步你的练习局、标签、覆盖进度与周目标（仅存于你自己的账号）。</div>
+            <div class="hh-pop-desc">通过私有 GitHub Gist 同步你的 200 根复盘局、决策题库与实盘档案、交易员回放标注、自定义标签/场景、覆盖进度与周目标（仅存于你自己的账号）。</div>
             <form class="hh-sync-form" data-hh-form="sync-connect">
               <input type="password" name="cred" class="hh-inp" autocomplete="off" spellcheck="false" placeholder="粘贴 GitHub Token (ghp_…) 或配对码 (CLSYNC1:…)" required>
               <div class="hh-pop-actions">
@@ -474,8 +511,7 @@
   function renderWorkshopPopover() {
     if (ST.openPop !== 'workshop') return '';
     const items = [
-      { id: 'qbank', icon: '📚', title: '实盘档案与题库', desc: '收件箱分拣、四象限账本与间隔训练' },
-      { id: 'tags', icon: '🏷', title: '标签工作台', desc: '3 层规范标签统计、自定义归并与筛选' },
+      { id: 'tags', icon: '🏷', title: '标签工作台', desc: '交易打标、场景标签管理与分标签胜率' },
       { id: 'logic', icon: '🧠', title: '交易逻辑台', desc: '策略剧本、规则违纪与复盘洞察' },
       { id: 'trader', icon: '🎭', title: '交易员回放', desc: '导入外部交割单，三周期拆解逻辑' },
       { id: 'mirror', icon: '🪞', title: '历史镜像', desc: '相似历史 K 线同屏对照与市场演化' },
@@ -542,11 +578,12 @@
   function renderMobileMenuSheet(ov) {
     if (ST.openPop !== 'mobileMenu') return '';
     const goal = ov.week.goal;
+    const qb = readQBankSummaryFast();
     const items = [
       { id: 'chart', icon: '📈', title: '浏览完整图表 ↗' },
+      { id: 'qbank', icon: '📚', title: qb.due > 0 ? `决策题库 (${qb.due} 待练)` : '决策题库' },
       { id: 'calendar', icon: '📅', title: '完整复盘日历' },
       { id: 'coverage', icon: '🗺', title: '历史覆盖图谱' },
-      { id: 'qbank', icon: '📚', title: '实盘档案与题库' },
       { id: 'tags', icon: '🏷', title: '标签工作台' },
       { id: 'logic', icon: '🧠', title: '交易逻辑台' },
       { id: 'trader', icon: '🎭', title: '交易员回放' },
@@ -696,6 +733,7 @@
     const hDailySub = h.byTf?.['1W'] > 0 ? `含周线 ${h.byTf['1W']}` : '1D · 1W';
     const btcH4 = b.byTf?.['4H'] || 0;
     const btcH1 = b.byTf?.['1H'] || 0;
+    const qb = readQBankSummaryFast();
 
     host.innerHTML = `
       <header class="hh-topbar">
@@ -705,6 +743,9 @@
             <span class="hh-brand-name">复盘工坊</span>
           </div>
           <div class="hh-topbar-acts">
+            <button type="button" class="hh-top-btn is-qbank hh-desk-only" data-hh="open-qbank" title="打开统一「🎯 决策题库 / 💼 实盘档案」">
+              <span>📚 题库</span>${qb.due > 0 ? `<span class="hh-top-qb-badge tnum">${qb.due > 99 ? '99+' : qb.due}</span>` : ''}
+            </button>
             <button type="button" class="hh-goal-pill hh-desk-only tnum${goal.allMet ? ' is-met' : ''}" data-hh="toggle-pop" data-pop="goals" title="点击调整本周复盘目标">
               <span>本周目标</span>
               <b>${goal.validSessions}/${goal.sessionsTarget}</b>
@@ -740,16 +781,8 @@
               <span class="hh-btc-badge tnum">BTC 本周 ${b.weekTotal} 次</span>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint">盲测推进 · 覆盖沉淀 · 镜像对照</span>
+              <span class="hh-act-hint">盲测推进 · 趋势存档 · 逐点重审</span>
               <span class="hh-act-btns">
-                ${(() => {
-                  const poolN = root.ReviewAuditCore?.listRepracticeCandidates
-                    ? root.ReviewAuditCore.listRepracticeCandidates(readSessions(), { mode: 'crypto' }).length
-                    : 0;
-                  return poolN > 0
-                    ? `<button type="button" class="hh-repractice-btn" data-hh="launch-repractice" title="随机盲测二刷已标记的「⭐ 必刷精选 / ⚑ 错题警示」题池">🔥 二刷 (${poolN})</button>`
-                    : '';
-                })()}
                 <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (快捷键 J)">▶ 今日一局 <kbd class="hh-desk-only">J</kbd></button>
               </span>
             </div>
@@ -786,6 +819,21 @@
               <span class="hh-act-arrow">→</span>
             </div>
           </button>
+        </section>
+
+        <section class="hh-qb-strip" aria-label="决策题库快捷概览">
+          <div class="hh-qb-left">
+            <button type="button" class="hh-qb-title" data-hh="open-qbank" title="打开统一题库中心">📚 决策题库</button>
+            <div class="hh-qb-pills tnum">
+              <button type="button" class="hh-qb-pill${qb.due > 0 ? ' is-due' : ''}" data-hh="open-qbank" data-filter="due">今日待练 <b>${qb.due}</b></button>
+              <button type="button" class="hh-qb-pill${qb.mistake > 0 ? ' is-mistake' : ''}" data-hh="open-qbank" data-filter="mistake">⚑ 错题警示 <b>${qb.mistake}</b></button>
+              <button type="button" class="hh-qb-pill${qb.core > 0 ? ' is-core' : ''}" data-hh="open-qbank" data-filter="core">⭐ 必刷精选 <b>${qb.core}</b></button>
+            </div>
+          </div>
+          <div class="hh-qb-acts">
+            <button type="button" class="hh-qb-drill-btn" data-hh="qb-drill" title="${qb.due > 0 ? '直接开始今日待练盲测队列' : '进入决策题库浏览或收入题目'}">${qb.due > 0 ? `🎯 今日刷题 (${qb.due})` : '🎯 打开决策题库'}</button>
+            <button type="button" class="hh-link-btn" data-hh="ws" data-target="trader" title="打开交易员实盘三周期拆解工坊">🎭 交易员回放 ↗</button>
+          </div>
         </section>
 
         <section class="hh-overview" aria-label="复盘总览">
@@ -880,13 +928,6 @@
   // ==================== 交互事件 ====================
   async function onHostClick(e) {
     // 独立按钮优先级高于外层卡片
-    const repBtn = e.target.closest('[data-hh="launch-repractice"]');
-    if (repBtn) {
-      e.stopPropagation();
-      if (root.LazyFeatures?.ensure) await root.LazyFeatures.ensure('cryptoDrill').catch(() => {});
-      root.CryptoDrillUI?.openRepractice?.();
-      return;
-    }
     const todayBtn = e.target.closest('[data-hh="launch-today"]');
     if (todayBtn) {
       e.stopPropagation();
@@ -912,6 +953,14 @@
     }
     if (act === 'toggle-theme') {
       document.getElementById('themeBtn')?.click();
+      return;
+    }
+    if (act === 'open-qbank') {
+      await launchQBank({ tab: 'train', trainFilter: el.dataset.filter || undefined });
+      return;
+    }
+    if (act === 'qb-drill') {
+      await launchQBank({ startTraining: true });
       return;
     }
     if (act === 'enter-chart') { await enterWorkspace({ action: 'chart' }); return; }
@@ -1069,10 +1118,11 @@
       root.ReplayCoverage.onChange(() => scheduleRefresh());
     }
 
-    // 云同步状态 / 主题 / 标签变更实时刷新
+    // 云同步状态 / 主题 / 标签 / 题库变更实时刷新
     window.addEventListener('chanlun:sync-status', () => { if (isHome()) scheduleRefresh(); });
     window.addEventListener('chanlun:theme-changed', () => { if (isHome()) render(); });
     window.addEventListener('chanlun:tags-changed', () => { if (isHome()) scheduleRefresh(); });
+    window.addEventListener('chanlun:qbank-changed', () => { if (isHome()) scheduleRefresh(); });
     window.addEventListener('focus', () => { if (isHome()) scheduleRefresh(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && isHome()) scheduleRefresh(); });
 

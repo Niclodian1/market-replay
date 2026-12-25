@@ -30,10 +30,6 @@
       id: 'qbank', label: '题库', badgeFrom: 'sideTabQbankBadge',
       svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="13" height="12" rx="2"/><path d="M7 8h6M7 12h4"/></svg>',
     },
-    {
-      id: 'struct', label: '结构', badgeFrom: 'sideTabStructBadge',
-      svg: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="13" height="10" rx="1.6" stroke-dasharray="3 2"/><path d="M4.5 13.5 9.5 8.5 13 11l3-4"/></svg>',
-    },
   ];
 
   const state = {
@@ -538,7 +534,7 @@
         ${tile('fit', '⛶', '适应全图', false)}
         ${tile('theme', isDark ? '☀️' : '🌙', isDark ? '切换浅色' : '切换深色', false)}
         ${tile('snapshot', '📷', '图表快照', false)}
-        ${tile('struct-tab', '📐', '结构标注', false)}
+        ${tile('qbank-studio', '📚', (() => { const b = document.getElementById('qbankTopBadge')?.textContent?.trim(); return b ? `决策题库 (${b})` : '决策题库'; })(), false)}
         ${tile('trader-replay', '👥', '交易员回放', false)}
       </div>
       ${rpOn ? `<div class="mms-ma-row">
@@ -628,6 +624,9 @@
       } else if (act === 'tag-studio') {
         await window.LazyFeatures?.ensure('tags');
         window.openTagStudio?.({ tab: 'stats' });
+      } else if (act === 'qbank-studio') {
+        await window.LazyFeatures?.ensure('qbank');
+        window.QBankUI?.openStudio?.({ tab: 'train' });
       } else if (act === 'trader-replay') {
         await window.LazyFeatures?.ensure('traderReplay');
         window.openTraderReplay?.();
@@ -643,8 +642,6 @@
         document.getElementById('themeBtn')?.click();
       } else if (act === 'snapshot') {
         document.getElementById('snapshotBtn')?.click();
-      } else if (act === 'struct-tab') {
-        openSideSheet('struct');
       }
     });
   }

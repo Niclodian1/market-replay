@@ -118,6 +118,12 @@
     return c.getDrillCatalog(getCatalog());
   }
 
+  function getSceneCatalog() {
+    const c = Core();
+    if (!c || typeof c.getSceneCatalog !== 'function') return { groups: [], all: [] };
+    return c.getSceneCatalog(getCatalog());
+  }
+
   function findItem(phase, idOrLabel) {
     const c = Core();
     return c ? c.findItem(getCatalog(), phase, idOrLabel) : null;
@@ -1199,6 +1205,7 @@
     mergeImportedCatalog,
     getEntryCatalog,
     getDrillCatalog,
+    getSceneCatalog,
     findItem,
     resolveEntryId,
     formatEntry,

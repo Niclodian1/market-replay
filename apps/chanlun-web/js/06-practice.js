@@ -527,6 +527,34 @@ function setupPracticeResearch(){
     prAcceptPoint({time,point:{x,y}});
     e.stopPropagation();
   },true);
+  async function _readIdbStoreSafe(dbName, storeName) {
+    if (typeof indexedDB === 'undefined') return [];
+    return new Promise(resolve => {
+      try {
+        const req = indexedDB.open(dbName);
+        req.onupgradeneeded = () => { try { req.transaction?.abort?.(); } catch {} };
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(storeName)) { try { db.close(); } catch {} return resolve([]); }
+          try {
+            const tx = db.transaction(storeName, 'readonly');
+            const g = tx.objectStore(storeName).getAll();
+            g.onsuccess = () => { const r = Array.isArray(g.result) ? g.result : []; try { db.close(); } catch {} resolve(r); };
+            g.onerror = () => { try { db.close(); } catch {} resolve([]); };
+          } catch { try { db.close(); } catch {} resolve([]); }
+        };
+        req.onerror = () => resolve([]);
+      } catch { resolve([]); }
+    });
+  }
+  async function _putIdbRowsSafe(dbName, storeName, keyPath, rows) {
+    if (typeof indexedDB === 'undefined' || !Array.isArray(rows) || !rows.length) return;
+    const MS = window.MarketShared;
+    if (MS?.createIdbKv) {
+      const kv = MS.createIdbKv(dbName, 1, [{ name: storeName, keyPath }]);
+      await kv.putMany(storeName, rows).catch(() => {});
+    }
+  }
   async function prExportFullBackup(){
     try{
       await PracticeStore.ready;
@@ -545,19 +573,35 @@ function setupPracticeResearch(){
           keyCount++;
         }
       }
+      const rawQbankCases = window.QBankUI?.getSyncSnapshot
+        ? ((await window.QBankUI.getSyncSnapshot({ includeBars: false }))?.cases || [])
+        : (await _readIdbStoreSafe('chan_holding_library', 'cases')).map(c => {
+            const slim = { ...c }; delete slim.bars; delete slim.minutes; slim.barsStatus = 'none'; return slim;
+          });
+      const traderSnap = window.TraderReplaySync?.getSyncSnapshot
+        ? await window.TraderReplaySync.getSyncSnapshot()
+        : (() => {
+            let annotations = {};
+            try { annotations = JSON.parse(localStorage.getItem('chan.trader_replay.annotations.v1') || '{}') || {}; } catch {}
+            let customEntryTags = [];
+            try { customEntryTags = JSON.parse(localStorage.getItem('chan.trader_replay.custom_tags.v1') || '[]') || []; } catch {}
+            return { schema: 'trader-ann/1', annotations, customEntryTags };
+          })();
       const payload = {
         format: MS?.WORKSPACE_BACKUP_FORMAT || 'chanlun-full-backup-v1',
         version: 1,
         exportedAt: new Date().toISOString(),
         sessions: sessions || [],
         tagCatalog: window.TagStore?.getCatalog?.() || null,
+        qbankCases: rawQbankCases,
+        traderAnnotations: traderSnap,
         storage,
       };
       const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 13);
       const name = `chanlun-full-backup-${stamp}.json`;
       MS?.downloadText?.(name, JSON.stringify(payload, null, 2), 'application/json');
-      prEl('practiceStorageStatus').textContent = `已导出全量备份：${sessions.length} 局练习 · ${keyCount} 项本地数据（不含同步 Token）。`;
-      window.showToast?.(`📦 已导出全量备份（${sessions.length} 局 · ${keyCount} 项数据）`, 'ok', 2800);
+      prEl('practiceStorageStatus').textContent = `已导出全量备份：${sessions.length} 局练习 · ${rawQbankCases.length} 条题库案例 · ${keyCount} 项本地数据（不含同步 Token）。`;
+      window.showToast?.(`📦 已导出全量备份（${sessions.length} 局 · ${rawQbankCases.length} 题库案例 · ${keyCount} 项数据）`, 'ok', 2800);
     }catch(err){
       prEl('practiceStorageStatus').textContent = '全量备份失败：' + (err?.message || err);
     }
@@ -594,11 +638,42 @@ function setupPracticeResearch(){
             try { localStorage.setItem(k, res.value); keysMerged++; } catch {}
           }
         }
+        let qbAdded = 0;
+        if (Array.isArray(v.qbankCases) && v.qbankCases.length) {
+          const localCases = await _readIdbStoreSafe('chan_holding_library', 'cases');
+          const localById = new Map(localCases.filter(c => c && c.id).map(c => [c.id, c]));
+          const toAdd = [];
+          for (const inc of v.qbankCases) {
+            if (!inc || !inc.id || localById.has(inc.id)) continue;
+            toAdd.push(inc);
+            qbAdded++;
+          }
+          if (toAdd.length) {
+            await _putIdbRowsSafe('chan_holding_library', 'cases', 'id', toAdd);
+            await window.QBankUI?.syncStore?.(true)?.catch?.(() => {});
+          }
+        }
+        if (v.traderAnnotations && typeof v.traderAnnotations === 'object') {
+          const sc = window.PracticeSyncCore;
+          if (sc?.mergeTraderAnnotations) {
+            let localAnns = {}, localCustom = [];
+            try { localAnns = JSON.parse(localStorage.getItem('chan.trader_replay.annotations.v1') || '{}') || {}; } catch {}
+            try { localCustom = JSON.parse(localStorage.getItem('chan.trader_replay.custom_tags.v1') || '[]') || []; } catch {}
+            const m = sc.mergeTraderAnnotations({ annotations: localAnns, customEntryTags: localCustom }, v.traderAnnotations);
+            if (window.TraderReplaySync?.applySyncSnapshot) {
+              await window.TraderReplaySync.applySyncSnapshot(m);
+            } else {
+              try { localStorage.setItem('chan.trader_replay.annotations.v1', JSON.stringify(m.annotations)); } catch {}
+              try { localStorage.setItem('chan.trader_replay.custom_tags.v1', JSON.stringify(m.customEntryTags)); } catch {}
+            }
+          }
+        }
         const tagRes = v.tagCatalog && window.TagStore?.mergeImportedCatalog
           ? window.TagStore.mergeImportedCatalog(v.tagCatalog)
           : { added: 0 };
-        prEl('practiceStorageStatus').textContent = `全量合并恢复完成：新增 ${sessAdded} 局练习 · 合并 ${keysMerged} 项工作区数据${tagRes.added > 0 ? ` · 新增 ${tagRes.added} 个标签` : ''}（未覆盖本机已有记录）。`;
-        window.showToast?.(`✓ 已合并恢复 ${sessAdded} 局练习 · ${keysMerged} 项数据`, 'ok', 3200);
+        prEl('practiceStorageStatus').textContent = `全量合并恢复完成：新增 ${sessAdded} 局练习${qbAdded ? ` · 新增 ${qbAdded} 条题库案例` : ''} · 合并 ${keysMerged} 项工作区数据${tagRes.added > 0 ? ` · 新增 ${tagRes.added} 个标签` : ''}（未覆盖本机已有记录）。`;
+        window.showToast?.(`✓ 已合并恢复 ${sessAdded} 局练习${qbAdded ? ` · ${qbAdded} 条题库案例` : ''} · ${keysMerged} 项数据`, 'ok', 3200);
+        window.dispatchEvent(new CustomEvent('chanlun:qbank-changed'));
         renderTrainerSessions(); renderTrainerStats();
         if (typeof renderJournal === 'function') renderJournal();
         window.CoverageUI?.scheduleRefresh?.();

@@ -72,11 +72,13 @@
   function defaultGroupFor(phase) {
     if (phase === 'exit') return '主观执行';
     if (phase === 'drill') return '行情结构';
+    if (phase === 'scene') return '标准买点';
     return '自定义';
   }
   function defaultToneFor(phase) {
     if (phase === 'exit') return 'amber';
     if (phase === 'drill') return 'violet';
+    if (phase === 'scene') return 'emerald';
     return 'blue';
   }
 
@@ -151,11 +153,11 @@
   function openTagStudio(opts = {}) {
     if (opts && typeof opts === 'object') {
       if (opts.tab === 'manage' || opts.tab === 'stats') ST.tab = opts.tab;
-      if (opts.phase === 'entry' || opts.phase === 'exit' || opts.phase === 'drill' || opts.phase === 'all') {
+      if (opts.phase === 'entry' || opts.phase === 'exit' || opts.phase === 'drill' || opts.phase === 'scene' || opts.phase === 'all') {
         if (ST.tab === 'manage' && opts.phase !== 'all') {
           ST.managePhase = opts.phase;
           resetCreateDraft(opts.phase);
-        } else if (opts.phase !== 'drill') {
+        } else if (opts.phase !== 'drill' && opts.phase !== 'scene') {
           ST.filters.phase = opts.phase;
         }
       }
@@ -655,13 +657,14 @@
       .filter(it => it.phase === phase)
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    const items = (phase === 'drill' || ST.manageTier === 'all')
+    const items = (phase === 'drill' || phase === 'scene' || ST.manageTier === 'all')
       ? phaseItems
       : phaseItems.filter(it => (it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'))) === ST.manageTier);
 
     const entryCnt = catalog.items.filter(it => it.phase === 'entry').length;
     const exitCnt = catalog.items.filter(it => it.phase === 'exit').length;
     const drillCnt = catalog.items.filter(it => it.phase === 'drill').length;
+    const sceneCnt = catalog.items.filter(it => it.phase === 'scene').length;
     const cd = ST.createDraft;
     const useNewGrp = cd.group === '__new__';
 
@@ -680,21 +683,46 @@
       }
     }
 
-    // 200根行情标签按分组（行情结构 / 训练焦点 / 自定义）展示；开平仓标签按 3 层规范结构展示
+    // 统计决策场景标签在决策题库中的使用题数
+    const sceneUsageById = Object.create(null);
+    if (phase === 'scene') {
+      try {
+        const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || 'null');
+        const notes = prog?.notes || {};
+        for (const meta of Object.values(notes)) {
+          for (const token of (meta?.sceneTags || [])) {
+            const hit = catalog.items.find(it => it.phase === 'scene' && (it.id === token || it.label === token || (Array.isArray(it.aliases) && it.aliases.includes(token))));
+            if (hit) sceneUsageById[hit.id] = (sceneUsageById[hit.id] || 0) + 1;
+          }
+        }
+      } catch {}
+    }
+
+    // 200根行情/决策场景标签按分组展示；开平仓标签按 3 层规范结构展示
     const byTier = phase === 'drill'
       ? new Map([
-          ['行情结构', { title: '行情结构特征（描述这 200 根走势特征与博弈难度 · 可自由删减）', items: [] }],
-          ['训练焦点', { title: '训练焦点（标注本题最适合打磨的交易肌肉 · 可自由删减）', items: [] }],
+          ['行情结构', { title: '行情结构特征（描述这 200 根客观走势特征 · 可自由删减）', items: [] }],
+          ['训练焦点', { title: '训练焦点（旧版兼容分组 · 可按需保留或删除）', items: [] }],
         ])
-      : new Map([
-          ['setup', { title: 'Setup 决策层（开仓位置与触发 · 参与检索匹配）', items: [] }],
-          ['review', { title: '复盘定性层（主观执行与价值 · 仅统计不参与形态打分）', items: [] }],
-          ['auto', { title: '✦ 自动指纹层（客观路径/离场 · 系统自动生效免手打）', items: [] }],
-        ]);
+      : (phase === 'scene'
+          ? new Map([
+              ['标准买点',   { title: '标准买点（结构对 + 买点对 · 按后续走势细分）', items: [] }],
+              ['非标入场',   { title: '非标入场（结构不标准或违规入场）', items: [] }],
+              ['执行与漏单', { title: '执行与漏单（买对卖错 / 踏空好机会）', items: [] }],
+            ])
+          : new Map([
+              ['setup', { title: 'Setup 决策层（开仓位置与触发 · 参与检索匹配）', items: [] }],
+              ['review', { title: '复盘定性层（主观执行与价值 · 仅统计不参与形态打分）', items: [] }],
+              ['auto', { title: '✦ 自动指纹层（客观路径/离场 · 系统自动生效免手打）', items: [] }],
+            ]));
     for (const it of items) {
       if (phase === 'drill') {
         const gk = it.group || (it.drillKind === 'focus' ? '训练焦点' : '行情结构');
         if (!byTier.has(gk)) byTier.set(gk, { title: `${gk}（自定义 200 根行情分组）`, items: [] });
+        byTier.get(gk).items.push(it);
+      } else if (phase === 'scene') {
+        const gk = it.group || '自定义';
+        if (!byTier.has(gk)) byTier.set(gk, { title: `${gk}（自定义决策场景分组）`, items: [] });
         byTier.get(gk).items.push(it);
       } else {
         const t = it.tier || (it.autoObjective ? 'auto' : (it.phase === 'exit' ? 'review' : 'setup'));
@@ -704,9 +732,10 @@
     }
 
     const orphans = usage.orphans.filter(o => o.phase === phase);
-    const uncategorized = phase === 'drill' ? [] : (c.listUncategorizedCustomTags ? c.listUncategorizedCustomTags(allPos, catalog) : []);
+    const isExtraPhase = phase === 'drill' || phase === 'scene';
+    const uncategorized = isExtraPhase ? [] : (c.listUncategorizedCustomTags ? c.listUncategorizedCustomTags(allPos, catalog) : []);
     const customAliasMap = reg?.getCustomAliasMap?.() || {};
-    const customAliasEntries = phase === 'drill' ? [] : Object.entries(customAliasMap);
+    const customAliasEntries = isExtraPhase ? [] : Object.entries(customAliasMap);
 
     const tierCounts = reg ? {
       setup: reg.listByTier('setup').length,
@@ -718,11 +747,12 @@
       <div class="tagst-manage">
         <div class="tagst-m-top">
           <div class="seg">
-            <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前标签 · Setup (${entryCnt})</button>
-            <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后标签 · 执行与复盘 (${exitCnt})</button>
-            <button type="button" class="${phase === 'drill' ? 'active' : ''}" data-ts="m-phase" data-val="drill">200根行情标签 (${drillCnt})</button>
+            <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前 · Setup (${entryCnt})</button>
+            <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后 · 执行复盘 (${exitCnt})</button>
+            <button type="button" class="${phase === 'scene' ? 'active' : ''}" data-ts="m-phase" data-val="scene">决策场景 (${sceneCnt})</button>
+            <button type="button" class="${phase === 'drill' ? 'active' : ''}" data-ts="m-phase" data-val="drill">200根行情 (${drillCnt})</button>
           </div>
-          ${phase !== 'drill' ? `<div class="seg" title="按 3 层规范体系过滤">
+          ${!isExtraPhase ? `<div class="seg" title="按 3 层规范体系过滤">
             <button type="button" class="${ST.manageTier === 'all' ? 'active' : ''}" data-ts="m-tier" data-val="all">全层级</button>
             <button type="button" class="${ST.manageTier === 'setup' ? 'active' : ''}" data-ts="m-tier" data-val="setup">Setup (${tierCounts.setup})</button>
             <button type="button" class="${ST.manageTier === 'auto' ? 'active' : ''}" data-ts="m-tier" data-val="auto">✦ 自动 (${tierCounts.auto})</button>
@@ -736,7 +766,7 @@
         </div>
 
         <div class="tagst-create-card">
-          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : (phase === 'drill' ? '200根行情 (结构/训练焦点)' : '平仓后 (主观复盘)')}标签</div>
+          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : (phase === 'drill' ? '200根行情 (客观结构)' : (phase === 'scene' ? '决策题库场景' : '平仓后 (主观复盘)'))}标签</div>
           <div class="tagst-cc-grid">
             <input id="tagstNewLabel" class="tagst-inp" maxlength="${c.MAX_LABEL_LEN}" value="${esc(cd.label)}" placeholder="标签名称（必填，≤${c.MAX_LABEL_LEN}字）">
             <select id="tagstNewGroup" class="tagst-sel" data-ts-ch="newGroupSel">
@@ -801,8 +831,8 @@
               <div class="tagst-mg-head"><b>${esc(block.title)}</b><span class="tnum">${list.length}</span></div>
               <div class="tagst-mg-list">
                 ${list.map((it, idx) => {
-                  const cnt = phase === 'drill' ? (drillUsageById[it.id] || 0) : (usage.byId[it.id] || 0);
-                  const unitLbl = phase === 'drill' ? '局' : '笔';
+                  const cnt = phase === 'drill' ? (drillUsageById[it.id] || 0) : (phase === 'scene' ? (sceneUsageById[it.id] || 0) : (usage.byId[it.id] || 0));
+                  const unitLbl = phase === 'drill' ? '局' : (phase === 'scene' ? '题' : '笔');
                   if (ST.editingId === it.id && ST.editDraft) {
                     const ed = ST.editDraft;
                     const edNewGrp = ed.group === '__new__';
@@ -838,13 +868,13 @@
                   }
                   return `<div class="tagst-mi">
                     <i class="tagst-dot tone-${esc(it.tone)}"></i>
-                    <span class="tagst-mi-name">${tierKey === 'auto' ? '✦ ' : ''}${esc(it.label)}</span>
-                    ${it.canonicalId ? `<span class="tagst-bi" title="Canonical ID">${esc(it.canonicalId)}</span>` : ''}
+                    <span class="tagst-mi-name">${phase === 'scene' && it.icon ? `${esc(it.icon)} ` : ''}${tierKey === 'auto' ? '✦ ' : ''}${esc(it.label)}</span>
+                    ${!isExtraPhase && it.canonicalId ? `<span class="tagst-bi" title="Canonical ID">${esc(it.canonicalId)}</span>` : ''}
                     ${it.maLevels ? '<span class="tagst-bi is-ma" title="支持 MA 级别属性">MA</span>' : ''}
                     ${it.desc ? `<span class="tagst-mi-desc" title="${esc(it.desc)}">${esc(it.desc)}</span>` : ''}
                     <span class="tagst-pos-spacer"></span>
-                    ${phase === 'drill'
-                      ? `<span class="tagst-muted tnum" style="margin-right:6px">${cnt} 局</span>`
+                    ${isExtraPhase
+                      ? `<span class="tagst-muted tnum" style="margin-right:6px">${cnt} ${unitLbl}</span>`
                       : `<button type="button" class="tagst-cnt-link tnum" data-ts="goto-tag" data-key="${esc(phase + ':' + it.label)}" title="查看该标签统计与单子">${cnt} 笔 ▸</button>`}
                     <button type="button" class="btn tagst-ico-btn" data-ts="move-up" data-id="${esc(it.id)}"${idx === 0 ? ' disabled' : ''} title="上移">↑</button>
                     <button type="button" class="btn tagst-ico-btn" data-ts="move-dn" data-id="${esc(it.id)}"${idx === list.length - 1 ? ' disabled' : ''} title="下移">↓</button>
@@ -1063,7 +1093,7 @@
     }
     if (act === 'm-phase') {
       const v = el.dataset.val;
-      ST.managePhase = (v === 'entry' || v === 'drill') ? v : 'exit';
+      ST.managePhase = (v === 'entry' || v === 'drill' || v === 'scene') ? v : 'exit';
       ST.editingId = null; ST.deletingId = null;
       resetCreateDraft(ST.managePhase);
       renderFull();

@@ -120,6 +120,20 @@
     { id: 'drill:focus_sit',     label: '练空仓忍手',   group: '训练焦点', tone: 'slate',   drillKind: 'focus',  desc: '重点训练垃圾/绞肉行情中克制开仓冲动' },
   ];
 
+  // 决策题库精细场景标签（phase: 'scene'），支持在「🏷 标签管理」中自由增删改与恢复默认
+  const BUILTIN_SCENE_DEFS = [
+    // 标准买点（3 项）
+    { id: 'scene:std_smooth',   icon: '🎯', label: '标准顺滑兑现', group: '标准买点',   tone: 'emerald', desc: '标准结构 + 标准买点 + 走势干净利落完全符合预期' },
+    { id: 'scene:std_washout',  icon: '🌊', label: '标准洗盘兑现', group: '标准买点',   tone: 'cyan',    desc: '标准结构 + 标准买点 + 最终按预期走，但中途出现极端大阴线/极强回踩洗盘' },
+    { id: 'scene:std_failed',   icon: '🛡', label: '标准买点失效', group: '标准买点',   tone: 'blue',    desc: '标准结构 + 标准买点 + 假突破或未按预期走，严格按规则止损' },
+    // 非标入场（2 项）
+    { id: 'scene:nonstd_lucky', icon: '☠️', label: '非标侥幸盈利', group: '非标入场',   tone: 'amber',   desc: '不标准结构或非标买点，但入场且赚钱了（警惕坏习惯）' },
+    { id: 'scene:nonstd_loss',  icon: '❌', label: '非标违规亏损', group: '非标入场',   tone: 'rose',    desc: '不标准结构、追高、逆势或抢跑入场导致亏损' },
+    // 执行与漏单（2 项）
+    { id: 'scene:exec_flaw',    icon: '✂️', label: '买对执行失误', group: '执行与漏单', tone: 'violet',  desc: '买点本身合格，但被洗出早平、卖飞、乱加仓或扛单' },
+    { id: 'scene:missed_std',   icon: '💎', label: '漏掉标准买点', group: '执行与漏单', tone: 'teal',    desc: '标准结构 + 标准买点，但当时犹豫或未及时发现导致踏空' },
+  ];
+
   const _ms = () => root.MarketShared || (typeof MarketShared !== 'undefined' ? MarketShared : null) || (typeof require === 'function' ? require('./00-market-shared.js') : null);
   const _reg = () => root.TagRegistry || (typeof TagRegistry !== 'undefined' ? TagRegistry : null) || (typeof require === 'function' ? (() => { try { return require('./06-tag-registry.js'); } catch { return null; } })() : null);
   const fnv1aHex = str => _ms().fnv1aHex(str);
@@ -127,12 +141,12 @@
   function resolveCanonicalMeta(phase, label, id) {
     const reg = _reg();
     if (!reg) {
-      return { canonicalId: null, facet: phase === 'exit' ? 'exec' : (phase === 'drill' ? 'rg.post' : 'loc'), tier: phase === 'entry' ? 'setup' : 'review', autoObjective: false };
+      return { canonicalId: null, facet: phase === 'exit' ? 'exec' : (phase === 'drill' ? 'rg.post' : (phase === 'scene' ? 'scene' : 'loc')), tier: phase === 'entry' ? 'setup' : 'review', autoObjective: false };
     }
-    const refs = reg.normalizeTag(label || id, { phase: phase === 'drill' ? undefined : phase });
+    const refs = reg.normalizeTag(label || id, { phase: (phase === 'drill' || phase === 'scene') ? undefined : phase });
     const first = refs[0] || null;
-    const facet = first?.facet || (phase === 'exit' ? 'exec' : (phase === 'drill' ? 'rg.post' : 'custom'));
-    const tier = phase === 'drill' ? 'review' : (first?.tier || (phase === 'exit' ? 'review' : 'setup'));
+    const facet = first?.facet || (phase === 'exit' ? 'exec' : (phase === 'drill' ? 'rg.post' : (phase === 'scene' ? 'scene' : 'custom')));
+    const tier = (phase === 'drill' || phase === 'scene') ? 'review' : (first?.tier || (phase === 'exit' ? 'review' : 'setup'));
     return {
       canonicalId: first?.id || null,
       facet,
@@ -245,24 +259,52 @@
     });
   }
 
+  function defaultSceneTags() {
+    return BUILTIN_SCENE_DEFS.map((d, i) => {
+      const cm = resolveCanonicalMeta('scene', d.label, d.id);
+      return {
+        id: d.id,
+        phase: 'scene',
+        icon: d.icon || '🏷',
+        label: d.label,
+        short: d.label,
+        group: d.group,
+        tone: safeTone(d.tone, 'blue'),
+        desc: d.desc || '',
+        builtin: true,
+        signalId: null,
+        maLevels: null,
+        defaultLevel: null,
+        canonicalId: cm.canonicalId,
+        facet: 'scene',
+        tier: 'review',
+        autoObjective: false,
+        valueTag: false,
+        aliases: [],
+        order: i,
+      };
+    });
+  }
+
   function createDefaultCatalog(now = Date.now(), signalCatalog) {
     return {
       schema: SCHEMA,
       updatedAt: Number.isFinite(now) ? now : Date.now(),
-      items: [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags()],
+      items: [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags(), ...defaultSceneTags()],
       removedBuiltins: [],
     };
   }
 
   function normalizeItem(raw, builtinMap, fallbackOrder) {
     if (!raw || typeof raw !== 'object') return null;
-    const phase = raw.phase === 'exit' ? 'exit' : (raw.phase === 'drill' ? 'drill' : 'entry');
+    const phase = raw.phase === 'exit' ? 'exit' : (raw.phase === 'drill' ? 'drill' : (raw.phase === 'scene' ? 'scene' : 'entry'));
     const label = cleanStr(raw.label, MAX_LABEL_LEN);
     if (!label) return null;
-    const idPrefix = phase === 'exit' ? 'exit' : (phase === 'drill' ? 'dtag' : 'tag');
+    const idPrefix = phase === 'exit' ? 'exit' : (phase === 'drill' ? 'dtag' : (phase === 'scene' ? 'stag' : 'tag'));
     const id = cleanStr(raw.id, 64) || `${idPrefix}-${fnv1aHex(phase + ':' + label)}`;
     const bi = builtinMap.get(id) || (raw.signalId ? builtinMap.get(String(raw.signalId)) : null);
-    const group = cleanStr(raw.group, MAX_GROUP_LEN) || (bi ? bi.group : (phase === 'drill' ? '行情结构' : '自定义'));
+    const defaultGrp = phase === 'drill' ? '行情结构' : (phase === 'scene' ? '标准买点' : '自定义');
+    const group = cleanStr(raw.group, MAX_GROUP_LEN) || (bi ? bi.group : defaultGrp);
     const short = cleanStr(raw.short, MAX_LABEL_LEN) || label;
     const tone = safeTone(raw.tone, bi ? bi.tone : (phase === 'exit' ? 'amber' : 'blue'));
     const desc = cleanStr(raw.desc, MAX_DESC_LEN);
@@ -277,6 +319,7 @@
     return {
       id,
       phase,
+      ...(phase === 'scene' ? { icon: cleanStr(raw.icon || bi?.icon || '🏷', 8) || '🏷' } : {}),
       label,
       short,
       group,
@@ -298,7 +341,7 @@
   }
 
   function normalizeCatalog(raw, signalCatalog) {
-    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags()];
+    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags(), ...defaultSceneTags()];
     const builtinMap = new Map(defaults.map(d => [d.id, d]));
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) {
       return createDefaultCatalog(0, signalCatalog);
@@ -378,7 +421,9 @@
     const out = [];
     const seed = phase === 'exit'
       ? ['主观执行', '自动客观', '样本价值']
-      : (phase === 'drill' ? ['行情结构', '训练焦点'] : ['均线', '裸K', '结构', '动能']);
+      : (phase === 'drill'
+          ? ['行情结构', '训练焦点']
+          : (phase === 'scene' ? ['标准买点', '非标入场', '执行与漏单'] : ['均线', '裸K', '结构', '动能']));
     for (const g of seed) { seen.add(g); out.push(g); }
     for (const it of (catalog?.items || [])) {
       if (it.phase !== phase) continue;
@@ -413,6 +458,35 @@
       else struct.push(entry);
     }
     return { struct, focus, all: [...struct, ...focus] };
+  }
+
+  function getSceneCatalog(catalog) {
+    const sceneItems = (catalog?.items || [])
+      .filter(it => it.phase === 'scene')
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const groupsMap = new Map();
+    const all = [];
+    for (const it of sceneItems) {
+      const grp = it.group || '自定义';
+      const entry = {
+        id: it.id,
+        icon: it.icon || '🏷',
+        label: it.label,
+        group: grp,
+        tone: it.tone || 'blue',
+        desc: it.desc || '',
+        aliases: Array.isArray(it.aliases) ? [...it.aliases] : [],
+        builtin: !!it.builtin,
+      };
+      if (!groupsMap.has(grp)) groupsMap.set(grp, []);
+      groupsMap.get(grp).push(entry);
+      all.push(entry);
+    }
+    return {
+      groups: [...groupsMap.entries()].map(([label, items]) => ({ label, items })),
+      all,
+    };
   }
 
   function getEntryCatalogForQuickOrder(catalog) {
@@ -489,23 +563,25 @@
   }
 
   function createTag(catalog, input, now = Date.now()) {
-    const phase = input?.phase === 'exit' ? 'exit' : (input?.phase === 'drill' ? 'drill' : 'entry');
+    const phase = input?.phase === 'exit' ? 'exit' : (input?.phase === 'drill' ? 'drill' : (input?.phase === 'scene' ? 'scene' : 'entry'));
     const label = cleanStr(input?.label, MAX_LABEL_LEN);
     if (!label) return { ok: false, error: '标签名称不能为空' };
     if (/[|]/.test(label)) return { ok: false, error: '标签名称不能包含 | 符号' };
     const next = cloneCatalog(catalog);
     const dup = next.items.find(it => it.phase === phase && it.label.toLowerCase() === label.toLowerCase());
-    const phaseName = phase === 'entry' ? '开仓前' : (phase === 'drill' ? '200根行情' : '平仓后');
+    const phaseName = phase === 'entry' ? '开仓前' : (phase === 'drill' ? '200根行情' : (phase === 'scene' ? '决策场景' : '平仓后'));
     if (dup) return { ok: false, error: `「${label}」已存在于${phaseName}标签中` };
-    const group = cleanStr(input?.group, MAX_GROUP_LEN) || (phase === 'drill' ? '行情结构' : '自定义');
-    const tone = safeTone(input?.tone, phase === 'exit' ? 'amber' : 'blue');
+    const defaultGrp = phase === 'drill' ? '行情结构' : (phase === 'scene' ? '标准买点' : '自定义');
+    const group = cleanStr(input?.group, MAX_GROUP_LEN) || defaultGrp;
+    const tone = safeTone(input?.tone, phase === 'exit' ? 'amber' : (phase === 'scene' ? 'emerald' : 'blue'));
     const desc = cleanStr(input?.desc, MAX_DESC_LEN);
-    const idPrefix = phase === 'exit' ? 'xtag' : (phase === 'drill' ? 'dtag' : 'etag');
+    const idPrefix = phase === 'exit' ? 'xtag' : (phase === 'drill' ? 'dtag' : (phase === 'scene' ? 'stag' : 'etag'));
     const id = cleanStr(input?.id, 64) || `${idPrefix}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const maxOrder = next.items.reduce((m, it) => (it.phase === phase ? Math.max(m, it.order ?? 0) : m), -1);
     const cm = resolveCanonicalMeta(phase, label, id);
     const item = {
       id, phase, label, short: label, group, tone, desc,
+      ...(phase === 'scene' ? { icon: cleanStr(input?.icon || '🏷', 8) || '🏷' } : {}),
       builtin: false, signalId: null, maLevels: null, defaultLevel: null,
       canonicalId: input?.canonicalId || cm.canonicalId,
       facet: input?.facet || cm.facet,
@@ -533,7 +609,8 @@
     if (/[|]/.test(label)) return { ok: false, error: '标签名称不能包含 | 符号' };
     const dup = next.items.find((it, i) => i !== idx && it.phase === phase && it.label.toLowerCase() === label.toLowerCase());
     if (dup) return { ok: false, error: `「${label}」已存在` };
-    const group = patch?.group !== undefined ? (cleanStr(patch.group, MAX_GROUP_LEN) || (phase === 'drill' ? '行情结构' : '自定义')) : cur.group;
+    const defaultGrp = phase === 'drill' ? '行情结构' : (phase === 'scene' ? '标准买点' : '自定义');
+    const group = patch?.group !== undefined ? (cleanStr(patch.group, MAX_GROUP_LEN) || defaultGrp) : cur.group;
     const tone = patch?.tone !== undefined ? safeTone(patch.tone, cur.tone) : cur.tone;
     const desc = patch?.desc !== undefined ? cleanStr(patch.desc, MAX_DESC_LEN) : cur.desc;
     const renamed = label !== cur.label;
@@ -547,6 +624,7 @@
       group,
       tone,
       desc,
+      ...(phase === 'scene' && patch?.icon !== undefined ? { icon: cleanStr(patch.icon, 8) || cur.icon || '🏷' } : {}),
       ...(phase === 'drill' ? { drillKind: group === '训练焦点' ? 'focus' : 'struct' } : {}),
       aliases,
     };
@@ -587,7 +665,7 @@
 
   function restoreDefaultTags(catalog, now = Date.now(), signalCatalog) {
     const next = cloneCatalog(catalog);
-    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags()];
+    const defaults = [...defaultEntryTags(signalCatalog), ...defaultExitTags(), ...defaultDrillTags(), ...defaultSceneTags()];
     const existingIds = new Set(next.items.map(it => it.id));
     const existingLabels = new Set(next.items.map(it => `${it.phase}:${it.label.toLowerCase()}`));
     let restored = 0;
@@ -1553,9 +1631,10 @@
     STORAGE_KEY, SCHEMA, MAX_LABEL_LEN, MAX_GROUP_LEN, MAX_DESC_LEN,
     TONES, TONE_KEYS, MA_SINGLE_LEVELS, MA_MULTI_LEVELS, ALL_MA_LEVELS,
     BUILTIN_DRILL_DEFS,
-    groupKeyFor, defaultEntryTags, defaultExitTags, defaultDrillTags, createDefaultCatalog,
+    BUILTIN_SCENE_DEFS,
+    groupKeyFor, defaultEntryTags, defaultExitTags, defaultDrillTags, defaultSceneTags, createDefaultCatalog,
     normalizeCatalog, cloneCatalog, findItem, listGroups,
-    getEntryCatalogForQuickOrder, getDrillCatalog, formatEntryLabel, parseEntryLabel,
+    getEntryCatalogForQuickOrder, getDrillCatalog, getSceneCatalog, formatEntryLabel, parseEntryLabel,
     createTag, updateTag, deleteTag, moveTag, restoreDefaultTags, mergeImportedCatalog,
     dedupeStrings, rebuildEntryTagBuckets, renameTagInRecords, removeTagFromRecords, renameTagInTemplates,
     recKeyOf, posKeyOf, computeGiveback, computeAutoExitTags, suggestExitTags, buildDualWriteTagRefs,

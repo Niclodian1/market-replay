@@ -436,17 +436,19 @@
       }
     }
 
+    const seenTraderIds = new Set();
     for (const c of mergedCases.values()) {
       const meta = progress?.notes?.[c.id] || {};
-      const status = QC?.curationStatus ? QC.curationStatus(c, progress) : (c.source === 'live' ? 'approved' : 'pending');
+      const status = QC?.curationStatus ? QC.curationStatus(c, progress) : (c.source === 'live' || c.source === 'trader' ? 'approved' : 'pending');
       if (status === 'skipped' && !opts.includeSkipped) continue;
 
       const isLive = c.source === 'live';
-      const tf = isLive ? '15m' : (c.tf || '1D');
+      const isTrader = c.source === 'trader';
+      const tf = (isLive || isTrader) ? (c.tf || '15m') : (c.tf || '1D');
       let bars = [];
       let barRef = { kind: 'none', sym: c.sym, tf, t0: c.opened };
 
-      if (isLive) {
+      if (isLive || isTrader) {
         if (Array.isArray(c.minutes) && c.minutes.length && HC) bars = _normTupleBars(HC.group15(c.minutes));
         else if (Array.isArray(c.bars) && c.bars.length) bars = _normTupleBars(c.bars);
         if (bars.length) barRef = { kind: 'holding_idb', caseId: c.id, sym: c.sym, tf, t0: c.opened };
@@ -464,13 +466,13 @@
         }
       }
 
-      const t0Idx = bars.length ? _findT0Index(bars, c.opened, isLive) : -1;
+      const t0Idx = bars.length ? _findT0Index(bars, c.opened, isLive || isTrader) : -1;
       const rFinal = QC?.caseR ? QC.caseR(c) : (Number.isFinite(c.rFinal) ? c.rFinal : null);
       const win = QC?.isWin ? QC.isWin(c) : (Number.isFinite(c.pnl) ? c.pnl > 0 : null);
 
       const sample = _buildSampleCommon({
         id: c.id,
-        source: isLive ? 'live_trade' : 'practice_trade',
+        source: isLive ? 'live_trade' : (isTrader ? 'trader_replay' : 'practice_trade'),
         sym: c.sym,
         tf,
         t0: c.opened,
@@ -495,6 +497,7 @@
           stop: c.stop > 0 ? c.stop : null,
           avg: c.avg > 0 ? c.avg : null,
           exit: c.exit > 0 ? c.exit : null,
+          trader: c.traderRef?.trader || '',
         },
         barRef,
       });
@@ -504,6 +507,7 @@
         slicesToCache.push({ id: sample.id, sym: sample.sym, tf: sample.tf, t0: sample.t0, bars });
       }
       if (c.posKey) seenTradeKeys.add(c.posKey);
+      if (c.traderRef?.tradeId) seenTraderIds.add(String(c.traderRef.tradeId));
       if (Array.isArray(c.tradeIds)) for (const tid of c.tradeIds) seenTradeKeys.add(String(tid));
     }
 
@@ -703,6 +707,7 @@
         const trades = Array.isArray(ds?.trades) ? ds.trades : [];
         for (const tr of trades) {
           if (!tr || !tr.id || !Number.isFinite(Number(tr.openSec))) continue;
+          if (seenTraderIds.has(String(tr.id))) continue;
           const ann = traderAnns?.[tr.id] || {};
           // 优先索引已标注或已有 K 线缓存的外部交易员案例
           const bundle = klineByTradeKey.get(tr.id) || klineByTradeKey.get(`${tr.sym}|${tr.openSec}`) || null;

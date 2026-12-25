@@ -36,6 +36,8 @@
             sizing: Number(raw.prefsUpdatedAt?.sizing) || 0,
             tags: Number(raw.prefsUpdatedAt?.tags) || 0,
             coverage: Number(raw.prefsUpdatedAt?.coverage) || 0,
+            qbank: Number(raw.prefsUpdatedAt?.qbank) || 0,
+            trader: Number(raw.prefsUpdatedAt?.trader) || 0,
           },
         };
       }
@@ -43,7 +45,7 @@
     return {
       token: '', gistId: '', htmlUrl: '', lastSyncAt: 0, lastEtag: '',
       dirty: false, deviceId: genDeviceId(), tombstones: {},
-      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0, coverage: 0 },
+      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0, coverage: 0, qbank: 0, trader: 0 },
     };
   }
 
@@ -208,6 +210,125 @@
     return typeof file.content === 'string' ? file.content : '';
   }
 
+  // 轻量直读/直写 IndexedDB 兜底（即使 feat-qbank / feat-trader 尚未懒加载也能完整同步）
+  function _readIdbAllDirect(dbName, storeName) {
+    if (typeof indexedDB === 'undefined') return Promise.resolve([]);
+    return new Promise(resolve => {
+      try {
+        const req = indexedDB.open(dbName);
+        req.onupgradeneeded = () => { try { req.transaction?.abort?.(); } catch {} };
+        req.onsuccess = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(storeName)) { try { db.close(); } catch {} return resolve([]); }
+          try {
+            const tx = db.transaction(storeName, 'readonly');
+            const g = tx.objectStore(storeName).getAll();
+            g.onsuccess = () => { const r = Array.isArray(g.result) ? g.result : []; try { db.close(); } catch {} resolve(r); };
+            g.onerror = () => { try { db.close(); } catch {} resolve([]); };
+          } catch { try { db.close(); } catch {} resolve([]); }
+        };
+        req.onerror = () => resolve([]);
+      } catch { resolve([]); }
+    });
+  }
+
+  async function _collectQBankDirect() {
+    const c = Core();
+    const rawCases = await _readIdbAllDirect('chan_holding_library', 'cases');
+    const slimCases = rawCases.map(x => c.stripHeavyCase(x)).filter(Boolean);
+    const prog = readJsonLS('chan.holding.progress.v1', {}) || {};
+    const qs = readJsonLS('chan.qbank.questions.v1', []);
+    const lt = readJsonLS('chan.qbank.logicTags.v1', []);
+    return {
+      cases: slimCases,
+      state: {
+        notes: prog.notes && typeof prog.notes === 'object' ? prog.notes : {},
+        curation: prog.curation && typeof prog.curation === 'object' ? prog.curation : {},
+        runs: Array.isArray(prog.runs) ? prog.runs : [],
+        triage: prog.triage && typeof prog.triage === 'object' ? prog.triage : {},
+        tombstones: {
+          cases: prog.tombstones?.cases && typeof prog.tombstones.cases === 'object' ? prog.tombstones.cases : {},
+          questions: prog.tombstones?.questions && typeof prog.tombstones.questions === 'object' ? prog.tombstones.questions : {},
+        },
+        questions: Array.isArray(qs) ? qs : [],
+        logicTags: Array.isArray(lt) ? lt : [],
+      },
+    };
+  }
+
+  async function _applyQBankDirect(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    const MS = window.MarketShared;
+    if (Array.isArray(merged.cases) && MS?.createIdbKv) {
+      const existing = await _readIdbAllDirect('chan_holding_library', 'cases');
+      const byId = new Map(existing.filter(x => x && x.id).map(x => [x.id, x]));
+      const toPut = merged.cases.map(raw => {
+        const loc = byId.get(raw.id);
+        if (loc && (loc.bars?.length || loc.minutes?.length) && !(raw.bars?.length || raw.minutes?.length)) {
+          return { ...raw, bars: loc.bars, minutes: loc.minutes, barsStatus: loc.barsStatus || 'ready', dataSource: loc.dataSource || raw.dataSource };
+        }
+        return raw;
+      });
+      const kv = MS.createIdbKv('chan_holding_library', 1, [{ name: 'cases', keyPath: 'id' }]);
+      if (toPut.length) await kv.putMany('cases', toPut).catch(() => {});
+      const keepSet = new Set(merged.cases.map(x => x.id));
+      const caseTb = merged.state?.tombstones?.cases || {};
+      for (const id of byId.keys()) {
+        if (!keepSet.has(id) && caseTb[id]) await kv.del('cases', id).catch(() => {});
+      }
+    }
+    if (merged.state && typeof merged.state === 'object') {
+      const st = merged.state;
+      try {
+        localStorage.setItem('chan.holding.progress.v1', JSON.stringify({
+          notes: st.notes || {},
+          runs: Array.isArray(st.runs) ? st.runs : [],
+          curation: st.curation || {},
+          triage: st.triage || {},
+          tombstones: st.tombstones || { cases: {}, questions: {} },
+        }));
+      } catch {}
+      try { localStorage.setItem('chan.qbank.questions.v1', JSON.stringify(Array.isArray(st.questions) ? st.questions : [])); } catch {}
+      try { localStorage.setItem('chan.qbank.logicTags.v1', JSON.stringify(Array.isArray(st.logicTags) ? st.logicTags : [])); } catch {}
+    }
+    try { window.dispatchEvent(new CustomEvent('chanlun:qbank-changed')); } catch {}
+  }
+
+  async function _collectTraderDirect() {
+    const anns = { ...(readJsonLS('chan.trader_replay.annotations.v1', {}) || {}) };
+    const idbRows = await _readIdbAllDirect('chan_trader_replay_db_v1', 'annotations');
+    for (const r of idbRows) {
+      if (r && r.id) {
+        const cur = anns[r.id];
+        if (!cur || (Number(r.updatedAt) || 0) >= (Number(cur.updatedAt) || 0)) anns[r.id] = r;
+      }
+    }
+    const customEntryTags = readJsonLS('chan.trader_replay.custom_tags.v1', []);
+    return { schema: 'trader-ann/1', annotations: anns, customEntryTags: Array.isArray(customEntryTags) ? customEntryTags : [] };
+  }
+
+  async function _applyTraderDirect(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    if (merged.annotations && typeof merged.annotations === 'object') {
+      try { localStorage.setItem('chan.trader_replay.annotations.v1', JSON.stringify(merged.annotations)); } catch {}
+      const MS = window.MarketShared;
+      const rows = Object.entries(merged.annotations).map(([k, v]) => ({ ...v, id: k }));
+      if (rows.length && MS?.createIdbKv) {
+        try {
+          const kv = MS.createIdbKv('chan_trader_replay_db_v1', 1, [
+            { name: 'klines', keyPath: 'key' },
+            { name: 'datasets', keyPath: 'id' },
+            { name: 'annotations', keyPath: 'id' },
+          ]);
+          await kv.putMany('annotations', rows).catch(() => {});
+        } catch {}
+      }
+    }
+    if (Array.isArray(merged.customEntryTags)) {
+      try { localStorage.setItem('chan.trader_replay.custom_tags.v1', JSON.stringify(merged.customEntryTags)); } catch {}
+    }
+  }
+
   async function parseRemoteGist(gist, token) {
     const c = Core();
     const files = gist?.files || {};
@@ -234,10 +355,31 @@
         if (Array.isArray(arr)) sessions.push(...arr);
       } catch {}
     }
+    const extraContents = {};
+    let qbankCases = null, qbankState = null, traderAnnotations = null;
+    if (files[c.QBANK_CASES_FILE]) {
+      const txt = await readGistFileText(files[c.QBANK_CASES_FILE], token, c.QBANK_CASES_FILE);
+      extraContents[c.QBANK_CASES_FILE] = txt;
+      try { const arr = JSON.parse(txt); if (Array.isArray(arr)) qbankCases = arr; } catch {}
+    }
+    if (files[c.QBANK_STATE_FILE]) {
+      const txt = await readGistFileText(files[c.QBANK_STATE_FILE], token, c.QBANK_STATE_FILE);
+      extraContents[c.QBANK_STATE_FILE] = txt;
+      try { const obj = JSON.parse(txt); if (obj && typeof obj === 'object') qbankState = obj; } catch {}
+    }
+    if (files[c.TRADER_ANN_FILE]) {
+      const txt = await readGistFileText(files[c.TRADER_ANN_FILE], token, c.TRADER_ANN_FILE);
+      extraContents[c.TRADER_ANN_FILE] = txt;
+      try { const obj = JSON.parse(txt); if (obj && typeof obj === 'object') traderAnnotations = obj; } catch {}
+    }
     return {
       manifest,
       sessions,
       bucketContents,
+      extraContents,
+      qbankCases,
+      qbankState,
+      traderAnnotations,
       tombstones: manifest?.tombstones || {},
       recent: manifest?.recent || { updatedAt: 0, items: [] },
       templates: manifest?.templates || { updatedAt: 0, items: [] },
@@ -269,6 +411,12 @@
     const sizingVal = readJsonLS(SIZE_KEY, null);
     const tagsVal = window.TagStore?.getStoredCatalogForSync?.() || null;
     const covVal = window.ReplayCoverage?.getRawForSync?.() || null;
+    const qbSnap = typeof window.QBankUI?.getSyncSnapshot === 'function'
+      ? await window.QBankUI.getSyncSnapshot({ includeBars: false }).catch(() => _collectQBankDirect())
+      : await _collectQBankDirect();
+    const trSnap = typeof window.TraderReplaySync?.getSyncSnapshot === 'function'
+      ? await window.TraderReplaySync.getSyncSnapshot().catch(() => _collectTraderDirect())
+      : await _collectTraderDirect();
     return {
       allFull,
       deviceId: cfg.deviceId,
@@ -279,6 +427,9 @@
       sizing: { updatedAt: cfg.prefsUpdatedAt.sizing || 0, value: sizingVal },
       tags: { updatedAt: cfg.prefsUpdatedAt.tags || (tagsVal?.updatedAt || 0), value: tagsVal },
       coverage: { updatedAt: cfg.prefsUpdatedAt.coverage || (covVal?.updatedAt || 0), value: covVal },
+      qbankCases: qbSnap?.cases || [],
+      qbankState: qbSnap?.state || null,
+      traderAnnotations: trSnap || null,
     };
   }
 
@@ -344,6 +495,22 @@
     if (upd.coverage && upd.coverage.value) {
       cfg.prefsUpdatedAt.coverage = upd.coverage.updatedAt || Date.now();
       window.ReplayCoverage?.applyRemoteSync?.(upd.coverage.value);
+    }
+    if (res.qbankMerged?.changedLocal) {
+      cfg.prefsUpdatedAt.qbank = Date.now();
+      if (typeof window.QBankUI?.applySyncSnapshot === 'function') {
+        await window.QBankUI.applySyncSnapshot(res.qbankMerged).catch(() => _applyQBankDirect(res.qbankMerged));
+      } else {
+        await _applyQBankDirect(res.qbankMerged);
+      }
+    }
+    if (res.traderMerged?.changedLocal) {
+      cfg.prefsUpdatedAt.trader = Date.now();
+      if (typeof window.TraderReplaySync?.applySyncSnapshot === 'function') {
+        await window.TraderReplaySync.applySyncSnapshot(res.traderMerged).catch(() => _applyTraderDirect(res.traderMerged));
+      } else {
+        await _applyTraderDirect(res.traderMerged);
+      }
     }
     cfg.tombstones = res.tombstones || {};
     if (changedSessions) {
@@ -578,6 +745,18 @@
     }
   }
 
+  function markDirty(kind = 'qbank') {
+    if (kind && (kind in cfg.prefsUpdatedAt)) {
+      cfg.prefsUpdatedAt[kind] = Date.now();
+    }
+    cfg.dirty = true;
+    saveCfg();
+    if (isConnected()) {
+      if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
+      scheduleSync(2200);
+    }
+  }
+
   function handleStoreChange(ev) {
     if (!ev || ev.silent) return;
     const now = Date.now();
@@ -684,7 +863,7 @@
             <button type="button" class="btn ps-btn ps-btn-primary" data-ps-act="connect" ${status === 'syncing' ? 'disabled' : ''}>${connected ? '更新并同步' : '连接并同步'}</button>
             <a class="ps-link" href="${TOKEN_CREATE_URL}" target="_blank" rel="noopener noreferrer">去 GitHub 生成 Token ↗</a>
           </div>
-          <p class="ps-hint">纯前端直连你自己的私密 GitHub Gist（0 服务器）。Token 仅存本机浏览器；配对码含 Token，仅限发给自己用于快速绑定手机/电脑。自动同步：练习局明细、错题标星、战绩统计、已练避重、自定义标签与下单模板。</p>
+          <p class="ps-hint">纯前端直连你自己的私密 GitHub Gist（0 服务器）。Token 仅存本机浏览器；配对码含 Token，仅限发给自己用于快速绑定手机/电脑。自动同步：200 根复盘局、决策题库与实盘档案、交易员回放标注、自定义标签/场景、复盘覆盖进度与下单模板。</p>
         </div>
       ` : ''}
     `;
@@ -759,6 +938,7 @@
     disconnect,
     copyPairingCode,
     markPrefsDirty,
+    markDirty,
     isConnected,
     getStatus: getStatusObj,
   };

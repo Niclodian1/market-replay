@@ -94,6 +94,7 @@
   }
   function saveCustomTags() {
     try { localStorage.setItem(CUSTOM_TAGS_KEY, JSON.stringify(ST.customEntryTags)); } catch {}
+    try { root.PracticeSync?.markDirty?.('trader'); } catch {}
   }
 
   // ==================== State ====================
@@ -369,13 +370,13 @@
   }
 
   function getAnn(id) {
-    return ST.annotations.get(id) || { id, primaryTf: '', entryTags: [], exitTags: [], rating: '', note: '', updatedAt: 0 };
+    return ST.annotations.get(id) || { id, primaryTf: '', entryTags: [], exitTags: [], rating: '', qbPriority: '', sceneTags: [], note: '', updatedAt: 0 };
   }
 
   function isAnnotated(id) {
     const a = ST.annotations.get(id);
     if (!a) return false;
-    return !!(a.primaryTf || a.rating || (a.entryTags && a.entryTags.length) || (a.exitTags && a.exitTags.length) || (a.note && a.note.trim()));
+    return !!(a.primaryTf || a.rating || a.qbPriority || (a.sceneTags && a.sceneTags.length) || (a.entryTags && a.entryTags.length) || (a.exitTags && a.exitTags.length) || (a.note && a.note.trim()));
   }
 
   function saveAnn(id, patch) {
@@ -387,6 +388,7 @@
       for (const [k, v] of ST.annotations.entries()) obj[k] = v;
       localStorage.setItem(ANN_LS_KEY, JSON.stringify(obj));
     } catch {}
+    try { root.PracticeSync?.markDirty?.('trader'); } catch {}
     return next;
   }
 
@@ -1450,10 +1452,28 @@
         </div>
 
         <div class="trp-card">
-          <h4><span>人工拆解笔记</span><span class="trp-muted" style="font-weight:400;font-size:10.5px">自动保存在本机</span></h4>
+          <h4><span>人工拆解笔记</span><span class="trp-muted" style="font-weight:400;font-size:10.5px">自动保存并云同步</span></h4>
           <textarea class="trp-textarea" id="trpAnnNote" placeholder="记录你从 4H/1H/15m 观察到的结构、入场触发信号、止损/加仓推理…">${esc(ann.note || '')}</textarea>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="trp-btn xs primary" data-act="saveToQbank" title="将本笔交易与15m K线转存至实盘/题库工作台">📥 转存实盘题库</button>
+          ${(() => {
+            const pri = (ann.qbPriority === 'core' || ann.qbPriority === 'mistake') ? ann.qbPriority : '';
+            const picked = new Set(Array.isArray(ann.sceneTags) ? ann.sceneTags : []);
+            const scCat = root.QBankCore?.getDecisionSceneCatalog?.() || root.TagStore?.getSceneCatalog?.() || { all: [] };
+            const scenes = scCat.all || [];
+            return `
+              <div style="display:grid;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed rgba(148,163,184,.2)">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="trp-muted" style="font-size:11px">题库分级(手动)</span>
+                  <button type="button" class="trp-chip ${pri === 'core' ? 'active-star' : ''}" data-ann-qbpri="core">⭐ 必刷精选</button>
+                  <button type="button" class="trp-chip ${pri === 'mistake' ? 'active-noise' : ''}" data-ann-qbpri="mistake">⚑ 错题警示</button>
+                </div>
+                ${scenes.length ? `<div class="trp-chips" style="gap:4px">${scenes.map(sc => {
+                  const on = picked.has(sc.id) || picked.has(sc.label);
+                  return `<button type="button" class="trp-chip ${on ? 'active' : ''}" data-ann-scene="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)}</button>`;
+                }).join('')}</div>` : ''}
+              </div>`;
+          })()}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="trp-btn xs primary" data-act="saveToQbank" title="将本笔拆解直接收入「🎯 决策题库」（含手动分级与场景标签，可从题库一键跳回三周期原单）">⭐ 收入决策题库</button>
             <button type="button" class="trp-btn xs" data-act="copyTradeMd">📋 复制本笔 MD</button>
           </div>
         </div>
@@ -1732,12 +1752,13 @@
   async function handleSaveToQbank() {
     const tr = ST.tradeMap.get(ST.selectedId);
     if (!tr || !ST.bundle?.bars15m?.length) {
-      root.showToast?.('⚠ 请先等待 15m K 线加载完成后再转存到实盘题库', 'warn', 2400);
+      root.showToast?.('⚠ 请先等待 15m K 线加载完成后再收入决策题库', 'warn', 2400);
       return;
     }
     try {
       await root.LazyFeatures?.ensure('qbank');
-      if (typeof root.QBankUI?.importExternalCase !== 'function') {
+      const importer = root.QBankUI?.importFromTrader || root.QBankUI?.importExternalCase;
+      if (typeof importer !== 'function') {
         root.showToast?.('⚠ 当前题库模块暂未就绪', 'warn', 2200);
         return;
       }
@@ -1753,8 +1774,8 @@
       ].filter(Boolean).join(' · ');
 
       const payload = {
-        id: `trader-${tr.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-        source: 'live',
+        id: `tr-${tr.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+        source: 'trader',
         sym: tr.sym.replace(/-USDT-SWAP$/i, 'USDT'),
         dir: tr.side,
         opened: Math.min(tr.openSec, tr.closeSec),
@@ -1766,13 +1787,25 @@
         stop: tr.initStop,
         tf: '15m',
         bars: barsArr,
+        entryTags: Array.isArray(ann.entryTags) ? ann.entryTags.slice() : [],
+        exitTags: Array.isArray(ann.exitTags) ? ann.exitTags.slice() : [],
         dataSource: `trader-replay:${ST.bundle.sources['15m'] || 'online'}`,
         note: tagSummary,
+        traderRef: {
+          datasetId: tr.ds || ST.activeDs || '',
+          trader: tr.trader || '',
+          tradeId: tr.id,
+          exchange: tr.ex || '',
+          symbol: tr.sym,
+          tf: '15m',
+        },
       };
-      await root.QBankUI.importExternalCase(payload);
-      root.showToast?.(`✓ 已转存 ${tr.sym} 至「实盘/题库」工作台`, 'ok', 2200);
+      const manualPri = (ann.qbPriority === 'core' || ann.qbPriority === 'mistake') ? ann.qbPriority : '';
+      const manualScenes = Array.isArray(ann.sceneTags) ? ann.sceneTags.slice() : [];
+      await importer(payload, { valueTier: manualPri, sceneTags: manualScenes });
+      root.showToast?.(`✓ 已收入「🎯 决策题库」· ${tr.sym}（来源：交易员 ${tr.trader}）`, 'ok', 2400);
     } catch (e) {
-      root.showToast?.(`⚠ 转存失败：${e?.message || e}`, 'warn', 2800);
+      root.showToast?.(`⚠ 收入题库失败：${e?.message || e}`, 'warn', 2800);
     }
   }
 
@@ -1981,6 +2014,21 @@
       renderRightDrawer();
       renderTradeList();
       renderTopBar();
+      return;
+    }
+    if (btn.dataset.annQbpri && ST.selectedId) {
+      const p = btn.dataset.annQbpri;
+      const cur = getAnn(ST.selectedId).qbPriority;
+      saveAnn(ST.selectedId, { qbPriority: cur === p ? '' : p });
+      renderRightDrawer();
+      return;
+    }
+    if (btn.dataset.annScene && ST.selectedId) {
+      const sc = btn.dataset.annScene;
+      const set = new Set(getAnn(ST.selectedId).sceneTags || []);
+      if (set.has(sc)) set.delete(sc); else set.add(sc);
+      saveAnn(ST.selectedId, { sceneTags: [...set] });
+      renderRightDrawer();
       return;
     }
 
@@ -2256,13 +2304,51 @@
     document.getElementById('traderReplayBtn')?.classList.remove('active');
   }
 
+  async function getSyncSnapshot() {
+    if (!ST.booted && !ST.annotations.size) {
+      try { await loadAnnotations(); } catch {}
+    }
+    const annotations = {};
+    for (const [k, v] of ST.annotations.entries()) {
+      if (v && typeof v === 'object') annotations[k] = { ...v, id: k };
+    }
+    return {
+      schema: 'trader-ann/1',
+      annotations,
+      customEntryTags: Array.isArray(ST.customEntryTags) ? ST.customEntryTags.slice() : [],
+    };
+  }
+
+  async function applySyncSnapshot(merged) {
+    if (!merged || typeof merged !== 'object') return;
+    if (merged.annotations && typeof merged.annotations === 'object') {
+      ST.annotations.clear();
+      const obj = {};
+      for (const [k, v] of Object.entries(merged.annotations)) {
+        if (!v || typeof v !== 'object') continue;
+        const row = { ...v, id: k };
+        ST.annotations.set(k, row);
+        obj[k] = row;
+        idbPut('annotations', row).catch(() => {});
+      }
+      try { localStorage.setItem(ANN_LS_KEY, JSON.stringify(obj)); } catch {}
+    }
+    if (Array.isArray(merged.customEntryTags)) {
+      ST.customEntryTags = [...new Set(merged.customEntryTags.filter(Boolean))];
+      try { localStorage.setItem(CUSTOM_TAGS_KEY, JSON.stringify(ST.customEntryTags)); } catch {}
+    }
+    if (ST.open) renderAllShell();
+  }
+
   document.addEventListener('keydown', onKeydown, true);
   window.addEventListener('chanlun:theme-changed', applyThemeToCharts);
+  window.addEventListener('chanlun:tags-changed', () => { if (ST.open) renderRightDrawer(); });
   window.addEventListener('resize', () => { if (ST.open) syncArenaLayout(); });
 
   root.openTraderReplay = openTraderReplay;
   root.closeTraderReplay = closeTraderReplay;
   root.isTraderReplayOpen = () => ST.open;
   root.setupTraderReplay = () => { ensureStyles(); };
+  root.TraderReplaySync = { getSyncSnapshot, applySyncSnapshot };
   root.TraderReplayDebug = { getState: () => ST, selectTrade, jumpToTarget, stepCursor };
 })(typeof window !== 'undefined' ? window : globalThis);

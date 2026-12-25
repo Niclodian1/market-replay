@@ -20,10 +20,71 @@
   const _logic = () => root.LogicCore || _tryReq('./21-logic-core.js');
   const _rc = () => root.RetrievalCore || _tryReq('./28-retrieval-core.js');
 
-  const VERSION = 'qbank-core/2';
+  const VERSION = 'qbank-core/3';
   const SHAPE_WIN = 16;
   const ANATOMY_WIN = 6;
   const DEFAULT_TAGS = ['高价值复盘', '典型行情', '典型错误', '精选练习'];
+
+  // 决策题库训练优先级（100% 手动打标，绝不按盈亏或四象限自动猜测）
+  const DECISION_PRIORITIES = Object.freeze([
+    Object.freeze({ id: 'core',    icon: '⭐', label: '必刷精选', short: '精选', tone: 'blue', desc: '手工标记的正例模板或高频肌肉记忆核心题' }),
+    Object.freeze({ id: 'mistake', icon: '⚑', label: '错题警示', short: '错题', tone: 'rose', desc: '手工标记的避坑红线与痛点警示题' }),
+  ]);
+  const DECISION_PRIORITY_BY_ID = Object.freeze(Object.fromEntries(DECISION_PRIORITIES.map(x => [x.id, x])));
+  function normalizeDecisionPriority(v) {
+    return (v === 'core' || v === 'mistake') ? v : '';
+  }
+
+  // 决策题库 7 类精细场景标签兜底（浏览器端优先从 TagStore.getSceneCatalog() 动态读取以支持用户增删改）
+  const FALLBACK_SCENE_DEFS = Object.freeze([
+    Object.freeze({ id: 'scene:std_smooth',   icon: '🎯', label: '标准顺滑兑现', group: '标准买点',   tone: 'emerald', desc: '标准结构 + 标准买点 + 走势干净利落完全符合预期' }),
+    Object.freeze({ id: 'scene:std_washout',  icon: '🌊', label: '标准洗盘兑现', group: '标准买点',   tone: 'cyan',    desc: '标准结构 + 标准买点 + 最终按预期走，但中途出现极端大阴线/极强回踩洗盘' }),
+    Object.freeze({ id: 'scene:std_failed',   icon: '🛡', label: '标准买点失效', group: '标准买点',   tone: 'blue',    desc: '标准结构 + 标准买点 + 假突破或未按预期走，严格按规则止损' }),
+    Object.freeze({ id: 'scene:nonstd_lucky', icon: '☠️', label: '非标侥幸盈利', group: '非标入场',   tone: 'amber',   desc: '不标准结构或非标买点，但入场且赚钱了（警惕坏习惯）' }),
+    Object.freeze({ id: 'scene:nonstd_loss',  icon: '❌', label: '非标违规亏损', group: '非标入场',   tone: 'rose',    desc: '不标准结构、追高、逆势或抢跑入场导致亏损' }),
+    Object.freeze({ id: 'scene:exec_flaw',    icon: '✂️', label: '买对执行失误', group: '执行与漏单', tone: 'violet',  desc: '买点本身合格，但被洗出早平、卖飞、乱加仓或扛单' }),
+    Object.freeze({ id: 'scene:missed_std',   icon: '💎', label: '漏掉标准买点', group: '执行与漏单', tone: 'teal',    desc: '标准结构 + 标准买点，但当时犹豫或未及时发现导致踏空' }),
+  ]);
+
+  function getDecisionSceneCatalog() {
+    const ts = root.TagStore;
+    if (ts && typeof ts.getSceneCatalog === 'function') {
+      const cat = ts.getSceneCatalog();
+      if (cat && Array.isArray(cat.all)) return cat;
+    }
+    const groupsMap = new Map();
+    for (const d of FALLBACK_SCENE_DEFS) {
+      if (!groupsMap.has(d.group)) groupsMap.set(d.group, []);
+      groupsMap.get(d.group).push({ ...d });
+    }
+    return {
+      groups: [...groupsMap.entries()].map(([label, items]) => ({ label, items })),
+      all: FALLBACK_SCENE_DEFS.map(d => ({ ...d })),
+    };
+  }
+
+  function normalizeSceneTags(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const x of raw) {
+      const s = String(x || '').trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out;
+  }
+
+  function resolveSceneTagMeta(token) {
+    const s = String(token || '').trim();
+    if (!s) return null;
+    const cat = getDecisionSceneCatalog();
+    const hit = cat.all.find(it => it.id === s || it.label === s || (Array.isArray(it.aliases) && it.aliases.includes(s)));
+    if (hit) return hit;
+    const fb = FALLBACK_SCENE_DEFS.find(it => it.id === s || it.label === s);
+    return fb || { id: s, icon: '🏷', label: s.replace(/^scene:/, ''), group: '自定义', tone: 'slate', desc: '' };
+  }
 
   // 四象限单一事实来源：委托给 LogicCore.QUADRANT_META（rr/rl/wr/wl）；旧 good_win 等 id 自动映射
   const _FALLBACK_QUADRANTS = [
@@ -974,7 +1035,7 @@
     if (!c) return 'pending';
     const cur = progress?.curation?.[c.id];
     if (cur === 'approved' || cur === 'skipped' || cur === 'pending') return cur;
-    if (c.source === 'live') return 'approved';
+    if (c.source === 'live' || c.source === 'trader') return 'approved';
     const noteTag = progress?.notes?.[c.id]?.tag;
     if (noteTag && CURATED_LEGACY_TAGS.has(noteTag)) return 'approved';
     return 'pending';
@@ -1907,13 +1968,13 @@
       id: `q-${c.id}-${pt.kind}`, caseId: c.id, kind: pt.kind, ts: pt.ts,
       prompt: questionPrompt(pt.kind, c, path, flags), answer,
       ruleIds: [...violatedSet(meta, flags)], pathType: pType.id,
-      createdAt: now, due: now, interval: 0, reps: 0, lapses: 0, history: [],
+      createdAt: now, updatedAt: now, due: now, interval: 0, reps: 0, lapses: 0, history: [],
     };
   }
 
   const SRS_LADDER = [7, 21, 60, 120];
   function scheduleNext(q, grade, now = Date.now(), extra = {}) {
-    const next = { ...q, history: [...(q.history || []), { at: now, grade, ...extra }] };
+    const next = { ...q, updatedAt: now, history: [...(q.history || []), { at: now, grade, ...extra }] };
     if (grade === 'right') { next.interval = SRS_LADDER[Math.min(q.reps || 0, SRS_LADDER.length - 1)]; next.reps = (q.reps || 0) + 1; }
     else if (grade === 'partial') { next.interval = 3; }
     else { next.interval = 1; next.reps = 0; next.lapses = (q.lapses || 0) + 1; }
@@ -1929,8 +1990,13 @@
 
   function dueQuestions(questions = [], now = Date.now(), opts = {}) {
     const pri = new Set(opts.priorityRuleIds || []);
+    const priOf = typeof opts.priorityOf === 'function' ? opts.priorityOf : null;
     return questions.filter(q => (q.due || 0) <= now && !q.suspended)
-      .map(q => ({ q, p: (q.ruleIds || []).some(r => pri.has(r)) ? 1 : 0 }))
+      .map(q => {
+        const mp = priOf ? priOf(q) : '';
+        const p = (mp === 'mistake' ? 2 : 0) + ((q.ruleIds || []).some(r => pri.has(r)) ? 1 : 0);
+        return { q, p };
+      })
       .sort((a, b) => b.p - a.p || (b.q.lapses || 0) - (a.q.lapses || 0) || (a.q.due || 0) - (b.q.due || 0))
       .map(x => x.q)
       .slice(0, opts.limit || Infinity);
@@ -2019,6 +2085,13 @@
   const api = {
     VERSION,
     DEFAULT_TAGS,
+    DECISION_PRIORITIES,
+    DECISION_PRIORITY_BY_ID,
+    normalizeDecisionPriority,
+    FALLBACK_SCENE_DEFS,
+    getDecisionSceneCatalog,
+    normalizeSceneTags,
+    resolveSceneTagMeta,
     QUALITY_OPTIONS,
     QUALITY_MAP,
     LEGACY_QUALITY,

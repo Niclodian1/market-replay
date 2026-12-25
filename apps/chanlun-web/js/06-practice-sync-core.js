@@ -8,6 +8,9 @@
   const GIST_MARKER = '[chanlun-practice-sync-v1]';
   const GIST_DESC = `chanlun-web 练习模式云同步 ${GIST_MARKER}`;
   const MANIFEST_FILE = 'manifest.json';
+  const QBANK_CASES_FILE = 'qbank_cases.json';
+  const QBANK_STATE_FILE = 'qbank_state.json';
+  const TRADER_ANN_FILE = 'trader_annotations.json';
   const PAIR_PREFIX = 'CLSYNC1:';
   const RECENT_LIMIT = 60;
   const TOMBSTONE_TTL_MS = 180 * 86400 * 1000;
@@ -254,6 +257,7 @@
     if (lTrades > rTrades) return { winner: local, source: 'local' };
     if (remote.flag && !local.flag) return { winner: remote, source: 'remote' };
     const reviewRichness = s =>
+      (s?.drillEval?.starred ? 2 : 0) +
       (s?.drillEval?.valueTier ? 2 : 0) +
       (s?.drillEval?.structTags?.length || 0) +
       (s?.tradeAudits ? Object.keys(s.tradeAudits).length * 3 : 0) +
@@ -332,7 +336,267 @@
     return out;
   }
 
-  // 双向合并：返回 { manifest, bucketFiles, toWriteLocal, toDeleteLocal, localPrefsUpdates, patchFiles, stats }
+  // ==================== 决策题库 / 实盘档案 / 交易员标注 轻量双向合并 ====================
+  function stripHeavyCase(c) {
+    if (!c || typeof c !== 'object') return null;
+    const out = { ...c };
+    delete out.bars;
+    delete out.minutes;
+    out.barsStatus = 'none';
+    return out;
+  }
+
+  function _mergeTombMap(a, b, now) {
+    const raw = {};
+    for (const src of [a, b]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const [k, v] of Object.entries(src)) {
+        const ts = Number(v);
+        if (Number.isFinite(ts) && ts > (raw[String(k)] || 0)) raw[String(k)] = ts;
+      }
+    }
+    return pruneTombstones(raw, now);
+  }
+
+  function _caseTimestamp(c) {
+    if (!c || typeof c !== 'object') return 0;
+    const ed = Number(c._editedAt || c.updatedAt || 0);
+    if (ed > 0) return ed;
+    const cl = Number(c.closed || c.opened || 0);
+    return cl > 0 ? cl * 1000 : 0;
+  }
+
+  function _caseRichness(c) {
+    if (!c || typeof c !== 'object') return 0;
+    return (c.note ? 2 : 0) + (c.reviewNote ? 2 : 0) + (c.entryTags?.length || 0) + (c.exitTags?.length || 0)
+      + (c.legs?.length || 0) + (c.traderRef ? 2 : 0) + (c.stop > 0 ? 1 : 0);
+  }
+
+  function mergeQBankCases(localCases, remoteCases, localCaseTombs, remoteCaseTombs, now = Date.now()) {
+    const tombstones = _mergeTombMap(localCaseTombs, remoteCaseTombs, now);
+    const lMap = new Map();
+    for (const c of (Array.isArray(localCases) ? localCases : [])) {
+      if (c && c.id) lMap.set(String(c.id), c);
+    }
+    const rMap = new Map();
+    for (const c of (Array.isArray(remoteCases) ? remoteCases : [])) {
+      if (c && c.id) rMap.set(String(c.id), c);
+    }
+    const merged = [];
+    for (const id of new Set([...lMap.keys(), ...rMap.keys()])) {
+      const lc = lMap.get(id) || null;
+      const rc = rMap.get(id) || null;
+      const lt = _caseTimestamp(lc);
+      const rt = _caseTimestamp(rc);
+      let winner = lc;
+      if (!lc) winner = rc;
+      else if (rc) {
+        if (rt > lt) winner = rc;
+        else if (lt > rt) winner = lc;
+        else winner = _caseRichness(rc) > _caseRichness(lc) ? rc : lc;
+      }
+      const winAt = _caseTimestamp(winner);
+      const delAt = tombstones[id] || 0;
+      if (!winner || (delAt > 0 && delAt >= winAt)) continue;
+      if (delAt > 0) delete tombstones[id];
+      const slim = stripHeavyCase(winner);
+      if (slim) merged.push(slim);
+    }
+    merged.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return { cases: merged, tombstones };
+  }
+
+  function _noteRichness(n) {
+    if (!n || typeof n !== 'object') return 0;
+    return (n.valueTier ? 4 : 0) + (Array.isArray(n.sceneTags) ? n.sceneTags.length * 2 : 0)
+      + (n.quadrant ? 2 : 0) + (n.text ? 2 : 0) + (n.reflection?.nextAction ? 3 : 0)
+      + (Array.isArray(n.logicTags) ? n.logicTags.length : 0);
+  }
+
+  function _questionTimestamp(q) {
+    if (!q || typeof q !== 'object') return 0;
+    const u = Number(q.updatedAt) || 0;
+    const lastHist = Array.isArray(q.history) && q.history.length
+      ? (Number(q.history[q.history.length - 1]?.at) || 0)
+      : 0;
+    return Math.max(u, lastHist);
+  }
+
+  function mergeQBankState(localState, remoteState, now = Date.now()) {
+    const ls = (localState && typeof localState === 'object') ? localState : {};
+    const rs = (remoteState && typeof remoteState === 'object') ? remoteState : {};
+
+    // 1. notes（按 updatedAt 决胜，平手按内容丰富度）
+    const lNotes = (ls.notes && typeof ls.notes === 'object') ? ls.notes : {};
+    const rNotes = (rs.notes && typeof rs.notes === 'object') ? rs.notes : {};
+    const notes = {};
+    for (const id of new Set([...Object.keys(lNotes), ...Object.keys(rNotes)])) {
+      const ln = lNotes[id], rn = rNotes[id];
+      if (!ln) { notes[id] = { ...rn }; continue; }
+      if (!rn) { notes[id] = { ...ln }; continue; }
+      const lt = Number(ln.updatedAt) || 0;
+      const rt = Number(rn.updatedAt) || 0;
+      if (rt > lt) notes[id] = { ...rn };
+      else if (lt > rt) notes[id] = { ...ln };
+      else notes[id] = _noteRichness(rn) > _noteRichness(ln) ? { ...rn } : { ...ln };
+    }
+
+    // 2. curation
+    const lCur = (ls.curation && typeof ls.curation === 'object') ? ls.curation : {};
+    const rCur = (rs.curation && typeof rs.curation === 'object') ? rs.curation : {};
+    const curation = {};
+    for (const id of new Set([...Object.keys(lCur), ...Object.keys(rCur)])) {
+      const lv = lCur[id], rv = rCur[id];
+      if (!lv) curation[id] = rv;
+      else if (!rv || lv === rv) curation[id] = lv;
+      else if (lv === 'approved' && rv === 'pending') curation[id] = 'approved';
+      else if (rv === 'approved' && lv === 'pending') curation[id] = 'approved';
+      else {
+        const lt = Number(lNotes[id]?.updatedAt) || 0;
+        const rt = Number(rNotes[id]?.updatedAt) || 0;
+        curation[id] = rt > lt ? rv : (lt > rt ? lv : (lv === 'approved' || rv === 'approved' ? 'approved' : lv));
+      }
+    }
+
+    // 3. runs（去重并集，按时间倒序保留最近 500 条）
+    const runSeen = new Set();
+    const runs = [];
+    for (const arr of [ls.runs, rs.runs]) {
+      if (!Array.isArray(arr)) continue;
+      for (const r of arr) {
+        if (!r || !r.id) continue;
+        const k = `${r.id}|${r.at || 0}`;
+        if (runSeen.has(k)) continue;
+        runSeen.add(k);
+        runs.push(r);
+      }
+    }
+    runs.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+    if (runs.length > 500) runs.length = 500;
+
+    // 4. triage（按日期取最大值）
+    const triage = {};
+    for (const src of [ls.triage, rs.triage]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const [d, v] of Object.entries(src)) {
+        const n = Number(v) || 0;
+        if (n > (triage[d] || 0)) triage[d] = n;
+      }
+    }
+
+    // 5. tombstones
+    const caseTombs = _mergeTombMap(ls.tombstones?.cases, rs.tombstones?.cases, now);
+    const qTombs = _mergeTombMap(ls.tombstones?.questions, rs.tombstones?.questions, now);
+
+    // 6. questions（按 updatedAt / 最后作答时间 + 墓碑）
+    const lQMap = new Map();
+    for (const q of (Array.isArray(ls.questions) ? ls.questions : [])) {
+      if (q && q.id) lQMap.set(String(q.id), q);
+    }
+    const rQMap = new Map();
+    for (const q of (Array.isArray(rs.questions) ? rs.questions : [])) {
+      if (q && q.id) rQMap.set(String(q.id), q);
+    }
+    const questions = [];
+    for (const qid of new Set([...lQMap.keys(), ...rQMap.keys()])) {
+      const lq = lQMap.get(qid) || null;
+      const rq = rQMap.get(qid) || null;
+      let winner = lq;
+      if (!lq) winner = rq;
+      else if (rq) {
+        const lt = _questionTimestamp(lq);
+        const rt = _questionTimestamp(rq);
+        if (rt > lt) winner = rq;
+        else if (lt > rt) winner = lq;
+        else {
+          const lh = Array.isArray(lq.history) ? lq.history.length : 0;
+          const rh = Array.isArray(rq.history) ? rq.history.length : 0;
+          winner = rh > lh ? rq : lq;
+        }
+      }
+      const winAt = _questionTimestamp(winner);
+      const delAt = qTombs[qid] || 0;
+      if (!winner || (delAt > 0 && delAt >= winAt)) continue;
+      if (delAt > 0) delete qTombs[qid];
+      questions.push(winner);
+    }
+    questions.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+
+    // 7. logicTags（保序去重并集）
+    const tagSet = new Set();
+    const logicTags = [];
+    for (const arr of [ls.logicTags, rs.logicTags]) {
+      if (!Array.isArray(arr)) continue;
+      for (const t of arr) {
+        const s = String(t || '').trim();
+        if (s && !tagSet.has(s)) { tagSet.add(s); logicTags.push(s); }
+      }
+    }
+
+    return {
+      notes,
+      curation,
+      runs,
+      triage,
+      tombstones: { cases: caseTombs, questions: qTombs },
+      questions,
+      logicTags,
+    };
+  }
+
+  function _traderAnnRichness(a) {
+    if (!a || typeof a !== 'object') return 0;
+    return (a.qbPriority ? 3 : 0) + (Array.isArray(a.sceneTags) ? a.sceneTags.length * 2 : 0)
+      + (a.note ? 2 : 0) + (a.rating ? 1 : 0)
+      + (Array.isArray(a.entryTags) ? a.entryTags.length : 0)
+      + (Array.isArray(a.exitTags) ? a.exitTags.length : 0)
+      + (a.primaryTf ? 1 : 0);
+  }
+
+  function mergeTraderAnnotations(localData, remoteData) {
+    const lAnn = (localData?.annotations && typeof localData.annotations === 'object') ? localData.annotations : {};
+    const rAnn = (remoteData?.annotations && typeof remoteData.annotations === 'object') ? remoteData.annotations : {};
+    const annotations = {};
+    const ids = [...new Set([...Object.keys(lAnn), ...Object.keys(rAnn)])].sort();
+    for (const id of ids) {
+      const la = lAnn[id], ra = rAnn[id];
+      if (!la) { annotations[id] = { ...ra, id }; continue; }
+      if (!ra) { annotations[id] = { ...la, id }; continue; }
+      const lt = Number(la.updatedAt) || 0;
+      const rt = Number(ra.updatedAt) || 0;
+      if (rt > lt) annotations[id] = { ...ra, id };
+      else if (lt > rt) annotations[id] = { ...la, id };
+      else annotations[id] = _traderAnnRichness(ra) > _traderAnnRichness(la) ? { ...ra, id } : { ...la, id };
+    }
+    const tagSet = new Set();
+    const customEntryTags = [];
+    for (const arr of [localData?.customEntryTags, remoteData?.customEntryTags]) {
+      if (!Array.isArray(arr)) continue;
+      for (const t of arr) {
+        const s = String(t || '').trim();
+        if (s && !tagSet.has(s)) { tagSet.add(s); customEntryTags.push(s); }
+      }
+    }
+    return { schema: 'trader-ann/1', annotations, customEntryTags };
+  }
+
+  function _hasQBankStateData(st) {
+    if (!st || typeof st !== 'object') return false;
+    return (st.notes && Object.keys(st.notes).length > 0)
+      || (st.curation && Object.keys(st.curation).length > 0)
+      || (Array.isArray(st.questions) && st.questions.length > 0)
+      || (Array.isArray(st.runs) && st.runs.length > 0)
+      || (st.tombstones?.cases && Object.keys(st.tombstones.cases).length > 0)
+      || (st.tombstones?.questions && Object.keys(st.tombstones.questions).length > 0);
+  }
+
+  function _hasTraderData(td) {
+    if (!td || typeof td !== 'object') return false;
+    return (td.annotations && Object.keys(td.annotations).length > 0)
+      || (Array.isArray(td.customEntryTags) && td.customEntryTags.length > 0);
+  }
+
+  // 双向合并：返回 { manifest, bucketFiles, toWriteLocal, toDeleteLocal, localPrefsUpdates, qbankMerged, traderMerged, patchFiles, stats }
   function merge(local, remote, now = Date.now()) {
     const localMap = new Map();
     for (const s of (local?.sessions || [])) {
@@ -477,6 +741,64 @@
       }
     }
 
+    // 额外轻分片：决策题库/实盘档案 (qbank_cases.json + qbank_state.json) 与 交易员标注 (trader_annotations.json)
+    const remoteExtraMeta = remote?.manifest?.extraShards || {};
+    const remoteExtraContents = (remote?.extraContents && typeof remote.extraContents === 'object') ? remote.extraContents : {};
+    const extraShardsMeta = {};
+
+    let qbankMerged = null;
+    const hasQBank = (Array.isArray(local?.qbankCases) && local.qbankCases.length > 0)
+      || (Array.isArray(remote?.qbankCases) && remote.qbankCases.length > 0)
+      || _hasQBankStateData(local?.qbankState)
+      || _hasQBankStateData(remote?.qbankState)
+      || typeof remoteExtraContents[QBANK_CASES_FILE] === 'string'
+      || typeof remoteExtraContents[QBANK_STATE_FILE] === 'string';
+    if (hasQBank) {
+      const mState = mergeQBankState(local?.qbankState, remote?.qbankState, now);
+      const mCases = mergeQBankCases(
+        local?.qbankCases,
+        remote?.qbankCases,
+        local?.qbankState?.tombstones?.cases,
+        remote?.qbankState?.tombstones?.cases,
+        now,
+      );
+      mState.tombstones.cases = mCases.tombstones;
+      const casesJson = JSON.stringify(mCases.cases);
+      const stateJson = JSON.stringify(mState);
+      const casesHash = fnv1aHex(casesJson);
+      const stateHash = fnv1aHex(stateJson);
+      extraShardsMeta[QBANK_CASES_FILE] = { hash: casesHash, count: mCases.cases.length };
+      extraShardsMeta[QBANK_STATE_FILE] = { hash: stateHash, count: mState.questions.length };
+      if (remoteExtraMeta[QBANK_CASES_FILE]?.hash !== casesHash || remoteExtraContents[QBANK_CASES_FILE] !== casesJson) {
+        patchFiles[QBANK_CASES_FILE] = { content: casesJson };
+      }
+      if (remoteExtraMeta[QBANK_STATE_FILE]?.hash !== stateHash || remoteExtraContents[QBANK_STATE_FILE] !== stateJson) {
+        patchFiles[QBANK_STATE_FILE] = { content: stateJson };
+      }
+      const localSlimSorted = (Array.isArray(local?.qbankCases) ? local.qbankCases : [])
+        .map(stripHeavyCase).filter(Boolean).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      const localStateNorm = mergeQBankState(local?.qbankState, null, now);
+      const changedLocal = (casesJson !== JSON.stringify(localSlimSorted)) || (stateJson !== JSON.stringify(localStateNorm));
+      qbankMerged = { cases: mCases.cases, state: mState, changedLocal };
+    }
+
+    let traderMerged = null;
+    const hasTrader = _hasTraderData(local?.traderAnnotations)
+      || _hasTraderData(remote?.traderAnnotations)
+      || typeof remoteExtraContents[TRADER_ANN_FILE] === 'string';
+    if (hasTrader) {
+      const mTrader = mergeTraderAnnotations(local?.traderAnnotations, remote?.traderAnnotations);
+      const trJson = JSON.stringify(mTrader);
+      const trHash = fnv1aHex(trJson);
+      extraShardsMeta[TRADER_ANN_FILE] = { hash: trHash, count: Object.keys(mTrader.annotations).length };
+      if (remoteExtraMeta[TRADER_ANN_FILE]?.hash !== trHash || remoteExtraContents[TRADER_ANN_FILE] !== trJson) {
+        patchFiles[TRADER_ANN_FILE] = { content: trJson };
+      }
+      const localTrNorm = mergeTraderAnnotations(local?.traderAnnotations, null);
+      traderMerged = { ...mTrader, changedLocal: trJson !== JSON.stringify(localTrNorm) };
+    }
+
+    const hasExtraShards = Object.keys(extraShardsMeta).length > 0 || Object.keys(remoteExtraMeta).length > 0;
     const manifestCore = {
       format: FORMAT,
       schema: SCHEMA,
@@ -491,6 +813,7 @@
       ...(mergedCov
         ? { coverage: { updatedAt: mergedCov.updatedAt || 0, value: mergedCov } }
         : {}),
+      ...(hasExtraShards ? { extraShards: extraShardsMeta } : {}),
     };
     const prevManifestCore = remote?.manifest ? {
       format: remote.manifest.format,
@@ -506,6 +829,7 @@
       ...(mergedCov
         ? { coverage: remote.manifest.coverage || { updatedAt: 0, value: null } }
         : {}),
+      ...(hasExtraShards ? { extraShards: remote.manifest.extraShards || {} } : {}),
     } : null;
 
     const manifestChanged = !prevManifestCore
@@ -528,6 +852,8 @@
       toWriteLocal,
       toDeleteLocal,
       localPrefsUpdates,
+      qbankMerged,
+      traderMerged,
       patchFiles,
       needsPush: Object.keys(patchFiles).length > 0,
       stats: {
@@ -536,6 +862,9 @@
         pushed: pushedCount,
         deletedLocal: toDeleteLocal.length,
         bucketsChanged: Object.keys(patchFiles).filter(k => k !== MANIFEST_FILE).length,
+        qbankCases: qbankMerged ? qbankMerged.cases.length : 0,
+        qbankQuestions: qbankMerged ? qbankMerged.state.questions.length : 0,
+        traderAnnotations: traderMerged ? Object.keys(traderMerged.annotations).length : 0,
       },
     };
   }
@@ -602,8 +931,10 @@
   }
 
   const api = {
-    FORMAT, SCHEMA, GIST_MARKER, GIST_DESC, MANIFEST_FILE, PAIR_PREFIX,
+    FORMAT, SCHEMA, GIST_MARKER, GIST_DESC, MANIFEST_FILE,
+    QBANK_CASES_FILE, QBANK_STATE_FILE, TRADER_ANN_FILE, PAIR_PREFIX,
     fnv1aHex, bucketOf, bucketFileName, isSyncableSession, packSession,
+    stripHeavyCase, mergeQBankCases, mergeQBankState, mergeTraderAnnotations,
     merge, encodePairingCode, parseCredentialInput,
   };
 

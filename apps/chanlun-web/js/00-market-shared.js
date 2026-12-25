@@ -1214,7 +1214,9 @@
       }
     }
     const tagCatalog = doc.tagCatalog && typeof doc.tagCatalog === 'object' ? doc.tagCatalog : null;
-    return { ok: true, sessions, storage, tagCatalog };
+    const qbankCases = Array.isArray(doc.qbankCases) ? doc.qbankCases.filter(c => c && typeof c === 'object' && c.id) : [];
+    const traderAnnotations = doc.traderAnnotations && typeof doc.traderAnnotations === 'object' ? doc.traderAnnotations : null;
+    return { ok: true, sessions, storage, tagCatalog, qbankCases, traderAnnotations };
   }
 
   function mergeStorageValue(key, localRaw, incomingRaw) {
