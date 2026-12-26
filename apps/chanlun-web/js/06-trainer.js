@@ -830,7 +830,7 @@ async function enterTrainer(opts = {}){
         try {
           if (!localStorage.getItem('chanlun.trainer.hinted')) {
             localStorage.setItem('chanlun.trainer.hinted', '1');
-            window.showToast?.('盲测已开启：品种与日期已隐藏 · 按 → / 空格步进，B / S 快速下单', 'info', 3600);
+            window.showToast?.('盲测开始 · → 步进 · B/S 下单', 'info', 1800);
           }
         } catch {}
       }
@@ -1117,10 +1117,10 @@ async function enterCaseTrainer(c, opts = {}){
     if (q){
       const kindLabel = { entry: '开仓', reentry: '再入场', hold: '持有/兑现', exit: '离场' }[q.kind] || '开仓';
       const cpBars = checkpoints.length ? arr.findLastIndex(b => b[0] <= checkpoints[0].ts) - startIdx : 0;
-      if (q.kind === 'entry' || q.kind === 'reentry') showQbankPrompt(kindLabel, q.prompt, '自己决定是否下单（B / S），按 → 步进');
-      else showQbankPrompt(kindLabel, `本题考察「${kindLabel}」${cpBars > 0 ? `（距决策点约 ${cpBars} 根）` : ''}。先按你自己的判断决定是否入场；走到决策点会自动暂停出题。`, '自己下单（B / S），按 → 步进，或点顶栏「⏩ 到决策点」逐根快进（正常触发止损）', { canFastFwd: cpBars > 0 });
+      if (q.kind === 'entry' || q.kind === 'reentry') showQbankPrompt(kindLabel, q.prompt, 'B / S 下单 · → 步进');
+      else showQbankPrompt(kindLabel, `${kindLabel}${cpBars > 0 ? `（约 ${cpBars} 根后到决策点）` : ''}`, 'B / S 下单 · → 步进 · 可点顶栏直达决策点', { canFastFwd: cpBars > 0 });
     } else {
-      window.showToast?.('🎯 已载入题库真题至主图盲测 · 品种/日期/原成交已隐藏 · → 步进，B/S 下单', 'ok', 3400);
+      window.showToast?.('已载入真题 · → 步进 · B/S 下单', 'ok', 1800);
     }
   } catch (e) {
     window.showToast?.('✗ ' + (e?.message || e), 'err', 3400);
@@ -1211,11 +1211,12 @@ function showAnswerBanner(extra){
       </span>
       <span class="tb-item" style="font-size:12px;max-width:520px">参考答案：${prEscape(qbq.answer || '—')}</span>`
     : '';
+  const ico = name => (window.MarketShared?.ico ? window.MarketShared.ico(name) : '');
   const origHtml = origCase
     ? (origCase.replaySpot
-      ? `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">⭐ 典型点位：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 参考价 ${origCase.avg}${origCase.stop > 0 ? ` · 参考损 ${origCase.stop}` : ''}</span>`
-      : `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘真题' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 开 ${origCase.avg} → 平 ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>`) +
-      `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">📝 打开复盘卡</button></span>`
+      ? `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">★ 点位：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · 参考 ${origCase.avg}${origCase.stop > 0 ? ` · 损 ${origCase.stop}` : ''}</span>`
+      : `<span class="tb-item" style="border:1px solid var(--border);padding:2px 8px;border-radius:6px">原${origCase.source === 'live' ? '实盘' : '精选'}：<b>${prEscape(origCase.sym)} ${origCase.dir === 1 ? '多' : '空'}</b> · ${origCase.avg} → ${origCase.exit} · <b style="color:${origCase.pnl >= 0 ? 'var(--up)' : 'var(--down)'}">${Number.isFinite(origCase.pnl) ? (origCase.pnl >= 0 ? '+' : '') + origCase.pnl.toFixed(2) + 'U' : '未知'}</b></span>`) +
+      `<span><button class="btn btn-outline" id="trOpenCaseCardBtn">复盘卡</button></span>`
     : '';
   const scoreRow = (TR.archiveId && typeof PracticeStore !== 'undefined' ? PracticeStore.list(true).find(s => s.id === TR.archiveId) : null)
     || TR.archivedRow
@@ -1226,11 +1227,11 @@ function showAnswerBanner(extra){
   const tls = window.ReviewAuditCore?.buildPositionTimelines ? window.ReviewAuditCore.buildPositionTimelines(scoreRow) : [];
   const auditDone = tls.filter(t => scoreRow?.tradeAudits?.[t.posKey]?.completed || scoreRow?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
   const auditBtnHtml = tls.length
-    ? `<span><button type="button" class="btn tr-audit-cta" id="trStartAuditBtn" title="隐藏未来K线，逐笔回到买点/加仓点/卖点复核决策">🎯 逐笔盲视重审 (${auditDone}/${tls.length})</button></span>`
+    ? `<span><button type="button" class="btn tr-audit-cta" id="trStartAuditBtn" title="隐藏未来K线，逐笔复核买卖点决策">${ico('target')} 盲视重审 (${auditDone}/${tls.length})</button></span>`
     : '';
   const missedCnt = Array.isArray(scoreRow?.missedSpots) ? scoreRow.missedSpots.length : 0;
   const spotBtnHtml = TR.archiveId
-    ? `<span><button type="button" class="btn btn-outline" id="trSpotPickBtn" title="${missedCnt ? '查看与管理本局踏空漏单/精彩忍手，并可继续图上补标' : '在图上点击K线补标「踏空漏单」或「精彩忍手」'}">★ ${missedCnt ? `漏单/忍手 (${missedCnt})` : '补标漏单/忍手'}</button></span>`
+    ? `<span><button type="button" class="btn btn-outline" id="trSpotPickBtn" title="${missedCnt ? '管理本局漏单与忍手，支持继续图上补标' : '在图上点击K线补标漏单或忍手'}">★ ${missedCnt ? `漏单/忍手 (${missedCnt})` : '补标漏单'}</button></span>`
     : '';
   const prevRepeatId = scoreRow?.repeatOfSessionId || TR.repeatOfSessionId || null;
   const prevRepeatRow = prevRepeatId && typeof PracticeStore !== 'undefined'
@@ -1240,23 +1241,23 @@ function showAnswerBanner(extra){
     ? window.ReviewAuditUI.renderRepeatCompareHtml(prevRepeatRow, scoreRow)
     : '';
   el.innerHTML =
-    `<b class="tb-title">本局答案：${DATA.meta.symbol} · ${TR.tf}</b>` +
+    `<b class="tb-title">${DATA.meta.symbol} · ${TR.tf}</b>` +
     `<span id="trBannerScoreSlot">${scoreBadgeHtml}</span>` +
-    `<span class="tb-item">起点 <b>${fmtTimeReal(TR.startTs)}</b> · 走了 ${TR.step} 根</span>` +
-    `<span class="tb-item">结束: <b>${TR.endReason || '—'}</b></span>` +
-    (TR.desc ? `<span class="tb-item">题目: <b>${TR.desc}</b>${TR.transition ? ` · 趋势转换: <b>${TR.transition}</b>` : ' · 无趋势转换'}</span>` : '') +
-    `<span class="tb-item">用时 <b>${fmtDur(TR.durSec)}</b></span>` +
-    `<span class="tb-item">完整持仓 <b>${n}</b> · 净 <b class="tnum" style="color:${tot >= 0 ? 'var(--up)' : 'var(--down)'}">${tot >= 0 ? '+' : ''}${tot.toFixed(1)}U (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</b></span>` +
+    `<span class="tb-item">${fmtTimeReal(TR.startTs)} · ${TR.step}根</span>` +
+    (TR.endReason ? `<span class="tb-item"><b>${TR.endReason}</b></span>` : '') +
+    (TR.desc ? `<span class="tb-item"><b>${TR.desc}</b>${TR.transition ? ` · ${TR.transition}` : ''}</span>` : '') +
+    `<span class="tb-item">${fmtDur(TR.durSec)}</span>` +
+    `<span class="tb-item"><b>${n}笔</b> · <b class="tnum" style="color:${tot >= 0 ? 'var(--up)' : 'var(--down)'}">${tot >= 0 ? '+' : ''}${tot.toFixed(1)}U (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</b></span>` +
     origHtml +
     gradeHtml +
-    (TR.drill ? `<span class="ts-badge" title="本局专项">专项: ${TR.drill}</span>` : '') +
-    ((sigN || watN) ? `<span class="tb-item">信号K <b>${sigN}</b> · 观察 <b>${watN}</b></span>` : '') +
+    (TR.drill ? `<span class="ts-badge" title="本局专项">${TR.drill}</span>` : '') +
+    ((sigN || watN) ? `<span class="tb-item">信号<b>${sigN}</b> · 观察<b>${watN}</b></span>` : '') +
     `<button type="button" class="eq-zoom-wrap" id="trBannerCurveBtn" title="点击放大查看本局资金曲线">净值 ${equitySparkSvg(TR.curve, 168, 34, TR.capital0)}<span class="eq-zoom-ico" aria-hidden="true">⤢</span></button>` +
-    (TR.hadAdds ? `<span class="tb-item" title="对照口径: 仅首仓、出场时点/比例与实际一致">加仓效果: 贡献 <b class="tnum" style="color:${(TR.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(TR.addGain || 0) >= 0 ? '+' : ''}${(TR.addGain || 0).toFixed(1)}U</b> · 回撤 实际 ${(TR.ddActual || 0).toFixed(1)}% vs 不加仓 ${(TR.ddCf || 0).toFixed(1)}%</span>` : '') +
+    (TR.hadAdds ? `<span class="tb-item" title="对照口径: 仅首仓、出场时点/比例与实际一致">加仓 <b class="tnum" style="color:${(TR.addGain || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(TR.addGain || 0) >= 0 ? '+' : ''}${(TR.addGain || 0).toFixed(1)}U</b> · 回撤 ${(TR.ddActual || 0).toFixed(1)}% vs ${(TR.ddCf || 0).toFixed(1)}%</span>` : '') +
     auditBtnHtml +
     spotBtnHtml +
-    (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">本局复盘</button></span>` : '') +
-    `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">📍 定位起点</button></span>` +
+    (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">复盘</button></span>` : '') +
+    `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">${ico('compass')} 起点</button></span>` +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
     repeatCmpHtml +
@@ -2136,6 +2137,15 @@ function closeTrainerConfig(immediate = false){
 window.openTrainerConfig = openTrainerConfig;
 window.closeTrainerConfig = closeTrainerConfig;
 window.isTrainerConfigOpen = isTrainerConfigOpen;
+window.startDailyQuickDrill = function startDailyQuickDrill(){
+  window._ensureTrainerDeferredSetup?.();
+  if (TR.active) return;
+  closeTrainerConfig(true);
+  const stepsEl = document.getElementById('trStepsInput');
+  const steps = Math.min(500, Math.max(20, +(stepsEl?.value) || 200));
+  TR.maxStep = steps;
+  enterTrainer();
+};
 
 function setupTrainer(){
   document.getElementById('trainerBtn').addEventListener('click', () => {

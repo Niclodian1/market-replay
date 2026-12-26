@@ -14,11 +14,22 @@
 
   const POS_KEY = 'chanlun.auditDock.pos.v1';
   const SIZE_KEY = 'chanlun.auditDock.size.v1';
+  const AUTO_NEXT_KEY = 'chanlun.auditDock.autoNext.v1';
   const DEFAULT_W = 560;
   const WIDE_W = 680;
   const MIN_W = 460;
   const MAX_W = 840;
   const MOBILE_BP = 768;
+
+  function loadAutoNext() {
+    try { return localStorage.getItem(AUTO_NEXT_KEY) === '1'; } catch { return false; }
+  }
+  function saveAutoNext(on) {
+    try {
+      if (on) localStorage.setItem(AUTO_NEXT_KEY, '1');
+      else localStorage.removeItem(AUTO_NEXT_KEY);
+    } catch {}
+  }
 
   const adapters = Object.create(null);
   const mountedEvalBars = new Set();
@@ -37,6 +48,8 @@
     stepIdx: 0,
     peekFull: false,
     hideOrigTags: false,
+    autoNext: loadAutoNext(),
+    autoNextTimer: 0,
     spotPickActive: false,
     spotDraft: null,      // { editId?, sym, tf, ts, price, kind, side, qbPriority, sceneTags, note }
     pos: null,            // { left, top }
@@ -271,7 +284,7 @@
         note: String(sessionRow?.drillEval?.note || ''),
         autoStats: sessionRow?.drillEval?.autoStats || null,
       },
-      detailOpen: !!(opts.expandDetail || sessionRow?.drillEval?.structTags?.length || sessionRow?.drillEval?.note),
+      detailOpen: !!opts.expandDetail,
       noteTimer: 0,
     };
 
@@ -338,7 +351,7 @@
         if (updated) state.opts.onUpdated?.(updated);
       }
       state.opts.onChange?.(state.curRegime, payload);
-      if (toastMsg) root.showToast?.(toastMsg, 'ok', 1500);
+      if (toastMsg) root.showToast?.(toastMsg, 'ok', 1400);
     }
 
     function render() {
@@ -350,13 +363,14 @@
       const auto = state.evalData.autoStats;
       const sugStructSet = new Set(auto?.suggestedStructTags || []);
       const regInfo = pg.regimeInfo(state.curRegime);
+      const ico = name => (MS()?.ico ? MS().ico(name) : '');
 
       const autoTip = auto
         ? `客观 200 根行情指纹：\n• 区间振幅 ${auto.rangePct}% · 净涨跌 ${auto.netPct >= 0 ? '+' : ''}${auto.netPct}%\n• 趋势效率 ${Math.round(auto.efficiency * 100)}% · 最大单向波段 ${auto.maxSwingPct}%\n• 假突破/扫损 ${auto.fakeouts} 次 · 脉冲棒 ${auto.spikeBars} 根 · 周末占 ${auto.weekendPct}%`
         : '';
 
       const autoPillHtml = auto
-        ? `<span class="ra-auto-fp tnum" title="${esc(autoTip)}">📊 振幅${auto.rangePct.toFixed(1)}% · 效率${Math.round(auto.efficiency * 100)}%${auto.fakeouts ? ` · ${auto.fakeouts}假破` : ''}</span>`
+        ? `<span class="ra-auto-fp tnum" title="${esc(autoTip)}">振幅 ${auto.rangePct.toFixed(1)}% · 效率 ${Math.round(auto.efficiency * 100)}%${auto.fakeouts ? ` · ${auto.fakeouts}假破` : ''}</span>`
         : '';
 
       const tagCnt = state.evalData.structTags.length;
@@ -365,8 +379,8 @@
         <div class="ra-eval-wrap${regInfo ? ' is-complete' : ''}">
           <div class="pg-regime-bar${regInfo ? ' is-confirmed' : ''}" role="group" aria-label="200根行情趋势方向">
             ${regInfo
-              ? `<span class="pg-rc-status is-done is-${regInfo.group}">✓ 趋势：<b>${esc(regInfo.label)}</b></span>`
-              : `<span class="pg-rc-status is-todo">🏷 趋势方向</span>`}
+              ? `<span class="pg-rc-status is-done is-${regInfo.group}">✓ 趋势 <b>${esc(regInfo.label)}</b></span>`
+              : `<span class="pg-rc-status is-todo">趋势</span>`}
             <div class="pg-rg-groups">
               ${groups.map(g => `
                 <span class="pg-rg-grp is-${g.key}">
@@ -376,20 +390,20 @@
           </div>
 
           <div class="ra-eval-row1">
-            <button type="button" class="ra-val-btn tone-blue${state.evalData.starred ? ' is-active' : ''}" data-ra-act="toggle-star" title="纯中性收藏这段经典走势，方便在历史战绩中筛选二刷（行情本身不评对错）" aria-pressed="${!!state.evalData.starred}">${state.evalData.starred ? '★ 已收藏行情' : '☆ 收藏行情'}</button>
+            <button type="button" class="ra-val-btn tone-blue${state.evalData.starred ? ' is-active' : ''}" data-ra-act="toggle-star" title="收藏这段经典行情，方便在历史战绩中筛选二刷" aria-pressed="${!!state.evalData.starred}">${state.evalData.starred ? '★ 已收藏' : '☆ 收藏'}</button>
             ${autoPillHtml}
             <div class="ra-eval-tools">
               <button type="button" class="ra-toggle-det${state.detailOpen ? ' is-open' : ''}" data-ra-act="toggle-det" aria-expanded="${state.detailOpen}">
-                🧩 行情结构${tagCnt ? ` (${tagCnt})` : ''} ${state.detailOpen ? '▴' : '▾'}
+                ${ico('layers')} 结构${tagCnt ? ` (${tagCnt})` : ''} ${state.detailOpen ? '▴' : '▾'}
               </button>
-              <button type="button" class="ra-manage-btn" data-ra-act="manage-drill-tags" title="在标签管理中增删改 200 根行情结构标签">🏷 管理标签</button>
+              <button type="button" class="ra-manage-btn" data-ra-act="manage-drill-tags" title="管理行情结构标签">${ico('tag')} 管理</button>
             </div>
           </div>
 
           ${state.detailOpen ? `
             <div class="ra-eval-detail">
               <div class="ra-tag-line">
-                <span class="ra-sec-k">行情结构<small>客观特征</small></span>
+                <span class="ra-sec-k">结构</span>
                 <div class="ra-chip-pool">
                   ${cat.struct.map(it => {
                     const key = it.key || it.id;
@@ -397,12 +411,12 @@
                     const sug = !on && sugStructSet.has(key);
                     return `<button type="button" class="ra-chip tone-${esc(it.tone)}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-struct="${esc(key)}" title="${esc(it.desc || it.label)}${sug ? '（系统检测命中）' : ''}" aria-pressed="${on}">${esc(it.label)}</button>`;
                   }).join('')}
-                  ${!cat.struct.length ? '<span class="ra-empty-hint">已清空，可点右上角「🏷 管理标签」新增或恢复默认</span>' : ''}
+                  ${!cat.struct.length ? '<span class="ra-empty-hint">暂无标签，点「管理」新增</span>' : ''}
                 </div>
               </div>
               <div class="ra-note-line">
-                <span class="ra-sec-k">行情看点</span>
-                <input type="text" class="ra-note-inp" maxlength="200" value="${esc(state.evalData.note)}" placeholder="写一句这 200 根的客观走势特征与看点（二刷盲测时不剧透，揭示时对照）">
+                <span class="ra-sec-k">看点</span>
+                <input type="text" class="ra-note-inp" maxlength="200" value="${esc(state.evalData.note)}" placeholder="行情看点（可选，二刷揭示时对照）">
               </div>
             </div>` : ''}
         </div>`;
@@ -415,7 +429,7 @@
         const picked = regBtn.dataset.pgRegime || '';
         state.curRegime = state.curRegime === picked ? '' : picked;
         render();
-        await saveAll(state.curRegime ? `✓ 趋势已标：${state.curRegime}` : '已取消趋势标签');
+        await saveAll(state.curRegime ? `✓ ${state.curRegime}` : '已取消趋势');
         return;
       }
       const stBtn = e.target.closest('[data-ra-struct]');
@@ -433,9 +447,8 @@
         const act = actBtn.dataset.raAct;
         if (act === 'toggle-star') {
           state.evalData.starred = !state.evalData.starred;
-          if (state.evalData.starred) state.detailOpen = true;
           render();
-          await saveAll(state.evalData.starred ? '★ 已收藏行情（可在历史战绩中筛选二刷）' : '已取消收藏行情');
+          await saveAll(state.evalData.starred ? '★ 已收藏行情' : '已取消收藏');
         } else if (act === 'toggle-det') {
           state.detailOpen = !state.detailOpen;
           render();
@@ -986,16 +999,40 @@
     return `${toolbarHtml}${draftHtml}${itemsHtml}`;
   }
 
+  function clearAutoNextTimer() {
+    if (ST.autoNextTimer) {
+      clearTimeout(ST.autoNextTimer);
+      ST.autoNextTimer = 0;
+    }
+  }
+
+  function scheduleAutoNext() {
+    clearAutoNextTimer();
+    if (!ST.autoNext) return;
+    ST.autoNextTimer = setTimeout(() => {
+      ST.autoNextTimer = 0;
+      if (ST.open && !ST.collapsed && ST.viewMode === 'trade' && !ST.spotDraft) {
+        advanceStep(1);
+      }
+    }, 220);
+  }
+
   function syncBodyAuditClass() {
     const want = Boolean(ST.open && !ST.collapsed);
+    const wantCrypto = Boolean(want && curAdapter()?.isOverCrypto?.());
     const prev = document.body.classList.contains('ra-audit-open');
+    const cdModal = document.getElementById('cryptoDrillModal');
+    const prevCrypto = cdModal ? cdModal.classList.contains('is-audit-open') : false;
     if (prev !== want) {
       document.body.classList.toggle('ra-audit-open', want);
-      if (isMobile()) {
-        requestAnimationFrame(() => {
-          try { window.dispatchEvent(new Event('resize')); } catch {}
-        });
-      }
+    }
+    if (cdModal && prevCrypto !== wantCrypto) {
+      cdModal.classList.toggle('is-audit-open', wantCrypto);
+    }
+    if ((prev !== want && isMobile()) || (prevCrypto !== wantCrypto)) {
+      requestAnimationFrame(() => {
+        try { window.dispatchEvent(new Event('resize')); } catch {}
+      });
     }
   }
 
@@ -1011,6 +1048,7 @@
     const missedList = Array.isArray(ST.session?.missedSpots) ? ST.session.missedSpots : [];
     const inSpots = ST.viewMode === 'spots' || !tl || !step;
     const isWide = !isMob && effectiveDockWidth() >= WIDE_W - 20;
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
 
     if (ST.collapsed) {
       const doneCnt = ST.timelines.filter(t => ST.session?.tradeAudits?.[t.posKey]?.completed || ST.session?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
@@ -1019,7 +1057,7 @@
         : (tl && step ? `#${tl.posNum} ${tl.sym} · ${step.shortLabel}` : '漏单补标');
       el.innerHTML = `
         <div class="ra-pill-bar" data-ra-drag>
-          <span class="ra-pill-mode">${inSpots ? '★' : (ST.peekFull || step?.kind === 'summary' ? '👁' : '🔒')}</span>
+          <span class="ra-pill-mode">${inSpots ? '★' : (ST.peekFull || step?.kind === 'summary' ? ico('eye') : ico('lock'))}</span>
           <b class="ra-pill-title">${inSpots ? '漏单管理' : '逐笔重审'} ${esc(stepTxt)}</b>
           ${ST.timelines.length ? `<span class="ra-pill-prog tnum">${doneCnt}/${ST.timelines.length}</span>` : ''}
           <button type="button" class="ra-mini-btn is-pri" data-ra-dock="expand">展开 ▴</button>
@@ -1062,7 +1100,7 @@
             <div class="ra-dh-left">
               ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
               <span class="ra-mode-pill is-spots">★ 漏单管理</span>
-              <b class="ra-dh-title">踏空漏单与精彩忍手 <span class="ra-dh-sub tnum">(${missedList.length})</span></b>
+              <b class="ra-dh-title">漏单与忍手 <span class="ra-dh-sub tnum">(${missedList.length})</span></b>
             </div>
             <div class="ra-dh-right">
               ${sizeToggleBtn}
@@ -1117,7 +1155,7 @@
             <span>开${tl.side} @ <b>${fmtPx(step.price)}</b></span>
             ${step.stop ? `<span>初损 <b>${fmtPx(step.stop)}</b></span>` : '<span>未设止损</span>'}
             <span>杠杆 <b>${MS()?.fmtLev ? MS().fmtLev(step.leverage) : step.leverage + 'x'}</b></span>
-            <button type="button" class="ra-ctx-toggle" data-ra-dock="toggle-orig-tags">${ST.hideOrigTags ? '显示当时标签' : '隐藏标签防偏见'}</button>
+            <button type="button" class="ra-ctx-toggle" data-ra-dock="toggle-orig-tags">${ST.hideOrigTags ? '显示当时标签' : '隐藏标签'}</button>
           </div>
           ${tagsTxt}`;
       } else if (step.kind === 'add') {
@@ -1141,7 +1179,7 @@
             <span>${step.partial ? '减仓' : '离场'} @ <b>${fmtPx(step.price)}</b></span>
             <span>本腿 <b class="${step.pnlU >= 0 ? 'is-up' : 'is-dn'}">${fmtU(step.pnlU)}</b></span>
             <span>理由 <b>${esc(step.reason)}</b></span>
-            <span class="ra-blind-tip">🔒 离场后走势已遮蔽</span>
+            <span class="ra-blind-tip">后续已遮蔽</span>
           </div>`;
       }
 
@@ -1152,14 +1190,14 @@
           ${vList.map(v => {
             const active = rec.verdict === v.id;
             return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}" data-ra-verdict="${v.id}" title="${esc(v.desc)}">
-              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓ 已选</span>' : ''}<kbd>${v.key}</kbd></span>
+              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓</span>' : ''}<kbd>${v.key}</kbd></span>
               <span class="ra-v-desc">${esc(v.desc)}</span>
             </button>`;
           }).join('')}
         </div>
         ${reasonPool.length ? `
           <div class="ra-reason-row">
-            <span class="ra-rr-k">快捷归因（可多选）</span>
+            <span class="ra-rr-k">归因</span>
             <div class="ra-rr-chips">
               ${reasonPool.map(r => {
                 const on = (rec.reasons || []).includes(r);
@@ -1168,7 +1206,7 @@
             </div>
           </div>` : ''}
         <div class="ra-step-note-row">
-          <input type="text" class="ra-inp ra-step-note" maxlength="160" value="${esc(rec.note || '')}" placeholder="记录这一步的盘面发现或心理波动（可选）">
+          <input type="text" class="ra-inp ra-step-note" maxlength="160" value="${esc(rec.note || '')}" placeholder="随记（可选）">
         </div>`;
     } else {
       // 全貌体检与定性阶段
@@ -1177,28 +1215,28 @@
       const entryTags = tl.entryTags || [];
       const exitTags = tl.exitTags || [];
       mainBodyHtml = `
-        ${diag.isPoison ? `<div class="ra-poison-warn">☠️ <b>高危毒药单预警</b>：重审认为入场逻辑并不成立，但这笔交易侥幸赚钱了——务必警戒坏习惯！</div>` : ''}
+        ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
         <div class="ra-diff-strip">
           <span class="ra-df-k">重审链路</span>
           ${diag.badges.length
             ? diag.badges.map(b => `<span class="ra-df-pill st-${b.status}"><em>${esc(b.stage)}</em> ${esc(b.text)}</span>`).join('<span class="ra-df-arr">→</span>')
-            : '<span class="ra-df-empty">尚未逐点打分（可点上方「1买点」进入盲视重审）</span>'}
+            : '<span class="ra-df-empty">尚未逐点打分（点上方「1买点」进入盲视重审）</span>'}
         </div>
         <div class="ra-kpi-grid tnum">
           <div class="ra-kpi"><span>最终收益</span><b class="${tl.pnlU >= 0 ? 'is-up' : 'is-dn'}">${tl.rFinal != null ? fmtR(tl.rFinal) : fmtU(tl.pnlU)}</b><small>${fmtU(tl.pnlU)}</small></div>
-          <div class="ra-kpi"><span>峰值 MFE</span><b class="is-up">${tl.mfeR != null ? fmtR(tl.mfeR) : '—'}</b><small>${tl.holdBars ? `持仓 ${tl.holdBars} 根` : ''}</small></div>
-          <div class="ra-kpi"><span>最大浮亏</span><b class="is-dn">${tl.maeR != null ? `-${tl.maeR.toFixed(2)}R` : '—'}</b><small>${tl.adds ? `加仓 ${tl.adds} 次` : '单仓'}</small></div>
+          <div class="ra-kpi"><span>峰值 MFE</span><b class="is-up">${tl.mfeR != null ? fmtR(tl.mfeR) : '—'}</b><small>${tl.holdBars ? `${tl.holdBars} 根` : ''}</small></div>
+          <div class="ra-kpi"><span>最大浮亏</span><b class="is-dn">${tl.maeR != null ? `-${tl.maeR.toFixed(2)}R` : '—'}</b><small>${tl.adds ? `加仓 ${tl.adds}次` : '单仓'}</small></div>
           <div class="ra-kpi"><span>浮盈回吐</span><b class="${(tl.givebackPct ?? 0) >= 40 ? 'is-warn' : ''}">${tl.givebackPct != null ? `${tl.givebackPct}%` : '—'}</b><small>${tl.adds ? `加仓 ${fmtU(tl.addGain)}` : ''}</small></div>
-          <div class="ra-kpi"><span>离场后延伸</span><b class="${(tl.postFavR ?? 0) >= 1.5 ? 'is-warn' : ''}">${tl.postFavR != null ? `+${tl.postFavR.toFixed(1)}R` : '—'}</b><small>${tl.postBars ? `后 ${tl.postBars} 根` : ''}</small></div>
+          <div class="ra-kpi"><span>离场延伸</span><b class="${(tl.postFavR ?? 0) >= 1.5 ? 'is-warn' : ''}">${tl.postFavR != null ? `+${tl.postFavR.toFixed(1)}R` : '—'}</b><small>${tl.postBars ? `后${tl.postBars}根` : ''}</small></div>
         </div>
         <div class="ra-quad-row">
-          <span class="ra-rr-k">四象限定性</span>
+          <span class="ra-rr-k">四象限</span>
           <div class="ra-quad-grid">
             ${c.QUADRANT_DEFS.map(q => {
               const on = activeQ === q.id;
               const sug = !activeQ && recQ === q.id;
               return `<button type="button" class="ra-q-btn tone-${q.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-quad="${q.id}" title="${q.sub}${sug ? '（系统推荐）' : ''}">
-                <div class="ra-q-head"><b>${q.icon} ${q.label}</b>${on ? '<span class="ra-v-picked">✓ 已选</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
+                <div class="ra-q-head"><b>${q.icon} ${q.label}</b>${on ? '<span class="ra-v-picked">✓</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
                 <span class="ra-q-sub">${q.sub}</span>
               </button>`;
             }).join('')}
@@ -1207,25 +1245,28 @@
         ${renderDecisionTagPickerHtml(audit.qbPriority || '', audit.sceneTags || [], 'qb')}
         <div class="ra-tags-inline">
           <div class="ra-ti-list">
-            <span class="ra-rr-k">开平仓标签</span>
+            <span class="ra-rr-k">开平标签</span>
             ${entryTags.map(t => `<span class="ra-ti-pill is-en">开:${esc(t)}</span>`).join('')}
             ${exitTags.map(t => `<span class="ra-ti-pill is-ex">平:${esc(t)}</span>`).join('')}
             ${(!entryTags.length && !exitTags.length) ? '<span class="ra-df-empty">暂无标签</span>' : ''}
           </div>
-          <button type="button" class="ra-mini-btn" data-ra-dock="retag-trade">🏷 修改标签</button>
+          <button type="button" class="ra-mini-btn" data-ra-dock="retag-trade">${ico('tag')} 修改标签</button>
         </div>
         <div class="ra-step-note-row">
-          <input type="text" class="ra-inp ra-lesson-inp" maxlength="200" value="${esc(audit.lesson || '')}" placeholder="一句话总结教训（收入决策题库时自动作为参考答案）">
+          <input type="text" class="ra-inp ra-lesson-inp" maxlength="200" value="${esc(audit.lesson || '')}" placeholder="教训总结（入库即作参考答案）">
         </div>`;
     }
 
     const isLastStep = ST.stepIdx >= tl.steps.length - 1;
     const isLastPos = ST.posIdx >= ST.timelines.length - 1;
     const nextLbl = !isLastStep
-      ? (ST.stepIdx === tl.steps.length - 2 ? '揭示离场后全貌 →' : `下一决定 (${tl.steps[ST.stepIdx + 1]?.shortLabel}) →`)
-      : (!isLastPos ? `下一笔交易 (#${ST.timelines[ST.posIdx + 1]?.posNum}) →` : '✓ 完成本局复盘');
+      ? (ST.stepIdx === tl.steps.length - 2 ? '揭示全貌 →' : `下一步 (${tl.steps[ST.stepIdx + 1]?.shortLabel}) →`)
+      : (!isLastPos ? `下一笔 (#${ST.timelines[ST.posIdx + 1]?.posNum}) →` : '✓ 完成复盘');
 
-    const kbdHintHtml = isMob ? '' : `<div class="ra-kbd-hint">快捷键：<kbd>1-4</kbd> 评分 · <kbd>Space</kbd> 下一步 · <kbd>E</kbd> 偷看 · <kbd>M</kbd> 补标漏单 · <kbd>W</kbd> 宽屏</div>`;
+    const kbdHintHtml = isMob ? '' : `<div class="ra-kbd-hint"><kbd>1-4</kbd> 评分 · <kbd>Space</kbd> 下一步 · <kbd>E</kbd> 偷看 · <kbd>M</kbd> 补标 · <kbd>W</kbd> 宽屏</div>`;
+    const blindTip = curAdapter()?.isOverCrypto?.()
+      ? '未来K线已严格遮蔽 · 可直接切顶部 15m / 1H / 4H 核对大周期'
+      : '未来K线已严格遮蔽';
 
     el.innerHTML = `
       <div class="ra-dock-card ${isBlind ? 'mode-blind' : 'mode-full'}">
@@ -1233,11 +1274,11 @@
         <div class="ra-dock-head" data-ra-drag>
           <div class="ra-dh-left">
             ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
-            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}">${isBlind ? '🔒 盲视重审' : '👁 全貌体检'}</span>
+            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}" title="${isBlind ? blindTip : '完整走势体检'}">${isBlind ? `${ico('lock')} 盲视重审` : `${ico('eye')} 全貌体检`}</span>
             <b class="ra-dh-title">${esc(tl.sym)} #${tl.posNum} <span class="${isLong ? 'is-up' : 'is-dn'}">${tl.side}单</span></b>
           </div>
           <div class="ra-dh-right">
-            ${step.kind !== 'summary' ? `<button type="button" class="ra-mini-btn${ST.peekFull ? ' is-on' : ''}" data-ra-dock="toggle-peek" title="临时切换全貌对照 (E)">${ST.peekFull ? '🔒 遮蔽' : '👁 偷看'}</button>` : ''}
+            ${step.kind !== 'summary' ? `<button type="button" class="ra-mini-btn${ST.peekFull ? ' is-on' : ''}" data-ra-dock="toggle-peek" title="临时切换全貌对照 (E)">${ST.peekFull ? `${ico('lock')} 遮蔽` : `${ico('eye')} 偷看`}</button>` : ''}
             <button type="button" class="ra-mini-btn${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标漏单/忍手 (M)">+ 补标</button>
             ${sizeToggleBtn}
             <button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>
@@ -1250,7 +1291,6 @@
           <span class="ra-step-prog tnum">${ST.stepIdx + 1}/${tl.steps.length}</span>
         </div>
         <div class="ra-prog-track"><div class="ra-prog-fill ${isBlind ? 'is-blind' : 'is-full'}" style="width:${progPct}%"></div></div>
-        ${isBlind && curAdapter()?.isOverCrypto?.() ? '<div class="ra-mtf-bar">🔒 未来K线已严格遮蔽 · 可直接切顶部 <b>15m / 1H / 4H</b> 核对当时大周期</div>' : ''}
         <div class="ra-dock-body">${mainBodyHtml}</div>
         ${!ST.spotDraft ? `
           <div class="ra-dock-foot-wrap">
@@ -1258,9 +1298,9 @@
               <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
               ${step.kind === 'summary'
                 ? (audit.importedToQBank
-                    ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="点击打开决策题库查看">✓ 已入「🎯 决策题库」↗</button>`
-                    : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="将本笔交易连同手动分级与场景标签直接收入决策题库">📥 收入决策题库</button>`)
-                : ''}
+                    ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入决策题库 ↗</button>`
+                    : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入决策题库</button>`)
+                : `<button type="button" class="ra-mini-btn ra-autonext-btn${ST.autoNext ? ' is-on' : ''}" data-ra-dock="toggle-autonext" title="评分后自动跳至下一步">自动步进${ST.autoNext ? ' ✓' : ''}</button>`}
               <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>
             </div>
             ${kbdHintHtml}
@@ -1272,6 +1312,7 @@
   }
 
   function advanceStep(delta) {
+    clearAutoNextTimer();
     const tl = curTimeline();
     if (!tl) return;
     ST.viewMode = 'trade';
@@ -1295,7 +1336,7 @@
       } else {
         const audit = ensureAuditFor(tl.posKey);
         audit.completed = true;
-        schedulePersistAudit('✓ 本局全部交易重审已完成');
+        schedulePersistAudit('✓ 本局复盘完成');
         closeAuditDock();
         return;
       }
@@ -1504,6 +1545,7 @@
     if (posBtn) {
       const idx = Number(posBtn.dataset.raPos);
       if (Number.isInteger(idx) && idx >= 0 && idx < ST.timelines.length) {
+        clearAutoNextTimer();
         ST.viewMode = 'trade';
         ST.focusedSpotId = null;
         ST.deletingSpotId = null;
@@ -1522,6 +1564,7 @@
       const idx = Number(stepBtn.dataset.raStep);
       const tl = curTimeline();
       if (tl && Number.isInteger(idx) && idx >= 0 && idx < tl.steps.length) {
+        clearAutoNextTimer();
         ST.viewMode = 'trade';
         ST.stepIdx = idx;
         ST.peekFull = false;
@@ -1596,11 +1639,13 @@
       setStepAuditRecord(audit, step, { verdict: nextV, reasons: nextReasons });
       schedulePersistAudit();
       renderDock();
+      if (ST.autoNext && step.kind !== 'summary') scheduleAutoNext();
       return;
     }
 
     const rBtn = e.target.closest('[data-ra-reason]');
     if (rBtn) {
+      clearAutoNextTimer();
       const tl = curTimeline();
       const step = curStep();
       if (!tl || !step) return;
@@ -1685,11 +1730,18 @@
     if (!actBtn) return;
     const act = actBtn.dataset.raDock;
     if (act === 'close') closeAuditDock();
-    else if (act === 'collapse') { ST.collapsed = true; renderDock(); }
+    else if (act === 'collapse') { clearAutoNextTimer(); ST.collapsed = true; renderDock(); }
     else if (act === 'expand') { ST.collapsed = false; renderDock(); }
     else if (act === 'toggle-wide') toggleWideMode();
     else if (act === 'toggle-mob-exp') { ST.mobExpanded = !ST.mobExpanded; renderDock(); }
-    else if (act === 'tab-spots') {
+    else if (act === 'toggle-autonext') {
+      clearAutoNextTimer();
+      ST.autoNext = !ST.autoNext;
+      saveAutoNext(ST.autoNext);
+      renderDock();
+      root.showToast?.(ST.autoNext ? '已开启自动步进' : '已关闭自动步进', 'info', 1300);
+    } else if (act === 'tab-spots') {
+      clearAutoNextTimer();
       ST.viewMode = 'spots';
       ST.spotDraft = null;
       ST.deletingSpotId = null;
@@ -1699,6 +1751,7 @@
     } else if (act === 'prev') advanceStep(-1);
     else if (act === 'next') advanceStep(1);
     else if (act === 'toggle-peek') {
+      clearAutoNextTimer();
       ST.peekFull = !ST.peekFull;
       syncChartToCurrentStep();
       renderDock();
@@ -1706,6 +1759,7 @@
       ST.hideOrigTags = !ST.hideOrigTags;
       renderDock();
     } else if (act === 'pick-spot') {
+      clearAutoNextTimer();
       if (ST.spotPickActive) cancelSpotPick();
       else startSpotPick();
     } else if (act === 'spot-cancel') {
@@ -1894,6 +1948,7 @@
     } else if (k === 'Tab') {
       if (ST.timelines.length > 1) {
         e.preventDefault(); e.stopImmediatePropagation();
+        clearAutoNextTimer();
         ST.posIdx = (ST.posIdx + (e.shiftKey ? ST.timelines.length - 1 : 1)) % ST.timelines.length;
         ST.stepIdx = 0;
         ST.peekFull = false;
@@ -1902,6 +1957,7 @@
       }
     } else if ((k === 'e' || k === 'E') && step.kind !== 'summary') {
       e.preventDefault(); e.stopImmediatePropagation();
+      clearAutoNextTimer();
       ST.peekFull = !ST.peekFull;
       syncChartToCurrentStep();
       renderDock();
@@ -1914,6 +1970,7 @@
         setStepAuditRecord(audit, step, { verdict: hit.id, reasons: [] });
         schedulePersistAudit();
         renderDock();
+        if (ST.autoNext) scheduleAutoNext();
       }
     }
   }
@@ -1939,6 +1996,7 @@
     const timelines = c.buildPositionTimelines(session, barsBySym, { tfSec: opts.tfSec });
     const sz = loadSavedSize();
 
+    clearAutoNextTimer();
     ST.adapterKey = adapterKey;
     ST.session = session;
     ST.timelines = timelines;
@@ -1985,6 +2043,7 @@
 
   function closeAuditDock() {
     if (!ST.open && !ST.spotPickActive) return;
+    clearAutoNextTimer();
     const ad = curAdapter();
     cancelSpotPick();
     ST.open = false;

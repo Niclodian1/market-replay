@@ -606,12 +606,13 @@
            </div>`
         : '';
 
+      const icoBag = MS()?.ico ? MS().ico('briefcase') : '';
       const sheetHtml = ST.expanded
         ? `<div class="pm-mob-backdrop" data-pm="collapse"></div>
            <section class="pm-mob-sheet" role="dialog" aria-label="持仓管理">
              <div class="pm-sheet-handle" data-pm-sheet-drag aria-label="下滑收起"><span></span></div>
              <div class="pm-head">
-               <div class="pm-h-left"><b>💼 ${esc(acct.label || '持仓管理')}</b></div>
+               <div class="pm-h-left"><b>${icoBag} ${esc(acct.label || '持仓管理')}</b></div>
                <button type="button" class="pm-icon" data-pm="collapse" aria-label="收起">✕</button>
              </div>
              ${buildBodyHtml(adapter, acct, posList, closedList)}
@@ -624,15 +625,16 @@
 
     // 桌面端：图表可拖动悬浮仓位窗 / 紧凑胶囊
     document.body.classList.remove('pm-mob-strip-on', 'pm-mob-sheet-open');
+    const icoBag = MS()?.ico ? MS().ico('briefcase') : '';
 
     if (!ST.expanded) {
       const firstR = posList.length === 1 ? fmtR(posList[0].rVal) : '';
-      const labelTxt = posList.length ? `💼 ${posList.length}仓` : '💼 空仓';
+      const labelTxt = posList.length ? `${icoBag} ${posList.length}仓` : `${icoBag} 空仓`;
       const valTxt = posList.length
         ? `${fmtSignedU(totalPnl, 0)}${firstR ? ` (${firstR})` : ''}`
         : fmtCompactU(acct.equity);
       rootEl.innerHTML = `
-        <div class="pm-float pm-pill${posList.length ? ' has-pos' : ''}" data-pm-drag title="按住拖动 · 单击展开仓位窗 (快捷键 V) · 双击复位">
+        <div class="pm-float pm-pill${posList.length ? ' has-pos' : ''}" data-pm-drag title="拖动 · 单击展开 (V) · 双击复位">
           <button type="button" class="pm-pill-btn" data-pm="expand">
             <span class="pm-pill-lbl">${labelTxt}</span>
             <span class="pm-pill-pnl tnum ${posList.length ? totalPnlCls : ''}" data-pm-f="pillSummary">${valTxt}</span>
@@ -645,15 +647,15 @@
 
     rootEl.innerHTML = `
       <section class="pm-float pm-panel" role="dialog" aria-label="悬浮持仓管理窗">
-        <header class="pm-head" data-pm-drag title="按住顶栏拖动 · 双击复位位置">
+        <header class="pm-head" data-pm-drag title="拖动 · 双击复位">
           <div class="pm-h-left">
             <span class="pm-drag-dots" aria-hidden="true">⋮⋮</span>
-            <b>💼 ${esc(acct.label || '持仓管理')}</b>
+            <b>${icoBag} ${esc(acct.label || '持仓管理')}</b>
             <kbd class="pm-kbd">V</kbd>
           </div>
           <div class="pm-h-acts">
-            <button type="button" class="pm-icon" data-pm="reset-pos" title="复位到默认位置">⌖</button>
-            <button type="button" class="pm-icon" data-pm="collapse" title="收起为胶囊 (V)">−</button>
+            <button type="button" class="pm-icon" data-pm="reset-pos" title="复位位置">⌖</button>
+            <button type="button" class="pm-icon" data-pm="collapse" title="收起 (V)">−</button>
           </div>
         </header>
         ${buildBodyHtml(adapter, acct, posList, closedList)}

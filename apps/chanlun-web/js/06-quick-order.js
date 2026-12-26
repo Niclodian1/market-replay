@@ -419,15 +419,14 @@ function qoRender(animateEnter = false){
     topExtraControlsHtml: '<button type="button" class="btn qo-risk-btn" data-qo-act="to-logic-gate" title="带入 30 秒开仓卡">🧭 开仓卡</button>',
     riskTxt,
     signalRowsHtml: `
-      <div class="qo-row"><span class="qo-k qo-lbl">均线${research ? '<b class="qo-req">≥1</b>' : '<b class="qo-opt">可选</b>'}</span>${qoCatRow('ma')}
-        <span class="qo-dim qo-hint">虚线框=系统预选 · 可直接在图上拖拽止损线</span>
-        <button type="button" class="qo-addtpl" data-qo-act="manage-tags" title="自定义增删改开仓/平仓标签">🏷 管理标签</button></div>
+      <div class="qo-row"><span class="qo-k qo-lbl">均线${research ? '<b class="qo-req">≥1</b>' : ''}</span>${qoCatRow('ma')}
+        <button type="button" class="qo-addtpl" data-qo-act="manage-tags" title="管理开平仓标签" style="margin-left:auto">管理标签</button></div>
       <div class="qo-row"><span class="qo-k qo-lbl">裸K</span>${qoCatRow('kline')}<span class="qo-gap"></span><span class="qo-k qo-lbl qo-lbl-sm">动能</span>${qoCatRow('mom')}</div>
       <div class="qo-row"><span class="qo-k qo-lbl">结构</span>${qoCatRow('struct')}</div>
       ${qoCustomCatRows()}`,
-    templatesHtml: _MSQO().renderTemplatePills({ prefix: 'qo', tpls, presetId: QO.presetId, showKbd: true, showAddBtn: true, emptyText: '暂无模板' }),
+    templatesHtml: _MSQO().renderTemplatePills({ prefix: 'qo', tpls, presetId: QO.presetId, showKbd: true, showAddBtn: true, emptyText: '' }),
     note: QO.note, noteMaxLen: 300,
-    notePlaceholder: practice ? '备注 / 等待条件（按 W 等待时必填）' : '备注（可选）',
+    notePlaceholder: practice ? '备注 / 等待条件' : '备注',
     bottomAuxActionsHtml: practice ? '<button type="button" class="btn qo-btn" data-qo-act="skip" title="记为放弃">放弃 <kbd>X</kbd></button><button type="button" class="btn qo-btn" data-qo-act="wait" title="记为等待">等待 <kbd>W</kbd></button>' : '',
   });
   QO.el.hidden = false;

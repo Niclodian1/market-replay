@@ -998,16 +998,14 @@
   }
 
   function formatStopRiskToast(sz, extra = '') {
-    if (!sz || !sz.valid) return sz?.error || '无法按止损比例定杠杆';
+    if (!sz || !sz.valid) return sz?.error || '无法定杠杆';
     const mTxt = `${sz.margin.toLocaleString('en-US')}U`;
     const levTxt = fmtLev(sz.leverage);
-    const lossTxt = `${Math.round(sz.actualLossU).toLocaleString('en-US')}U (${sz.actualRiskPct.toFixed(1)}%)`;
     const suffix = extra ? ` · ${extra}` : '';
     if (sz.cappedByAvail) {
-      return `⚠ 止损 ${sz.riskPct}% 定杠杆：可用本金封顶 ${mTxt} · ${levTxt}，实际触损约 ${lossTxt}${suffix}`;
+      return `⚠ 损 ${sz.riskPct}% · 本金封顶 ${mTxt} · 自动 ${levTxt}${suffix}`;
     }
-    const liftNote = sz.marginLiftedForSafety ? '（已自动抬升本金防先爆仓）' : '';
-    return `✓ 止损 ${sz.riskPct}% 定杠杆：本金 ${mTxt} · 自动 ${levTxt}（触损约亏 ${lossTxt}）${liftNote}${suffix}`;
+    return `✓ 损 ${sz.riskPct}% · 自动 ${levTxt} · 本金 ${mTxt}${suffix}`;
   }
 
   function niceAxisTicks(minV, maxV, targetCount = 5) {
@@ -1788,28 +1786,27 @@
         </button>
       </div>
       <div class="qo-mob-meta tnum">
-        <span class="qo-mob-stop-info"><span class="qo-mob-meta-k">止损</span><b class="qo-mob-stop-px">${o.stopPxTxt}</b><em class="qo-dim qo-stop-pct">${o.stopPctShort}</em>${o.tpMetaTxt || ''}</span>
-        <span class="qo-auto-lev tnum" title="根据账户止损比例与止损距离自动计算（不限倍数）">杠杆 <b>${levTxt}</b></span>
-        <span class="qo-mob-margin-val tnum">仓 <b>${fmtCompactMargin(o.displayMargin)}</b></span>
+        <span class="qo-mob-stop-info"><span class="qo-mob-meta-k">损</span><b class="qo-mob-stop-px">${o.stopPxTxt}</b><em class="qo-dim qo-stop-pct">${o.stopPctShort}</em>${o.tpMetaTxt || ''}</span>
+        <span class="qo-auto-lev tnum" title="以损定杠杆（自动计算）"><b>${levTxt}</b></span>
         <span class="qo-risk">${o.mobRiskTxt}</span>
       </div>
       ${moreOpen ? `
         <div class="qo-mob-drawer">
           <div class="qo-mob-sigs${o.requireSig && sigCount === 0 ? ' needs-sig' : ''}">
-            <span class="qo-mob-sig-tag">${sigCount ? `已选${sigCount}` : (o.requireSig ? '选信号(必填)' : '信号(可选)')}</span>
+            <span class="qo-mob-sig-tag">${sigCount ? `已选${sigCount}` : (o.requireSig ? '信号(必填)' : '信号')}</span>
             ${o.mobSignalsHtml}
           </div>
-          <div class="qo-mob-exp-row">${o.expBtnsHtml}</div>
+          <div class="qo-mob-exp-row">${o.expBtnsHtml}<span class="qo-mob-margin-val tnum" style="margin-left:auto">仓 <b>${fmtCompactMargin(o.displayMargin)}</b></span></div>
           <div class="qo-mob-grid">
             <label class="qo-mob-field"><span>本金 U</span><input class="qo-inp qo-margin" type="number" min="${o.marginMin ?? 1}" max="${o.marginMax ?? ''}" value="${o.margin}"></label>
-            <label class="qo-mob-field"><span>止损% (自动 <b class="qo-live-lev">${levTxt}</b>)</span><input class="qo-inp qo-risk-inp" type="number" step="0.5" min="0.1" max="100" value="${esc(riskVal)}" placeholder="10"></label>
+            <label class="qo-mob-field"><span>止损% (<b class="qo-live-lev">${levTxt}</b>)</span><input class="qo-inp qo-risk-inp" type="number" step="0.5" min="0.1" max="100" value="${esc(riskVal)}" placeholder="10"></label>
             ${o.entryFieldHtml}
-            <label class="qo-mob-field"><span>止损价（可在图上拖动）</span><input class="qo-inp qo-stop" type="number" step="${o.stopStep || 'any'}" value="${o.stop ?? ''}" ${o.stopDisabled ? 'disabled' : ''}></label>
+            <label class="qo-mob-field"><span>止损价</span><input class="qo-inp qo-stop" type="number" step="${o.stopStep || 'any'}" value="${o.stop ?? ''}" ${o.stopDisabled ? 'disabled' : ''}></label>
           </div>
           ${o.mobExtraRowsHtml || ''}
           <div class="qo-mob-tools-row">${o.mobToolsHtml}</div>
           ${o.mobTemplatesHtml || ''}
-          <input class="qo-inp qo-note qo-mob-note" maxlength="${o.noteMaxLen || 300}" value="${esc(o.note || '')}" placeholder="${esc(o.notePlaceholder || '开单备注（可选）')}">
+          <input class="qo-inp qo-note qo-mob-note" maxlength="${o.noteMaxLen || 300}" value="${esc(o.note || '')}" placeholder="${esc(o.notePlaceholder || '备注')}">
         </div>` : ''}
       <div class="qo-err" role="status">${esc(o.err || '')}</div>
       <div class="qo-mob-actions">
@@ -3117,9 +3114,49 @@
     };
   }
 
+  // ==================== 苹果风 1.5px 单色矢量图标库 ====================
+  const ICON_PATHS = {
+    bolt: '<path d="M9.2 1.8 3.6 9.2h4.2L6.8 14.2l5.6-7.4H8.2l1-5Z"/>',
+    target: '<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="2.7"/><circle cx="8" cy="8" r=".8" fill="currentColor"/>',
+    compass: '<circle cx="8" cy="8" r="5.8"/><path d="m10.6 5.4-1.5 3.7-3.7 1.5 1.5-3.7 3.7-1.5Z"/>',
+    book: '<path d="M2.6 3.2h4a2 2 0 0 1 1.4.6 2 2 0 0 1 1.4-.6h4v9.6h-4a2 2 0 0 0-1.4.6 2 2 0 0 0-1.4-.6h-4V3.2Z"/><path d="M8 3.8v9.6"/>',
+    calendar: '<rect x="2.2" y="3.2" width="11.6" height="10.6" rx="2"/><path d="M2.4 6.6h11.2M5.4 2v2.2M10.6 2v2.2"/>',
+    sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--surface, #111)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--surface, #111)"/><circle cx="6.8" cy="11.5" r="1.4" fill="var(--surface, #111)"/>',
+    eye: '<path d="M1.8 8s2.3-4.2 6.2-4.2S14.2 8 14.2 8s-2.3 4.2-6.2 4.2S1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.9"/>',
+    lock: '<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.8"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/>',
+    pen: '<path d="M11.6 2.4a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3 8.1-8.1Z"/>',
+    layers: '<path d="m8 2.4 5.8 3.1L8 8.6 2.2 5.5 8 2.4Z"/><path d="m2.2 8.2 5.8 3.1 5.8-3.1"/><path d="m2.2 10.8 5.8 3.1 5.8-3.1"/>',
+    chart: '<path d="M2.4 12.6h11.2"/><path d="m3.4 9.8 3-3 2.4 2.2 3.8-4.4"/>',
+    stats: '<path d="M3.2 12.8V8.4M8 12.8V4.2M12.8 12.8V6.4"/>',
+    refresh: '<path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6"/><path d="M13.4 2.8v2.6h-2.6"/>',
+    tag: '<path d="M2.4 8.2V3.6A1.2 1.2 0 0 1 3.6 2.4h4.6l5.4 5.4-5.4 5.4-5.8-5Z"/><circle cx="5.4" cy="5.4" r=".9" fill="currentColor"/>',
+    search: '<circle cx="7.2" cy="7.2" r="4.5"/><path d="m10.7 10.7 2.8 2.8"/>',
+    filter: '<path d="M2.4 3.4h11.2L9.4 8.2v4l-2.8 1.2V8.2L2.4 3.4Z"/>',
+    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 2.1v1.5M8 12.4v1.5M2.1 8h1.5M12.4 8h1.5M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"/>',
+    briefcase: '<rect x="2.2" y="4.8" width="11.6" height="8.6" rx="1.8"/><path d="M5.6 4.8V3.5A1.3 1.3 0 0 1 6.9 2.2h2.2a1.3 1.3 0 0 1 1.3 1.3v1.3"/>',
+    play: '<path d="M5 3.6 12.4 8 5 12.4V3.6Z" fill="currentColor" stroke="none"/>',
+    shield: '<path d="M8 2.2 13 4.2v3.6c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V4.2L8 2.2Z"/>',
+    star: '<path d="m8 2.2 1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3 4.4 13.2l.7-4-2.9-2.8 4-.6L8 2.2Z"/>',
+    flag: '<path d="M3.6 13.8V2.8h7.6l-1.4 3 1.4 3H3.6"/>',
+    trash: '<path d="M3.2 4.6h9.6M5.8 4.6V3.2h4.4v1.4M4.6 4.6l.6 8.4h5.6l.6-8.4"/>',
+    spark: '<path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6 8 2.2Z"/>',
+    grid: '<rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1.2"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1.2"/><rect x="9" y="9" width="4.6" height="4.6" rx="1.2"/>',
+    map: '<path d="M2.2 4.2 6 2.8l4 1.4 3.8-1.4v9L10 13.2 6 11.8l-3.8 1.4v-9Z"/><path d="M6 2.8v9M10 4.2v9"/>',
+    film: '<rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.8"/><path d="m6.6 6 3.8 2-3.8 2V6Z" fill="currentColor" stroke="none"/>',
+    inbox: '<path d="M2.4 9.2 4 3.4h8l1.6 5.8v3.4a1.2 1.2 0 0 1-1.2 1.2H3.6a1.2 1.2 0 0 1-1.2-1.2V9.2Z"/><path d="M2.4 9.2h3.2l1 1.6h2.8l1-1.6h3.2"/>',
+    chevronDown: '<path d="m4.5 6.4 3.5 3.5 3.5-3.5"/>',
+    expand: '<path d="M9.6 2.6h3.8v3.8M6.4 13.4H2.6V9.6M13.4 2.6 9.2 6.8M2.6 13.4l4.2-4.2"/>',
+  };
+  function ico(name, cls = '') {
+    const body = ICON_PATHS[name];
+    if (!body) return '';
+    return `<svg class="ms-ico${cls ? ' ' + cls : ''}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+
   return {
     DAY_SEC, BJT_OFFSET,
     esc, p2, dayOpenOf,
+    ICON: ICON_PATHS, ico,
     fastFmtNum, calcPrecision, fmtPx, fmtInt, fmtU, fmtPct, fmtDur, fmtDurZh,
     ymdUtc, fmtBjt, fmtBjtAxis, toBjtInput, parseBjtInput,
     parseMaPeriods, fnv1aHex, copyText, downloadText, injectStyleOnce, mapPool,

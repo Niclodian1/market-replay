@@ -336,12 +336,12 @@ function showGiveback(bar, eq){
   if (!bar || !positions.length || !inReplay()){ el.textContent = ''; return; }
   const loss = positions.every(posLayoutOk) ? QuickCore.giveback(positions, bar.close) : null;
   if (loss == null){
-    el.textContent = '合计风险未知，请核对跨图持仓和保护位。';
+    el.textContent = '保护位风险未知';
     return;
   }
   const peak = trLocked() ? (TR.curve || []).reduce((x,p)=>Math.max(x,p.eq),eq) : null;
-  el.textContent = '现价到各保护位合计约 ' + loss.toFixed(1) + ' U' +
-    (peak == null ? '' : ' · 从本局收盘峰值算共 ' + (peak-eq+loss).toFixed(1) + ' U') + '（未计费用、跳空与强平）';
+  el.textContent = '保护位合计 ' + loss.toFixed(0) + 'U' +
+    (peak == null ? '' : ' · 距峰 ' + (peak - eq + loss).toFixed(0) + 'U');
 }
 function renderJournal(){
   if (typeof _resetLivePnlCache === 'function') _resetLivePnlCache();

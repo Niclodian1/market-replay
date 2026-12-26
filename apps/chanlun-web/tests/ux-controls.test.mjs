@@ -82,3 +82,20 @@ test('computePaneStretchFactors: 默认首页副图合计与主图严格保持 1
   assert.equal(none.volume, 0);
   assert.equal(none.macd, 0);
 });
+
+test('MarketShared.ico: 渲染 1.5px 极简单色 SVG 图标并安全处理未知名称', () => {
+  const svg = MS.ico('target', 'demo-cls');
+  assert.ok(svg.startsWith('<svg ') && svg.includes('class="ms-ico demo-cls"'));
+  assert.ok(svg.includes('stroke="currentColor"') && svg.includes('aria-hidden="true"'));
+  assert.equal(MS.ico('nonexistent_icon_xyz'), '');
+  assert.ok(Object.keys(MS.ICON).length >= 25);
+});
+
+test('formatStopRiskToast: 极简风控提示保留核心百分比/杠杆/本金信息', () => {
+  const sz = MS.calcStopRiskSizing({ equity: 100000, availMargin: 100000, riskPct: 20, entry: 100, stop: 95, side: '多' });
+  const txt = MS.formatStopRiskToast(sz);
+  assert.match(txt, /20%/);
+  assert.match(txt, /自动 4x/);
+  assert.match(txt, /100,000U/);
+  assert.ok(txt.length <= 42, `风控 toast 应精简，当前长度 ${txt.length}: ${txt}`);
+});

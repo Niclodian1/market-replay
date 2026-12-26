@@ -884,8 +884,13 @@ function enterReplay(ts, opts = {}){
   updateReplayResumeUI();
   window.CoverageUI?.syncReplayCursor?.(replayT);
   if (typeof setSideTab === 'function') setSideTab('trade');
+  // Zen 专注模式：进入复盘/练习时自动收起右侧栏（持仓已由右上角悬浮 PosManager 接管），让 K 线 100% 铺满主视野
+  if (window.innerWidth > 768 && !window.isSideCollapsed?.()) {
+    window._zenPrevSideOpen = true;
+    window.setSideCollapsed?.(true, { persist: false });
+  }
   if (resumed && !opts.silent){
-    window.showToast?.(`↩ 已接续上次复盘断点：${_fmtBpDate(resumed.ts, activeTF)}`, 'info', 2200);
+    window.showToast?.(`已接续断点 ${_fmtBpDate(resumed.ts, activeTF)}`, 'info', 1600);
   }
 }
 function exitReplay(opts = {}){
@@ -912,11 +917,15 @@ function exitReplay(opts = {}){
   updateReplayResumeUI();
   if (!deferRender){
     if (!TR.active && typeof setSideTab === 'function') setSideTab('logic');
+    if (!TR.active && window._zenPrevSideOpen && window.innerWidth > 768) {
+      window._zenPrevSideOpen = false;
+      window.setSideCollapsed?.(false, { persist: false });
+    }
     if (typeof setDefaultReadableRange === 'function') setDefaultReadableRange();
     else chart.timeScale().fitContent();
   }
   if (wasManual && openMine > 0 && !opts.silent){
-    window.showToast?.(`ℹ 已保存断点与 ${openMine} 笔未平仓持仓，下次点击「继续复盘」可继续`, 'info', 2800);
+    window.showToast?.(`已保存断点与 ${openMine} 笔持仓`, 'info', 1800);
   }
 }
 function stopPlay(){

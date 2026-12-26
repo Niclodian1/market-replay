@@ -34,27 +34,27 @@
   // 逐点重审各阶段的态度选项（对应快捷键 1-4）
   const VERDICT_DEFS = Object.freeze({
     entry: Object.freeze([
-      Object.freeze({ id: 'buy',     key: '1', icon: '✓',  label: '会买',   short: '会买',   status: 'ok',   desc: '逻辑、位置与盈亏比成立，再来一次仍开仓' }),
-      Object.freeze({ id: 'wait',    key: '2', icon: '⏳', label: '等一等', short: '抢跑',   status: 'warn', desc: '方向对但信号未确认/位置偏急，应再等几根' }),
-      Object.freeze({ id: 'skip',    key: '3', icon: '✕',  label: '不买',   short: '不该买', status: 'bad',  desc: '信号不成立、逆势或盈亏比差，应空仓跳过' }),
-      Object.freeze({ id: 'reverse', key: '4', icon: '⇄',  label: '反向做', short: '看反了', status: 'bad',  desc: '方向判断相反，此处实为反向信号' }),
+      Object.freeze({ id: 'buy',     key: '1', icon: '✓', label: '会买',   short: '会买',   status: 'ok',   desc: '逻辑成立，继续开仓' }),
+      Object.freeze({ id: 'wait',    key: '2', icon: '◔', label: '等一等', short: '抢跑',   status: 'warn', desc: '方向对，再等确认' }),
+      Object.freeze({ id: 'skip',    key: '3', icon: '✕', label: '不买',   short: '不该买', status: 'bad',  desc: '信号不足，空仓跳过' }),
+      Object.freeze({ id: 'reverse', key: '4', icon: '⇄', label: '反向做', short: '看反了', status: 'bad',  desc: '方向看反，应做反向' }),
     ]),
     add: Object.freeze([
-      Object.freeze({ id: 'add',  key: '1', icon: '✓',  label: '会加',   short: '会加',   status: 'ok',   desc: '顺势确认回踩/二次突破，加仓节奏合理' }),
-      Object.freeze({ id: 'skip', key: '2', icon: '✕',  label: '不加',   short: '不该加', status: 'bad',  desc: '追高拉高成本、无支撑或未推保本，应按兵不动' }),
-      Object.freeze({ id: 'trim', key: '3', icon: '✂',  label: '应减仓', short: '应减仓', status: 'warn', desc: '已处延伸末段，应锁利减仓而非加仓' }),
+      Object.freeze({ id: 'add',  key: '1', icon: '✓', label: '会加',   short: '会加',   status: 'ok',   desc: '顺势回踩，节奏合理' }),
+      Object.freeze({ id: 'skip', key: '2', icon: '✕', label: '不加',   short: '不该加', status: 'bad',  desc: '追高或无支撑，不动' }),
+      Object.freeze({ id: 'trim', key: '3', icon: '✂', label: '应减仓', short: '应减仓', status: 'warn', desc: '延伸末段，应先锁利' }),
     ]),
     exit_manual: Object.freeze([
-      Object.freeze({ id: 'sell',    key: '1', icon: '✓',  label: '会卖',     short: '会卖',     status: 'ok',   desc: '结构破位、目标兑现或逻辑证伪，离场合理' }),
-      Object.freeze({ id: 'hold',    key: '2', icon: '⏳', label: '拿住不卖', short: '拿不住',   status: 'bad',  desc: '趋势结构未坏，被小回撤洗出/过早止盈' }),
-      Object.freeze({ id: 'trim',    key: '3', icon: '✂',  label: '改减仓留底', short: '应留底仓', status: 'warn', desc: '全平过急，减半锁利留底仓更优' }),
-      Object.freeze({ id: 'earlier', key: '4', icon: '⏪', label: '应更早走', short: '走晚了',   status: 'warn', desc: '前期已现转弱/大幅回吐，应更早兑现' }),
+      Object.freeze({ id: 'sell',    key: '1', icon: '✓', label: '会卖',     short: '会卖',     status: 'ok',   desc: '破位或达标，离场合理' }),
+      Object.freeze({ id: 'hold',    key: '2', icon: '◔', label: '拿住不卖', short: '拿不住',   status: 'bad',  desc: '结构未坏，被小回撤洗出' }),
+      Object.freeze({ id: 'trim',    key: '3', icon: '✂', label: '减仓留底', short: '应留底仓', status: 'warn', desc: '全平偏急，宜减半留底' }),
+      Object.freeze({ id: 'earlier', key: '4', icon: '«', label: '应更早走', short: '走晚了',   status: 'warn', desc: '前期已转弱，应更早兑现' }),
     ]),
     exit_stop: Object.freeze([
-      Object.freeze({ id: 'ok_stop',    key: '1', icon: '✓',  label: '合理止损', short: '正常认亏', status: 'ok',   desc: '严格按计划止损/保本，属于系统正常成本' }),
-      Object.freeze({ id: 'tight_stop', key: '2', icon: '📏', label: '止损太紧', short: '损太紧',   status: 'warn', desc: '止损放进噪音区被插针扫出，应放结构外侧' }),
-      Object.freeze({ id: 'early_be',   key: '3', icon: '🛡', label: '保本推太早', short: '保本太早', status: 'warn', desc: '未脱离成本区就推保本，被正常回踩震出' }),
-      Object.freeze({ id: 'bad_entry',  key: '4', icon: '✕',  label: '本不该开', short: '源头错单', status: 'bad',  desc: '源头入场位置/方向有误导致被动止损' }),
+      Object.freeze({ id: 'ok_stop',    key: '1', icon: '✓', label: '合理止损', short: '正常认亏', status: 'ok',   desc: '按计划止损，正常损耗' }),
+      Object.freeze({ id: 'tight_stop', key: '2', icon: '↔', label: '止损太紧', short: '损太紧',   status: 'warn', desc: '放进噪音区被插针扫出' }),
+      Object.freeze({ id: 'early_be',   key: '3', icon: '◈', label: '保本太早', short: '保本太早', status: 'warn', desc: '未脱离成本区即推保本' }),
+      Object.freeze({ id: 'bad_entry',  key: '4', icon: '✕', label: '本不该开', short: '源头错单', status: 'bad',  desc: '源头入场错误导致止损' }),
     ]),
   });
 

@@ -203,20 +203,34 @@
     flipFrom, positionPopover, animateIconSwap,
   };
 
-  // ---- 1. 独立浮动 Toast 通知（支持 Undo 操作按钮 + 悬停暂停计时） ----
-  function showToast(msg, tone = 'info', msOrOpts = 2200) {
+  // ---- 1. 苹果风单例动态岛 Toast（普通提示原地平滑替换绝不叠层，Undo 操作优先保留） ----
+  function showToast(msg, tone = 'info', msOrOpts = 1600) {
     const host = document.getElementById('toastHost');
     if (!host || !msg) return;
     const opts = (typeof msOrOpts === 'object' && msOrOpts !== null) ? msOrOpts : { ms: msOrOpts };
-    const ms = Number.isFinite(opts.ms) ? opts.ms : (opts.action ? 5000 : 2200);
+    const hasAction = !!(opts.action && typeof opts.action.onClick === 'function');
+    const ms = Number.isFinite(opts.ms) ? (hasAction ? opts.ms : Math.min(opts.ms, 2400)) : (hasAction ? 4800 : 1600);
     let t = tone;
     if (t === 'info') {
       if (msg.startsWith('✓')) t = 'ok';
       else if (msg.startsWith('⚠')) t = 'warn';
       else if (msg.startsWith('✗') || msg.startsWith('💥') || msg.startsWith('🛑')) t = 'err';
     }
+
+    // 同一时刻仅保留 1 条活跃普通 Toast：原地平滑替换内容并重置计时，杜绝双 Toast 叠罗汉
+    if (!hasAction) {
+      const existing = [...host.querySelectorAll('.toast-item:not(.has-action):not(.leaving)')].pop();
+      if (existing && typeof existing._updateToast === 'function') {
+        existing._updateToast(msg, t, ms, opts.tag);
+        return existing._dismissToast;
+      }
+      host.querySelectorAll('.toast-item:not(.has-action)').forEach(el => el.remove());
+    } else {
+      host.querySelectorAll('.toast-item').forEach(el => el.remove());
+    }
+
     const item = document.createElement('div');
-    item.className = `toast-item toast-${t}${opts.action ? ' has-action' : ''}`;
+    item.className = `toast-item toast-${t}${hasAction ? ' has-action' : ''}`;
     if (opts.tag) item.dataset.toastTag = String(opts.tag);
     const txtSpan = document.createElement('span');
     txtSpan.className = 'toast-msg';
@@ -225,16 +239,17 @@
 
     let dismissed = false;
     let timer = null;
+    let curMs = ms;
     const dismiss = () => {
       if (dismissed) return;
       dismissed = true;
       clearTimeout(timer);
       item.classList.remove('show');
       item.classList.add('leaving');
-      setTimeout(() => item.remove(), prefersReduced() ? 10 : 180);
+      setTimeout(() => item.remove(), prefersReduced() ? 10 : 160);
     };
 
-    if (opts.action && typeof opts.action.onClick === 'function') {
+    if (hasAction) {
       const actBtn = document.createElement('button');
       actBtn.type = 'button';
       actBtn.className = 'toast-action';
@@ -248,10 +263,10 @@
     }
 
     host.appendChild(item);
-    while (host.children.length > 3) host.firstElementChild?.remove();
+    while (host.children.length > 2) host.firstElementChild?.remove();
     requestAnimationFrame(() => item.classList.add('show'));
 
-    const startTimer = () => { clearTimeout(timer); timer = setTimeout(dismiss, ms); };
+    const startTimer = () => { clearTimeout(timer); timer = setTimeout(dismiss, curMs); };
     const pauseTimer = () => clearTimeout(timer);
     startTimer();
     item.addEventListener('pointerenter', pauseTimer);
@@ -259,6 +274,20 @@
     item.addEventListener('focusin', pauseTimer);
     item.addEventListener('focusout', e => { if (!item.contains(e.relatedTarget)) startTimer(); });
     item._dismissToast = dismiss;
+    item._updateToast = (nextMsg, nextTone, nextMs, nextTag) => {
+      if (dismissed) return;
+      txtSpan.textContent = nextMsg;
+      item.className = `toast-item toast-${nextTone} show`;
+      if (nextTag) item.dataset.toastTag = String(nextTag);
+      else delete item.dataset.toastTag;
+      curMs = nextMs;
+      if (!prefersReduced()) {
+        item.classList.remove('is-swap');
+        void item.offsetWidth;
+        item.classList.add('is-swap');
+      }
+      startTimer();
+    };
     return dismiss;
   }
   window.showToast = showToast;

@@ -587,24 +587,22 @@
       const canReplaySess = it.sessionId != null && it.raw && it.mode !== 'manual' && Number.isFinite(Number(it.raw.startTs));
       const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0);
       const isOpen = forceExpand || (autoOpen && idx < (opts.autoOpenMax ?? 2));
+      const ico = name => (root.MarketShared?.ico ? root.MarketShared.ico(name) : '');
+      const hasBadges = !!(valHtml || regimeHtml || scoreHtml || auditProgHtml || (!valHtml && it.flag));
       return `
         <details class="rc-sess${it.isValid ? '' : ' is-aborted'}"${isOpen ? ' open' : ''}>
           <summary>
-            <div class="rc-s-r1">
+            <div class="rc-s-r1" style="flex-wrap:nowrap">
               ${modeBadgeHtml(it.mode)}
               <span class="rc-s-sym">${esc(it.symLabel)}</span>
               <span class="rc-s-tf">${esc(it.tf)}</span>
-              ${valHtml}
-              ${regimeHtml}
-              ${scoreHtml}
-              ${auditProgHtml}
-              ${!valHtml && it.flag ? '<span title="已标记错题">🚩</span>' : ''}
-              <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
+              <span class="rc-s-pnl ${it.isValid ? pnlCls(it.pnl) : ''}" style="margin-left:auto;flex-shrink:0">${it.isValid ? fmtExactU(it.pnl) : esc(it.cond)}</span>
             </div>
+            ${hasBadges ? `<div class="rc-s-r2" style="gap:4px;flex-wrap:wrap">${valHtml}${regimeHtml}${scoreHtml}${auditProgHtml}${!valHtml && it.flag ? '<span title="已标记错题">⚑</span>' : ''}</div>` : ''}
             ${drillTagsHtml ? `<div class="rc-s-r2">${drillTagsHtml}</div>` : ''}
             <div class="rc-s-r2">
               <span>${esc(it.hm || '—')}</span>
-              <span>· ${it.orders}笔${it.winRate != null ? ` (胜 ${it.winRate.toFixed(0)}%)` : ''}</span>
+              <span>· ${it.orders}笔${it.winRate != null ? ` (${it.winRate.toFixed(0)}%)` : ''}</span>
               ${it.durSec ? `<span>· ${fmtDur(it.durSec)}</span>` : ''}
               ${it.drill ? `<span>· ${esc(it.drill)}</span>` : ''}
             </div>
@@ -614,10 +612,10 @@
             ${tradesHtml}
             ${(hasCurve || canCurate || canAuditSess || canReplaySess) ? `
               <div class="rc-sess-acts">
-                ${canAuditSess ? `<button type="button" class="rc-act-btn is-audit" data-rc-audit="${esc(String(it.sessionId))}" title="回到原图隐藏未来K线，逐笔重审买卖点">🎯 盲视重审</button>` : ''}
-                ${canReplaySess ? `<button type="button" class="rc-act-btn" data-rc-retry="${esc(String(it.sessionId))}" title="同区间隐藏答案二刷，揭晓后自动对照">🔄 二刷</button>` : ''}
-                ${hasCurve ? `<button type="button" class="rc-act-btn" data-rc-curve="${esc(it.id)}">📈 资金曲线</button>` : ''}
-                ${canCurate ? `<button type="button" class="rc-act-btn" data-rc-curate="${esc(String(it.sessionId))}">📥 核对入题库</button>` : ''}
+                ${canAuditSess ? `<button type="button" class="rc-act-btn is-audit" data-rc-audit="${esc(String(it.sessionId))}" title="逐笔盲视重审买卖点">${ico('eye')} 盲视重审</button>` : ''}
+                ${canReplaySess ? `<button type="button" class="rc-act-btn" data-rc-retry="${esc(String(it.sessionId))}" title="同区间二刷对照">${ico('refresh')} 二刷</button>` : ''}
+                ${hasCurve ? `<button type="button" class="rc-act-btn" data-rc-curve="${esc(it.id)}">${ico('chart')} 资金曲线</button>` : ''}
+                ${canCurate ? `<button type="button" class="rc-act-btn" data-rc-curate="${esc(String(it.sessionId))}">${ico('inbox')} 收入题库</button>` : ''}
               </div>` : ''}
           </div>
         </details>`;
@@ -777,10 +775,10 @@
       const modeBreak = modeParts.length ? modeParts.join(' · ') : '暂无完成局';
 
       const symChipsHtml = (ST.symFilter === 'ALL' && dayObj.symbols.length > 1)
-        ? `<div class="rc-det-sec">当日涉及品种<span>点击只看单品种明细</span></div>
+        ? `<div class="rc-det-sec">品种</div>
            <div class="rc-sym-chips">
              ${dayObj.symbols.map(sb => `
-               <button type="button" class="rc-sym-chip" data-rc-sym="${esc(sb.sym)}" title="仅查看当日「${esc(sb.sym)}」明细">
+               <button type="button" class="rc-sym-chip" data-rc-sym="${esc(sb.sym)}" title="仅看 ${esc(sb.sym)}">
                  <b>${esc(sb.sym)}</b>
                  <span>${sb.reviews}次</span>
                  <span class="${pnlCls(sb.pnl)}">${fmtCompactU(sb.pnl)}</span>
@@ -809,35 +807,34 @@
           <div class="rc-det-kpi">
             <span>平均胜率</span>
             <b class="${wrCls(dayObj.winRate)}">${dayObj.winRate != null ? `${dayObj.winRate.toFixed(1)}%` : '—'}</b>
-            <small>${dayObj.orders ? `${dayObj.wins}胜 / ${dayObj.orders}笔` : '当日无平仓'}</small>
+            <small>${dayObj.orders ? `${dayObj.wins}胜 / ${dayObj.orders}笔` : '无平仓'}</small>
           </div>
           <div class="rc-det-kpi">
             <span>笔均盈亏</span>
             <b class="${pnlCls(dayObj.avgTradePnl)}">${fmtExactU(dayObj.avgTradePnl)}</b>
-            <small>总耗时 ${fmtDur(dayObj.durSec)}</small>
+            <small>耗时 ${fmtDur(dayObj.durSec)}</small>
           </div>
         </div>
         ${symChipsHtml}
         <div class="rc-det-sec">
-          <span>当日复盘明细（共 ${dayObj.items.length} 条 · 点击单条展开逐笔）</span>
+          <span>复盘明细 · ${dayObj.items.length} 条</span>
           <span class="rc-day-sec-right">${expandBtnHtml}</span>
         </div>
         <div class="rc-sess-list">${sessionsHtml}</div>`;
     } else {
       const scopeHint = (ST.symFilter !== 'ALL' || ST.modeFilter !== 'all')
-        ? `当前筛选：${ST.symFilter === 'ALL' ? '全部品种' : ST.symFilter} · ${MODE_LABELS[ST.modeFilter] || '全部'}，可放宽筛选或切换到最近有复盘的日期。`
-        : '这一天没有已记录的复盘场次，可直接切换相邻有复盘的日期查看。';
+        ? '当前筛选下无记录，可切换品种或日期。'
+        : '当日暂无复盘记录。';
       bodyHtml = `
         <div class="rc-day-empty">
-          <div class="rc-day-empty-ico" aria-hidden="true">📭</div>
-          <b>${esc(ymd)} · ${esc(wd)} 暂无复盘记录</b>
+          <b>${esc(ymd)} · ${esc(wd)} 暂无记录</b>
           <p>${esc(scopeHint)}</p>
           <div class="rc-day-empty-acts">
-            ${ST.symFilter !== 'ALL' ? '<button type="button" class="rc-act-btn" data-rc-sym="ALL">切换全部品种</button>' : ''}
-            ${ST.modeFilter !== 'all' ? '<button type="button" class="rc-act-btn" data-rc-mode="all">切换全部模式</button>' : ''}
-            ${neighbors.prev ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.prev.ymd)}">◀ ${esc(neighbors.prev.ymd)} (${neighbors.prev.count}次)</button>` : ''}
-            ${neighbors.next ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.next.ymd)}">${esc(neighbors.next.ymd)} (${neighbors.next.count}次) ▶</button>` : ''}
-            <button type="button" class="rc-act-btn" data-rc-act="show-month">📅 查看完整月历</button>
+            ${ST.symFilter !== 'ALL' ? '<button type="button" class="rc-act-btn" data-rc-sym="ALL">全部品种</button>' : ''}
+            ${ST.modeFilter !== 'all' ? '<button type="button" class="rc-act-btn" data-rc-mode="all">全部模式</button>' : ''}
+            ${neighbors.prev ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.prev.ymd)}">◀ ${esc(neighbors.prev.ymd)} (${neighbors.prev.count})</button>` : ''}
+            ${neighbors.next ? `<button type="button" class="rc-jump-btn" data-rc-jump-day="${esc(neighbors.next.ymd)}">${esc(neighbors.next.ymd)} (${neighbors.next.count}) ▶</button>` : ''}
+            <button type="button" class="rc-act-btn" data-rc-act="show-month">完整月历 ↗</button>
           </div>
         </div>`;
     }
@@ -845,7 +842,7 @@
     return `
       <section class="rc-modal is-day-only">
         <header class="rc-head">
-          <div class="rc-title">📅 当日复盘明细</div>
+          <div class="rc-title">${root.MarketShared?.ico ? root.MarketShared.ico('calendar') : ''} 当日明细</div>
           <div class="rc-month-nav" role="group" aria-label="日期切换">
             <button type="button" class="rc-nav-btn" data-rc-act="prev-day" title="前一天 (←)" aria-label="前一天">◀</button>
             <label class="rc-date-pick" title="点击快速选择任意日期">

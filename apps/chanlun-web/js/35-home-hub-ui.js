@@ -393,6 +393,15 @@
       return;
     }
 
+    if (action === 'trainer-quick') {
+      if (typeof root.startDailyQuickDrill === 'function') {
+        root.startDailyQuickDrill();
+      } else {
+        document.getElementById('trainerBtn')?.click();
+      }
+      return;
+    }
+
     if (action === 'trainer') {
       const trBtn = document.getElementById('trainerBtn');
       if (trBtn) trBtn.click();
@@ -510,17 +519,18 @@
 
   function renderWorkshopPopover() {
     if (ST.openPop !== 'workshop') return '';
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
     const items = [
-      { id: 'tags', icon: '🏷', title: '标签工作台', desc: '交易打标、场景标签管理与分标签胜率' },
-      { id: 'logic', icon: '🧠', title: '交易逻辑台', desc: '策略剧本、规则违纪与复盘洞察' },
-      { id: 'trader', icon: '🎭', title: '交易员回放', desc: '导入外部交割单，三周期拆解逻辑' },
-      { id: 'mirror', icon: '🪞', title: '历史镜像', desc: '相似历史 K 线同屏对照与市场演化' },
-      { id: 'coverage', icon: '🗺', title: '历史覆盖图谱', desc: '全品种与加密分周期练习覆盖热力' },
+      { id: 'tags', icon: ico('tag'), title: '标签工作台', desc: '开平仓、场景标签与胜率' },
+      { id: 'logic', icon: ico('compass'), title: '交易逻辑台', desc: '开单规则与复盘记录' },
+      { id: 'trader', icon: ico('film'), title: '交易员回放', desc: '三周期实盘拆解' },
+      { id: 'mirror', icon: ico('search'), title: '历史镜像', desc: '相似历史 K 线对照' },
+      { id: 'coverage', icon: ico('map'), title: '覆盖图谱', desc: '全品种练习覆盖热力' },
     ];
     return `<div class="hh-pop-backdrop" data-hh="close-pop"></div>
       <div class="hh-pop hh-pop-workshop" role="menu" aria-label="工坊工具">
         <div class="hh-pop-head">
-          <div class="hh-pop-title"><b>工坊工具</b></div>
+          <div class="hh-pop-title"><b>工坊</b></div>
           <button type="button" class="hh-icon-btn" data-hh="close-pop" aria-label="关闭">✕</button>
         </div>
         <div class="hh-ws-list">
@@ -538,7 +548,7 @@
     return `<div class="hh-pop-backdrop" data-hh="close-pop"></div>
       <div class="hh-pop hh-pop-goals" role="dialog" aria-label="周目标设置">
         <div class="hh-pop-head">
-          <div class="hh-pop-title"><b>🎯 本周复盘目标</b></div>
+          <div class="hh-pop-title"><b>本周目标</b></div>
           <button type="button" class="hh-icon-btn" data-hh="close-pop" aria-label="关闭">✕</button>
         </div>
         <form class="hh-goals-form" data-hh-form="goals-save">
@@ -560,16 +570,16 @@
             </label>
           </div>
           <div class="hh-field-row">
-            <label class="hh-field"><span>每周有效局目标</span>
+            <label class="hh-field"><span>每周局数</span>
               <input type="number" name="sessions" class="hh-inp tnum" min="1" max="100" value="${Number(g.sessions) || 35}">
             </label>
-            <label class="hh-field"><span>每周活跃天数</span>
+            <label class="hh-field"><span>活跃天数</span>
               <input type="number" name="days" class="hh-inp tnum" min="1" max="7" value="${Number(g.days) || 5}">
             </label>
           </div>
           <div class="hh-pop-actions">
             <button type="button" class="hh-btn" data-hh="close-pop">取消</button>
-            <button type="submit" class="hh-btn is-primary">保存目标</button>
+            <button type="submit" class="hh-btn is-primary">保存</button>
           </div>
         </form>
       </div>`;
@@ -579,22 +589,23 @@
     if (ST.openPop !== 'mobileMenu') return '';
     const goal = ov.week.goal;
     const qb = readQBankSummaryFast();
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
     const items = [
-      { id: 'chart', icon: '📈', title: '浏览完整图表 ↗' },
-      { id: 'qbank', icon: '📚', title: qb.due > 0 ? `决策题库 (${qb.due} 待练)` : '决策题库' },
-      { id: 'calendar', icon: '📅', title: '完整复盘日历' },
-      { id: 'coverage', icon: '🗺', title: '历史覆盖图谱' },
-      { id: 'tags', icon: '🏷', title: '标签工作台' },
-      { id: 'logic', icon: '🧠', title: '交易逻辑台' },
-      { id: 'trader', icon: '🎭', title: '交易员回放' },
-      { id: 'mirror', icon: '🪞', title: '历史镜像' },
-      { id: 'goals', icon: '🎯', title: `周目标设置 (${goal.validSessions}/${goal.sessionsTarget})` },
+      { id: 'chart', icon: ico('chart'), title: '完整图表' },
+      { id: 'qbank', icon: ico('book'), title: qb.due > 0 ? `决策题库 (${qb.due})` : '决策题库' },
+      { id: 'calendar', icon: ico('calendar'), title: '复盘日历' },
+      { id: 'coverage', icon: ico('map'), title: '覆盖图谱' },
+      { id: 'tags', icon: ico('tag'), title: '标签统计' },
+      { id: 'logic', icon: ico('compass'), title: '逻辑台' },
+      { id: 'trader', icon: ico('film'), title: '交易员回放' },
+      { id: 'mirror', icon: ico('search'), title: '历史镜像' },
+      { id: 'goals', icon: ico('target'), title: `周目标 (${goal.validSessions}/${goal.sessionsTarget})` },
     ];
     return `<div class="hh-sheet-backdrop" data-hh="close-pop"></div>
       <div class="hh-sheet" role="dialog" aria-label="工坊与导航菜单">
         <div class="hh-sheet-handle" aria-hidden="true"><span></span></div>
         <div class="hh-sheet-head">
-          <b>复盘工坊 · 全部工具</b>
+          <b>工具</b>
           <button type="button" class="hh-icon-btn" data-hh="close-pop" aria-label="关闭">✕</button>
         </div>
         <div class="hh-sheet-grid">
@@ -610,11 +621,12 @@
     const cd = ov.resumable?.cryptoDraft;
     const ti = ov.resumable?.trainerInterrupted;
     if (!cd && !ti) return '';
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
     if (cd) {
       return `<div class="hh-resume-bar">
         <div class="hh-rb-main">
           <span class="hh-rb-tag">未完成草稿</span>
-          <b>⚡ 加密复盘 · ${esc(cd.symLabel || 'BTC')} (${esc(cd.tf || '15m')})</b>
+          <b>${ico('bolt')} 加密复盘 · ${esc(cd.symLabel || 'BTC')} (${esc(cd.tf || '15m')})</b>
           <span class="hh-dim tnum">进度 ${cd.step || 0}/${cd.forward || 200} 步</span>
         </div>
         <button type="button" class="hh-btn is-primary" data-hh="resume-crypto">▶ 继续上一局</button>
@@ -623,7 +635,7 @@
     return `<div class="hh-resume-bar">
       <div class="hh-rb-main">
         <span class="hh-rb-tag">中断练习</span>
-        <b>🎯 日线盲测 · ${esc(ti.tf || '1D')}</b>
+        <b>${ico('target')} 日线盲测 · ${esc(ti.tf || '1D')}</b>
         <span class="hh-dim tnum">进度 ${ti.steps || 0}/${ti.maxSteps || 200} 步（盲测保护）</span>
       </div>
       <button type="button" class="hh-btn is-primary" data-hh="resume-trainer" data-id="${esc(ti.id)}">▶ 继续上一局</button>
@@ -735,6 +747,7 @@
     const btcH1 = b.byTf?.['1H'] || 0;
     const qb = readQBankSummaryFast();
 
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
     host.innerHTML = `
       <header class="hh-topbar">
         <div class="hh-topbar-in">
@@ -743,11 +756,10 @@
             <span class="hh-brand-name">复盘工坊</span>
           </div>
           <div class="hh-topbar-acts">
-            <button type="button" class="hh-top-btn is-qbank hh-desk-only" data-hh="open-qbank" title="打开统一「🎯 决策题库 / 💼 实盘档案」">
-              <span>📚 题库</span>${qb.due > 0 ? `<span class="hh-top-qb-badge tnum">${qb.due > 99 ? '99+' : qb.due}</span>` : ''}
+            <button type="button" class="hh-top-btn is-qbank hh-desk-only" data-hh="open-qbank" title="决策题库与实盘档案">
+              ${ico('book')}<span>题库</span>${qb.due > 0 ? `<span class="hh-top-qb-badge tnum">${qb.due > 99 ? '99+' : qb.due}</span>` : ''}
             </button>
-            <button type="button" class="hh-goal-pill hh-desk-only tnum${goal.allMet ? ' is-met' : ''}" data-hh="toggle-pop" data-pop="goals" title="点击调整本周复盘目标">
-              <span>本周目标</span>
+            <button type="button" class="hh-goal-pill hh-desk-only tnum${goal.allMet ? ' is-met' : ''}" data-hh="toggle-pop" data-pop="goals" title="本周目标：${goal.validSessions}/${goal.sessionsTarget} 局 · 活跃 ${w.activeDays}/${goal.daysTarget} 天">
               <b>${goal.validSessions}/${goal.sessionsTarget}</b>
               <span class="hh-gp-sep">·</span>
               <span>${w.activeDays}/${goal.daysTarget}天</span>
@@ -758,8 +770,8 @@
               <span class="hh-desk-only">${esc(dot.text)}</span>
             </button>
             <button type="button" class="hh-top-btn hh-desk-only${ST.openPop === 'workshop' ? ' active' : ''}" data-hh="toggle-pop" data-pop="workshop">工坊 ▾</button>
-            <button type="button" class="hh-icon-btn" data-hh="toggle-theme" title="${light ? '切换深色主题' : '切换浅色主题'}" aria-label="切换主题">${light ? '☾' : '☀'}</button>
-            <button type="button" class="hh-top-btn is-chart hh-desk-only" data-hh="enter-chart">浏览图表 ↗</button>
+            <button type="button" class="hh-icon-btn" data-hh="toggle-theme" title="${light ? '深色主题' : '浅色主题'}" aria-label="切换主题">${light ? '☾' : '☀'}</button>
+            <button type="button" class="hh-top-btn is-chart hh-desk-only" data-hh="enter-chart">图表 ↗</button>
             <button type="button" class="hh-icon-btn hh-mob-only${ST.openPop === 'mobileMenu' ? ' active' : ''}" data-hh="toggle-pop" data-pop="mobileMenu" aria-label="更多菜单">⋯</button>
           </div>
         </div>
@@ -772,50 +784,51 @@
           <div class="hh-act-card is-crypto" role="button" tabindex="0" data-hh="launch-crypto">
             <div class="hh-act-top">
               <div class="hh-act-head">
-                <span class="hh-act-ico">⚡</span>
+                <span class="hh-act-ico">${ico('bolt')}</span>
                 <div>
                   <div class="hh-act-title">加密复盘 <kbd class="hh-desk-only">1</kbd></div>
-                  <div class="hh-act-sub">多币联动盲测 · 15m / 1H / 4H</div>
+                  <div class="hh-act-sub">15m · 1H · 4H 盲测</div>
                 </div>
               </div>
-              <span class="hh-btc-badge tnum">BTC 本周 ${b.weekTotal} 次</span>
+              <span class="hh-btc-badge tnum">BTC 本周 ${b.weekTotal}</span>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint">盲测推进 · 趋势存档 · 逐点重审</span>
+              <span class="hh-act-hint"></span>
               <span class="hh-act-btns">
-                <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (快捷键 J)">▶ 今日一局 <kbd class="hh-desk-only">J</kbd></button>
+                <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (J)">${ico('play')}<span>今日一局</span> <kbd class="hh-desk-only">J</kbd></button>
               </span>
             </div>
           </div>
 
-          <button type="button" class="hh-act-card is-daily" data-hh="launch-daily">
+          <div class="hh-act-card is-daily" role="button" tabindex="0" data-hh="launch-daily">
             <div class="hh-act-top">
               <div class="hh-act-head">
-                <span class="hh-act-ico">🎯</span>
+                <span class="hh-act-ico">${ico('target')}</span>
                 <div>
                   <div class="hh-act-title">日线复盘 <kbd class="hh-desk-only">2</kbd></div>
-                  <div class="hh-act-sub">全品种 1D / 1W 盲测练习</div>
+                  <div class="hh-act-sub">1D · 1W 一键开局</div>
                 </div>
               </div>
+              <button type="button" class="hh-cfg-btn" data-hh="launch-daily-cfg" title="调整日线复盘配置" aria-label="调整日线复盘配置">${ico('gear')}</button>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint">切图并弹出练习配置</span>
+              <span class="hh-act-hint"></span>
               <span class="hh-act-arrow">→</span>
             </div>
-          </button>
+          </div>
 
           <button type="button" class="hh-act-card is-manual" data-hh="launch-manual">
             <div class="hh-act-top">
               <div class="hh-act-head">
-                <span class="hh-act-ico">🧭</span>
+                <span class="hh-act-ico">${ico('compass')}</span>
                 <div>
                   <div class="hh-act-title">手动复盘 <kbd class="hh-desk-only">3</kbd></div>
-                  <div class="hh-act-sub">任意日期定位 · 步进与下单</div>
+                  <div class="hh-act-sub">任意日期 · 步进下单</div>
                 </div>
               </div>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint">切图并自动进入复盘态</span>
+              <span class="hh-act-hint"></span>
               <span class="hh-act-arrow">→</span>
             </div>
           </button>
@@ -823,16 +836,16 @@
 
         <section class="hh-qb-strip" aria-label="决策题库快捷概览">
           <div class="hh-qb-left">
-            <button type="button" class="hh-qb-title" data-hh="open-qbank" title="打开统一题库中心">📚 决策题库</button>
+            <button type="button" class="hh-qb-title" data-hh="open-qbank" title="打开决策题库">${ico('book')}<span>决策题库</span></button>
             <div class="hh-qb-pills tnum">
-              <button type="button" class="hh-qb-pill${qb.due > 0 ? ' is-due' : ''}" data-hh="open-qbank" data-filter="due">今日待练 <b>${qb.due}</b></button>
-              <button type="button" class="hh-qb-pill${qb.mistake > 0 ? ' is-mistake' : ''}" data-hh="open-qbank" data-filter="mistake">⚑ 错题警示 <b>${qb.mistake}</b></button>
-              <button type="button" class="hh-qb-pill${qb.core > 0 ? ' is-core' : ''}" data-hh="open-qbank" data-filter="core">⭐ 必刷精选 <b>${qb.core}</b></button>
+              <button type="button" class="hh-qb-pill${qb.due > 0 ? ' is-due' : ''}" data-hh="open-qbank" data-filter="due">待练 <b>${qb.due}</b></button>
+              <button type="button" class="hh-qb-pill${qb.mistake > 0 ? ' is-mistake' : ''}" data-hh="open-qbank" data-filter="mistake">⚑ 错题 <b>${qb.mistake}</b></button>
+              <button type="button" class="hh-qb-pill${qb.core > 0 ? ' is-core' : ''}" data-hh="open-qbank" data-filter="core">★ 精选 <b>${qb.core}</b></button>
             </div>
           </div>
           <div class="hh-qb-acts">
-            <button type="button" class="hh-qb-drill-btn" data-hh="qb-drill" title="${qb.due > 0 ? '直接开始今日待练盲测队列' : '进入决策题库浏览或收入题目'}">${qb.due > 0 ? `🎯 今日刷题 (${qb.due})` : '🎯 打开决策题库'}</button>
-            <button type="button" class="hh-link-btn" data-hh="ws" data-target="trader" title="打开交易员实盘三周期拆解工坊">🎭 交易员回放 ↗</button>
+            <button type="button" class="hh-qb-drill-btn" data-hh="qb-drill" title="${qb.due > 0 ? '开始今日待练' : '打开决策题库'}">${ico('play')}<span>${qb.due > 0 ? `今日刷题 (${qb.due})` : '打开题库'}</span></button>
+            <button type="button" class="hh-link-btn" data-hh="ws" data-target="trader" title="交易员三周期回放">交易员回放 ↗</button>
           </div>
         </section>
 
@@ -840,17 +853,17 @@
           <div class="hh-col-left">
             <section class="hh-card hh-card-matrix">
               <div class="hh-card-head">
-                <div class="hh-card-title"><b>复盘次数总览</b><small>已完结局 + 手动复盘去重</small></div>
+                <div class="hh-card-title"><b>复盘总览</b></div>
                 <span class="hh-week-span tnum">${esc(w.weekStartYmd.slice(5))} ~ ${esc(w.weekEndYmd.slice(5))}</span>
               </div>
 
               <div class="hh-matrix tnum" role="table" aria-label="历史与本周分级复盘次数">
                 <div class="hh-m-row is-head" role="row">
-                  <span class="hh-m-lbl" role="columnheader">周期档位</span>
+                  <span class="hh-m-lbl" role="columnheader">周期</span>
                   <span role="columnheader">总计</span>
-                  <span role="columnheader" title="${esc(hDailySub)}">日线级<small>1D·1W</small></span>
-                  <span role="columnheader">小时级<small>4H·1H</small></span>
-                  <span role="columnheader">分钟级<small>15m</small></span>
+                  <span role="columnheader" title="${esc(hDailySub)}">日线<small>1D·1W</small></span>
+                  <span role="columnheader">小时<small>4H·1H</small></span>
+                  <span role="columnheader">分钟<small>15m</small></span>
                 </div>
                 <div class="hh-m-row is-history" role="row">
                   <span class="hh-m-lbl" role="rowheader">历史累计</span>
@@ -860,7 +873,7 @@
                   <span>${h.minute}</span>
                 </div>
                 <div class="hh-m-row is-week" role="row">
-                  <span class="hh-m-lbl" role="rowheader">本周复盘</span>
+                  <span class="hh-m-lbl" role="rowheader">本周</span>
                   <b class="hh-m-total is-accent">${w.total}</b>
                   <span>${w.daily}</span>
                   <span>${w.hourly}</span>
@@ -868,10 +881,10 @@
                 </div>
               </div>
 
-              <div class="hh-goal-bar" role="button" tabindex="0" data-hh="toggle-pop" data-pop="goals" title="点击调整周目标设置">
+              <div class="hh-goal-bar" role="button" tabindex="0" data-hh="toggle-pop" data-pop="goals" title="调整周目标">
                 <div class="hh-gb-top tnum">
-                  <span>本周目标（${esc(goal.focusSym)}）：<b>${goal.validSessions} / ${goal.sessionsTarget}</b> 局 · 活跃 <b>${w.activeDays}/${goal.daysTarget}</b> 天</span>
-                  <span class="hh-gb-right">${w.streak > 0 ? `🔥 连刷 <b>${w.streak}</b> 天` : (w.todayDone ? '✓ 今日已完成' : '今日待开局')}</span>
+                  <span>${esc(goal.focusSym)} 周目标 <b>${goal.validSessions}/${goal.sessionsTarget}</b> · <b>${w.activeDays}/${goal.daysTarget}</b>天</span>
+                  <span class="hh-gb-right">${w.streak > 0 ? `连刷 <b>${w.streak}</b> 天` : (w.todayDone ? '今日已完成' : '今日待开局')}</span>
                 </div>
                 <div class="hh-gb-track"><i style="width:${goalPct.toFixed(1)}%"></i></div>
               </div>
@@ -881,15 +894,15 @@
               <div class="hh-card-head">
                 <div class="hh-card-title">
                   <span class="hh-btc-mark">₿</span>
-                  <b>BTC 专项复盘与覆盖强度</b>
+                  <b>BTC 覆盖强度</b>
                   <span class="hh-pill is-btc tnum">累计 ${b.total} · 本周 +${b.weekTotal}</span>
                 </div>
-                <button type="button" class="hh-link-btn" data-hh="open-btc-atlas">覆盖图谱 ↗</button>
+                <button type="button" class="hh-link-btn" data-hh="open-btc-atlas">图谱 ↗</button>
               </div>
               <div class="hh-btc-rows">
                 ${renderBtcCoverageRow(
                   '日线 1D',
-                  b.byTf?.['1W'] > 0 ? `1D ${b.byTf['1D'] || 0} · 1W ${b.byTf['1W']}` : '1D',
+                  b.byTf?.['1W'] > 0 ? `1W ${b.byTf['1W']}` : '',
                   b.daily,
                   b.weekDaily,
                   [{ tag: '1D', data: b.coverage?.['1D'] }],
@@ -903,7 +916,7 @@
                 )}
                 ${renderBtcCoverageRow(
                   '分钟 15m',
-                  '15m',
+                  '',
                   b.minute,
                   b.weekMinute,
                   [{ tag: '15m', data: b.coverage?.['15m'] }],
@@ -932,6 +945,12 @@
     if (todayBtn) {
       e.stopPropagation();
       await launchTodayDrill();
+      return;
+    }
+    const dailyCfgBtn = e.target.closest('[data-hh="launch-daily-cfg"]');
+    if (dailyCfgBtn) {
+      e.stopPropagation();
+      await enterWorkspace({ action: 'trainer' });
       return;
     }
 
@@ -965,7 +984,7 @@
     }
     if (act === 'enter-chart') { await enterWorkspace({ action: 'chart' }); return; }
     if (act === 'launch-crypto') { await launchCryptoDrill(); return; }
-    if (act === 'launch-daily') { await enterWorkspace({ action: 'trainer' }); return; }
+    if (act === 'launch-daily') { await enterWorkspace({ action: 'trainer-quick' }); return; }
     if (act === 'launch-manual') { await enterWorkspace({ action: 'replay' }); return; }
     if (act === 'resume-crypto') { await launchCryptoDrill(); return; }
     if (act === 'resume-trainer') {

@@ -706,144 +706,158 @@
       .qb-card{background:#16202e;border:1px solid #253345;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
       .qb-score{font-size:16px;font-weight:750;color:#88bbff}
 
-      #qbankStudioRoot{--qbs-sat:env(safe-area-inset-top,0px);--qbs-sab:env(safe-area-inset-bottom,0px);--qbs-sal:env(safe-area-inset-left,0px);--qbs-sar:env(safe-area-inset-right,0px);position:fixed;inset:0;height:100dvh;z-index:1080;background:#0c1016;color:#e3ebf5;display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;overscroll-behavior:contain}
+      #qbankStudioRoot{--qbs-sat:env(safe-area-inset-top,0px);--qbs-sab:env(safe-area-inset-bottom,0px);--qbs-sal:env(safe-area-inset-left,0px);--qbs-sar:env(safe-area-inset-right,0px);position:fixed;inset:0;height:100dvh;z-index:1080;background:var(--bg,#0a0c10);color:var(--ink,#f2f4f8);display:flex;flex-direction:column;font-variant-numeric:tabular-nums;overflow:hidden;overscroll-behavior:contain}
       #qbankStudioRoot[hidden]{display:none}
-      .qbs-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:calc(9px + var(--qbs-sat)) calc(18px + var(--qbs-sar)) 9px calc(18px + var(--qbs-sal));border-bottom:1px solid #253140;background:#0f1621;flex-shrink:0}
-      .qbs-nav{display:flex;gap:4px;background:#0b1018;border:1px solid #253140;border-radius:9px;padding:3px}
-      .qbs-nav button{background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 12px;font-size:13px;color:#97a8be;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-      .qbs-nav button:hover{color:#e3ebf5;background:#172233}.qbs-nav button.active{background:#1b2e48;color:#d6e9ff;border-color:#3b6394;font-weight:600}
-      .qbs-badge{font-size:11px;padding:0 6px;border-radius:999px;background:#24354c;color:#88bbff;font-weight:600}.qbs-badge.hot{background:#473116;color:#efbb6b}
-      .qbs-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:1px solid #1e2938;background:#0d131c;flex-shrink:0;flex-wrap:wrap}
+      .qbs-top{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:calc(9px + var(--qbs-sat)) calc(18px + var(--qbs-sar)) 9px calc(18px + var(--qbs-sal));border-bottom:1px solid var(--border,#242830);background:var(--surface,#12151b);flex-shrink:0}
+      .qbs-top-left{display:flex;align-items:center;gap:10px;min-width:0}
+      .qbs-top-acts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+      .qbs-mob-more{display:none}
+      .qbs-nav{display:flex;gap:3px;background:var(--surface-2,#181c24);border:1px solid var(--border,#262b35);border-radius:10px;padding:3px}
+      .qbs-nav button{background:transparent;border:1px solid transparent;border-radius:7px;padding:5px 12px;font-size:13px;color:var(--muted,#95a0b2);cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:background .14s,color .14s}
+      .qbs-nav button:hover{color:var(--ink,#f2f4f8);background:rgba(255,255,255,.05)}.qbs-nav button.active{background:var(--surface,#12151b);color:var(--ink,#f2f4f8);border-color:var(--border-strong,#323845);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.22)}
+      .qbs-badge{font-size:11px;padding:0 6px;border-radius:999px;background:rgba(10,132,255,.16);color:#6eb4ff;font-weight:600}.qbs-badge.hot{background:rgba(245,158,11,.18);color:#fbbf24}
+      .qbs-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:1px solid var(--border,#242830);background:var(--surface,#12151b);flex-shrink:0;flex-wrap:wrap}
       .qbs-main{flex:1;min-height:0;display:grid;grid-template-columns:330px minmax(0,1fr);overflow:hidden}
       .qbs-main.single{display:block;overflow:auto}
-      .qbs-aside{border-right:1px solid #223042;padding:12px 14px calc(12px + var(--qbs-sab));display:flex;flex-direction:column;gap:9px;overflow:auto;background:#0e141e}
-      .qbs-work{padding:16px 22px calc(40px + var(--qbs-sab));overflow:auto;min-width:0}
+      .qbs-aside{border-right:1px solid var(--border,#242830);padding:12px 14px calc(12px + var(--qbs-sab));display:flex;flex-direction:column;gap:9px;overflow:auto;background:var(--surface,#12151b)}
+      .qbs-work{padding:14px 20px calc(36px + var(--qbs-sab));overflow:auto;min-width:0}
       .qbs-main.single .qbs-work{max-width:1240px;margin:0 auto}
-      .qbs-panel{background:#121923;border:1px solid #253140;border-radius:12px;padding:13px 16px;margin-bottom:13px}
+      .qbs-panel{background:var(--surface,#12151b);border:1px solid var(--border,#242830);border-radius:14px;padding:12px 15px;margin-bottom:12px}
       .qbs-panel h3{margin:0 0 8px;font-size:14.5px}
-      .qbs-panel.step{border-left:3px solid #3b6394}.qbs-panel.step.done{border-left-color:#49d6ad}
-      .qbs-item{display:block;width:100%;text-align:left;padding:9px 10px;border-radius:8px;background:transparent;border:1px solid transparent;border-bottom-color:#1f2a38;color:#e3ebf5;cursor:pointer;font-family:inherit}
-      .qbs-item:hover{background:#141e2b}.qbs-item.active{background:#17273b;border-color:#3c6596}
+      .qbs-panel.step{border-left:3px solid var(--accent,#0a84ff)}.qbs-panel.step.done{border-left-color:var(--up,#34c759)}
+      .qbs-kpi-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+      .qbs-kpi-strip{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
+      .qbs-kpi-item{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+      .qbs-kpi-item small{font-size:11.5px;color:var(--muted,#95a0b2)}
+      .qbs-kpi-item b{font-size:16px;font-weight:700;letter-spacing:-.01em}
+      .qbs-kpi-ctas{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto}
+      .qbs-help-tip{width:22px;height:22px;border-radius:999px;border:1px solid var(--border-strong,#323845);background:transparent;color:var(--muted,#95a0b2);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;cursor:help;flex:0 0 auto;padding:0}
+      .qbs-help-tip:hover{color:var(--ink,#f2f4f8);border-color:var(--accent,#0a84ff)}
+      .qbs-mob-ftog{display:none}
+      .qbs-adv-filters{margin-top:8px}
+      .qbs-item{display:block;width:100%;text-align:left;padding:9px 10px;border-radius:9px;background:transparent;border:1px solid transparent;border-bottom-color:var(--border,#242830);color:var(--ink,#f2f4f8);cursor:pointer;font-family:inherit}
+      .qbs-item:hover{background:var(--surface-2,#181c24)}.qbs-item.active{background:rgba(10,132,255,.14);border-color:rgba(10,132,255,.4)}
       .qbs-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-      .qbs-field{display:grid;gap:4px;flex:1;min-width:118px;font-size:12px;color:#97a8be}
-      .qbs-field input,.qbs-field select,.qbs-field textarea{width:100%;background:#0c121a;color:#e3ebf5;border:1px solid #2a394b;border-radius:6px;padding:6px 8px;font-size:13px;font-family:inherit}
+      .qbs-field{display:grid;gap:4px;flex:1;min-width:118px;font-size:12px;color:var(--muted,#95a0b2)}
+      .qbs-field input,.qbs-field select,.qbs-field textarea{width:100%;background:var(--surface-2,#181c24);color:var(--ink,#f2f4f8);border:1px solid var(--border,#262b35);border-radius:8px;padding:6px 8px;font-size:13px;font-family:inherit}
       .qbs-qrow{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:6px 0}
-      .qbs-qbtn{padding:7px 6px;border-radius:7px;background:#141d29;border:1px solid #263547;color:#e3ebf5;cursor:pointer;font-size:12px;font-family:inherit}
+      .qbs-qbtn{padding:7px 6px;border-radius:8px;background:var(--surface-2,#181c24);border:1px solid var(--border,#262b35);color:var(--ink,#f2f4f8);cursor:pointer;font-size:12px;font-family:inherit}
       .qbs-qbtn.active.up{background:#12372c;border-color:#49d6ad}.qbs-qbtn.active.accent{background:#162f4d;border-color:#88bbff}
       .qbs-qbtn.active.warn{background:#3e2d12;border-color:#efbb6b}.qbs-qbtn.active.down{background:#401a22;border-color:#ff8794}
-      .qbs-flag{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:8px;background:#1a1414;border:1px solid #4a2a2f;margin-top:6px}
-      .qbs-flag.info{background:#121a24;border-color:#24364b}.qbs-flag.dismissed{opacity:.5}
+      .qbs-flag{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:9px;background:#1a1414;border:1px solid #4a2a2f;margin-top:6px}
+      .qbs-flag.info{background:var(--surface-2,#181c24);border-color:var(--border,#262b35)}.qbs-flag.dismissed{opacity:.5}
       table.qbs-tbl{width:100%;border-collapse:collapse;font-size:12.5px}
-      table.qbs-tbl th,table.qbs-tbl td{padding:7px 10px;border-bottom:1px solid #1e2938;text-align:left;white-space:nowrap}
-      table.qbs-tbl th{color:#97a8be;background:#0f1620;font-size:11.5px}
+      table.qbs-tbl th,table.qbs-tbl td{padding:8px 10px;border-bottom:1px solid var(--border,#242830);text-align:left;white-space:nowrap}
+      table.qbs-tbl th{color:var(--muted,#95a0b2);background:var(--surface-2,#181c24);font-size:11.5px;font-weight:600}
       table.qbs-tbl td.num,table.qbs-tbl th.num{text-align:right}
-      table.qbs-tbl tr.clickable{cursor:pointer}table.qbs-tbl tr.clickable:hover{background:#19283c}table.qbs-tbl tr.sel{background:#1b2e48}
-      .qbs-day{background:#121923;border:1px solid #253140;border-radius:12px;margin-bottom:14px;overflow:hidden}
-      .qbs-day-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;background:#0f1722;border-bottom:1px solid #1e2938;flex-wrap:wrap}
+      table.qbs-tbl tr.clickable{cursor:pointer}table.qbs-tbl tr.clickable:hover{background:rgba(10,132,255,.08)}table.qbs-tbl tr.sel{background:rgba(10,132,255,.15)}
+      .qbs-prompt-sub{color:var(--muted,#95a0b2);font-size:11.5px}
+      .qbs-day{background:var(--surface,#12151b);border:1px solid var(--border,#242830);border-radius:14px;margin-bottom:14px;overflow:hidden}
+      .qbs-day-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;background:var(--surface-2,#181c24);border-bottom:1px solid var(--border,#242830);flex-wrap:wrap}
       .qbs-trow{display:grid;grid-template-columns:22px 92px 1fr auto;gap:10px;align-items:center;padding:9px 14px;cursor:pointer}
-      .qbs-trow:hover{background:#16212f}
+      .qbs-trow:hover{background:var(--surface-2,#181c24)}
       .qbs-link{padding:2px 14px 2px 46px;font-size:11.5px;color:#efbb6b;border-left:2px dashed #4a3a1f;margin-left:24px}
       .qbs-link.calm{color:#6b7c92;border-left-color:#26323f}
-      .qbs-insight{background:#0e1520;border:1px solid #223042;border-radius:10px;padding:10px 12px;cursor:pointer}
-      .qbs-insight:hover{border-color:#4a7ab0}
-      .qbs-kbd{font-size:10.5px;padding:0 5px;border:1px solid #3a4a5e;border-radius:4px;color:#97a8be;margin-left:3px}
+      .qbs-insight{background:var(--surface-2,#181c24);border:1px solid var(--border,#242830);border-radius:10px;padding:10px 12px;cursor:pointer}
+      .qbs-insight:hover{border-color:var(--accent,#0a84ff)}
+      .qbs-kbd{font-size:10.5px;padding:0 5px;border:1px solid var(--border-strong,#323845);border-radius:4px;color:var(--muted,#95a0b2);margin-left:3px}
       .qbs-ib-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;align-items:center}
       .qbs-ib-tags .tg-pill{font-size:10px;padding:0 5px;line-height:1.45}
       .qbs-ib-tag-miss{font-size:10px;padding:0 5px;line-height:1.45;border-radius:4px;border:1px dashed #6b4e24;color:#efbb6b;background:rgba(239,187,107,.08)}
       .qbs-ib-tag-more{font-size:10px;color:#8ea1b8}
-      .qbs-tag-box{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;border-radius:9px;background:#0e1520;border:1px solid #223042;cursor:pointer;transition:border-color .14s ease,background-color .14s ease}
-      .qbs-tag-box:hover{border-color:#3c6596;background:#111a28}
+      .qbs-tag-box{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--surface-2,#181c24);border:1px solid var(--border,#242830);cursor:pointer;transition:border-color .14s ease,background-color .14s ease}
+      .qbs-tag-box:hover{border-color:var(--accent,#0a84ff)}
       .qbs-tag-row{display:flex;align-items:flex-start;gap:9px;font-size:12.5px}
-      .qbs-tag-lbl{flex:0 0 42px;font-size:11.5px;font-weight:600;color:#8ea1b8;padding-top:2px}
+      .qbs-tag-lbl{flex:0 0 42px;font-size:11.5px;font-weight:600;color:var(--muted,#95a0b2);padding-top:2px}
       .qbs-tag-pills{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
       .qbs-tag-pills .tg-pill{font-size:11.5px;padding:2px 8px}
       .qbs-tag-empty{font-size:11.5px;color:#7e92a9;border:1px dashed #324357;border-radius:5px;padding:1px 8px}
       .qbs-tag-empty.warn{color:#efbb6b;border-color:#6b4e24;background:rgba(239,187,107,.08)}
-      .qbs-tag-note{font-size:12px;color:#c3d1e2;line-height:1.45;word-break:break-word}
+      .qbs-tag-note{font-size:12px;color:var(--ink-2,#cbd5e1);line-height:1.45;word-break:break-word}
 
-      :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#2563eb;--qb-muted:#64748b;--qb-well:#f8fafc;--qb-well2:#f1f5f9;--qb-track:#e2e8f0;--qb-line:#e2e8f0;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
+      :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#007aff;--qb-muted:#6e6e73;--qb-well:#f5f5f7;--qb-well2:#ececef;--qb-track:#e2e8f0;--qb-line:#e2e4e8;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
       :root[data-theme="light"] .qb-pill,:root[data-theme="light"] .qb-pill.accent{background:#dbeafe;color:#1d4ed8}
       :root[data-theme="light"] .qb-pill.live{background:#ede9fe;color:#6d28d9}
       :root[data-theme="light"] .qb-pill.up{background:#d1fae5;color:#047857}
       :root[data-theme="light"] .qb-pill.down{background:#ffe4e6;color:#be123c}
       :root[data-theme="light"] .qb-pill.warn{background:#fef3c7;color:#b45309}
-      :root[data-theme="light"] .qb-pill.dim{background:#e2e8f0;color:#475569}
-      :root[data-theme="light"] .qb-seg{background:#eef2f7;border-color:#cbd5e1}
-      :root[data-theme="light"] .qb-seg button{color:#475569}
-      :root[data-theme="light"] .qb-seg button.active{background:#ffffff;color:#1d4ed8;box-shadow:0 1px 2px rgba(15,23,42,.08)}
-      :root[data-theme="light"] .qb-btn{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
-      :root[data-theme="light"] .qb-btn:hover{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
-      :root[data-theme="light"] .qb-btn.primary{background:#2563eb;color:#ffffff;border-color:transparent}
-      :root[data-theme="light"] .qb-btn.primary:hover{background:#1d4ed8;color:#ffffff}
+      :root[data-theme="light"] .qb-pill.dim{background:#e5e7eb;color:#475569}
+      :root[data-theme="light"] .qb-seg{background:#eceef2;border-color:#d8dce4}
+      :root[data-theme="light"] .qb-seg button{color:#525866}
+      :root[data-theme="light"] .qb-seg button.active{background:#ffffff;color:#007aff;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+      :root[data-theme="light"] .qb-btn{background:#ffffff;color:#1d1d1f;border-color:#d2d6de}
+      :root[data-theme="light"] .qb-btn:hover{border-color:#007aff;background:#eff6ff;color:#0066d6}
+      :root[data-theme="light"] .qb-btn.primary{background:#007aff;color:#ffffff;border-color:transparent}
+      :root[data-theme="light"] .qb-btn.primary:hover{background:#0066d6;color:#ffffff}
       :root[data-theme="light"] .qb-btn.ok{background:#ecfdf5;border-color:#6ee7b7;color:#047857}
       :root[data-theme="light"] .qb-btn.ok:hover{background:#d1fae5}
-      :root[data-theme="light"] .qb-input{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
+      :root[data-theme="light"] .qb-input{background:#ffffff;color:#1d1d1f;border-color:#d2d6de}
       :root[data-theme="light"] .qb-alert{background:#fffbeb;border-color:#fde68a;color:#92400e}
-      :root[data-theme="light"] .qb-chip{background:#f8fafc;border-color:#cbd5e1;color:#334155}
-      :root[data-theme="light"] .qb-chip:hover{border-color:#2563eb}
-      :root[data-theme="light"] .qb-chip.on{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+      :root[data-theme="light"] .qb-chip{background:#f5f5f7;border-color:#d2d6de;color:#334155}
+      :root[data-theme="light"] .qb-chip:hover{border-color:#007aff}
+      :root[data-theme="light"] .qb-chip.on{background:#dbeafe;border-color:#007aff;color:#1e40af}
       :root[data-theme="light"] .qb-chip.bad.on{background:#ffe4e6;border-color:#e11d48;color:#9f1239}
       :root[data-theme="light"] .qb-chip.sug{border-color:#d97706}
       :root[data-theme="light"] .qb-stage.s0{color:#94a3b8}
       :root[data-theme="light"] .qb-stage.s1{color:#d97706}
       :root[data-theme="light"] .qb-stage.s2{color:#089981}
-      :root[data-theme="light"] .qb-stats{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qb-stats small{color:#64748b}
-      :root[data-theme="light"] .qbs-thumb,:root[data-theme="light"] .qbs-equity{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-side-box{background:#ffffff;border-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-tasks button{background:#f8fafc;border-color:#e2e8f0;color:#0f172a}
-      :root[data-theme="light"] .qbs-tasks button:hover{border-color:#2563eb;background:#eff6ff}
-      :root[data-theme="light"] .qbs-tasks small{color:#64748b}
-      :root[data-theme="light"] .qbs-side-item{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qb-backdrop{background:rgba(15,23,42,.38)}
-      :root[data-theme="light"] .qb-modal{background:#ffffff;color:#0f172a;border-color:#cbd5e1;box-shadow:0 24px 64px rgba(15,23,42,.2)}
-      :root[data-theme="light"] .qb-head{background:#f8fafc;border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] .qb-card{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qb-score{color:#2563eb}
-      :root[data-theme="light"] #qbankStudioRoot{background:#f8fafc;color:#0f172a}
-      :root[data-theme="light"] .qbs-top{background:#ffffff;border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-nav{background:#eef2f7;border-color:#cbd5e1}
-      :root[data-theme="light"] .qbs-nav button{color:#475569}
-      :root[data-theme="light"] .qbs-nav button:hover{color:#0f172a;background:#e2e8f0}
-      :root[data-theme="light"] .qbs-nav button.active{background:#ffffff;color:#1d4ed8;border-color:#93c5fd;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+      :root[data-theme="light"] .qb-stats{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qb-stats small{color:#6e6e73}
+      :root[data-theme="light"] .qbs-thumb,:root[data-theme="light"] .qbs-equity{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-side-box{background:#ffffff;border-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-tasks button{background:#f5f5f7;border-color:#e2e4e8;color:#1d1d1f}
+      :root[data-theme="light"] .qbs-tasks button:hover{border-color:#007aff;background:#eff6ff}
+      :root[data-theme="light"] .qbs-tasks small{color:#6e6e73}
+      :root[data-theme="light"] .qbs-side-item{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qb-backdrop{background:rgba(15,23,42,.36)}
+      :root[data-theme="light"] .qb-modal{background:#ffffff;color:#1d1d1f;border-color:#d2d6de;box-shadow:0 24px 64px rgba(15,23,42,.18)}
+      :root[data-theme="light"] .qb-head{background:#f5f5f7;border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] .qb-card{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qb-score{color:#007aff}
+      :root[data-theme="light"] #qbankStudioRoot{background:var(--bg,#f5f5f7);color:var(--ink,#1d1d1f)}
+      :root[data-theme="light"] .qbs-top{background:#ffffff;border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-nav{background:#eceef2;border-color:#d8dce4}
+      :root[data-theme="light"] .qbs-nav button{color:#525866}
+      :root[data-theme="light"] .qbs-nav button:hover{color:#1d1d1f;background:rgba(0,0,0,.04)}
+      :root[data-theme="light"] .qbs-nav button.active{background:#ffffff;color:#007aff;border-color:#c9d8f0;box-shadow:0 1px 2px rgba(15,23,42,.08)}
       :root[data-theme="light"] .qbs-badge{background:#dbeafe;color:#1d4ed8}
       :root[data-theme="light"] .qbs-badge.hot{background:#fef3c7;color:#b45309}
-      :root[data-theme="light"] .qbs-sub{background:#f1f5f9;border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-aside{background:#ffffff;border-right-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-panel{background:#ffffff;border-color:#e2e8f0;box-shadow:0 1px 3px rgba(15,23,42,.04)}
-      :root[data-theme="light"] .qbs-panel.step{border-left-color:#2563eb}
+      :root[data-theme="light"] .qbs-sub{background:#f5f5f7;border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-aside{background:#ffffff;border-right-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-panel{background:#ffffff;border-color:#e2e4e8;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+      :root[data-theme="light"] .qbs-panel.step{border-left-color:#007aff}
       :root[data-theme="light"] .qbs-panel.step.done{border-left-color:#089981}
-      :root[data-theme="light"] .qbs-item{color:#0f172a;border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-item:hover{background:#f1f5f9}
+      :root[data-theme="light"] .qbs-item{color:#1d1d1f;border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-item:hover{background:#f5f5f7}
       :root[data-theme="light"] .qbs-item.active{background:#eff6ff;border-color:#93c5fd}
-      :root[data-theme="light"] .qbs-field{color:#475569}
-      :root[data-theme="light"] .qbs-field input,:root[data-theme="light"] .qbs-field select,:root[data-theme="light"] .qbs-field textarea{background:#ffffff;color:#0f172a;border-color:#cbd5e1}
-      :root[data-theme="light"] .qbs-qbtn{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+      :root[data-theme="light"] .qbs-field{color:#525866}
+      :root[data-theme="light"] .qbs-field input,:root[data-theme="light"] .qbs-field select,:root[data-theme="light"] .qbs-field textarea{background:#ffffff;color:#1d1d1f;border-color:#d2d6de}
+      :root[data-theme="light"] .qbs-qbtn{background:#f5f5f7;border-color:#d2d6de;color:#1d1d1f}
       :root[data-theme="light"] .qbs-qbtn.active.up{background:#d1fae5;border-color:#089981;color:#065f46}
-      :root[data-theme="light"] .qbs-qbtn.active.accent{background:#dbeafe;border-color:#2563eb;color:#1e40af}
+      :root[data-theme="light"] .qbs-qbtn.active.accent{background:#dbeafe;border-color:#007aff;color:#1e40af}
       :root[data-theme="light"] .qbs-qbtn.active.warn{background:#fef3c7;border-color:#d97706;color:#92400e}
       :root[data-theme="light"] .qbs-qbtn.active.down{background:#ffe4e6;border-color:#e11d48;color:#9f1239}
       :root[data-theme="light"] .qbs-flag{background:#fff1f2;border-color:#fecdd3}
-      :root[data-theme="light"] .qbs-flag.info{background:#f1f5f9;border-color:#cbd5e1}
-      :root[data-theme="light"] table.qbs-tbl th,:root[data-theme="light"] table.qbs-tbl td{border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] table.qbs-tbl th{background:#f1f5f9;color:#475569}
+      :root[data-theme="light"] .qbs-flag.info{background:#f5f5f7;border-color:#d2d6de}
+      :root[data-theme="light"] table.qbs-tbl th,:root[data-theme="light"] table.qbs-tbl td{border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] table.qbs-tbl th{background:#f5f5f7;color:#525866}
       :root[data-theme="light"] table.qbs-tbl tr.clickable:hover{background:#eff6ff}
       :root[data-theme="light"] table.qbs-tbl tr.sel{background:#dbeafe}
-      :root[data-theme="light"] .qbs-day{background:#ffffff;border-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-day-head{background:#f8fafc;border-bottom-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-trow:hover{background:#f1f5f9}
+      :root[data-theme="light"] .qbs-day{background:#ffffff;border-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-day-head{background:#f5f5f7;border-bottom-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-trow:hover{background:#f5f5f7}
       :root[data-theme="light"] .qbs-link{color:#b45309;border-left-color:#fcd34d}
-      :root[data-theme="light"] .qbs-link.calm{color:#64748b;border-left-color:#cbd5e1}
-      :root[data-theme="light"] .qbs-insight{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-insight:hover{border-color:#2563eb}
-      :root[data-theme="light"] .qbs-kbd{border-color:#cbd5e1;color:#64748b;background:#f8fafc}
+      :root[data-theme="light"] .qbs-link.calm{color:#6e6e73;border-left-color:#d2d6de}
+      :root[data-theme="light"] .qbs-insight{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-insight:hover{border-color:#007aff}
+      :root[data-theme="light"] .qbs-kbd{border-color:#d2d6de;color:#6e6e73;background:#f5f5f7}
       .qb-btn.primary .qbs-kbd,:root[data-theme="light"] .qb-btn.primary .qbs-kbd{color:inherit;border-color:color-mix(in srgb,currentColor 45%,transparent);background:color-mix(in srgb,currentColor 10%,transparent)}
       :root[data-theme="light"] .qbs-ib-tag-miss{border-color:#d97706;color:#b45309;background:#fffbeb}
-      :root[data-theme="light"] .qbs-ib-tag-more{color:#64748b}
-      :root[data-theme="light"] .qbs-tag-box{background:#f8fafc;border-color:#e2e8f0}
-      :root[data-theme="light"] .qbs-tag-box:hover{border-color:#2563eb;background:#eff6ff}
-      :root[data-theme="light"] .qbs-tag-lbl{color:#475569}
-      :root[data-theme="light"] .qbs-tag-empty{color:#64748b;border-color:#cbd5e1}
+      :root[data-theme="light"] .qbs-ib-tag-more{color:#6e6e73}
+      :root[data-theme="light"] .qbs-tag-box{background:#f5f5f7;border-color:#e2e4e8}
+      :root[data-theme="light"] .qbs-tag-box:hover{border-color:#007aff;background:#eff6ff}
+      :root[data-theme="light"] .qbs-tag-lbl{color:#525866}
+      :root[data-theme="light"] .qbs-tag-empty{color:#6e6e73;border-color:#d2d6de}
       :root[data-theme="light"] .qbs-tag-empty.warn{color:#b45309;border-color:#f59e0b;background:#fffbeb}
       :root[data-theme="light"] .qbs-tag-note{color:#334155}
       .qbs-pri-pair{display:inline-flex;gap:4px;align-items:center}
@@ -856,7 +870,7 @@
       .qbs-sc-bar{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px}
       .qbs-sc-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--qb-line);background:var(--qb-well);color:var(--qb-dim);border-radius:999px;padding:3px 9px;font-size:11.5px;cursor:pointer;transition:all .12s ease}
       .qbs-sc-chip:hover{border-color:var(--qb-accent);color:var(--qb-ink)}
-      .qbs-sc-chip.active{background:rgba(59,130,246,.18);border-color:#3b82f6;color:#93c5fd;font-weight:600}
+      .qbs-sc-chip.active,.qbs-sc-chip.on{background:rgba(59,130,246,.18);border-color:#3b82f6;color:#93c5fd;font-weight:600}
       .qbs-sc-pill{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:10.5px;border:1px solid var(--qb-line);background:var(--qb-well);color:var(--qb-ink);white-space:nowrap}
       .qbs-sc-pill.tone-emerald{border-color:rgba(16,185,129,.45);color:#34d399;background:rgba(16,185,129,.1)}
       .qbs-sc-pill.tone-cyan{border-color:rgba(6,182,212,.45);color:#22d3ee;background:rgba(6,182,212,.1)}
@@ -872,7 +886,7 @@
       :root[data-theme="light"] .qbs-pri-btn.active{color:#1d4ed8;background:#dbeafe;border-color:#3b82f6}
       :root[data-theme="light"] .qbs-pri-btn.on-core,:root[data-theme="light"] .qbs-pri-btn.is-core{color:#b45309;background:#fef3c7;border-color:#f59e0b}
       :root[data-theme="light"] .qbs-pri-btn.on-mistake,:root[data-theme="light"] .qbs-pri-btn.is-mistake{color:#be123c;background:#ffe4e6;border-color:#f43f5e}
-      :root[data-theme="light"] .qbs-sc-chip.active{color:#1d4ed8;background:#dbeafe}
+      :root[data-theme="light"] .qbs-sc-chip.active,:root[data-theme="light"] .qbs-sc-chip.on{color:#1d4ed8;background:#dbeafe}
       :root[data-theme="light"] .qbs-sc-pill.tone-emerald{color:#047857}
       :root[data-theme="light"] .qbs-sc-pill.tone-cyan{color:#0e7490}
       :root[data-theme="light"] .qbs-sc-pill.tone-blue{color:#1d4ed8}
@@ -881,7 +895,41 @@
       :root[data-theme="light"] .qbs-sc-pill.tone-violet{color:#6d28d9}
       :root[data-theme="light"] .qbs-sc-pill.tone-teal{color:#0f766e}
       @media(max-width:960px){.qbs-main{grid-template-columns:1fr;overflow:auto}.qbs-aside{border-right:none;border-bottom:1px solid var(--qb-line);max-height:300px}.qbs-grid2{grid-template-columns:1fr}.qbs-qrow{grid-template-columns:repeat(2,1fr)}}
-      @media(max-width:640px){.qbs-hero{padding:12px}.qbs-kpis{min-width:0;width:100%;padding:10px 12px}.qbs-hero .qb-btn{flex:1 1 auto;justify-content:center}}
+      @media(max-width:640px){
+        .qbs-top{flex-wrap:nowrap;gap:6px;padding:calc(7px + var(--qbs-sat)) calc(10px + var(--qbs-sar)) 7px calc(10px + var(--qbs-sal))}
+        .qbs-top-left{gap:6px;flex:1;min-width:0}
+        .qbs-top .qbs-kbd{display:none}
+        .qbs-back-lbl{display:none}
+        #qbsBack{padding:5px 9px;min-height:34px;flex:0 0 auto}
+        .qbs-nav{flex:1;min-width:0;padding:2px}
+        .qbs-nav button{flex:1;justify-content:center;padding:5px 6px;font-size:12px;gap:4px}
+        .qbs-nav .ms-ico{display:none}
+        .qbs-mob-more{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;flex:0 0 auto}
+        .qbs-top-acts{display:none;position:absolute;right:10px;top:calc(100% + 4px);z-index:40;flex-direction:column;align-items:stretch;gap:6px;min-width:176px;padding:8px;border-radius:12px;background:var(--surface,#12151b);border:1px solid var(--border-strong,#323845);box-shadow:0 16px 40px rgba(0,0,0,.45)}
+        .qbs-top-acts.is-mob-open{display:flex}
+        .qbs-top-acts .qb-btn{width:100%;justify-content:flex-start;min-height:36px}
+        .qbs-work{padding:10px 10px calc(24px + var(--qbs-sab))}
+        .qbs-panel{padding:10px 11px;margin-bottom:9px;border-radius:12px}
+        .qbs-kpi-bar{gap:8px}
+        .qbs-kpi-strip{gap:9px;width:100%}
+        .qbs-kpi-item b{font-size:14.5px}
+        .qbs-kpi-ctas{width:100%;margin-left:0}
+        .qbs-kpi-ctas .qb-btn{flex:1 1 auto;justify-content:center;min-height:36px;padding:6px 8px;font-size:12px}
+        .qbs-mob-ftog{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+        .qbs-adv-filters{display:none}
+        .qbs-adv-filters.is-open{display:block}
+        .qbs-train-tbl-wrap{overflow:visible!important}
+        table.qbs-tbl.is-train-tbl,table.qbs-tbl.is-train-tbl tbody,table.qbs-tbl.is-train-tbl tr,table.qbs-tbl.is-train-tbl td{display:block;width:100%;box-sizing:border-box}
+        table.qbs-tbl.is-train-tbl thead{display:none}
+        table.qbs-tbl.is-train-tbl tbody{display:flex;flex-direction:column;gap:8px}
+        table.qbs-tbl.is-train-tbl tr{border:1px solid var(--border,#242830);border-radius:11px;padding:9px 10px;background:var(--surface-2,#181c24)}
+        table.qbs-tbl.is-train-tbl td{padding:3px 0;border:none;white-space:normal;min-width:0!important;max-width:none!important;text-align:left!important}
+        table.qbs-tbl.is-train-tbl td.qbs-td-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+        table.qbs-tbl.is-train-tbl td.qbs-td-acts{margin-top:5px;padding-top:6px;border-top:1px solid var(--border,#242830)}
+        table.qbs-tbl.is-train-tbl td.qbs-td-acts .qb-row{flex-wrap:wrap!important}
+        table.qbs-tbl.is-train-tbl td.qbs-td-acts .qb-btn{min-height:32px}
+        table.qbs-tbl.is-train-tbl td.qbs-td-stat{display:inline-flex;align-items:center;gap:6px;width:auto;margin-right:10px}
+      }
     `;
     document.head.appendChild(st);
   }
@@ -1011,11 +1059,14 @@
     tradeSearch: '', tradeFilter: 'all', tradeLimit: 80, overviewLimit: 60, timelineLimit: 15,
     inboxMode: 'recommended', inboxCursor: null, inboxSession: null, inboxKinds: {},
     trainFilter: 'due', trainSource: 'all', trainKind: 'all', trainScene: '', trainSym: '', trainQuery: '',
+    mobFilterOpen: false, mobActOpen: false,
     ruleId: null,
   };
+  const qbIco = name => (root.MarketShared?.ico ? root.MarketShared.ico(name) : '');
   function closeStudio() {
     if (!S.open) return;
     S.open = false;
+    S.mobActOpen = false;
     const el = document.getElementById('qbankStudioRoot');
     if (el) { el.hidden = true; el.innerHTML = ''; }
     renderSideTab();
@@ -1025,6 +1076,7 @@
     await syncStore();
     await ensureLogic();
     S.open = true;
+    S.mobActOpen = false;
     const tabAlias = { workbench: 'ledger', bank: 'train', stats: 'ledger', inbox: 'train', lessons: 'ledger' };
     let openPickerSession = null;
     if (opts.tab === 'inbox' || opts.openPicker) openPickerSession = opts.sessionId ?? '';
@@ -1060,37 +1112,53 @@
     if (!mount || !S.open) return;
     const ct = getCounts();
     const nav = [
-      ['train', '🎯 决策题库', ct.due.length ? `${ct.due.length} 待练` : ct.validQs.length, ct.due.length > 0],
-      ['ledger', '💼 实盘档案', ct.toReview.length ? `${ct.toReview.length} 待复盘` : ct.live.length, ct.toReview.length > 0],
+      ['train', `${qbIco('target')} 决策题库`, ct.due.length ? `${ct.due.length} 待练` : ct.validQs.length, ct.due.length > 0],
+      ['ledger', `${qbIco('briefcase')} 实盘档案`, ct.toReview.length ? `${ct.toReview.length} 待复盘` : ct.live.length, ct.toReview.length > 0],
     ];
     mount.innerHTML = `
       <div class="qbs-top">
-        <div class="qb-row" style="gap:12px">
-          <button type="button" class="qb-btn" id="qbsBack">← 返回 <span class="qbs-kbd">Esc</span></button>
+        <div class="qbs-top-left">
+          <button type="button" class="qb-btn" id="qbsBack" title="返回 (Esc)">← <span class="qbs-back-lbl">返回</span> <span class="qbs-kbd">Esc</span></button>
           <div class="qbs-nav">${nav.map(([id, l, b, hot]) => `<button type="button" class="${S.tab === id ? 'active' : ''}" data-tab="${id}">${l}${b !== '' ? `<span class="qbs-badge ${hot ? 'hot' : ''}">${b}</span>` : ''}</button>`).join('')}</div>
         </div>
-        <div class="qb-row">
+        <button type="button" class="qb-btn qbs-mob-more" id="qbsMobActBtn" aria-label="更多操作" aria-expanded="${S.mobActOpen}">⋯</button>
+        <div class="qbs-top-acts${S.mobActOpen ? ' is-mob-open' : ''}">
           ${S.tab === 'train'
-            ? `<button type="button" class="qb-btn" id="qbsPickHist" title="从过往加密复盘或日线练习战绩里补挑成交收入决策题库">+ 从历史战绩补挑</button>
-               <button type="button" class="qb-btn" id="qbsManageScene" title="在标签管理中自定义增删决策场景标签">🏷 场景标签</button>`
+            ? `<button type="button" class="qb-btn" id="qbsPickHist" title="从过往加密复盘或日线练习战绩里补挑成交收入决策题库">+ 历史补挑</button>
+               <button type="button" class="qb-btn" id="qbsManageScene" title="自定义增删决策场景标签">${qbIco('tag')} 场景标签</button>`
             : `<button type="button" class="qb-btn primary" id="qbsAdd">+ 录入实盘</button>
-               <label class="qb-btn" title="支持多选导入币安合约交易历史/仓位历史 .zip / .csv，或本工具 .json 备份">📥 导入 CSV/ZIP<input type="file" id="qbsFile" accept=".json,.csv,.zip" multiple hidden></label>`}
+               <label class="qb-btn" title="支持多选导入币安合约交易历史/仓位历史 .zip / .csv，或本工具 .json 备份">${qbIco('inbox')} 导入 CSV/ZIP<input type="file" id="qbsFile" accept=".json,.csv,.zip" multiple hidden></label>`}
           <button type="button" class="qb-btn" id="qbsExport">备份</button>
           <button type="button" class="qb-btn" id="qbsTheme" title="切换浅色/深色主题" aria-label="切换深浅色主题">${document.documentElement.dataset.theme === 'light' ? '☾ 暗色' : '☀ 亮色'}</button>
         </div>
       </div>
       <div id="qbsBody" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
     document.getElementById('qbsBack').onclick = closeStudio;
-    mount.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderStudio(); });
-    document.getElementById('qbsPickHist')?.addEventListener('click', () => openHistoryPickerModal());
+    document.getElementById('qbsMobActBtn')?.addEventListener('click', e => {
+      e.stopPropagation();
+      S.mobActOpen = !S.mobActOpen;
+      mount.querySelector('.qbs-top-acts')?.classList.toggle('is-mob-open', S.mobActOpen);
+      e.currentTarget.setAttribute('aria-expanded', String(S.mobActOpen));
+    });
+    mount.onclick = e => {
+      if (S.mobActOpen && !e.target.closest('.qbs-top-acts') && !e.target.closest('#qbsMobActBtn')) {
+        S.mobActOpen = false;
+        mount.querySelector('.qbs-top-acts')?.classList.remove('is-mob-open');
+        document.getElementById('qbsMobActBtn')?.setAttribute('aria-expanded', 'false');
+      }
+    };
+    mount.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.mobActOpen = false; renderStudio(); });
+    document.getElementById('qbsPickHist')?.addEventListener('click', () => { S.mobActOpen = false; openHistoryPickerModal(); });
     document.getElementById('qbsManageScene')?.addEventListener('click', () => {
+      S.mobActOpen = false;
       const openIt = () => root.openTagStudio?.({ tab: 'manage', phase: 'scene' });
       if (typeof root.openTagStudio === 'function') openIt();
       else root.LazyFeatures?.ensure?.('tags').then(openIt).catch(() => {});
     });
-    document.getElementById('qbsAdd')?.addEventListener('click', () => openLiveFormModal(null));
-    document.getElementById('qbsExport').onclick = exportBackupJson;
+    document.getElementById('qbsAdd')?.addEventListener('click', () => { S.mobActOpen = false; openLiveFormModal(null); });
+    document.getElementById('qbsExport').onclick = () => { S.mobActOpen = false; exportBackupJson(); };
     document.getElementById('qbsTheme').onclick = () => {
+      S.mobActOpen = false;
       const mainBtn = document.getElementById('themeBtn');
       if (mainBtn) { mainBtn.click(); return; }
       const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -1099,6 +1167,7 @@
       syncStudioThemeBtn();
     };
     document.getElementById('qbsFile')?.addEventListener('change', async e => {
+      S.mobActOpen = false;
       if (!e.target.files?.length) return;
       try { await handleImportFiles(e.target.files); }
       catch (err) { root.showToast?.('⚠ ' + err.message, 'warn', 3600); }
@@ -2361,72 +2430,80 @@
       const b = sourceBucketOf(cases.get(q.caseId));
       if (srcCounts[b] != null) srcCounts[b]++;
     }
-    const hasSubFilter = !!(S.trainScene || (S.trainSource && S.trainSource !== 'all') || (S.trainKind && S.trainKind !== 'all') || S.trainSym || qText);
+    const subFilterCnt = (S.trainScene ? 1 : 0) + (S.trainSource && S.trainSource !== 'all' ? 1 : 0) + (S.trainKind && S.trainKind !== 'all' ? 1 : 0) + (S.trainSym ? 1 : 0) + (qText ? 1 : 0);
+    const hasSubFilter = subFilterCnt > 0;
+    const manualTip = '★ 必刷精选与 ⚑ 错题警示 100% 由你手动点选，系统绝不按盈亏代猜；标为 ⚑ 错题在到期队列中优先出题，掌握后仍由你手动取消。';
 
     body().innerHTML = `<div class="qbs-main single"><div class="qbs-work">
       <div class="qbs-panel">
-        <div class="qb-row qb-between" style="align-items:flex-start;gap:14px">
-          <div class="qb-stats" style="flex:1;min-width:340px">
-            ${kpi('今日待练', due.length + ' 题', due.length ? 'qb-accent' : '')}
-            ${kpi('⚑ 错题警示', mistakeAll.length + ' 题', mistakeAll.length ? 'qb-down' : '')}
-            ${kpi('⭐ 必刷精选', coreAll.length + ' 题', coreAll.length ? 'qb-warn' : '')}
-            ${kpi('题库总数', all.length + ' 题')}
-            ${kpi('已掌握', mastered.length + ' 题', 'qb-up')}
+        <div class="qbs-kpi-bar">
+          <div class="qbs-kpi-strip">
+            <span class="qbs-kpi-item"><small>待练</small><b class="${due.length ? 'qb-accent' : ''}">${due.length}</b></span>
+            <span class="qbs-kpi-item"><small>⚑ 错题</small><b class="${mistakeAll.length ? 'qb-down' : ''}">${mistakeAll.length}</b></span>
+            <span class="qbs-kpi-item"><small>★ 精选</small><b class="${coreAll.length ? 'qb-warn' : ''}">${coreAll.length}</b></span>
+            <span class="qbs-kpi-item"><small>总数</small><b>${all.length}</b></span>
+            <span class="qbs-kpi-item"><small>已掌握</small><b class="qb-up">${mastered.length}</b></span>
+            <button type="button" class="qbs-help-tip" title="${esc(manualTip)}" aria-label="分级说明">?</button>
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end">
-            <button type="button" class="qb-btn primary" id="trStart" ${due.length ? '' : 'disabled'}>🎯 开始今日训练（${Math.min(due.length, DAILY_TRAIN)} 题）</button>
-            <button type="button" class="qb-btn" id="trStartFiltered" ${list.length ? '' : 'disabled'} title="按当前勾选的分级、场景与来源条件组成专题队列连续盲练">🔥 专刷当前筛选（${list.length} 题）</button>
+          <div class="qbs-kpi-ctas">
+            <button type="button" class="qb-btn primary" id="trStart" ${due.length ? '' : 'disabled'}>${qbIco('play')} 开始今日训练 (${Math.min(due.length, DAILY_TRAIN)})</button>
+            <button type="button" class="qb-btn" id="trStartFiltered" ${list.length ? '' : 'disabled'} title="按当前勾选的分级、场景与来源条件组成专题队列连续盲练">专刷筛选 (${list.length})</button>
           </div>
         </div>
-        <div class="qb-dim" style="margin-top:6px">⭐ 必刷精选与 ⚑ 错题警示均由你手动点选，系统绝不按盈亏代猜；标为 ⚑ 错题警示在到期排序中优先出题，掌握后仍保留由你手动取消。</div>
       </div>
 
       <div class="qbs-panel">
         <div class="qb-row qb-between" style="gap:8px;flex-wrap:wrap">
           <div class="qb-seg">
             ${[
-              ['due', `今日待练 ${due.length}`],
-              ['mistake', `⚑ 错题警示 ${mistakeAll.length}`],
-              ['core', `⭐ 必刷精选 ${coreAll.length}`],
+              ['due', `待练 ${due.length}`],
+              ['mistake', `⚑ 错题 ${mistakeAll.length}`],
+              ['core', `★ 精选 ${coreAll.length}`],
               ['all', `全部 ${all.length}`],
             ].map(([f, l]) => `<button type="button" data-tf="${f}" class="${S.trainFilter === f ? 'active' : ''}">${l}</button>`).join('')}
           </div>
-          <div class="qb-seg">
-            ${[
-              ['all', `全源 ${srcCounts.all}`],
-              ['live', `实盘 ${srcCounts.live}`],
-              ['practice', `练习 ${srcCounts.practice}`],
-              ['spot', `漏单/点位 ${srcCounts.spot}`],
-              ['trader', `交易员 ${srcCounts.trader}`],
-            ].map(([src, l]) => `<button type="button" data-tsrc="${src}" class="${(S.trainSource || 'all') === src ? 'active' : ''}">${l}</button>`).join('')}
+          <button type="button" class="qb-btn sm qbs-mob-ftog${(S.mobFilterOpen || hasSubFilter) ? ' primary' : ''}" id="trMobFilterTog" aria-expanded="${!!S.mobFilterOpen}">${qbIco('filter')} 筛选${subFilterCnt ? ` (${subFilterCnt})` : ''} ${S.mobFilterOpen ? '▴' : '▾'}</button>
+        </div>
+
+        <div class="qbs-adv-filters${S.mobFilterOpen ? ' is-open' : ''}">
+          <div class="qb-row qb-between" style="gap:8px;flex-wrap:wrap">
+            <div class="qb-seg">
+              ${[
+                ['all', `全源 ${srcCounts.all}`],
+                ['live', `实盘 ${srcCounts.live}`],
+                ['practice', `练习 ${srcCounts.practice}`],
+                ['spot', `漏单 ${srcCounts.spot}`],
+                ['trader', `交易员 ${srcCounts.trader}`],
+              ].map(([src, l]) => `<button type="button" data-tsrc="${src}" class="${(S.trainSource || 'all') === src ? 'active' : ''}">${l}</button>`).join('')}
+            </div>
+            <span class="qb-dim">匹配 <b>${list.length}</b> 题</span>
+          </div>
+
+          <div class="qbs-sc-bar">
+            <button type="button" class="qbs-sc-chip ${!S.trainScene ? 'on' : ''}" data-tsc="">全部场景 <span class="cnt">${preScene.length}</span></button>
+            ${(sceneCat.all || []).map(sc => {
+              const cnt = sceneCounts.get(sc.id) || 0;
+              const on = S.trainScene === sc.id;
+              return `<button type="button" class="qbs-sc-chip ${on ? 'on' : ''}" data-tsc="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.label)} <span class="cnt">${cnt}</span></button>`;
+            }).join('')}
+          </div>
+
+          <div class="qbs-filter-row">
+            <select class="qb-input" id="trKindSel">
+              <option value="all" ${(S.trainKind || 'all') === 'all' ? 'selected' : ''}>全部决策点</option>
+              ${['entry', 'reentry', 'hold', 'exit'].map(k => `<option value="${k}" ${S.trainKind === k ? 'selected' : ''}>${Q.DECISION_KINDS[k].label}</option>`).join('')}
+            </select>
+            <select class="qb-input" id="trSymSel">
+              <option value="">全部品种 (${allSyms.length})</option>
+              ${allSyms.map(sym => `<option value="${esc(sym)}" ${S.trainSym === sym ? 'selected' : ''}>${esc(sym)}</option>`).join('')}
+            </select>
+            <input class="qb-input" id="trQueryInp" style="flex:1;min-width:150px;max-width:300px" value="${esc(S.trainQuery || '')}" placeholder="搜品种 / 教训 / 备注…">
+            ${hasSubFilter ? '<button type="button" class="qb-btn sm" id="trResetF">✕ 重置</button>' : ''}
           </div>
         </div>
 
-        <div class="qbs-sc-bar" style="margin-top:10px">
-          <button type="button" class="qbs-sc-chip ${!S.trainScene ? 'on' : ''}" data-tsc="">全部场景 <span class="cnt">${preScene.length}</span></button>
-          ${(sceneCat.all || []).map(sc => {
-            const cnt = sceneCounts.get(sc.id) || 0;
-            const on = S.trainScene === sc.id;
-            return `<button type="button" class="qbs-sc-chip ${on ? 'on' : ''}" data-tsc="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)} <span class="cnt">${cnt}</span></button>`;
-          }).join('')}
-        </div>
-
-        <div class="qbs-filter-row" style="margin-top:10px">
-          <select class="qb-input" id="trKindSel">
-            <option value="all" ${(S.trainKind || 'all') === 'all' ? 'selected' : ''}>全部决策点</option>
-            ${['entry', 'reentry', 'hold', 'exit'].map(k => `<option value="${k}" ${S.trainKind === k ? 'selected' : ''}>${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</option>`).join('')}
-          </select>
-          <select class="qb-input" id="trSymSel">
-            <option value="">全部品种（${allSyms.length}）</option>
-            ${allSyms.map(sym => `<option value="${esc(sym)}" ${S.trainSym === sym ? 'selected' : ''}>${esc(sym)}</option>`).join('')}
-          </select>
-          <input class="qb-input" id="trQueryInp" style="flex:1;min-width:170px;max-width:300px" value="${esc(S.trainQuery || '')}" placeholder="搜品种 / 题干 / 备注 / 交易员…">
-          ${hasSubFilter ? '<button type="button" class="qb-btn sm" id="trResetF">✕ 清除筛选</button>' : ''}
-          <span class="qb-dim" style="margin-left:auto">当前匹配 <b>${list.length}</b> 题</span>
-        </div>
-
-        <div style="overflow:auto;margin-top:10px">
-        <table class="qbs-tbl"><thead><tr><th style="width:74px">手动分级</th><th>决策点 &amp; 题干 / 场景标签</th><th>来源 &amp; 标的</th><th class="num">掌握度</th><th>下次</th><th>操作</th></tr></thead><tbody>
+        <div class="qbs-train-tbl-wrap" style="overflow:auto;margin-top:10px">
+        <table class="qbs-tbl is-train-tbl"><thead><tr><th style="width:72px">分级</th><th>决策点 &amp; 教训 / 场景</th><th>来源 &amp; 标的</th><th class="num">掌握</th><th>下次</th><th>操作</th></tr></thead><tbody>
           ${list.map(q => {
             const c = cases.get(q.caseId);
             const kd = Q.DECISION_KINDS[q.kind] || Q.DECISION_KINDS.entry;
@@ -2437,47 +2514,48 @@
             const meta = noteOf(c);
             const lessonPreview = String(meta.reflection?.nextAction || meta.text || '').trim();
             return `<tr>
-              <td>
+              <td class="qbs-td-pri">
                 <div class="qbs-pri-pair">
-                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'core' ? 'on-core' : ''}" data-tpri="core" data-tcid="${esc(c.id)}" title="${pri === 'core' ? '已标必刷精选（再次点击取消）' : '手动标为「⭐ 必刷精选」'}">${pri === 'core' ? '★' : '☆'}</button>
-                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'mistake' ? 'on-mistake' : ''}" data-tpri="mistake" data-tcid="${esc(c.id)}" title="${pri === 'mistake' ? '已标错题警示（再次点击取消）' : '手动标为「⚑ 错题警示」'}">⚑</button>
+                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'core' ? 'on-core' : ''}" data-tpri="core" data-tcid="${esc(c.id)}" title="${pri === 'core' ? '已标必刷精选（再次点击取消）' : '手动标为必刷精选'}">${pri === 'core' ? '★' : '☆'}</button>
+                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'mistake' ? 'on-mistake' : ''}" data-tpri="mistake" data-tcid="${esc(c.id)}" title="${pri === 'mistake' ? '已标错题警示（再次点击取消）' : '手动标为错题警示'}">⚑</button>
                 </div>
               </td>
-              <td style="white-space:normal;min-width:260px;max-width:440px">
+              <td style="white-space:normal;min-width:250px;max-width:440px">
                 <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
-                  <span style="white-space:nowrap;font-weight:600">${kd.icon} ${kd.label}</span>
-                  <span>${esc(q.prompt)}</span>
+                  <span style="white-space:nowrap;font-weight:600">${kd.label}</span>
+                  ${lessonPreview
+                    ? `<span>${esc(lessonPreview.slice(0, 72))}${lessonPreview.length > 72 ? '…' : ''}</span>`
+                    : `<span class="qbs-prompt-sub">${esc(q.prompt)}</span>`}
                 </div>
-                ${lessonPreview ? `<div class="qb-dim" style="font-size:11.5px;margin-top:2px">${esc(lessonPreview.slice(0, 72))}${lessonPreview.length > 72 ? '…' : ''}</div>` : ''}
                 <div class="qb-row" style="gap:4px;margin-top:4px">
                   ${scIds.map(sid => {
                     const sm = Q.resolveSceneTagMeta(sid);
-                    return `<span class="qbs-sc-pill tone-${esc(sm.tone || 'slate')}">${esc(sm.icon || '🏷')} ${esc(sm.label)}</span>`;
+                    return `<span class="qbs-sc-pill tone-${esc(sm.tone || 'slate')}">${esc(sm.label)}</span>`;
                   }).join('')}
-                  <button type="button" class="qb-btn sm" data-ttag="${esc(c.id)}" title="编辑手动分级、决策场景标签与参考教训" style="padding:1px 6px;font-size:11px">🏷 ${scIds.length ? '改标' : '打场景'}</button>
+                  <button type="button" class="qb-btn sm" data-ttag="${esc(c.id)}" title="编辑手动分级、决策场景标签与参考教训" style="padding:1px 6px;font-size:11px">${scIds.length ? '改标' : '+ 场景'}</button>
                 </div>
               </td>
-              <td>
+              <td class="qbs-td-meta">
                 <div class="qb-row" style="gap:5px">${sourceBadgeHtml(c)} <b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '15m')}</span></div>
                 <div class="qb-dim" style="font-size:11px;margin-top:2px">${dt(c.opened, c.tf === '1D')}${Number.isFinite(c.pnl) && !c.replaySpot ? ` · <span class="${clr(c.pnl)}">${signed(c.pnl)}U</span>` : ''}</div>
               </td>
-              <td class="num">
+              <td class="num qbs-td-stat">
                 ${m == null ? '<span class="qb-dim">未练</span>' : `<b class="${m >= 0.8 ? 'qb-up' : m < 0.5 ? 'qb-down' : 'qb-warn'}">${pct(m)}</b>`}
-                ${lapsed ? '<div class="qb-down" style="font-size:10.5px">最近答错</div>' : ''}
+                ${lapsed ? '<span class="qb-down" style="font-size:10.5px">错</span>' : ''}
               </td>
-              <td class="qb-dim">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
-              <td>
+              <td class="qb-dim qbs-td-stat">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
+              <td class="qbs-td-acts">
                 <div class="qb-row" style="gap:4px;flex-wrap:nowrap">
-                  <button type="button" class="qb-btn sm primary" data-tq="${esc(q.id)}">🎯 练这题</button>
-                  <button type="button" class="qb-btn sm" data-tview="${esc(c.id)}" title="在主图打开完整历史复盘">👁 看图</button>
-                  ${c.source === 'trader' && c.traderRef ? `<button type="button" class="qb-btn sm" data-ttrader="${esc(c.id)}" title="跳回交易员三周期原单">🎭 原单</button>` : ''}
-                  <button type="button" class="qb-btn sm" data-tdel="${esc(q.id)}" title="从题库移除这道题">×</button>
+                  <button type="button" class="qb-btn sm primary" data-tq="${esc(q.id)}">练这题</button>
+                  <button type="button" class="qb-btn sm" data-tview="${esc(c.id)}" title="在主图打开完整历史复盘">看图</button>
+                  ${c.source === 'trader' && c.traderRef ? `<button type="button" class="qb-btn sm" data-ttrader="${esc(c.id)}" title="跳回交易员三周期原单">原单</button>` : ''}
+                  <button type="button" class="qb-btn sm" data-tdel="${esc(q.id)}" title="从题库移除">×</button>
                 </div>
               </td>
             </tr>`;
-          }).join('') || `<tr><td colspan="6" class="qb-dim" style="text-align:center;padding:26px">${S.trainFilter === 'due' && !hasSubFilter
-            ? '今日没有待练题目 🎉 可在每局「盲视重审」、手动复盘、交易员回放或右上角「+ 从历史战绩补挑」收入新题。'
-            : '当前筛选条件下暂无题目，可切换上方分组或清除筛选。'}</td></tr>`}
+          }).join('') || `<tr><td colspan="6" class="qb-dim" style="text-align:center;padding:24px">${S.trainFilter === 'due' && !hasSubFilter
+            ? '今日暂无待练题，可在盲视重审或右上角「+ 历史补挑」收入新题。'
+            : '当前筛选下暂无题目，可切换分组或重置筛选。'}</td></tr>`}
         </tbody></table>
         </div>
       </div></div></div>`;
@@ -2487,6 +2565,10 @@
       if (!list.length) return;
       startTraining(list.slice(0, 30));
     };
+    document.getElementById('trMobFilterTog')?.addEventListener('click', () => {
+      S.mobFilterOpen = !S.mobFilterOpen;
+      renderTrain();
+    });
     body().querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { S.trainFilter = b.dataset.tf; renderTrain(); });
     body().querySelectorAll('[data-tsrc]').forEach(b => b.onclick = () => { S.trainSource = b.dataset.tsrc; renderTrain(); });
     body().querySelectorAll('[data-tsc]').forEach(b => b.onclick = () => { S.trainScene = S.trainScene === b.dataset.tsc ? '' : b.dataset.tsc; renderTrain(); });

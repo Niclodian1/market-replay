@@ -692,8 +692,9 @@ document.getElementById('sideTabs')?.addEventListener('click', e => {
 
 // 侧栏折叠/展开: 收起后只保留主图+副图(量/MACD), 图表占满全宽
 const SIDE_KEY = 'chanlun.side.collapsed';
-function setSideCollapsed(v) {
+function setSideCollapsed(v, opts = {}) {
   const collapsed = !!v;
+  const persist = opts.persist !== false;
   document.body.classList.toggle('side-collapsed', collapsed);
   const tb = document.getElementById('sideToggleBtn');
   if (tb) {
@@ -711,13 +712,18 @@ function setSideCollapsed(v) {
   if (!collapsed) {
     requestAnimationFrame(() => window.uiMotion?.syncTabIndicator?.(document.getElementById('sideTabs'), '.side-tab.active', true));
   }
-  try { localStorage.setItem(SIDE_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式 */ }
+  if (persist) {
+    window._zenPrevSideOpen = false;
+    try { localStorage.setItem(SIDE_KEY, collapsed ? '1' : '0'); } catch (e) { /* 隐私模式 */ }
+  }
 }
 const isSideCollapsed = () => document.body.classList.contains('side-collapsed');
+window.setSideCollapsed = setSideCollapsed;
+window.isSideCollapsed = isSideCollapsed;
 document.getElementById('sideToggleBtn').addEventListener('click', () => setSideCollapsed(!isSideCollapsed()));
 document.getElementById('sideHideBtn').addEventListener('click', () => setSideCollapsed(true));
 document.getElementById('sideShowBtn').addEventListener('click', () => setSideCollapsed(false));
-try { if (localStorage.getItem(SIDE_KEY) === '1') setSideCollapsed(true); } catch (e) { /* ignore */ }
+try { if (localStorage.getItem(SIDE_KEY) === '1') setSideCollapsed(true, { persist: false }); } catch (e) { /* ignore */ }
 
 // ---- 初始化 ----
 window.__INIT_OK = false;
