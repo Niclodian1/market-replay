@@ -119,7 +119,8 @@ function fromSessions(sessions){
     const hasSingleBars = validBars(s.research?.bars);
     const barsBySym = s.research?.barsBySym && typeof s.research.barsBySym === 'object' ? s.research.barsBySym : null;
     const hasStub = !!(s.research?.featureStub && typeof s.research.featureStub === 'object');
-    if(!hasSingleBars && !barsBySym && !isCrypto && !hasStub) continue;
+    const hasSpots = Array.isArray(s.missedSpots) && s.missedSpots.length > 0;
+    if(!hasSingleBars && !barsBySym && !isCrypto && !hasStub && !hasSpots) continue;
     const regSplit = _splitRegime9(s.regimeTag);
     const regimeTag = regSplit ? regSplit.transition : '';
     const regimePre = regSplit ? regSplit.rgPre : null;
@@ -240,6 +241,73 @@ function fromSessions(sessions){
           note,...commonExtras,
           bars:[]}, { allowNoBars: true }));
       }
+    }
+    // 同步归集本局补标的「踏空漏单 / 精彩忍手」点位（ID 与 QBankUI.importMissedSpot 一致，天然去重）
+    for(const sp of s.missedSpots || []){
+      if(!sp || !Number.isFinite(Number(sp.ts))) continue;
+      const sym = String(sp.sym || s.sym || '').split('+')[0].trim().toUpperCase();
+      const px = Number(sp.price);
+      if(!sym || !validPrice(px)) continue;
+      const tf = String(sp.tf || s.tf || '1D').trim();
+      const rawTs = Math.round(Number(sp.ts));
+      const cleanId = String(sp.id || rawTs).replace(/[^a-zA-Z0-9_-]/g, '');
+      const id = 'pr-spot-' + s.id + '-' + cleanId;
+      const kind = sp.kind === 'good_skip' ? 'good_skip' : 'missed';
+      const kindLbl = kind === 'good_skip' ? '精彩忍手' : '踏空漏单';
+      const dir = sp.side === '空' ? -1 : 1;
+      const srcBars = (barsBySym && validBars(barsBySym[sym]))
+        ? barsBySym[sym]
+        : (hasSingleBars ? s.research.bars : null);
+      const baseSpot = {
+        source: 'practice',
+        id,
+        sessionId: s.id,
+        replaySpot: true,
+        spotId: sp.id || cleanId,
+        spotKind: kind,
+        sym,
+        tf,
+        dir,
+        avg: px,
+        exit: px,
+        stop: null,
+        pnl: 0,
+        legs: [{ t: rawTs, price: px, role: kind === 'good_skip' ? '忍手' : '漏单' }],
+        entryTags: [],
+        exitTags: [],
+        reviewNote: String(sp.note || '').trim(),
+        note: '[' + kindLbl + '] ' + (String(sp.note || '').trim() || (sym + ' ' + tf + ' ' + (dir < 0 ? '空' : '多') + '机会点')),
+        tag: kindLbl,
+        cryptoDrill: isCrypto,
+        regimeTag, regimePre, regimePost,
+        sessionStart: srcBars ? srcBars[0][0] : sessionStart,
+        sessionEnd: srcBars ? srcBars.at(-1)[0] : sessionEnd,
+        sessionFlag: !!s.flag,
+      };
+      if(srcBars){
+        let i = srcBars.findIndex(b => b[0] === rawTs);
+        if(i < 0) i = _nearestBarIdx(srcBars, rawTs);
+        if(i >= 0){
+          const snapTs = srcBars[i][0];
+          result.push(normalize({
+            ...baseSpot,
+            opened: snapTs,
+            closed: snapTs,
+            rawOpened: rawTs,
+            legs: [{ t: snapTs, price: px, role: kind === 'good_skip' ? '忍手' : '漏单' }],
+            bars: srcBars.slice(Math.max(0, i - 150), Math.min(srcBars.length, i + 62)).map(_copyBarPreserveVol),
+          }));
+          continue;
+        }
+      }
+      result.push(normalize({
+        ...baseSpot,
+        opened: rawTs,
+        closed: rawTs,
+        rawOpened: rawTs,
+        barsStatus: 'none',
+        bars: [],
+      }, { allowNoBars: true }));
     }
   }
   return result;

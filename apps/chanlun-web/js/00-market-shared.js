@@ -2749,10 +2749,11 @@
         const timeScale = chart.timeScale();
         const bars = st.bars || null;
         const focusedKey = st.focusedPosKey || null;
+        const focusedSpotId = st.focusedSpotId || null;
         const activeStepKey = st.activeStepKey || null;
         const cutoffSec = Number.isFinite(st.visibleEndSec) ? st.visibleEndSec : null;
         const pal = computePalette(!!st.light);
-        const dimOthers = !!focusedKey;
+        const dimOthers = !!(focusedKey || focusedSpotId);
         const revealed = st.revealed !== false;
         const closedMode = st.closedMode || TradeMarks.getMode();
 
@@ -3043,19 +3044,21 @@
           }
 
           // 5) 补标的「踏空漏单 / 精彩忍手」点位（盲视遮蔽期间仅展示已发生点；「隐」模式仅重审时展示）
-          if (closedMode !== 'hidden' || focusedKey) {
-            const spotAlpha = dimOthers ? 0.45 : (closedMode === 'subtle' ? 0.62 : 0.92);
+          if (closedMode !== 'hidden' || focusedKey || focusedSpotId) {
+            const baseSpotAlpha = dimOthers ? 0.45 : (closedMode === 'subtle' ? 0.68 : 0.94);
             for (const sp of missedSpots) {
               if (!isBeforeCutoff(sp.ts, null, cutoffSec)) continue;
               const x = resolveNodeX(timeScale, sp.ts, null, bars);
               const y = series.priceToCoordinate(sp.price);
               if (x == null || y == null || x < -30 || x > W + 30) continue;
               const isSkip = sp.kind === 'good_skip';
+              const isSpotFocus = !!(focusedSpotId && sp.id === focusedSpotId);
+              const spotAlpha = isSpotFocus ? 1 : baseSpotAlpha;
               const bg = isSkip ? pal.skipBg : pal.missBg;
               const border = isSkip ? pal.skipBorder : pal.missBorder;
-              drawAnchor(x, y, 'diamond', bg, spotAlpha, false, false);
+              drawAnchor(x, y, 'diamond', bg, spotAlpha, isSpotFocus, isSpotFocus);
               const lbl = isSkip ? '🛡 忍手' : `★ 漏${sp.side || '单'}`;
-              placePill(x, y, sp.side === '空', lbl, { bg, border, alpha: spotAlpha, compact: true }, { kind: 'missed', spotId: sp.id });
+              placePill(x, y, sp.side === '空', lbl, { bg, border, alpha: spotAlpha, compact: !isSpotFocus }, { kind: 'missed', spotId: sp.id });
             }
           }
 

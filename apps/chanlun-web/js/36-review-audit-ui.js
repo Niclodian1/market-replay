@@ -13,6 +13,11 @@
   const esc = s => (MS()?.esc ? MS().esc(s) : String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m])));
 
   const POS_KEY = 'chanlun.auditDock.pos.v1';
+  const SIZE_KEY = 'chanlun.auditDock.size.v1';
+  const DEFAULT_W = 560;
+  const WIDE_W = 680;
+  const MIN_W = 460;
+  const MAX_W = 840;
   const MOBILE_BP = 768;
 
   const adapters = Object.create(null);
@@ -21,6 +26,10 @@
   const ST = {
     open: false,
     collapsed: false,
+    viewMode: 'trade',    // 'trade' | 'spots'
+    spotFilter: 'all',    // 'all' | 'missed' | 'good_skip'
+    focusedSpotId: null,
+    deletingSpotId: null,
     adapterKey: null,
     session: null,
     timelines: [],
@@ -29,9 +38,13 @@
     peekFull: false,
     hideOrigTags: false,
     spotPickActive: false,
-    spotDraft: null,      // { sym, tf, ts, price, kind, side, note }
+    spotDraft: null,      // { editId?, sym, tf, ts, price, kind, side, qbPriority, sceneTags, note }
     pos: null,            // { left, top }
+    dockWidth: null,      // custom width px or null
+    wideMode: false,
+    mobExpanded: false,
     dragging: false,
+    resizing: false,
     rootEl: null,
     spotHintEl: null,
     saveTimer: 0,
@@ -66,6 +79,17 @@
     const n = Number(v);
     if (!Number.isFinite(n)) return '—';
     return `${n >= 0 ? '+' : ''}${n.toFixed(2)}R`;
+  }
+
+  function fmtSpotTime(ts, tf) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    const d = new Date(n * 1000);
+    const pad = x => String(x).padStart(2, '0');
+    const isDay = /^(1D|1W|D|W)$/i.test(String(tf || ''));
+    return isDay
+      ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
   function getDrillCatalogSafe() {
@@ -470,6 +494,33 @@
     } catch {}
   }
 
+  function loadSavedSize() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SIZE_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        const w = Number(raw.width);
+        return {
+          width: Number.isFinite(w) && w >= MIN_W && w <= MAX_W ? Math.round(w) : null,
+          wideMode: !!raw.wideMode,
+        };
+      }
+    } catch {}
+    return { width: null, wideMode: false };
+  }
+
+  function saveSize(width, wideMode) {
+    try {
+      if (width == null && !wideMode) localStorage.removeItem(SIZE_KEY);
+      else localStorage.setItem(SIZE_KEY, JSON.stringify({ width: width ? Math.round(width) : null, wideMode: !!wideMode }));
+    } catch {}
+  }
+
+  function effectiveDockWidth() {
+    const base = Number.isFinite(ST.dockWidth) ? ST.dockWidth : (ST.wideMode ? WIDE_W : DEFAULT_W);
+    const maxAvail = Math.max(360, window.innerWidth - 32);
+    return Math.min(maxAvail, Math.max(MIN_W, Math.min(MAX_W, Math.round(base))));
+  }
+
   function curAdapter() {
     return ST.adapterKey ? adapters[ST.adapterKey] : null;
   }
@@ -481,6 +532,24 @@
   function curStep() {
     const tl = curTimeline();
     return tl?.steps?.[ST.stepIdx] || null;
+  }
+
+  function spotCaseIdOf(session, spot) {
+    if (!session || !spot) return '';
+    if (spot.importedCaseId) return String(spot.importedCaseId);
+    const clean = String(spot.id || spot.ts || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return `pr-spot-${session.id ?? ''}-${clean}`;
+  }
+
+  function isSpotImportedToQBank(session, spot) {
+    if (!spot) return false;
+    if (spot.importedToQBank) return true;
+    try {
+      const cid = spotCaseIdOf(session, spot);
+      if (!cid) return false;
+      const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || 'null');
+      return prog?.curation?.[cid] === 'approved';
+    } catch { return false; }
   }
 
   function ensureAuditFor(posKey) {
@@ -555,12 +624,31 @@
 
   function syncChartToCurrentStep() {
     const ad = curAdapter();
+    if (!ad) return;
+    if (!ST.open) {
+      ad.restoreFullReveal?.(null, { keepRange: true });
+      ad.refreshVisuals?.({ focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null });
+      return;
+    }
+    if (ST.viewMode === 'spots' || ST.spotDraft) {
+      ad.restoreFullReveal?.(null, { keepRange: true });
+      if (ST.focusedSpotId) {
+        const sp = (ST.session?.missedSpots || []).find(x => x.id === ST.focusedSpotId);
+        if (sp) ad.focusSpot?.(sp);
+      }
+      ad.refreshVisuals?.({
+        focusedPosKey: null,
+        focusedSpotId: ST.focusedSpotId || null,
+        activeStepKey: null,
+        visibleEndSec: null,
+      });
+      return;
+    }
     const tl = curTimeline();
     const step = curStep();
-    if (!ad) return;
-    if (!ST.open || !tl || !step) {
+    if (!tl || !step) {
       ad.restoreFullReveal?.(null, { keepRange: true });
-      ad.refreshVisuals?.({ focusedPosKey: null, activeStepKey: null, visibleEndSec: null });
+      ad.refreshVisuals?.({ focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null });
       return;
     }
     const isSummary = step.kind === 'summary' || ST.peekFull;
@@ -568,6 +656,7 @@
       ad.restoreFullReveal?.(tl, { focusTrade: true });
       ad.refreshVisuals?.({
         focusedPosKey: tl.posKey,
+        focusedSpotId: null,
         activeStepKey: step.kind === 'summary' ? null : step.stepKey,
         visibleEndSec: null,
       });
@@ -576,6 +665,7 @@
       ad.setBlindCursor?.(step, tl, { cutoffSec: cutoff });
       ad.refreshVisuals?.({
         focusedPosKey: tl.posKey,
+        focusedSpotId: null,
         activeStepKey: step.stepKey,
         visibleEndSec: cutoff,
       });
@@ -611,8 +701,14 @@
     el.classList.toggle('is-mobile', mob);
     el.classList.toggle('is-over-crypto', overCrypto);
     el.classList.toggle('is-collapsed', ST.collapsed);
+    el.classList.toggle('is-mob-exp', mob && ST.mobExpanded);
 
+    const card = el.querySelector('.ra-dock-card');
     if (mob) {
+      if (card) {
+        card.style.width = '';
+        card.style.maxHeight = '';
+      }
       el.style.left = '';
       el.style.top = '';
       el.style.right = '';
@@ -620,22 +716,34 @@
       return;
     }
 
+    const effW = effectiveDockWidth();
+    const maxDeskH = Math.max(360, Math.min(780, window.innerHeight - 68));
+    if (card && !ST.collapsed) {
+      card.style.width = `${effW}px`;
+      card.style.maxHeight = `${maxDeskH}px`;
+    }
+
     const rect = ad?.getContainerRect?.() || { left: 0, top: 48, width: window.innerWidth, height: window.innerHeight - 48 };
-    const cardW = el.offsetWidth || (ST.collapsed ? 260 : 476);
-    const cardH = el.offsetHeight || (ST.collapsed ? 42 : 340);
+    const cardW = el.offsetWidth || (ST.collapsed ? 280 : effW);
+    const cardH = el.offsetHeight || (ST.collapsed ? 42 : 420);
+    const vpMinT = Math.min(56, Math.max(8, rect.top + 8));
+    const vpMaxT = Math.max(12, window.innerHeight - cardH - 12);
     let left, top;
     if (ST.pos && Number.isFinite(ST.pos.left) && Number.isFinite(ST.pos.top)) {
       left = ST.pos.left;
       top = ST.pos.top;
     } else {
-      // 默认停靠图表右下角，完全避开左上图例与中上 K 线主体
-      left = rect.left + rect.width - cardW - 18;
-      top = rect.top + rect.height - cardH - 18;
+      // 默认停靠图表右下角；若上方揭晓横幅压缩图表高度，自动上浮确保整张卡片与底部按钮完整可见
+      left = rect.left + rect.width - cardW - 16;
+      const fitsInChart = cardH <= (rect.height - 20);
+      top = fitsInChart
+        ? (rect.top + rect.height - cardH - 14)
+        : Math.max(vpMinT, window.innerHeight - cardH - 14);
     }
-    const minL = Math.max(8, rect.left + 8);
-    const maxL = Math.max(minL, rect.left + rect.width - cardW - 8);
-    const minT = Math.max(8, rect.top + 8);
-    const maxT = Math.max(minT, rect.top + rect.height - cardH - 8);
+    const minL = 8;
+    const maxL = Math.max(minL, window.innerWidth - cardW - 8);
+    const minT = Math.min(vpMinT, vpMaxT);
+    const maxT = vpMaxT;
     left = Math.max(minL, Math.min(maxL, left));
     top = Math.max(minT, Math.min(maxT, top));
     el.style.left = `${Math.round(left)}px`;
@@ -672,6 +780,7 @@
     ST.peekFull = true;
     ST.spotPickActive = true;
     ST.spotDraft = null;
+    ST.deletingSpotId = null;
     syncChartToCurrentStep();
     showSpotPickBanner(true);
     if (ST.open) renderDock();
@@ -679,13 +788,17 @@
       ST.spotPickActive = false;
       showSpotPickBanner(false);
       if (!picked || !Number.isFinite(picked.ts)) return;
+      ST.viewMode = 'spots';
       ST.spotDraft = {
+        editId: null,
         sym: picked.sym || ST.session?.symbols?.[0] || ST.session?.sym || 'BTC',
         tf: picked.tf || ST.session?.tf || '15m',
         ts: picked.ts,
         price: picked.price,
         kind: 'missed',
         side: '多',
+        qbPriority: '',
+        sceneTags: [],
         note: '',
       };
       ST.collapsed = false;
@@ -727,6 +840,12 @@
     };
   }
 
+  function resolveSceneMeta(token) {
+    const cat = getDecisionSceneCatalogSafe();
+    const all = (cat.groups || []).flatMap(g => g.items || []);
+    return all.find(x => x.id === token || x.label === token) || { id: token, icon: '🏷', label: String(token || '').replace(/^scene:/, ''), tone: 'blue' };
+  }
+
   function renderDecisionTagPickerHtml(priority, sceneTags, scopePrefix) {
     const pri = (priority === 'core' || priority === 'mistake') ? priority : '';
     const picked = new Set(Array.isArray(sceneTags) ? sceneTags : []);
@@ -735,9 +854,9 @@
     return `
       <div class="ra-qb-tags-box">
         <div class="ra-qb-row">
-          <span class="ra-rr-k">题库分级<small>手动</small></span>
+          <span class="ra-rr-k">题库分级<small>纯手动</small></span>
           <div class="ra-qb-pri-group">
-            <button type="button" class="ra-chip tone-blue${pri === 'core' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="core" title="手动标为必刷精选（再次点击取消）">⭐ 必刷精选</button>
+            <button type="button" class="ra-chip tone-amber${pri === 'core' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="core" title="手动标为必刷精选（再次点击取消）">⭐ 必刷精选</button>
             <button type="button" class="ra-chip tone-rose${pri === 'mistake' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="mistake" title="手动标为错题警示（再次点击取消）">⚑ 错题警示</button>
           </div>
         </div>
@@ -757,11 +876,13 @@
     const d = ST.spotDraft;
     if (!d) return '';
     const isMiss = d.kind !== 'good_skip';
+    const isEdit = !!d.editId;
+    const alreadyInQb = isEdit && isSpotImportedToQBank(ST.session, { id: d.editId, ts: d.ts, importedToQBank: d.importedToQBank, importedCaseId: d.importedCaseId });
     return `
       <div class="ra-spot-card">
         <div class="ra-sc-head">
-          <b>${isMiss ? '★ 补标踏空漏单' : '🛡 补标精彩忍手'}</b>
-          <span class="tnum">${esc(d.sym)} ${esc(d.tf)} @ ${fmtPx(d.price)}</span>
+          <b>${isEdit ? '✎ 编辑' : ''}${isMiss ? '★ 踏空漏单' : '🛡 精彩忍手'}</b>
+          <span class="ra-sc-meta tnum">${esc(d.sym)} ${esc(d.tf)} · ${esc(fmtSpotTime(d.ts, d.tf))} @ <b>${fmtPx(d.price)}</b></span>
           <button type="button" class="ra-ico-btn" data-ra-dock="spot-cancel" title="取消">✕</button>
         </div>
         <div class="ra-sc-row">
@@ -777,10 +898,92 @@
         ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot')}
         <input type="text" class="ra-inp ra-spot-note" maxlength="160" value="${esc(d.note)}" placeholder="${isMiss ? '为什么当时没敢下手？（例：二买缩量回踩犹豫了）' : '为什么成功忍住了？（例：前高长上影假突破，等待未追）'}">
         <div class="ra-sc-acts">
-          <button type="button" class="btn ra-mini-btn" data-ra-dock="spot-save">✓ 标记到图上</button>
-          <button type="button" class="btn btn-primary ra-mini-btn" data-ra-dock="spot-save-qbank">📥 标记并收入决策题库</button>
+          <button type="button" class="ra-mini-btn" data-ra-dock="spot-cancel">取消</button>
+          <button type="button" class="ra-mini-btn" data-ra-dock="spot-save">✓ ${isEdit ? '仅保存修改' : '仅标记到图上'}</button>
+          <button type="button" class="ra-foot-btn is-qbank" data-ra-dock="spot-save-qbank">📥 ${alreadyInQb ? '保存并同步题库' : '保存并收入决策题库'}</button>
         </div>
       </div>`;
+  }
+
+  function renderSpotsManagerHtml() {
+    const allSpots = (Array.isArray(ST.session?.missedSpots) ? ST.session.missedSpots : [])
+      .slice()
+      .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    const missCnt = allSpots.filter(sp => sp.kind !== 'good_skip').length;
+    const skipCnt = allSpots.length - missCnt;
+    const list = allSpots.filter(sp => {
+      if (ST.spotFilter === 'missed') return sp.kind !== 'good_skip';
+      if (ST.spotFilter === 'good_skip') return sp.kind === 'good_skip';
+      return true;
+    });
+
+    const toolbarHtml = `
+      <div class="ra-spots-toolbar">
+        <div class="ra-spots-filters">
+          <button type="button" class="ra-sf-btn${ST.spotFilter === 'all' ? ' is-on' : ''}" data-ra-spot-filter="all">全部 <b class="tnum">${allSpots.length}</b></button>
+          <button type="button" class="ra-sf-btn${ST.spotFilter === 'missed' ? ' is-on' : ''}" data-ra-spot-filter="missed">★ 踏空漏单 <b class="tnum">${missCnt}</b></button>
+          <button type="button" class="ra-sf-btn${ST.spotFilter === 'good_skip' ? ' is-on' : ''}" data-ra-spot-filter="good_skip">🛡 精彩忍手 <b class="tnum">${skipCnt}</b></button>
+        </div>
+        <div class="ra-spots-ctas">
+          <button type="button" class="ra-mini-btn is-pri-soft${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标 (M)">+ 图上点选K线 <kbd>M</kbd></button>
+          <button type="button" class="ra-mini-btn" data-ra-dock="open-qbank-spots" title="打开决策题库并直接筛选「点位/漏单」">📚 题库漏单 ↗</button>
+        </div>
+      </div>`;
+
+    const draftHtml = ST.spotDraft ? renderSpotFormHtml() : '';
+
+    if (!allSpots.length && !ST.spotDraft) {
+      return `
+        ${toolbarHtml}
+        <div class="ra-empty ra-spots-empty">
+          <div class="ra-empty-ico">★</div>
+          <b>本局还没有补标「踏空漏单」或「精彩忍手」</b>
+          <div class="ra-empty-hint">点击上方「+ 图上点选K线」在图表点击任意 K 线即可记录；可仅标记到图上归档，也可一键收入「🎯 决策题库 → 点位/漏单」反复盲测训练。</div>
+          <button type="button" class="ra-foot-btn is-qbank" data-ra-dock="pick-spot">🎯 立即在图上点选 K 线补标</button>
+        </div>`;
+    }
+
+    const itemsHtml = list.length ? `<div class="ra-spot-list">${list.map(sp => {
+      const isSkip = sp.kind === 'good_skip';
+      const isLong = sp.side !== '空';
+      const inQb = isSpotImportedToQBank(ST.session, sp);
+      const isFocus = ST.focusedSpotId === sp.id;
+      const isDel = ST.deletingSpotId === sp.id;
+      const pri = (sp.qbPriority === 'core' || sp.qbPriority === 'mistake') ? sp.qbPriority : '';
+      const scenes = Array.isArray(sp.sceneTags) ? sp.sceneTags : [];
+      return `
+        <div class="ra-spot-item${isFocus ? ' is-focused' : ''}${isSkip ? ' is-skip' : ' is-miss'}" data-spot-id="${esc(sp.id)}">
+          <div class="ra-si-top">
+            <span class="ra-si-kind ${isSkip ? 'is-skip' : 'is-miss'}">${isSkip ? '🛡 精彩忍手' : '★ 踏空漏单'}</span>
+            <span class="ra-si-side ${isLong ? 'is-up' : 'is-dn'}">看${isLong ? '多' : '空'}</span>
+            <span class="ra-si-loc tnum"><b>${esc(sp.sym || ST.session?.sym || '')}</b> ${esc(sp.tf || '')} · ${esc(fmtSpotTime(sp.ts, sp.tf))} @ <b>${fmtPx(sp.price)}</b></span>
+            ${inQb ? '<span class="ra-si-qb-badge">✓ 已入题库</span>' : '<span class="ra-si-qb-badge is-local">仅图上</span>'}
+          </div>
+          ${(pri || scenes.length || sp.note) ? `
+            <div class="ra-si-mid">
+              ${pri === 'core' ? '<span class="ra-si-pill is-core">⭐ 必刷精选</span>' : (pri === 'mistake' ? '<span class="ra-si-pill is-mistake">⚑ 错题警示</span>' : '')}
+              ${scenes.map(t => {
+                const m = resolveSceneMeta(t);
+                return `<span class="ra-si-pill tone-${esc(m.tone || 'blue')}">${esc(m.icon)} ${esc(m.label)}</span>`;
+              }).join('')}
+              ${sp.note ? `<div class="ra-si-note">${esc(sp.note)}</div>` : ''}
+            </div>` : ''}
+          <div class="ra-si-acts">
+            <button type="button" class="ra-mini-btn${isFocus ? ' is-on' : ''}" data-ra-spot-act="focus" data-id="${esc(sp.id)}" title="在图表上居中定位并高亮此 K 线">🎯 定位</button>
+            <button type="button" class="ra-mini-btn" data-ra-spot-act="edit" data-id="${esc(sp.id)}" title="修改类型、方向、分级、场景标签与备注">✎ 编辑</button>
+            ${inQb
+              ? `<button type="button" class="ra-mini-btn is-done" data-ra-spot-act="open-qb" data-id="${esc(sp.id)}" title="在决策题库中查看或刷题">🎯 题库查看 ↗</button>`
+              : `<button type="button" class="ra-mini-btn is-qb" data-ra-spot-act="to-qb" data-id="${esc(sp.id)}" title="一键收入「🎯 决策题库 → 点位/漏单」">📥 收入题库</button>`}
+            <span class="ra-si-spacer"></span>
+            ${isDel
+              ? `<button type="button" class="ra-mini-btn is-danger" data-ra-spot-act="del-confirm" data-id="${esc(sp.id)}">确认删除</button>
+                 <button type="button" class="ra-mini-btn" data-ra-spot-act="del-cancel" data-id="${esc(sp.id)}">取消</button>`
+              : `<button type="button" class="ra-mini-btn is-ghost-danger" data-ra-spot-act="del-ask" data-id="${esc(sp.id)}" title="删除此条漏单/忍手标记">🗑</button>`}
+          </div>
+        </div>`;
+    }).join('')}</div>` : '<div class="ra-empty"><span class="ra-empty-hint">当前筛选下暂无点位记录</span></div>';
+
+    return `${toolbarHtml}${draftHtml}${itemsHtml}`;
   }
 
   function syncBodyAuditClass() {
@@ -805,15 +1008,20 @@
     const step = curStep();
     const audit = tl ? ensureAuditFor(tl.posKey) : null;
     const isMob = isMobile();
+    const missedList = Array.isArray(ST.session?.missedSpots) ? ST.session.missedSpots : [];
+    const inSpots = ST.viewMode === 'spots' || !tl || !step;
+    const isWide = !isMob && effectiveDockWidth() >= WIDE_W - 20;
 
     if (ST.collapsed) {
       const doneCnt = ST.timelines.filter(t => ST.session?.tradeAudits?.[t.posKey]?.completed || ST.session?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
-      const stepTxt = tl && step ? `#${tl.posNum} ${tl.sym} · ${step.shortLabel}` : '漏单补标';
+      const stepTxt = inSpots
+        ? `漏单管理 (${missedList.length})`
+        : (tl && step ? `#${tl.posNum} ${tl.sym} · ${step.shortLabel}` : '漏单补标');
       el.innerHTML = `
         <div class="ra-pill-bar" data-ra-drag>
-          <span class="ra-pill-mode">${ST.peekFull || step?.kind === 'summary' ? '👁' : '🔒'}</span>
-          <b class="ra-pill-title">逐笔重审 ${esc(stepTxt)}</b>
-          <span class="ra-pill-prog tnum">${doneCnt}/${ST.timelines.length}</span>
+          <span class="ra-pill-mode">${inSpots ? '★' : (ST.peekFull || step?.kind === 'summary' ? '👁' : '🔒')}</span>
+          <b class="ra-pill-title">${inSpots ? '漏单管理' : '逐笔重审'} ${esc(stepTxt)}</b>
+          ${ST.timelines.length ? `<span class="ra-pill-prog tnum">${doneCnt}/${ST.timelines.length}</span>` : ''}
           <button type="button" class="ra-mini-btn is-pri" data-ra-dock="expand">展开 ▴</button>
           <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出重审并恢复全貌">✕</button>
         </div>`;
@@ -822,47 +1030,58 @@
       return;
     }
 
-    // 若本局 0 笔成交但用户点开补标漏单
-    if (!tl || !step) {
-      el.innerHTML = `
-        <div class="ra-dock-card">
-          ${isMob ? '<div class="ra-mob-handle" data-ra-dock="collapse"><span></span></div>' : ''}
-          <div class="ra-dock-head" data-ra-drag>
-            <div class="ra-dh-left">
-              ${isMob ? '' : '<span class="ra-grip">⋮⋮</span>'}
-              <b>🎯 局后机会补标</b>
-            </div>
-            <div class="ra-dh-right">
-              <button type="button" class="ra-mini-btn" data-ra-dock="pick-spot">+ 图上点选K线</button>
-              <button type="button" class="ra-ico-btn" data-ra-dock="close">✕</button>
-            </div>
-          </div>
-          <div class="ra-dock-body">
-            ${ST.spotDraft ? renderSpotFormHtml() : '<div class="ra-empty">本局无成交记录。可点击「+ 图上点选K线」补标踏空漏单或精彩忍手点位。</div>'}
-          </div>
-        </div>`;
-      el.hidden = false;
-      requestAnimationFrame(applyDockPosition);
-      return;
-    }
-
-    const isBlind = step.kind !== 'summary' && !ST.peekFull;
-    const isLong = tl.dir !== -1;
-    const diag = c.diagnoseAudit(tl, audit);
-
-    // 顶部持仓切换胶囊
+    // 统一顶部切换条（所有成交持仓 + 专用「★ 漏单/忍手 (N)」管理标签页）
     const posPillsHtml = ST.timelines.map((t, i) => {
       const au = ST.session?.tradeAudits?.[t.posKey];
       const done = !!(au?.completed || au?.entry?.verdict);
       const pnlCls = t.pnlU >= 0 ? 'is-up' : 'is-dn';
       const valTxt = Number.isFinite(t.rFinal) ? `${t.rFinal >= 0 ? '+' : ''}${t.rFinal.toFixed(1)}R` : fmtU(t.pnlU);
-      return `<button type="button" class="ra-pos-pill${i === ST.posIdx ? ' is-active' : ''}${done ? ' is-done' : ''}" data-ra-pos="${i}" title="${esc(t.sym)} #${t.posNum} ${t.side} · ${valTxt}">
+      const active = !inSpots && i === ST.posIdx;
+      return `<button type="button" class="ra-pos-pill${active ? ' is-active' : ''}${done ? ' is-done' : ''}" data-ra-pos="${i}" title="${esc(t.sym)} #${t.posNum} ${t.side} · ${valTxt}">
         <span>#${t.posNum} ${esc(t.sym)}</span>
         <em class="${t.dir === 1 ? 'is-up' : 'is-dn'}">${t.side}</em>
         <b class="tnum ${pnlCls}">${valTxt}</b>
         ${done ? '<i class="ra-check">✓</i>' : ''}
       </button>`;
     }).join('');
+    const spotsTabHtml = `<button type="button" class="ra-pos-pill is-spots-tab${inSpots ? ' is-active' : ''}" data-ra-dock="tab-spots" title="查看、定位、编辑、删除本局漏单与精彩忍手，或一键收入决策题库">
+      <span>★ 漏单/忍手</span>
+      <b class="tnum">${missedList.length}</b>
+    </button>`;
+
+    const sizeToggleBtn = isMob
+      ? `<button type="button" class="ra-ico-btn${ST.mobExpanded ? ' is-on' : ''}" data-ra-dock="toggle-mob-exp" title="${ST.mobExpanded ? '收起至标准高度' : '展开更高视图'}">${ST.mobExpanded ? '▾' : '▴'}</button>`
+      : `<button type="button" class="ra-ico-btn${isWide ? ' is-on' : ''}" data-ra-dock="toggle-wide" title="${isWide ? '切换标准宽度 560px (W)' : '切换宽屏视图 680px (W)'}">${isWide ? '⤡' : '⤢'}</button>`;
+
+    // 模式 A：漏单与忍手管理工作台
+    if (inSpots) {
+      el.innerHTML = `
+        <div class="ra-dock-card mode-spots">
+          ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点击切换高度"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
+          <div class="ra-dock-head" data-ra-drag>
+            <div class="ra-dh-left">
+              ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
+              <span class="ra-mode-pill is-spots">★ 漏单管理</span>
+              <b class="ra-dh-title">踏空漏单与精彩忍手 <span class="ra-dh-sub tnum">(${missedList.length})</span></b>
+            </div>
+            <div class="ra-dh-right">
+              ${sizeToggleBtn}
+              <button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>
+              <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出复盘并恢复全貌 (Esc)">✕</button>
+            </div>
+          </div>
+          <div class="ra-pos-strip">${posPillsHtml}${spotsTabHtml}</div>
+          <div class="ra-dock-body">${renderSpotsManagerHtml()}</div>
+        </div>`;
+      el.hidden = false;
+      requestAnimationFrame(applyDockPosition);
+      return;
+    }
+
+    // 模式 B：逐笔盲视重审 & 全貌体检
+    const isBlind = step.kind !== 'summary' && !ST.peekFull;
+    const isLong = tl.dir !== -1;
+    const diag = c.diagnoseAudit(tl, audit);
 
     // 步骤进度条（买点 → 加仓 → 减仓/卖点 → 全貌）
     const stepsHtml = tl.steps.map((s, i) => {
@@ -875,6 +1094,7 @@
         ${info ? `<i>${info.icon}</i>` : ''}
       </button>`;
     }).join('');
+    const progPct = tl.steps.length ? Math.round(((ST.stepIdx + 1) / tl.steps.length) * 100) : 100;
 
     let mainBodyHtml = '';
     if (ST.spotDraft) {
@@ -890,7 +1110,7 @@
       if (step.kind === 'entry') {
         questionTxt = `再来一次，你会在这里「开${tl.side}」吗？`;
         const tagsTxt = (!ST.hideOrigTags && step.entryTags?.length)
-          ? `<span class="ra-ctx-tags">当时标签：${step.entryTags.map(x => `<em>${esc(x)}</em>`).join('')}</span>`
+          ? `<div class="ra-ctx-tags"><span class="ra-rr-k">当时标签</span>${step.entryTags.map(x => `<em>${esc(x)}</em>`).join('')}</div>`
           : '';
         ctxLineHtml = `
           <div class="ra-ctx-bar tnum">
@@ -932,18 +1152,18 @@
           ${vList.map(v => {
             const active = rec.verdict === v.id;
             return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}" data-ra-verdict="${v.id}" title="${esc(v.desc)}">
-              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b><kbd>${v.key}</kbd></span>
+              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓ 已选</span>' : ''}<kbd>${v.key}</kbd></span>
               <span class="ra-v-desc">${esc(v.desc)}</span>
             </button>`;
           }).join('')}
         </div>
         ${reasonPool.length ? `
           <div class="ra-reason-row">
-            <span class="ra-rr-k">快捷归因</span>
+            <span class="ra-rr-k">快捷归因（可多选）</span>
             <div class="ra-rr-chips">
               ${reasonPool.map(r => {
                 const on = (rec.reasons || []).includes(r);
-                return `<button type="button" class="ra-r-chip${on ? ' is-on' : ''}" data-ra-reason="${esc(r)}">${esc(r)}</button>`;
+                return `<button type="button" class="ra-r-chip${on ? ' is-on' : ''}" data-ra-reason="${esc(r)}">${on ? '✓ ' : ''}${esc(r)}</button>`;
               }).join('')}
             </div>
           </div>` : ''}
@@ -978,7 +1198,8 @@
               const on = activeQ === q.id;
               const sug = !activeQ && recQ === q.id;
               return `<button type="button" class="ra-q-btn tone-${q.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-quad="${q.id}" title="${q.sub}${sug ? '（系统推荐）' : ''}">
-                <b>${q.icon} ${q.label}</b><span>${q.sub}</span>
+                <div class="ra-q-head"><b>${q.icon} ${q.label}</b>${on ? '<span class="ra-v-picked">✓ 已选</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
+                <span class="ra-q-sub">${q.sub}</span>
               </button>`;
             }).join('')}
           </div>
@@ -1004,37 +1225,45 @@
       ? (ST.stepIdx === tl.steps.length - 2 ? '揭示离场后全貌 →' : `下一决定 (${tl.steps[ST.stepIdx + 1]?.shortLabel}) →`)
       : (!isLastPos ? `下一笔交易 (#${ST.timelines[ST.posIdx + 1]?.posNum}) →` : '✓ 完成本局复盘');
 
-    const missedList = Array.isArray(ST.session?.missedSpots) ? ST.session.missedSpots : [];
+    const kbdHintHtml = isMob ? '' : `<div class="ra-kbd-hint">快捷键：<kbd>1-4</kbd> 评分 · <kbd>Space</kbd> 下一步 · <kbd>E</kbd> 偷看 · <kbd>M</kbd> 补标漏单 · <kbd>W</kbd> 宽屏</div>`;
 
     el.innerHTML = `
-      <div class="ra-dock-card">
-        ${isMob ? '<div class="ra-mob-handle" data-ra-dock="collapse" title="点击收起"><span></span></div>' : ''}
+      <div class="ra-dock-card ${isBlind ? 'mode-blind' : 'mode-full'}">
+        ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点击切换高度"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
         <div class="ra-dock-head" data-ra-drag>
           <div class="ra-dh-left">
-            ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位">⋮⋮</span>'}
-            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}">${isBlind ? '🔒 盲视重审' : '👁 全貌视角'}</span>
+            ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
+            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}">${isBlind ? '🔒 盲视重审' : '👁 全貌体检'}</span>
             <b class="ra-dh-title">${esc(tl.sym)} #${tl.posNum} <span class="${isLong ? 'is-up' : 'is-dn'}">${tl.side}单</span></b>
           </div>
           <div class="ra-dh-right">
             ${step.kind !== 'summary' ? `<button type="button" class="ra-mini-btn${ST.peekFull ? ' is-on' : ''}" data-ra-dock="toggle-peek" title="临时切换全貌对照 (E)">${ST.peekFull ? '🔒 遮蔽' : '👁 偷看'}</button>` : ''}
-            <button type="button" class="ra-mini-btn${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标漏单/忍手 (M)">+ 漏单${missedList.length ? `(${missedList.length})` : ''}</button>
+            <button type="button" class="ra-mini-btn${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标漏单/忍手 (M)">+ 补标</button>
+            ${sizeToggleBtn}
             <button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>
             <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出复盘并恢复全貌 (Esc)">✕</button>
           </div>
         </div>
-        ${ST.timelines.length > 1 ? `<div class="ra-pos-strip">${posPillsHtml}</div>` : ''}
-        <div class="ra-step-strip">${stepsHtml}</div>
+        <div class="ra-pos-strip">${posPillsHtml}${spotsTabHtml}</div>
+        <div class="ra-step-strip">
+          <div class="ra-step-chips">${stepsHtml}</div>
+          <span class="ra-step-prog tnum">${ST.stepIdx + 1}/${tl.steps.length}</span>
+        </div>
+        <div class="ra-prog-track"><div class="ra-prog-fill ${isBlind ? 'is-blind' : 'is-full'}" style="width:${progPct}%"></div></div>
         ${isBlind && curAdapter()?.isOverCrypto?.() ? '<div class="ra-mtf-bar">🔒 未来K线已严格遮蔽 · 可直接切顶部 <b>15m / 1H / 4H</b> 核对当时大周期</div>' : ''}
         <div class="ra-dock-body">${mainBodyHtml}</div>
         ${!ST.spotDraft ? `
-          <div class="ra-dock-foot">
-            <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
-            ${step.kind === 'summary'
-              ? (audit.importedToQBank
-                  ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="点击打开决策题库查看">✓ 已入「🎯 决策题库」↗</button>`
-                  : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="将本笔交易连同手动分级与场景标签直接收入决策题库">📥 收入决策题库</button>`)
-              : ''}
-            <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>
+          <div class="ra-dock-foot-wrap">
+            <div class="ra-dock-foot">
+              <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
+              ${step.kind === 'summary'
+                ? (audit.importedToQBank
+                    ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="点击打开决策题库查看">✓ 已入「🎯 决策题库」↗</button>`
+                    : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="将本笔交易连同手动分级与场景标签直接收入决策题库">📥 收入决策题库</button>`)
+                : ''}
+              <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>
+            </div>
+            ${kbdHintHtml}
           </div>` : ''}
       </div>`;
 
@@ -1045,6 +1274,7 @@
   function advanceStep(delta) {
     const tl = curTimeline();
     if (!tl) return;
+    ST.viewMode = 'trade';
     ST.peekFull = false;
     ST.spotDraft = null;
     if (delta > 0) {
@@ -1082,46 +1312,99 @@
     renderDock();
   }
 
+  async function promoteSpotToQBank(spot) {
+    if (!spot || !ST.session) return false;
+    try {
+      if (!root.QBankUI && root.LazyFeatures?.ensure) await root.LazyFeatures.ensure('qbank');
+      const barsBySym = curAdapter()?.getBarsBySym?.() || {};
+      const bars = barsBySym[spot.sym] || Object.values(barsBySym)[0] || [];
+      const qbPriority = (spot.qbPriority === 'core' || spot.qbPriority === 'mistake') ? spot.qbPriority : '';
+      const sceneTags = Array.isArray(spot.sceneTags) ? [...spot.sceneTags] : [];
+      const res = await root.QBankUI?.importMissedSpot?.(ST.session, spot, bars, { valueTier: qbPriority, sceneTags });
+      if (res?.ok) {
+        spot.importedToQBank = true;
+        spot.importedCaseId = res.id || spotCaseIdOf(ST.session, spot);
+        schedulePersistAudit();
+        renderDock();
+        root.showToast?.('✓ 已直入「🎯 决策题库 → 漏单/点位」', 'ok', 2200);
+        return true;
+      }
+      root.showToast?.('⚠ 收入题库失败：' + (res?.error || '未知错误'), 'warn', 2400);
+      return false;
+    } catch (err) {
+      root.showToast?.('⚠ 收入题库失败：' + (err?.message || err), 'warn', 2400);
+      return false;
+    }
+  }
+
   async function saveSpotDraft(alsoQBank = false) {
     const d = ST.spotDraft;
     if (!d || !ST.session) return;
     if (!Array.isArray(ST.session.missedSpots)) ST.session.missedSpots = [];
     const qbPriority = (d.qbPriority === 'core' || d.qbPriority === 'mistake') ? d.qbPriority : '';
     const sceneTags = Array.isArray(d.sceneTags) ? [...d.sceneTags] : [];
-    const spot = {
-      id: `ms-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      sym: d.sym,
-      tf: d.tf,
-      ts: d.ts,
-      price: d.price,
-      kind: d.kind === 'good_skip' ? 'good_skip' : 'missed',
-      side: d.side === '空' ? '空' : '多',
-      note: String(d.note || '').trim(),
-      qbPriority,
-      sceneTags,
-      createdAt: Date.now(),
-    };
-    ST.session.missedSpots.push(spot);
+    let spot = null;
+    if (d.editId) {
+      spot = ST.session.missedSpots.find(x => x.id === d.editId) || null;
+      if (spot) {
+        spot.kind = d.kind === 'good_skip' ? 'good_skip' : 'missed';
+        spot.side = d.side === '空' ? '空' : '多';
+        spot.note = String(d.note || '').trim();
+        spot.qbPriority = qbPriority;
+        spot.sceneTags = sceneTags;
+        spot.updatedAt = Date.now();
+      }
+    }
+    if (!spot) {
+      spot = {
+        id: `ms-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        sym: d.sym,
+        tf: d.tf,
+        ts: d.ts,
+        price: d.price,
+        kind: d.kind === 'good_skip' ? 'good_skip' : 'missed',
+        side: d.side === '空' ? '空' : '多',
+        note: String(d.note || '').trim(),
+        qbPriority,
+        sceneTags,
+        createdAt: Date.now(),
+      };
+      ST.session.missedSpots.push(spot);
+    }
     ST.spotDraft = null;
-    schedulePersistAudit(spot.kind === 'good_skip' ? '✓ 已记录「🛡 精彩忍手」点位' : '✓ 已记录「★ 踏空漏单」点位');
+    ST.focusedSpotId = spot.id;
+    ST.viewMode = 'spots';
+    schedulePersistAudit(d.editId
+      ? '✓ 已更新漏单/忍手标记'
+      : (spot.kind === 'good_skip' ? '✓ 已记录「🛡 精彩忍手」点位' : '✓ 已记录「★ 踏空漏单」点位'));
     curAdapter()?.refreshVisuals?.({
-      focusedPosKey: curTimeline()?.posKey || null,
+      focusedPosKey: null,
+      focusedSpotId: spot.id,
       activeStepKey: null,
       visibleEndSec: null,
     });
     renderDock();
 
     if (alsoQBank) {
-      try {
-        if (!root.QBankUI && root.LazyFeatures?.ensure) await root.LazyFeatures.ensure('qbank');
-        const barsBySym = curAdapter()?.getBarsBySym?.() || {};
-        const bars = barsBySym[spot.sym] || Object.values(barsBySym)[0] || [];
-        const res = await root.QBankUI?.importMissedSpot?.(ST.session, spot, bars, { valueTier: qbPriority, sceneTags });
-        if (res?.ok) root.showToast?.('✓ 已直入「🎯 决策题库」', 'ok', 2200);
-      } catch (err) {
-        root.showToast?.('⚠ 收入题库失败：' + (err?.message || err), 'warn', 2400);
-      }
+      await promoteSpotToQBank(spot);
     }
+  }
+
+  function deleteSpotById(spotId) {
+    if (!ST.session || !Array.isArray(ST.session.missedSpots)) return;
+    const idx = ST.session.missedSpots.findIndex(x => x.id === spotId);
+    if (idx < 0) return;
+    ST.session.missedSpots.splice(idx, 1);
+    if (ST.focusedSpotId === spotId) ST.focusedSpotId = null;
+    if (ST.deletingSpotId === spotId) ST.deletingSpotId = null;
+    schedulePersistAudit('✓ 已删除该条漏单/忍手标记');
+    curAdapter()?.refreshVisuals?.({
+      focusedPosKey: null,
+      focusedSpotId: ST.focusedSpotId,
+      activeStepKey: null,
+      visibleEndSec: null,
+    });
+    renderDock();
   }
 
   async function approveCurrentToQBank() {
@@ -1150,6 +1433,12 @@
     } catch (err) {
       root.showToast?.('⚠ 收入题库失败：' + (err?.message || err), 'warn', 2400);
     }
+  }
+
+  function openQBankStudio(opts = {}) {
+    const run = () => root.QBankUI?.openStudio?.(opts);
+    if (typeof root.QBankUI?.openStudio === 'function') run();
+    else root.LazyFeatures?.ensure?.('qbank').then(run).catch(() => {});
   }
 
   function openInlineRetag() {
@@ -1201,11 +1490,23 @@
     });
   }
 
+  function toggleWideMode() {
+    if (isMobile()) return;
+    const isCurrentlyWide = effectiveDockWidth() >= WIDE_W - 20;
+    ST.wideMode = !isCurrentlyWide;
+    ST.dockWidth = ST.wideMode ? WIDE_W : DEFAULT_W;
+    saveSize(ST.dockWidth, ST.wideMode);
+    renderDock();
+  }
+
   function onDockClick(e) {
     const posBtn = e.target.closest('[data-ra-pos]');
     if (posBtn) {
       const idx = Number(posBtn.dataset.raPos);
       if (Number.isInteger(idx) && idx >= 0 && idx < ST.timelines.length) {
+        ST.viewMode = 'trade';
+        ST.focusedSpotId = null;
+        ST.deletingSpotId = null;
         ST.posIdx = idx;
         ST.stepIdx = 0;
         ST.peekFull = false;
@@ -1221,11 +1522,64 @@
       const idx = Number(stepBtn.dataset.raStep);
       const tl = curTimeline();
       if (tl && Number.isInteger(idx) && idx >= 0 && idx < tl.steps.length) {
+        ST.viewMode = 'trade';
         ST.stepIdx = idx;
         ST.peekFull = false;
         ST.spotDraft = null;
         syncChartToCurrentStep();
         renderDock();
+      }
+      return;
+    }
+
+    const sfBtn = e.target.closest('[data-ra-spot-filter]');
+    if (sfBtn) {
+      ST.spotFilter = sfBtn.dataset.raSpotFilter || 'all';
+      renderDock();
+      return;
+    }
+
+    const spActBtn = e.target.closest('[data-ra-spot-act]');
+    if (spActBtn) {
+      const act = spActBtn.dataset.raSpotAct;
+      const sid = spActBtn.dataset.id;
+      const sp = (ST.session?.missedSpots || []).find(x => x.id === sid);
+      if (act === 'focus' && sp) {
+        ST.focusedSpotId = sp.id;
+        ST.deletingSpotId = null;
+        syncChartToCurrentStep();
+        renderDock();
+      } else if (act === 'edit' && sp) {
+        ST.focusedSpotId = sp.id;
+        ST.deletingSpotId = null;
+        ST.spotDraft = {
+          editId: sp.id,
+          sym: sp.sym || ST.session?.sym || 'BTC',
+          tf: sp.tf || ST.session?.tf || '1H',
+          ts: sp.ts,
+          price: sp.price,
+          kind: sp.kind === 'good_skip' ? 'good_skip' : 'missed',
+          side: sp.side === '空' ? '空' : '多',
+          qbPriority: sp.qbPriority || '',
+          sceneTags: Array.isArray(sp.sceneTags) ? [...sp.sceneTags] : [],
+          note: sp.note || '',
+          importedToQBank: !!sp.importedToQBank,
+          importedCaseId: sp.importedCaseId || null,
+        };
+        syncChartToCurrentStep();
+        renderDock();
+      } else if (act === 'to-qb' && sp) {
+        promoteSpotToQBank(sp);
+      } else if (act === 'open-qb') {
+        openQBankStudio({ tab: 'train', source: 'spot' });
+      } else if (act === 'del-ask') {
+        ST.deletingSpotId = sid;
+        renderDock();
+      } else if (act === 'del-cancel') {
+        ST.deletingSpotId = null;
+        renderDock();
+      } else if (act === 'del-confirm') {
+        deleteSpotById(sid);
       }
       return;
     }
@@ -1333,7 +1687,16 @@
     if (act === 'close') closeAuditDock();
     else if (act === 'collapse') { ST.collapsed = true; renderDock(); }
     else if (act === 'expand') { ST.collapsed = false; renderDock(); }
-    else if (act === 'prev') advanceStep(-1);
+    else if (act === 'toggle-wide') toggleWideMode();
+    else if (act === 'toggle-mob-exp') { ST.mobExpanded = !ST.mobExpanded; renderDock(); }
+    else if (act === 'tab-spots') {
+      ST.viewMode = 'spots';
+      ST.spotDraft = null;
+      ST.deletingSpotId = null;
+      ST.peekFull = true;
+      syncChartToCurrentStep();
+      renderDock();
+    } else if (act === 'prev') advanceStep(-1);
     else if (act === 'next') advanceStep(1);
     else if (act === 'toggle-peek') {
       ST.peekFull = !ST.peekFull;
@@ -1361,9 +1724,9 @@
     } else if (act === 'to-qbank') {
       approveCurrentToQBank();
     } else if (act === 'open-qbank') {
-      const openStudio = () => root.QBankUI?.openStudio?.({ tab: 'train' });
-      if (typeof root.QBankUI?.openStudio === 'function') openStudio();
-      else root.LazyFeatures?.ensure?.('qbank').then(openStudio).catch(() => {});
+      openQBankStudio({ tab: 'train' });
+    } else if (act === 'open-qbank-spots') {
+      openQBankStudio({ tab: 'train', source: 'spot' });
     } else if (act === 'retag-trade') {
       openInlineRetag();
     }
@@ -1394,17 +1757,59 @@
     if (isMobile()) return;
     if (e.target.closest('[data-ra-drag]') && !e.target.closest('button')) {
       ST.pos = null;
+      ST.dockWidth = null;
+      ST.wideMode = false;
       savePos(null);
-      applyDockPosition();
+      saveSize(null, false);
+      renderDock();
     }
   }
 
   function onDockPointerDown(e) {
     if (isMobile() || e.button !== 0) return;
-    const handle = e.target.closest('[data-ra-drag]');
-    if (!handle || e.target.closest('button, input, select')) return;
     const el = ST.rootEl;
     if (!el) return;
+
+    // 1) 左边缘拖拽自由缩放宽度（右边界锚定不动）
+    const resizer = e.target.closest('[data-ra-resize]');
+    if (resizer) {
+      e.preventDefault();
+      const startX = e.clientX;
+      const rect0 = el.getBoundingClientRect();
+      const rightEdge = rect0.right;
+      try { resizer.setPointerCapture(e.pointerId); } catch {}
+      ST.resizing = true;
+      el.classList.add('is-dragging');
+      const onMove = ev => {
+        const dx = startX - ev.clientX;
+        const maxAvail = Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - 32));
+        const nextW = Math.max(MIN_W, Math.min(maxAvail, Math.round(rect0.width + dx)));
+        ST.dockWidth = nextW;
+        ST.wideMode = nextW >= WIDE_W - 20;
+        ST.pos = { left: Math.max(8, rightEdge - nextW), top: rect0.top };
+        applyDockPosition();
+      };
+      const onUp = ev => {
+        ST.resizing = false;
+        el.classList.remove('is-dragging');
+        try { resizer.releasePointerCapture(ev.pointerId); } catch {}
+        resizer.removeEventListener('pointermove', onMove);
+        resizer.removeEventListener('pointerup', onUp);
+        resizer.removeEventListener('pointercancel', onUp);
+        const curRect = el.getBoundingClientRect();
+        ST.pos = { left: curRect.left, top: curRect.top };
+        savePos(ST.pos);
+        saveSize(ST.dockWidth, ST.wideMode);
+      };
+      resizer.addEventListener('pointermove', onMove);
+      resizer.addEventListener('pointerup', onUp);
+      resizer.addEventListener('pointercancel', onUp);
+      return;
+    }
+
+    // 2) 顶栏拖拽移动位置
+    const handle = e.target.closest('[data-ra-drag]');
+    if (!handle || e.target.closest('button, input, select')) return;
     e.preventDefault();
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1457,12 +1862,10 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const k = e.key;
-    const tl = curTimeline();
-    const step = curStep();
-
     if (k === 'Escape') {
       e.preventDefault(); e.stopImmediatePropagation();
-      closeAuditDock();
+      if (ST.spotDraft) { ST.spotDraft = null; renderDock(); }
+      else closeAuditDock();
       return;
     }
     if (k === 'm' || k === 'M') {
@@ -1471,9 +1874,18 @@
       else startSpotPick();
       return;
     }
-    if (!tl || !step || ST.spotDraft) return;
+    if ((k === 'w' || k === 'W') && !isMobile()) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      toggleWideMode();
+      return;
+    }
+    if (ST.viewMode === 'spots' || ST.spotDraft) return;
 
-    if (k === 'ArrowRight' || k === ' ') {
+    const tl = curTimeline();
+    const step = curStep();
+    if (!tl || !step) return;
+
+    if (k === 'ArrowRight' || k === ' ' || k === 'Enter') {
       e.preventDefault(); e.stopImmediatePropagation();
       advanceStep(1);
     } else if (k === 'ArrowLeft') {
@@ -1525,15 +1937,21 @@
     }
     const barsBySym = ad.getBarsBySym?.() || null;
     const timelines = c.buildPositionTimelines(session, barsBySym, { tfSec: opts.tfSec });
+    const sz = loadSavedSize();
 
     ST.adapterKey = adapterKey;
     ST.session = session;
     ST.timelines = timelines;
     ST.collapsed = false;
-    ST.peekFull = !!opts.startFull;
+    ST.peekFull = !!opts.startFull || !!opts.openSpots;
     ST.spotDraft = null;
     ST.spotPickActive = false;
+    ST.deletingSpotId = null;
+    ST.focusedSpotId = opts.spotId || null;
+    ST.viewMode = (opts.openSpots || !timelines.length) ? 'spots' : 'trade';
     ST.pos = loadSavedPos();
+    ST.dockWidth = sz.width;
+    ST.wideMode = sz.wideMode;
 
     let targetPosIdx = 0;
     if (opts.posKey) {
@@ -1573,22 +1991,34 @@
     ST.collapsed = false;
     ST.peekFull = false;
     ST.spotDraft = null;
+    ST.focusedSpotId = null;
+    ST.deletingSpotId = null;
+    ST.viewMode = 'trade';
     syncBodyAuditClass();
     if (ST.rootEl) ST.rootEl.hidden = true;
     ad?.restoreFullReveal?.(null, { keepRange: false });
-    ad?.refreshVisuals?.({ focusedPosKey: null, activeStepKey: null, visibleEndSec: null });
+    ad?.refreshVisuals?.({ focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null });
   }
 
   function getVisualState(adapterKey) {
     if (!ST.open || ST.adapterKey !== adapterKey) {
-      return { focusedPosKey: null, activeStepKey: null, visibleEndSec: null };
+      return { focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null };
+    }
+    if (ST.viewMode === 'spots' || ST.spotDraft) {
+      return {
+        focusedPosKey: null,
+        focusedSpotId: ST.focusedSpotId || null,
+        activeStepKey: null,
+        visibleEndSec: null,
+      };
     }
     const tl = curTimeline();
     const step = curStep();
-    if (!tl || !step) return { focusedPosKey: null, activeStepKey: null, visibleEndSec: null };
+    if (!tl || !step) return { focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null };
     const isFull = step.kind === 'summary' || ST.peekFull;
     return {
       focusedPosKey: tl.posKey,
+      focusedSpotId: null,
       activeStepKey: step.kind === 'summary' ? null : step.stepKey,
       visibleEndSec: isFull ? null : (Number.isFinite(step.clockEndSec) ? step.clockEndSec : step.ts),
     };

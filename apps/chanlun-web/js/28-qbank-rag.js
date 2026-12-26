@@ -1035,7 +1035,11 @@
       S.tab = 'train';
     }
     if (opts.trainFilter && ['due', 'mistake', 'core', 'all'].includes(opts.trainFilter)) S.trainFilter = opts.trainFilter;
-    if (opts.trainSource != null) S.trainSource = opts.trainSource;
+    const reqSrc = opts.trainSource != null ? opts.trainSource : opts.source;
+    if (reqSrc != null) {
+      S.trainSource = reqSrc;
+      if (reqSrc !== 'all' && !opts.trainFilter) S.trainFilter = 'all';
+    }
     if (opts.trainScene != null) S.trainScene = opts.trainScene;
     if (opts.trainSym != null) S.trainSym = opts.trainSym;
     if (opts.caseId && cases.has(opts.caseId)) {
@@ -1995,7 +1999,13 @@
       const trName = c.traderRef?.trader ? `·${c.traderRef.trader}` : '';
       return `<span class="qb-pill accent">交易员${esc(trName)}</span>`;
     }
-    if (b === 'spot') return '<span class="qb-pill warn">点位</span>';
+    if (b === 'spot') {
+      const isSkip = c.spotKind === 'good_skip' || /^\[精彩忍手\]/.test(String(c.note || ''));
+      const isMiss = c.spotKind === 'missed' || /^\[踏空漏单\]/.test(String(c.note || ''));
+      if (isSkip) return '<span class="qb-pill up">🛡 忍手</span>';
+      if (isMiss) return '<span class="qb-pill warn">★ 漏单</span>';
+      return '<span class="qb-pill warn">点位</span>';
+    }
     return '<span class="qb-pill dim">练习</span>';
   }
 
@@ -2083,6 +2093,7 @@
     const state = {
       sessionId: opts.sessionId != null ? String(opts.sessionId) : '',
       showSkipped: false,
+      typeFilter: opts.typeFilter || 'all', // 'all' | 'trade' | 'spot'
       query: '',
       cursor: null,
       kinds: new Set(['entry']),
@@ -2090,7 +2101,7 @@
       scenes: new Set(),
       note: '',
     };
-    const getPool = () => {
+    const getBasePool = () => {
       const qStr = state.query.trim().toUpperCase();
       return [...cases.values()]
         .filter(c => c.source === 'practice')
@@ -2109,12 +2120,21 @@
     };
 
     const renderPicker = () => {
-      const pool = getPool();
+      const basePool = getBasePool();
+      const spotPoolCnt = basePool.filter(c => !!c.replaySpot).length;
+      const tradePoolCnt = basePool.length - spotPoolCnt;
+      const pool = basePool.filter(c => {
+        if (state.typeFilter === 'spot') return !!c.replaySpot;
+        if (state.typeFilter === 'trade') return !c.replaySpot;
+        return true;
+      });
       if (!state.cursor || !pool.some(x => x.id === state.cursor)) {
         state.cursor = pool[0]?.id || null;
         const cur0 = cases.get(state.cursor);
         if (cur0) {
-          state.kinds = new Set(Q.suggestedKinds(cur0, pathOf(cur0), []).filter(k => k !== 'reentry'));
+          state.kinds = cur0.replaySpot
+            ? new Set(['entry'])
+            : new Set(Q.suggestedKinds(cur0, pathOf(cur0), []).filter(k => k !== 'reentry'));
           if (!state.kinds.size) state.kinds.add('entry');
           state.pri = priorityOfCase(cur0);
           state.scenes = new Set(sceneTagsOfCase(cur0));
@@ -2126,9 +2146,14 @@
       mountModal(
         `+ 从历史战绩补挑进「🎯 决策题库」 <span class="qb-pill dim">待补挑 ${pool.length} 笔</span>`,
         `<div style="display:grid;gap:10px">
-          <div class="qb-row qb-between" style="flex-wrap:wrap">
-            <div class="qb-row">
-              <input class="qb-input" id="hpSearch" style="width:210px" placeholder="搜品种 / 标签 / 备注…" value="${esc(state.query)}">
+          <div class="qb-row qb-between" style="flex-wrap:wrap;gap:8px">
+            <div class="qb-row" style="flex-wrap:wrap;gap:6px">
+              <div class="qb-seg" id="hpTypeRow">
+                <button type="button" data-hptype="all" class="${state.typeFilter === 'all' ? 'active' : ''}">全部 ${basePool.length}</button>
+                <button type="button" data-hptype="trade" class="${state.typeFilter === 'trade' ? 'active' : ''}">成交单 ${tradePoolCnt}</button>
+                <button type="button" data-hptype="spot" class="${state.typeFilter === 'spot' ? 'active' : ''}">★ 漏单/忍手 ${spotPoolCnt}</button>
+              </div>
+              <input class="qb-input" id="hpSearch" style="width:190px" placeholder="搜品种 / 标签 / 备注…" value="${esc(state.query)}">
               ${state.sessionId ? `<span class="qb-pill accent">限定单局 #${esc(state.sessionId)} <button type="button" id="hpClrSess" style="background:none;border:0;color:inherit;cursor:pointer;padding:0 0 0 4px">✕</button></span>` : ''}
             </div>
             <label class="qb-dim" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px">
@@ -2141,25 +2166,25 @@
               ${pool.slice(0, 120).map(c => `
                 <button type="button" class="qbs-item ${c.id === state.cursor ? 'active' : ''}" data-hpc="${esc(c.id)}">
                   <div class="qb-row qb-between">
-                    <span><b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '1D')}</span></span>
-                    <b class="${clr(c.pnl)}">${signed(c.pnl)}</b>
+                    <span>${c.replaySpot ? `${sourceBadgeHtml(c)} ` : ''}<b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '1D')}</span></span>
+                    ${c.replaySpot ? `<span class="qb-dim tnum">${px(c.avg)}</span>` : `<b class="${clr(c.pnl)}">${signed(c.pnl)}</b>`}
                   </div>
-                  <div class="qb-dim" style="margin-top:2px;font-size:11px">${dt(c.opened, c.tf === '1D')} · ${esc((c.entryTags || []).slice(0, 2).join(' / ') || c.note?.slice(0, 18) || '无备注')}</div>
+                  <div class="qb-dim" style="margin-top:2px;font-size:11px">${dt(c.opened, c.tf === '1D')} · ${esc((c.entryTags || []).slice(0, 2).join(' / ') || c.reviewNote?.slice(0, 20) || c.note?.slice(0, 22) || '无备注')}</div>
                 </button>`).join('')}
             </div>
             <div class="qbs-panel" style="margin:0;display:grid;gap:10px" id="hpDetail">
               ${cur ? `
                 <div class="qb-row qb-between">
                   <div>
-                    <div class="qb-row"><b style="font-size:16px">${esc(cur.sym)} <span class="${cur.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(cur.dir)}</span></b> <span class="qb-pill dim">${esc(cur.tf || '1D')}</span> <b class="${clr(cur.pnl)}">${signed(cur.pnl)} U</b></div>
-                    <div class="qb-dim" style="margin-top:2px">${dt(cur.opened, cur.tf === '1D')} → ${dt(cur.closed, cur.tf === '1D')} · ${px(cur.avg)} → ${px(cur.exit)}</div>
+                    <div class="qb-row">${cur.replaySpot ? sourceBadgeHtml(cur) : ''}<b style="font-size:16px">${esc(cur.sym)} <span class="${cur.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(cur.dir)}</span></b> <span class="qb-pill dim">${esc(cur.tf || '1D')}</span> ${cur.replaySpot ? `<span class="qb-dim tnum">@ ${px(cur.avg)}</span>` : `<b class="${clr(cur.pnl)}">${signed(cur.pnl)} U</b>`}</div>
+                    <div class="qb-dim" style="margin-top:2px">${cur.replaySpot ? `点位时间 ${dt(cur.opened, cur.tf === '1D')} · 价格 ${px(cur.avg)}` : `${dt(cur.opened, cur.tf === '1D')} → ${dt(cur.closed, cur.tf === '1D')} · ${px(cur.avg)} → ${px(cur.exit)}`}</div>
                   </div>
                   <div class="qb-row">
-                    <button type="button" class="qb-btn sm" id="hpRetag">🏷 补标开平仓</button>
+                    ${cur.replaySpot ? '' : '<button type="button" class="qb-btn sm" id="hpRetag">🏷 补标开平仓</button>'}
                     <button type="button" class="qb-btn sm" id="hpView">👁 看图</button>
                   </div>
                 </div>
-                <div class="qb-dim" style="font-size:12px">开仓：${esc((cur.entryTags || []).join('、') || '未打标')} ｜ 平仓：${esc((cur.exitTags || []).join('、') || '未打标')}</div>
+                ${cur.replaySpot ? '' : `<div class="qb-dim" style="font-size:12px">开仓：${esc((cur.entryTags || []).join('、') || '未打标')} ｜ 平仓：${esc((cur.exitTags || []).join('、') || '未打标')}</div>`}
                 <div>
                   <div class="qb-dim" style="margin-bottom:4px">1. 题库分级（手动 · 默认不分级）</div>
                   <div class="qb-row" id="hpPriRow">
@@ -2173,7 +2198,7 @@
                 </div>
                 <div>
                   <div class="qb-dim" style="margin-bottom:4px">3. 生成决策点题目</div>
-                  <div class="qb-row" id="hpKindRow">${['entry', 'hold', 'exit'].map(k => `<button type="button" class="qb-chip ${state.kinds.has(k) ? 'on' : ''}" data-hpk="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}</div>
+                  <div class="qb-row" id="hpKindRow">${(cur.replaySpot ? ['entry'] : ['entry', 'hold', 'exit']).map(k => `<button type="button" class="qb-chip ${state.kinds.has(k) ? 'on' : ''}" data-hpk="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}</div>
                 </div>
                 <input class="qb-input" id="hpNote" value="${esc(state.note)}" placeholder="一句话复盘教训（作为参考答案），可留空">
                 <div class="qb-row qb-between">
@@ -2181,11 +2206,18 @@
                   <button type="button" class="qb-btn ok" id="hpApprove">✓ 收入「🎯 决策题库」</button>
                 </div>` : '<div class="qb-dim">请选择左侧记录</div>'}
             </div>
-          </div>` : `<div class="qb-dim" style="padding:28px;text-align:center">当前没有未入库的练习战绩 🎉（以后可在每局盲视重审里直接一键收入，或随时来这里补挑）。</div>`}
+          </div>` : `<div class="qb-dim" style="padding:28px;text-align:center">当前筛选下没有未入库的练习记录 🎉（可在每局「盲视重审 / 漏单管理」里直接一键收入，或随时来这里补挑）。</div>`}
         </div>`
       );
       const modal = document.querySelector('#qbankModalBackdrop .qb-modal');
       if (modal) modal.style.width = 'min(860px, 96vw)';
+      document.getElementById('hpTypeRow')?.addEventListener('click', e => {
+        const b = e.target.closest('[data-hptype]');
+        if (!b) return;
+        state.typeFilter = b.dataset.hptype || 'all';
+        state.cursor = null;
+        renderPicker();
+      });
       const sInp = document.getElementById('hpSearch');
       if (sInp) {
         sInp.oninput = e => {
@@ -2201,7 +2233,9 @@
         state.cursor = b.dataset.hpc;
         const cObj = cases.get(state.cursor);
         if (cObj) {
-          state.kinds = new Set(Q.suggestedKinds(cObj, pathOf(cObj), []).filter(k => k !== 'reentry'));
+          state.kinds = cObj.replaySpot
+            ? new Set(['entry'])
+            : new Set(Q.suggestedKinds(cObj, pathOf(cObj), []).filter(k => k !== 'reentry'));
           if (!state.kinds.size) state.kinds.add('entry');
           state.pri = priorityOfCase(cObj);
           state.scenes = new Set(sceneTagsOfCase(cObj));
@@ -2362,7 +2396,7 @@
               ['all', `全源 ${srcCounts.all}`],
               ['live', `实盘 ${srcCounts.live}`],
               ['practice', `练习 ${srcCounts.practice}`],
-              ['spot', `点位 ${srcCounts.spot}`],
+              ['spot', `漏单/点位 ${srcCounts.spot}`],
               ['trader', `交易员 ${srcCounts.trader}`],
             ].map(([src, l]) => `<button type="button" data-tsrc="${src}" class="${(S.trainSource || 'all') === src ? 'active' : ''}">${l}</button>`).join('')}
           </div>
@@ -3445,6 +3479,8 @@
       source: 'practice',
       sessionId: session.id ?? null,
       replaySpot: true,
+      spotId: spot.id || null,
+      spotKind: spot.kind === 'good_skip' ? 'good_skip' : 'missed',
       sym,
       tf,
       dir,

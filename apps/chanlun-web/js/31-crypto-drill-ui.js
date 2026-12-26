@@ -803,6 +803,14 @@
     rootEl.querySelectorAll('[data-cd-tf]').forEach(b => {
       b.classList.toggle('is-loading', !!targetTf && b.dataset.cdTf === targetTf);
     });
+    const mobTf = document.getElementById('cdMobTfBtn');
+    if (mobTf) {
+      mobTf.classList.toggle('is-loading', !!targetTf);
+      if (targetTf) {
+        const lbl = mobTf.querySelector('.cd-mob-tf-lbl');
+        if (lbl) lbl.textContent = targetTf;
+      }
+    }
   }
 
   // 局中无感切周期：保留当前模拟时钟、持仓、浮盈亏、画线与标记，绝不重新出题
@@ -1608,6 +1616,7 @@
           revealed: ST.auditBlindSec != null ? false : !!ST.revealed,
           closedMode: MS.TradeMarks?.getMode?.() || 'subtle',
           focusedPosKey: vis.focusedPosKey || null,
+          focusedSpotId: vis.focusedSpotId || null,
           activeStepKey: vis.activeStepKey || null,
           visibleEndSec: Number.isFinite(vis.visibleEndSec) ? vis.visibleEndSec : (ST.auditBlindSec != null ? ST.auditBlindSec : null),
           light: MS.isLightTheme(),
@@ -1754,11 +1763,15 @@
           return;
         }
 
-        // 4b) 揭示/回看态下点击图上交易胶囊徽标，直接定位该笔交易进入盲视重审
+        // 4b) 揭示/回看态下点击图上交易/漏单胶囊徽标，直接定位进入盲视重审或漏单管理
         if (ST.revealed && !ST.qo.open && !ST.drawTool && inst.tradePrim?.hitTest) {
           const hit = inst.tradePrim.hitTest(param.point.x, param.point.y);
           if (hit?.kind === 'trade' && hit.posKey && root.ReviewAuditUI?.openAuditDock) {
             root.ReviewAuditUI.openAuditDock('crypto', { posKey: hit.posKey, stepKey: hit.stepKey });
+            return;
+          }
+          if (hit?.kind === 'missed' && hit.spotId && root.ReviewAuditUI?.openAuditDock) {
+            root.ReviewAuditUI.openAuditDock('crypto', { openSpots: true, spotId: hit.spotId });
             return;
           }
         }
@@ -2760,6 +2773,23 @@
       }
     }
 
+    const mobTfBtn = document.getElementById('cdMobTfBtn');
+    if (mobTfBtn) {
+      const isAux = !!(d && d.baseTf && ST.tf !== d.baseTf);
+      const tfSig = `${ST.tf}|${isAux ? 1 : 0}|${ST.tfSwitching ? 1 : 0}`;
+      if (ST._mobTfSig !== tfSig) {
+        ST._mobTfSig = tfSig;
+        const lbl = mobTfBtn.querySelector('.cd-mob-tf-lbl');
+        if (lbl) lbl.textContent = ST.tf;
+        mobTfBtn.classList.toggle('is-aux', isAux);
+        mobTfBtn.classList.toggle('is-loading', !!ST.tfSwitching);
+        mobTfBtn.title = isAux
+          ? `当前查看辅助级别 ${ST.tf}（主周期 ${d.baseTf}）· 点击快捷切换 15m / 1H / 4H`
+          : `当前级别 ${ST.tf} · 点击快捷切换 15m / 1H / 4H`;
+        mobTfBtn.setAttribute('aria-label', `当前级别 ${ST.tf}，点击切换 K 线级别`);
+      }
+    }
+
     let cachedEq = null;
     const getEq = () => {
       if (cachedEq !== null) return cachedEq;
@@ -2792,7 +2822,7 @@
         ? Wk.formatReminder(focusLast.time, viewTfSec, { forming: !ST.revealed && !!focusLast.forming, clockEndSec: ST.revealed ? null : ST.cursorEndSec })
         : null;
       const wkHtml = wkRem ? ` <span class="cd-wknd-mob" title="${esc(wkRem.title)}">🌙周末</span>` : '';
-      const nextHtml = `${esc(ST.tf)}·T+${step}/${maxS}${extra}${wkHtml}`;
+      const nextHtml = `T+${step}/${maxS}${extra}${wkHtml}`;
       if (ST._mobStatusHtml !== nextHtml) {
         ST._mobStatusHtml = nextHtml;
         statusEl.innerHTML = nextHtml;
@@ -3844,7 +3874,7 @@
         <div class="cd-rev-chips">${mktChips}</div>
         <div class="cd-rev-acts">
           ${timelines.length > 0 ? `<button type="button" class="cd-btn is-audit-cta" id="cdStartAuditBtn" title="回到每笔交易的买点→加仓点→卖点（遮蔽后续K线）逐点人工重审">🎯 逐笔盲视重审 <b class="tnum">${auditedDone}/${timelines.length}</b></button>` : ''}
-          <button type="button" class="cd-btn" id="cdSpotPickBtn" title="点击图上任意K线补标踏空漏单或精彩忍手">★ 补标漏单${missedCnt ? ` (${missedCnt})` : ''}</button>
+          <button type="button" class="cd-btn" id="cdSpotPickBtn" title="${missedCnt ? '查看与管理本局踏空漏单/精彩忍手，并可继续图上补标' : '点击图上任意K线补标踏空漏单或精彩忍手'}">★ ${missedCnt ? `漏单/忍手 (${missedCnt})` : '补标漏单'}</button>
           <span class="pg-next-soft-hint" id="cdRevRegimeHint" hidden>未确认行情</span>
           <button type="button" class="cd-btn is-primary" id="cdRevNextBtn">🔄 下一题 <kbd>N</kbd></button>
           <button type="button" class="cd-btn" id="cdRevCloseBtn" title="收起横幅方便看图">✕</button>
@@ -3901,7 +3931,8 @@
       root.ReviewAuditUI?.openAuditDock?.('crypto', { session: scoreTargetRow });
     });
     document.getElementById('cdSpotPickBtn')?.addEventListener('click', () => {
-      root.ReviewAuditUI?.openAuditDock?.('crypto', { session: scoreTargetRow, startSpotPick: true });
+      const hasSpots = Array.isArray(scoreTargetRow?.missedSpots) && scoreTargetRow.missedSpots.length > 0;
+      root.ReviewAuditUI?.openAuditDock?.('crypto', hasSpots ? { session: scoreTargetRow, openSpots: true } : { session: scoreTargetRow, startSpotPick: true });
     });
     document.getElementById('cdRevCurveBtn')?.addEventListener('click', () => {
       root.openEquityCurveModal?.({
@@ -5631,21 +5662,29 @@
       #cryptoDrillModal.is-compact #cdLayoutBtn { display: none !important; }
       #cryptoDrillModal.is-compact kbd { display: none !important; }
       #cryptoDrillModal.is-compact button { touch-action: manipulation; }
-      #cryptoDrillModal.is-compact .cd-mob-bar { display: flex; align-items: center; gap: 6px; min-height: 38px; width: 100%; }
+      #cryptoDrillModal.is-compact .cd-mob-bar { display: flex; align-items: center; gap: 4px; min-height: 38px; width: 100%; }
       .cd-mob-syms { display: inline-flex; align-items: center; gap: 2px; background: rgba(148,163,184,.08); border: 1px solid var(--border, #1f2736); border-radius: 8px; padding: 2px; flex: 0 0 auto; }
       html[data-theme="light"] .cd-mob-syms { background: #f1f5f9; border-color: #cbd5e1; }
       .cd-ms-one { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; font-size: 12.5px; white-space: nowrap; }
-      .cd-ms-tab { position: relative; border: 0; background: transparent; color: inherit; border-radius: 6px; padding: 4px 7px; min-height: 30px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; opacity: .72; }
+      .cd-ms-tab { position: relative; border: 0; background: transparent; color: inherit; border-radius: 6px; padding: 4px 5.5px; min-height: 30px; font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; opacity: .72; }
       .cd-ms-tab.is-active { background: #2563eb; color: #fff; opacity: 1; }
       .cd-ms-tab.is-compare { background: rgba(59,130,246,.16); box-shadow: inset 0 0 0 1px rgba(59,130,246,.58); color: #93c5fd; opacity: .96; }
       html[data-theme="light"] .cd-ms-tab.is-compare { background: #eff6ff; box-shadow: inset 0 0 0 1px #3b82f6; color: #1d4ed8; }
       .cd-ms-posdot { width: 5px; height: 5px; border-radius: 50%; background: #10b981; display: inline-block; flex-shrink: 0; }
       .cd-ms-tab.is-active .cd-ms-posdot { background: #fde047; }
-      .cd-mob-status { flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: inherit; font-size: 11px; opacity: .82; text-align: center; cursor: pointer; padding: 4px 2px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cd-mob-tf { flex: 0 0 auto; min-height: 34px; padding: 0 6.5px; border-radius: 8px; border: 1px solid rgba(59,130,246,.42); background: rgba(59,130,246,.14); color: #93c5fd; font-size: 11.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 2.5px; white-space: nowrap; line-height: 1; transition: background 120ms, border-color 120ms, color 120ms; }
+      .cd-mob-tf:active { transform: scale(.96); }
+      .cd-mob-tf .cd-mob-tf-ico { font-style: normal; font-size: 10px; opacity: .78; }
+      .cd-mob-tf.is-aux { border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.16); color: #fbbf24; }
+      .cd-mob-tf.is-loading { opacity: .68; cursor: wait; }
+      .cd-mob-tf.is-loading .cd-mob-tf-ico { animation: cdPulse .7s ease-in-out infinite; }
+      html[data-theme="light"] .cd-mob-tf { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+      html[data-theme="light"] .cd-mob-tf.is-aux { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+      .cd-mob-status { flex: 1 1 0; min-width: 0; border: 0; background: transparent; color: inherit; font-size: 11px; opacity: .82; text-align: center; cursor: pointer; padding: 4px 1px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .cd-ms-cnt { color: #60a5fa; }
-      .cd-mob-acts { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-      .cd-mob-ico { min-width: 36px; min-height: 36px; padding: 0; border-radius: 8px; border: 1px solid var(--border, #283246); background: rgba(148,163,184,.09); color: inherit; font-size: 15px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-      #cdMobMultiBtn { min-width: 38px; padding: 0 6px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+      .cd-mob-acts { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+      .cd-mob-ico { min-width: 33px; min-height: 34px; padding: 0; border-radius: 8px; border: 1px solid var(--border, #283246); background: rgba(148,163,184,.09); color: inherit; font-size: 15px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+      #cdMobMultiBtn { min-width: 34px; padding: 0 5px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
       .cd-mob-ico.is-active { background: rgba(59,130,246,.22); border-color: #3b82f6; color: #60a5fa; }
       html[data-theme="light"] .cd-mob-ico.is-active { background: #dbeafe; border-color: #3b82f6; color: #1d4ed8; }
       /* 纯图单图模式：零冗余边距、零冗余标题栏、空闲隐藏 OHLC 浮层 */
@@ -5687,6 +5726,9 @@
       .cd-mt-btn.is-rev-again { flex: 1.4 1 0; }
       .cd-mt-btn:disabled { opacity: .42; cursor: not-allowed; }
       @media (max-width: 389px) {
+        #cryptoDrillModal.is-compact .cd-mob-bar { gap: 4px; }
+        .cd-ms-tab { padding: 3px 5px; font-size: 11px; }
+        .cd-mob-tf { padding: 0 6px; font-size: 11px; }
         #cryptoDrillModal.is-compact .cd-mob-thumb { gap: 4px; }
         .cd-mt-btn { font-size: 12px; padding: 0 6px; }
         .cd-mt-btn.is-sym { min-width: 58px; padding: 0 6px; gap: 3px; }
@@ -5726,6 +5768,7 @@
       #cryptoDrillModal.is-compact.is-landscape .cd-top { padding: calc(2px + var(--cd-sat)) calc(8px + var(--cd-sar)) 2px calc(8px + var(--cd-sal)); }
       #cryptoDrillModal.is-compact.is-landscape .cd-mob-bar { min-height: 32px; }
       #cryptoDrillModal.is-compact.is-landscape .cd-mob-ico { min-width: 32px; min-height: 30px; font-size: 14px; }
+      #cryptoDrillModal.is-compact.is-landscape .cd-mob-tf { min-height: 28px; padding: 0 7px; font-size: 11px; }
       #cryptoDrillModal.is-compact.is-landscape .cd-ms-tab { min-height: 26px; padding: 2px 7px; }
       #cryptoDrillModal.is-compact.is-landscape .cd-stage { padding-left: calc(4px + var(--cd-sal)); padding-right: calc(4px + var(--cd-sar)); }
       #cryptoDrillModal.is-compact.is-landscape.is-single .cd-stage { padding-left: var(--cd-sal); padding-right: var(--cd-sar); }
@@ -5852,7 +5895,8 @@
 
         <div class="cd-mob-bar" id="cdMobBar" hidden>
           <div class="cd-mob-syms" id="cdMobSyms"></div>
-          <button type="button" class="cd-mob-status tnum" id="cdMobStatus" title="查看持仓或打开设置">1H·T+0/200</button>
+          <button type="button" class="cd-mob-tf tnum" id="cdMobTfBtn" title="点击快捷切换 K 线级别 (15m / 1H / 4H)" aria-label="快捷切换 K 线级别"><span class="cd-mob-tf-lbl">1H</span><i class="cd-mob-tf-ico" aria-hidden="true">⇄</i></button>
+          <button type="button" class="cd-mob-status tnum" id="cdMobStatus" title="查看持仓或打开设置">T+0/200</button>
           <div class="cd-mob-acts">
             <button type="button" class="cd-mob-ico" id="cdMobMultiBtn" title="切换双图同屏对比" aria-label="切换单图、双图或三图">1图</button>
             <button type="button" class="cd-mob-ico" id="cdMobCfgBtn" title="复盘设置与出题" aria-label="复盘设置">⚙</button>
@@ -6078,6 +6122,13 @@
       const b = e.target.closest('[data-mob-sym]');
       if (!b) return;
       setFocusSym(b.dataset.mobSym);
+    });
+    document.getElementById('cdMobTfBtn')?.addEventListener('click', () => {
+      const order = ['15m', '1H', '4H'].filter(t => C().TF_LIST.includes(t));
+      if (!order.length) return;
+      const curIdx = order.indexOf(ST.tf);
+      const nextTf = order[(curIdx + 1) % order.length];
+      switchDrillTimeframe(nextTf);
     });
     document.getElementById('cdMobStatus')?.addEventListener('click', () => {
       const hasActivity = (ST.portfolio?.positions?.length || 0) > 0 || (ST.portfolio?.closedTrades?.length || 0) > 0;
@@ -6392,8 +6443,17 @@
           focusTradeWindowOnChart(tl);
         }
       },
+      focusSpot: spot => {
+        if (!spot || !Number.isFinite(Number(spot.ts))) return;
+        const sym = spot.sym && ST.symbols.includes(spot.sym) ? spot.sym : ST.focusSym;
+        if (sym && ST.focusSym !== sym) setFocusSym(sym);
+        const hadBlind = ST.auditBlindSec != null;
+        ST.auditBlindSec = null;
+        if (hadBlind) renderFrame({ fitMode: 'none' });
+        focusTradeWindowOnChart({ sym, entryTs: Number(spot.ts), exitTs: Number(spot.ts) });
+      },
       refreshVisuals: vis => {
-        ST.auditVisual = vis || { focusedPosKey: null, activeStepKey: null, visibleEndSec: null };
+        ST.auditVisual = vis || { focusedPosKey: null, focusedSpotId: null, activeStepKey: null, visibleEndSec: null };
         refreshTradeVisuals();
       },
       onSessionUpdated: updated => {

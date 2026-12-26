@@ -253,3 +253,45 @@ test('PracticeSyncCore: 4-module lossless merge (qbank_cases, qbank_state, trade
   assert.equal(legacyRes.qbankMerged, null);
   assert.equal(legacyRes.traderMerged, null);
 });
+
+test('HoldingCore.fromSessions: harvests session.missedSpots with deterministic dedupe IDs & spotKind', () => {
+  const baseTs = 1760000000;
+  const bars = [];
+  for (let i = 0; i < 40; i++) {
+    const p = 60000 + i * 100;
+    bars.push([baseTs + i * 3600, p, p + 80, p - 60, p + 40, 100]);
+  }
+  const ses = {
+    id: 7788,
+    cond: '完成',
+    mode: 'crypto_intraday',
+    sym: 'BTC',
+    tf: '1H',
+    trades: [],
+    missedSpots: [
+      { id: 'ms-abc1', sym: 'BTC', tf: '1H', ts: bars[20][0], price: bars[20][4], kind: 'missed', side: '多', note: '二买缩量回踩犹豫漏单' },
+      { id: 'ms-xyz2', sym: 'ETH', tf: '1H', ts: bars[25][0], price: 3250, kind: 'good_skip', side: '空', note: '前高插针成功忍手' },
+    ],
+    research: { barsBySym: { BTC: bars } },
+  };
+  const harvested = HoldingCore.fromSessions([ses]);
+  assert.equal(harvested.length, 2);
+
+  const miss = harvested.find(c => c.id === 'pr-spot-7788-ms-abc1');
+  assert.ok(miss, 'missed spot uses deterministic pr-spot-{sessionId}-{spotId} id');
+  assert.equal(miss.replaySpot, true);
+  assert.equal(miss.spotKind, 'missed');
+  assert.equal(miss.dir, 1);
+  assert.equal(miss.barsStatus, 'ready');
+  assert.ok(miss.bars.length >= 20);
+  assert.match(miss.note, /^\[踏空漏单\]/);
+
+  const skip = harvested.find(c => c.id === 'pr-spot-7788-ms-xyz2');
+  assert.ok(skip, 'good_skip without cached bars falls back cleanly to allowNoBars');
+  assert.equal(skip.replaySpot, true);
+  assert.equal(skip.spotKind, 'good_skip');
+  assert.equal(skip.dir, -1);
+  assert.equal(skip.barsStatus, 'none');
+  assert.match(skip.note, /^\[精彩忍手\]/);
+});
+
