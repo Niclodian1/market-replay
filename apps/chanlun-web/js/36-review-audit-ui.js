@@ -56,6 +56,9 @@
     dockWidth: null,      // custom width px or null
     wideMode: false,
     mobExpanded: false,
+    mobSumTab: 0,         // mobile summary 3-tab wizard: 0=定性, 1=题库, 2=教训
+    mobSpotTab: 0,        // mobile spot form 3-tab wizard: 0=类型, 1=场景, 2=备注
+    lastIsMob: false,
     dragging: false,
     resizing: false,
     rootEl: null,
@@ -701,6 +704,27 @@
       el.addEventListener('input', onDockInput);
       el.addEventListener('pointerdown', onDockPointerDown);
       el.addEventListener('dblclick', onDockDblClick);
+      let swY0 = null, swX0 = null;
+      el.addEventListener('touchstart', e => {
+        if (!isMobile() || ST.collapsed || e.touches?.length !== 1) return;
+        const t = e.target;
+        if (!t?.closest?.('.ra-mob-handle, .ra-dock-head') || t.closest('button, input, select, textarea')) return;
+        swY0 = e.touches[0].clientY;
+        swX0 = e.touches[0].clientX;
+      }, { passive: true });
+      el.addEventListener('touchmove', e => {
+        if (swY0 == null || e.touches?.length !== 1) return;
+        const dy = e.touches[0].clientY - swY0;
+        const dx = Math.abs(e.touches[0].clientX - swX0);
+        if (dy > 44 && dy > dx * 1.25) {
+          swY0 = null;
+          clearAutoNextTimer();
+          ST.collapsed = true;
+          renderDock();
+        }
+      }, { passive: true });
+      el.addEventListener('touchend', () => { swY0 = null; }, { passive: true });
+      el.addEventListener('touchcancel', () => { swY0 = null; }, { passive: true });
     }
     return el;
   }
@@ -802,6 +826,7 @@
       showSpotPickBanner(false);
       if (!picked || !Number.isFinite(picked.ts)) return;
       ST.viewMode = 'spots';
+      ST.mobSpotTab = 0;
       ST.spotDraft = {
         editId: null,
         sym: picked.sym || ST.session?.symbols?.[0] || ST.session?.sym || 'BTC',
@@ -869,7 +894,7 @@
         <div class="ra-qb-row">
           <span class="ra-rr-k">题库分级<small>纯手动</small></span>
           <div class="ra-qb-pri-group">
-            <button type="button" class="ra-chip tone-amber${pri === 'core' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="core" title="手动标为必刷精选（再次点击取消）">⭐ 必刷精选</button>
+            <button type="button" class="ra-chip tone-amber${pri === 'core' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="core" title="手动标为必刷精选（再次点击取消）">★ 必刷精选</button>
             <button type="button" class="ra-chip tone-rose${pri === 'mistake' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="mistake" title="手动标为错题警示（再次点击取消）">⚑ 错题警示</button>
           </div>
         </div>
@@ -890,7 +915,73 @@
     if (!d) return '';
     const isMiss = d.kind !== 'good_skip';
     const isEdit = !!d.editId;
+    const isMob = isMobile();
     const alreadyInQb = isEdit && isSpotImportedToQBank(ST.session, { id: d.editId, ts: d.ts, importedToQBank: d.importedToQBank, importedCaseId: d.importedCaseId });
+    if (isMob) {
+      const tab = Math.max(0, Math.min(2, Number(ST.mobSpotTab) || 0));
+      const sceneCnt = (d.qbPriority ? 1 : 0) + (Array.isArray(d.sceneTags) ? d.sceneTags.length : 0);
+      const hasNote = !!String(d.note || '').trim();
+      const tabsHtml = `
+        <div class="ra-mob-tabs" role="tablist" aria-label="补标步骤">
+          <button type="button" role="tab" aria-selected="${tab === 0}" class="ra-mob-tab${tab === 0 ? ' is-active' : ''} has-val" data-ra-spottab="0">
+            <span class="ra-mt-num">1</span><span>类型</span><em class="ra-mt-cnt">${isMiss ? '漏' : '忍'}</em>
+          </button>
+          <button type="button" role="tab" aria-selected="${tab === 1}" class="ra-mob-tab${tab === 1 ? ' is-active' : ''}${sceneCnt > 0 ? ' has-val' : ''}" data-ra-spottab="1">
+            <span class="ra-mt-num">2</span><span>场景</span>${sceneCnt > 0 ? `<em class="ra-mt-cnt tnum">${sceneCnt}</em>` : ''}
+          </button>
+          <button type="button" role="tab" aria-selected="${tab === 2}" class="ra-mob-tab${tab === 2 ? ' is-active' : ''}${hasNote ? ' has-val' : ''}" data-ra-spottab="2">
+            <span class="ra-mt-num">3</span><span>备注</span>${hasNote ? '<em class="ra-mt-cnt">✓</em>' : ''}
+          </button>
+        </div>`;
+      const mobFootHtml = tab < 2
+        ? `<div class="ra-sc-acts is-mob-foot">
+            ${tab === 0
+              ? `<button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-cancel">取消</button>`
+              : `<button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-prev">← 上一页</button>`}
+            <button type="button" class="ra-foot-btn is-next ra-mob-pri-btn" data-ra-dock="spot-next">${tab === 0 ? '下一页 · 场景 →' : '下一页 · 备注 →'}</button>
+          </div>`
+        : `<div class="ra-sc-acts is-mob-foot">
+            <button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-prev">← 上一页</button>
+            <button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-save">仅标图上</button>
+            <button type="button" class="ra-foot-btn is-qbank ra-mob-pri-btn" data-ra-dock="spot-save-qbank">${alreadyInQb ? '同步题库' : '保存并入题库'}</button>
+          </div>`;
+      return `
+        <div class="ra-spot-card is-mob-wizard">
+          <div class="ra-sc-head">
+            <b>${isEdit ? '✎ ' : ''}${isMiss ? '★ 踏空漏单' : '🛡 精彩忍手'}</b>
+            <span class="ra-sc-meta tnum">${esc(d.sym)} ${esc(d.tf)} @ <b>${fmtPx(d.price)}</b></span>
+            <button type="button" class="ra-ico-btn" data-ra-dock="spot-cancel" title="取消">✕</button>
+          </div>
+          ${tabsHtml}
+          <div class="ra-mob-pane" data-ra-spotpane="0"${tab === 0 ? '' : ' hidden'}>
+            <div class="ra-spot-kind-grid">
+              <button type="button" class="ra-sk-card is-miss${isMiss ? ' is-on' : ''}" data-ra-dock="spot-kind" data-val="missed">
+                <div class="ra-sk-top"><b>★ 踏空漏单</b>${isMiss ? '<span class="ra-v-picked">✓</span>' : ''}</div>
+                <span class="ra-sk-sub">符合系统标准但没下手</span>
+              </button>
+              <button type="button" class="ra-sk-card is-skip${!isMiss ? ' is-on' : ''}" data-ra-dock="spot-kind" data-val="good_skip">
+                <div class="ra-sk-top"><b>🛡 精彩忍手</b>${!isMiss ? '<span class="ra-v-picked">✓</span>' : ''}</div>
+                <span class="ra-sk-sub">识破陷阱或杂乱行情成功避坑</span>
+              </button>
+            </div>
+            <div class="ra-spot-side-row">
+              <span class="ra-rr-k">预判方向</span>
+              <div class="seg ra-mob-seg">
+                <button type="button" class="${d.side !== '空' ? 'active' : ''}" data-ra-dock="spot-side" data-val="多">看多</button>
+                <button type="button" class="${d.side === '空' ? 'active' : ''}" data-ra-dock="spot-side" data-val="空">看空</button>
+              </div>
+            </div>
+          </div>
+          <div class="ra-mob-pane" data-ra-spotpane="1"${tab === 1 ? '' : ' hidden'}>
+            ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot')}
+          </div>
+          <div class="ra-mob-pane" data-ra-spotpane="2"${tab === 2 ? '' : ' hidden'}>
+            <span class="ra-rr-k">复盘备注（可选）</span>
+            <textarea class="ra-inp ra-spot-note" rows="3" maxlength="160" placeholder="${isMiss ? '为什么当时没敢下手？（例：二买缩量回踩犹豫了）' : '为什么成功忍住了？（例：前高长上影假突破，等待未追）'}">${esc(d.note)}</textarea>
+          </div>
+          ${mobFootHtml}
+        </div>`;
+    }
     return `
       <div class="ra-spot-card">
         <div class="ra-sc-head">
@@ -944,6 +1035,9 @@
       </div>`;
 
     const draftHtml = ST.spotDraft ? renderSpotFormHtml() : '';
+    if (isMobile() && ST.spotDraft) {
+      return draftHtml;
+    }
 
     if (!allSpots.length && !ST.spotDraft) {
       return `
@@ -974,7 +1068,7 @@
           </div>
           ${(pri || scenes.length || sp.note) ? `
             <div class="ra-si-mid">
-              ${pri === 'core' ? '<span class="ra-si-pill is-core">⭐ 必刷精选</span>' : (pri === 'mistake' ? '<span class="ra-si-pill is-mistake">⚑ 错题警示</span>' : '')}
+              ${pri === 'core' ? '<span class="ra-si-pill is-core">★ 必刷精选</span>' : (pri === 'mistake' ? '<span class="ra-si-pill is-mistake">⚑ 错题警示</span>' : '')}
               ${scenes.map(t => {
                 const m = resolveSceneMeta(t);
                 return `<span class="ra-si-pill tone-${esc(m.tone || 'blue')}">${esc(m.icon)} ${esc(m.label)}</span>`;
@@ -1045,6 +1139,9 @@
     const step = curStep();
     const audit = tl ? ensureAuditFor(tl.posKey) : null;
     const isMob = isMobile();
+    el.classList.toggle('is-mobile', isMob);
+    el.classList.toggle('is-collapsed', ST.collapsed);
+    el.classList.toggle('is-mob-exp', isMob && ST.mobExpanded);
     const missedList = Array.isArray(ST.session?.missedSpots) ? ST.session.missedSpots : [];
     const inSpots = ST.viewMode === 'spots' || !tl || !step;
     const isWide = !isMob && effectiveDockWidth() >= WIDE_W - 20;
@@ -1053,14 +1150,15 @@
     if (ST.collapsed) {
       const doneCnt = ST.timelines.filter(t => ST.session?.tradeAudits?.[t.posKey]?.completed || ST.session?.tradeAudits?.[t.posKey]?.entry?.verdict).length;
       const stepTxt = inSpots
-        ? `漏单管理 (${missedList.length})`
+        ? `漏单 (${missedList.length})`
         : (tl && step ? `#${tl.posNum} ${tl.sym} · ${step.shortLabel}` : '漏单补标');
+      const expandLbl = isMob ? (inSpots || ST.spotDraft ? '继续补标 ▴' : '继续重审 ▴') : '展开 ▴';
       el.innerHTML = `
         <div class="ra-pill-bar" data-ra-drag>
           <span class="ra-pill-mode">${inSpots ? '★' : (ST.peekFull || step?.kind === 'summary' ? ico('eye') : ico('lock'))}</span>
-          <b class="ra-pill-title">${inSpots ? '漏单管理' : '逐笔重审'} ${esc(stepTxt)}</b>
-          ${ST.timelines.length ? `<span class="ra-pill-prog tnum">${doneCnt}/${ST.timelines.length}</span>` : ''}
-          <button type="button" class="ra-mini-btn is-pri" data-ra-dock="expand">展开 ▴</button>
+          <b class="ra-pill-title">${isMob ? '看K线中 · ' : (inSpots ? '漏单管理 ' : '逐笔重审 ')}${esc(stepTxt)}</b>
+          ${!isMob && ST.timelines.length ? `<span class="ra-pill-prog tnum">${doneCnt}/${ST.timelines.length}</span>` : ''}
+          <button type="button" class="ra-mini-btn is-pri" data-ra-dock="expand">${expandLbl}</button>
           <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出重审并恢复全貌">✕</button>
         </div>`;
       el.hidden = false;
@@ -1088,23 +1186,26 @@
     </button>`;
 
     const sizeToggleBtn = isMob
-      ? `<button type="button" class="ra-ico-btn${ST.mobExpanded ? ' is-on' : ''}" data-ra-dock="toggle-mob-exp" title="${ST.mobExpanded ? '收起至标准高度' : '展开更高视图'}">${ST.mobExpanded ? '▾' : '▴'}</button>`
+      ? ''
       : `<button type="button" class="ra-ico-btn${isWide ? ' is-on' : ''}" data-ra-dock="toggle-wide" title="${isWide ? '切换标准宽度 560px (W)' : '切换宽屏视图 680px (W)'}">${isWide ? '⤡' : '⤢'}</button>`;
+    const collapseBtnHtml = isMob
+      ? `<button type="button" class="ra-mini-btn is-peek" data-ra-dock="collapse" title="收起卡片查看 K 线走势">${ico('eye')} 看K线</button>`
+      : `<button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>`;
 
     // 模式 A：漏单与忍手管理工作台
     if (inSpots) {
       el.innerHTML = `
         <div class="ra-dock-card mode-spots">
-          ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点击切换高度"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
+          ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点按切换高度 · 下滑收起看 K 线"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
           <div class="ra-dock-head" data-ra-drag>
             <div class="ra-dh-left">
               ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
-              <span class="ra-mode-pill is-spots">★ 漏单管理</span>
-              <b class="ra-dh-title">漏单与忍手 <span class="ra-dh-sub tnum">(${missedList.length})</span></b>
+              <span class="ra-mode-pill is-spots">${isMob ? '★ 漏单' : '★ 漏单管理'}</span>
+              <b class="ra-dh-title">${isMob ? '' : '漏单与忍手 '}<span class="ra-dh-sub tnum">(${missedList.length})</span></b>
             </div>
             <div class="ra-dh-right">
               ${sizeToggleBtn}
-              <button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>
+              ${collapseBtnHtml}
               <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出复盘并恢复全貌 (Esc)">✕</button>
             </div>
           </div>
@@ -1135,6 +1236,10 @@
     const progPct = tl.steps.length ? Math.round(((ST.stepIdx + 1) / tl.steps.length) * 100) : 100;
 
     let mainBodyHtml = '';
+    let mobSumTabsHtml = '';
+    const isMobSummary = isMob && step.kind === 'summary' && !ST.spotDraft;
+    const sumTab = isMobSummary ? Math.max(0, Math.min(2, Number(ST.mobSumTab) || 0)) : 0;
+
     if (ST.spotDraft) {
       mainBodyHtml = renderSpotFormHtml();
     } else if (step.kind !== 'summary') {
@@ -1214,21 +1319,7 @@
       const recQ = diag.recommendedQuadrant;
       const entryTags = tl.entryTags || [];
       const exitTags = tl.exitTags || [];
-      mainBodyHtml = `
-        ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
-        <div class="ra-diff-strip">
-          <span class="ra-df-k">重审链路</span>
-          ${diag.badges.length
-            ? diag.badges.map(b => `<span class="ra-df-pill st-${b.status}"><em>${esc(b.stage)}</em> ${esc(b.text)}</span>`).join('<span class="ra-df-arr">→</span>')
-            : '<span class="ra-df-empty">尚未逐点打分（点上方「1买点」进入盲视重审）</span>'}
-        </div>
-        <div class="ra-kpi-grid tnum">
-          <div class="ra-kpi"><span>最终收益</span><b class="${tl.pnlU >= 0 ? 'is-up' : 'is-dn'}">${tl.rFinal != null ? fmtR(tl.rFinal) : fmtU(tl.pnlU)}</b><small>${fmtU(tl.pnlU)}</small></div>
-          <div class="ra-kpi"><span>峰值 MFE</span><b class="is-up">${tl.mfeR != null ? fmtR(tl.mfeR) : '—'}</b><small>${tl.holdBars ? `${tl.holdBars} 根` : ''}</small></div>
-          <div class="ra-kpi"><span>最大浮亏</span><b class="is-dn">${tl.maeR != null ? `-${tl.maeR.toFixed(2)}R` : '—'}</b><small>${tl.adds ? `加仓 ${tl.adds}次` : '单仓'}</small></div>
-          <div class="ra-kpi"><span>浮盈回吐</span><b class="${(tl.givebackPct ?? 0) >= 40 ? 'is-warn' : ''}">${tl.givebackPct != null ? `${tl.givebackPct}%` : '—'}</b><small>${tl.adds ? `加仓 ${fmtU(tl.addGain)}` : ''}</small></div>
-          <div class="ra-kpi"><span>离场延伸</span><b class="${(tl.postFavR ?? 0) >= 1.5 ? 'is-warn' : ''}">${tl.postFavR != null ? `+${tl.postFavR.toFixed(1)}R` : '—'}</b><small>${tl.postBars ? `后${tl.postBars}根` : ''}</small></div>
-        </div>
+      const quadHtml = `
         <div class="ra-quad-row">
           <span class="ra-rr-k">四象限</span>
           <div class="ra-quad-grid">
@@ -1241,8 +1332,24 @@
               </button>`;
             }).join('')}
           </div>
-        </div>
-        ${renderDecisionTagPickerHtml(audit.qbPriority || '', audit.sceneTags || [], 'qb')}
+        </div>`;
+      const kpiHtml = `
+        <div class="ra-kpi-grid tnum">
+          <div class="ra-kpi"><span>最终收益</span><b class="${tl.pnlU >= 0 ? 'is-up' : 'is-dn'}">${tl.rFinal != null ? fmtR(tl.rFinal) : fmtU(tl.pnlU)}</b><small>${fmtU(tl.pnlU)}</small></div>
+          <div class="ra-kpi"><span>峰值 MFE</span><b class="is-up">${tl.mfeR != null ? fmtR(tl.mfeR) : '—'}</b><small>${tl.holdBars ? `${tl.holdBars} 根` : ''}</small></div>
+          <div class="ra-kpi"><span>最大浮亏</span><b class="is-dn">${tl.maeR != null ? `-${tl.maeR.toFixed(2)}R` : '—'}</b><small>${tl.adds ? `加仓 ${tl.adds}次` : '单仓'}</small></div>
+          <div class="ra-kpi"><span>浮盈回吐</span><b class="${(tl.givebackPct ?? 0) >= 40 ? 'is-warn' : ''}">${tl.givebackPct != null ? `${tl.givebackPct}%` : '—'}</b><small>${tl.adds ? `加仓 ${fmtU(tl.addGain)}` : ''}</small></div>
+          <div class="ra-kpi"><span>离场延伸</span><b class="${(tl.postFavR ?? 0) >= 1.5 ? 'is-warn' : ''}">${tl.postFavR != null ? `+${tl.postFavR.toFixed(1)}R` : '—'}</b><small>${tl.postBars ? `后${tl.postBars}根` : ''}</small></div>
+        </div>`;
+      const diffHtml = `
+        <div class="ra-diff-strip">
+          <span class="ra-df-k">重审链路</span>
+          ${diag.badges.length
+            ? diag.badges.map(b => `<span class="ra-df-pill st-${b.status}"><em>${esc(b.stage)}</em> ${esc(b.text)}</span>`).join('<span class="ra-df-arr">→</span>')
+            : '<span class="ra-df-empty">尚未逐点打分（点上方「1买点」进入盲视重审）</span>'}
+        </div>`;
+      const qbPickerHtml = renderDecisionTagPickerHtml(audit.qbPriority || '', audit.sceneTags || [], 'qb');
+      const tagsInlineHtml = `
         <div class="ra-tags-inline">
           <div class="ra-ti-list">
             <span class="ra-rr-k">开平标签</span>
@@ -1251,10 +1358,52 @@
             ${(!entryTags.length && !exitTags.length) ? '<span class="ra-df-empty">暂无标签</span>' : ''}
           </div>
           <button type="button" class="ra-mini-btn" data-ra-dock="retag-trade">${ico('tag')} 修改标签</button>
-        </div>
-        <div class="ra-step-note-row">
-          <input type="text" class="ra-inp ra-lesson-inp" maxlength="200" value="${esc(audit.lesson || '')}" placeholder="教训总结（入库即作参考答案）">
         </div>`;
+
+      if (isMobSummary) {
+        const qbCnt = (audit.qbPriority ? 1 : 0) + (Array.isArray(audit.sceneTags) ? audit.sceneTags.length : 0);
+        const lessonCnt = (entryTags.length + exitTags.length) + (String(audit.lesson || '').trim() ? 1 : 0);
+        mobSumTabsHtml = `
+          <div class="ra-mob-tabs is-pinned" role="tablist" aria-label="全貌体检步骤">
+            <button type="button" role="tab" aria-selected="${sumTab === 0}" class="ra-mob-tab${sumTab === 0 ? ' is-active' : ''}${activeQ ? ' has-val' : ''}" data-ra-sumtab="0">
+              <span class="ra-mt-num">1</span><span>定性</span>${activeQ ? '<em class="ra-mt-cnt">✓</em>' : ''}
+            </button>
+            <button type="button" role="tab" aria-selected="${sumTab === 1}" class="ra-mob-tab${sumTab === 1 ? ' is-active' : ''}${qbCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="1">
+              <span class="ra-mt-num">2</span><span>题库</span>${qbCnt > 0 ? `<em class="ra-mt-cnt tnum">${qbCnt}</em>` : ''}
+            </button>
+            <button type="button" role="tab" aria-selected="${sumTab === 2}" class="ra-mob-tab${sumTab === 2 ? ' is-active' : ''}${lessonCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="2">
+              <span class="ra-mt-num">3</span><span>教训</span>${lessonCnt > 0 ? `<em class="ra-mt-cnt tnum">${lessonCnt}</em>` : ''}
+            </button>
+          </div>`;
+        mainBodyHtml = `
+          <div class="ra-mob-pane" data-ra-sumpane="0"${sumTab === 0 ? '' : ' hidden'}>
+            ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
+            ${quadHtml}
+            ${kpiHtml}
+            ${diffHtml}
+          </div>
+          <div class="ra-mob-pane" data-ra-sumpane="1"${sumTab === 1 ? '' : ' hidden'}>
+            ${qbPickerHtml}
+          </div>
+          <div class="ra-mob-pane" data-ra-sumpane="2"${sumTab === 2 ? '' : ' hidden'}>
+            ${tagsInlineHtml}
+            <div class="ra-step-note-row is-col">
+              <span class="ra-rr-k">教训总结（入库即作参考答案）</span>
+              <textarea class="ra-inp ra-lesson-inp" rows="3" maxlength="200" placeholder="写下下次遇到同形态时的执行铁律...">${esc(audit.lesson || '')}</textarea>
+            </div>
+          </div>`;
+      } else {
+        mainBodyHtml = `
+          ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
+          ${diffHtml}
+          ${kpiHtml}
+          ${quadHtml}
+          ${qbPickerHtml}
+          ${tagsInlineHtml}
+          <div class="ra-step-note-row">
+            <input type="text" class="ra-inp ra-lesson-inp" maxlength="200" value="${esc(audit.lesson || '')}" placeholder="教训总结（入库即作参考答案）">
+          </div>`;
+      }
     }
 
     const isLastStep = ST.stepIdx >= tl.steps.length - 1;
@@ -1268,20 +1417,49 @@
       ? '未来K线已严格遮蔽 · 可直接切顶部 15m / 1H / 4H 核对大周期'
       : '未来K线已严格遮蔽';
 
+    let footBtnsHtml = '';
+    if (isMobSummary) {
+      if (sumTab === 0) {
+        footBtnsHtml = `
+          <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
+          <button type="button" class="ra-foot-btn is-next" data-ra-dock="sum-next">下一页 · 题库 →</button>`;
+      } else if (sumTab === 1) {
+        footBtnsHtml = `
+          <button type="button" class="ra-foot-btn" data-ra-dock="sum-prev">← 上一页</button>
+          <button type="button" class="ra-foot-btn is-next" data-ra-dock="sum-next">下一页 · 教训 →</button>`;
+      } else {
+        footBtnsHtml = `
+          <button type="button" class="ra-foot-btn" data-ra-dock="sum-prev">← 上一页</button>
+          ${audit.importedToQBank
+            ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入题库 ↗</button>`
+            : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入题库</button>`}
+          <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(!isLastPos ? `下一笔 →` : '✓ 完成')}</button>`;
+      }
+    } else {
+      footBtnsHtml = `
+        <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
+        ${step.kind === 'summary'
+          ? (audit.importedToQBank
+              ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入决策题库 ↗</button>`
+              : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入决策题库</button>`)
+          : `<button type="button" class="ra-mini-btn ra-autonext-btn${ST.autoNext ? ' is-on' : ''}" data-ra-dock="toggle-autonext" title="评分后自动跳至下一步">自动步进${ST.autoNext ? ' ✓' : ''}</button>`}
+        <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>`;
+    }
+
     el.innerHTML = `
-      <div class="ra-dock-card ${isBlind ? 'mode-blind' : 'mode-full'}">
-        ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点击切换高度"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
+      <div class="ra-dock-card ${isBlind ? 'mode-blind' : 'mode-full'}${isMobSummary ? ' is-mob-wizard' : ''}">
+        ${isMob ? '<div class="ra-mob-handle" data-ra-dock="toggle-mob-exp" title="点按切换高度 · 下滑收起看 K 线"><span></span></div>' : '<div class="ra-resize-edge" data-ra-resize="w" title="拖动左边缘自由调整卡片宽度"></div>'}
         <div class="ra-dock-head" data-ra-drag>
           <div class="ra-dh-left">
             ${isMob ? '' : '<span class="ra-grip" title="拖动悬浮窗 · 双击复位大小和位置">⋮⋮</span>'}
-            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}" title="${isBlind ? blindTip : '完整走势体检'}">${isBlind ? `${ico('lock')} 盲视重审` : `${ico('eye')} 全貌体检`}</span>
-            <b class="ra-dh-title">${esc(tl.sym)} #${tl.posNum} <span class="${isLong ? 'is-up' : 'is-dn'}">${tl.side}单</span></b>
+            <span class="ra-mode-pill ${isBlind ? 'is-blind' : 'is-full'}" title="${isBlind ? blindTip : '完整走势体检'}">${isBlind ? `${ico('lock')} ${isMob ? '盲视' : '盲视重审'}` : `${ico('eye')} ${isMob ? '全貌' : '全貌体检'}`}</span>
+            <b class="ra-dh-title">${esc(tl.sym)} #${tl.posNum} <span class="${isLong ? 'is-up' : 'is-dn'}">${tl.side}${isMob ? '' : '单'}</span></b>
           </div>
           <div class="ra-dh-right">
             ${step.kind !== 'summary' ? `<button type="button" class="ra-mini-btn${ST.peekFull ? ' is-on' : ''}" data-ra-dock="toggle-peek" title="临时切换全貌对照 (E)">${ST.peekFull ? `${ico('lock')} 遮蔽` : `${ico('eye')} 偷看`}</button>` : ''}
-            <button type="button" class="ra-mini-btn${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标漏单/忍手 (M)">+ 补标</button>
+            ${(!isMob || step.kind === 'summary') ? `<button type="button" class="ra-mini-btn${ST.spotPickActive ? ' is-on' : ''}" data-ra-dock="pick-spot" title="点击图上任意K线补标漏单/忍手 (M)">+ 补标</button>` : ''}
             ${sizeToggleBtn}
-            <button type="button" class="ra-ico-btn" data-ra-dock="collapse" title="收起为胶囊">−</button>
+            ${collapseBtnHtml}
             <button type="button" class="ra-ico-btn" data-ra-dock="close" title="退出复盘并恢复全貌 (Esc)">✕</button>
           </div>
         </div>
@@ -1291,17 +1469,12 @@
           <span class="ra-step-prog tnum">${ST.stepIdx + 1}/${tl.steps.length}</span>
         </div>
         <div class="ra-prog-track"><div class="ra-prog-fill ${isBlind ? 'is-blind' : 'is-full'}" style="width:${progPct}%"></div></div>
+        ${mobSumTabsHtml}
         <div class="ra-dock-body">${mainBodyHtml}</div>
         ${!ST.spotDraft ? `
           <div class="ra-dock-foot-wrap">
-            <div class="ra-dock-foot">
-              <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
-              ${step.kind === 'summary'
-                ? (audit.importedToQBank
-                    ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入决策题库 ↗</button>`
-                    : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入决策题库</button>`)
-                : `<button type="button" class="ra-mini-btn ra-autonext-btn${ST.autoNext ? ' is-on' : ''}" data-ra-dock="toggle-autonext" title="评分后自动跳至下一步">自动步进${ST.autoNext ? ' ✓' : ''}</button>`}
-              <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>
+            <div class="ra-dock-foot${isMobSummary ? ' is-mob-foot' : ''}">
+              ${footBtnsHtml}
             </div>
             ${kbdHintHtml}
           </div>` : ''}
@@ -1318,6 +1491,7 @@
     ST.viewMode = 'trade';
     ST.peekFull = false;
     ST.spotDraft = null;
+    ST.mobSumTab = 0;
     if (delta > 0) {
       if (ST.stepIdx < tl.steps.length - 1) {
         ST.stepIdx++;
@@ -1551,6 +1725,7 @@
         ST.deletingSpotId = null;
         ST.posIdx = idx;
         ST.stepIdx = 0;
+        ST.mobSumTab = 0;
         ST.peekFull = false;
         ST.spotDraft = null;
         syncChartToCurrentStep();
@@ -1567,10 +1742,33 @@
         clearAutoNextTimer();
         ST.viewMode = 'trade';
         ST.stepIdx = idx;
+        ST.mobSumTab = 0;
         ST.peekFull = false;
         ST.spotDraft = null;
         syncChartToCurrentStep();
         renderDock();
+      }
+      return;
+    }
+
+    const sumTabBtn = e.target.closest('[data-ra-sumtab]');
+    if (sumTabBtn) {
+      const idx = Number(sumTabBtn.dataset.raSumtab);
+      if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+        ST.mobSumTab = idx;
+        renderDock();
+        ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
+      }
+      return;
+    }
+
+    const spotTabBtn = e.target.closest('[data-ra-spottab]');
+    if (spotTabBtn) {
+      const idx = Number(spotTabBtn.dataset.raSpottab);
+      if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+        ST.mobSpotTab = idx;
+        renderDock();
+        ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
       }
       return;
     }
@@ -1595,6 +1793,7 @@
       } else if (act === 'edit' && sp) {
         ST.focusedSpotId = sp.id;
         ST.deletingSpotId = null;
+        ST.mobSpotTab = 0;
         ST.spotDraft = {
           editId: sp.id,
           sym: sp.sym || ST.session?.sym || 'BTC',
@@ -1734,7 +1933,23 @@
     else if (act === 'expand') { ST.collapsed = false; renderDock(); }
     else if (act === 'toggle-wide') toggleWideMode();
     else if (act === 'toggle-mob-exp') { ST.mobExpanded = !ST.mobExpanded; renderDock(); }
-    else if (act === 'toggle-autonext') {
+    else if (act === 'sum-prev') {
+      ST.mobSumTab = Math.max(0, (Number(ST.mobSumTab) || 0) - 1);
+      renderDock();
+      ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
+    } else if (act === 'sum-next') {
+      ST.mobSumTab = Math.min(2, (Number(ST.mobSumTab) || 0) + 1);
+      renderDock();
+      ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
+    } else if (act === 'spot-prev') {
+      ST.mobSpotTab = Math.max(0, (Number(ST.mobSpotTab) || 0) - 1);
+      renderDock();
+      ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
+    } else if (act === 'spot-next') {
+      ST.mobSpotTab = Math.min(2, (Number(ST.mobSpotTab) || 0) + 1);
+      renderDock();
+      ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
+    } else if (act === 'toggle-autonext') {
       clearAutoNextTimer();
       ST.autoNext = !ST.autoNext;
       saveAutoNext(ST.autoNext);
@@ -1764,6 +1979,7 @@
       else startSpotPick();
     } else if (act === 'spot-cancel') {
       ST.spotDraft = null;
+      ST.mobSpotTab = 0;
       renderDock();
     } else if (act === 'spot-kind' && ST.spotDraft) {
       ST.spotDraft.kind = actBtn.dataset.val === 'good_skip' ? 'good_skip' : 'missed';
@@ -1976,7 +2192,16 @@
   }
 
   window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('resize', () => { if (ST.open) applyDockPosition(); });
+  window.addEventListener('resize', () => {
+    if (!ST.open) return;
+    const mob = isMobile();
+    if (mob !== ST.lastIsMob) {
+      ST.lastIsMob = mob;
+      renderDock();
+    } else {
+      applyDockPosition();
+    }
+  });
 
   function registerAdapter(key, adapter) {
     if (!key || !adapter) return;
@@ -2007,6 +2232,9 @@
     ST.deletingSpotId = null;
     ST.focusedSpotId = opts.spotId || null;
     ST.viewMode = (opts.openSpots || !timelines.length) ? 'spots' : 'trade';
+    ST.mobSumTab = 0;
+    ST.mobSpotTab = 0;
+    ST.lastIsMob = isMobile();
     ST.pos = loadSavedPos();
     ST.dockWidth = sz.width;
     ST.wideMode = sz.wideMode;
@@ -2050,6 +2278,8 @@
     ST.collapsed = false;
     ST.peekFull = false;
     ST.spotDraft = null;
+    ST.mobSumTab = 0;
+    ST.mobSpotTab = 0;
     ST.focusedSpotId = null;
     ST.deletingSpotId = null;
     ST.viewMode = 'trade';

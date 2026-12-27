@@ -562,6 +562,7 @@
   // 平仓后快捷打标卡 (PostTradeTagCard)
   // =========================================================================
   const PostTradeTagCard = (() => {
+    const MOB_BP = 768;
     let queue = [];
     let current = null;       // { pos, suggested, manual }
     let draft = null;         // { entryMap: Map<label, level|null>, exitSet: Set<label>, note: string }
@@ -569,11 +570,16 @@
     let entryExpanded = false;
     let quickAddOpen = false;
     let quickAddPhase = 'exit';
+    let mobStep = 0;          // 移动端 3 步选项卡: 0=开仓信号, 1=执行复盘, 2=归类与备注
+    let peeking = false;      // 收起看 K 线模式（隐藏遮罩，底部留悬浮胶囊，草稿保留）
+    let lastIsMob = false;
     let rootEl = null;
     let onAfterClose = null;
     let onSaved = null;
 
     const isOpen = () => !!current;
+    const isMobView = () => (typeof window !== 'undefined' ? window.innerWidth <= MOB_BP : false);
+    const ptIco = name => (root.MarketShared?.ico ? root.MarketShared.ico(name) : '');
 
     function ensureRoot() {
       if (rootEl) return rootEl;
@@ -595,12 +601,32 @@
           rootEl.querySelector('#ptagQaName')?.focus();
         }
       });
+      // 移动端下拉顶栏/手柄快捷收起看 K 线
+      let touchStartY = 0;
+      let touchTracking = false;
+      rootEl.addEventListener('touchstart', e => {
+        if (!current || peeking || !isMobView()) return;
+        const t = e.target.closest('.ptag-handle, .ptag-head');
+        if (!t || e.target.closest('button, input, select, textarea')) return;
+        touchStartY = e.touches?.[0]?.clientY || 0;
+        touchTracking = true;
+      }, { passive: true });
+      rootEl.addEventListener('touchend', e => {
+        if (!touchTracking) return;
+        touchTracking = false;
+        const endY = e.changedTouches?.[0]?.clientY || 0;
+        if (endY - touchStartY > 44 && !rootEl.classList.contains('is-over-qbs')) {
+          setPeeking(true);
+        }
+      }, { passive: true });
+
       rootEl.addEventListener('keydown', e => {
         if (!current) return;
         if (window.isTagStudioOpen?.() && document.getElementById('tagStudioRoot')?.classList.contains('is-over-ptag')) return;
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopImmediatePropagation();
+          if (peeking) { setPeeking(false); return; }
           if (quickAddOpen) { quickAddOpen = false; render(); return; }
           close(false);
           return;
@@ -623,6 +649,13 @@
         }
       });
       return rootEl;
+    }
+
+    function setPeeking(flag) {
+      peeking = !!flag;
+      if (rootEl) rootEl.classList.toggle('is-peeking', peeking);
+      document.body.classList.toggle('ptag-peeking', peeking);
+      render();
     }
 
     function buildDraft(pos) {
@@ -672,15 +705,20 @@
       entryExpanded = entry.expandEntry ? true : (draft.entryMap.size === 0);
       quickAddOpen = false;
       quickAddPhase = entry.entryFirst ? 'entry' : 'exit';
+      peeking = false;
+      // 移动端 3 页起点：若指定先看开仓或尚未选开仓信号则从第 1 页「开仓」起步，否则直达第 2 页「执行」
+      mobStep = (entry.entryFirst || draft.entryMap.size === 0) ? 0 : 1;
+      lastIsMob = isMobView();
       window.MobileUX?.stopHoldRepeat?.();
       if (typeof stopPlay === 'function') stopPlay();
-      render();
       const el = ensureRoot();
       const qbsEl = document.getElementById('qbankStudioRoot');
       el.classList.toggle('is-over-qbs', !!(qbsEl && !qbsEl.hidden));
       el.classList.toggle('is-over-cd', !!window.isCryptoDrillOpen?.());
+      el.classList.remove('is-closing', 'is-peeking');
+      document.body.classList.remove('ptag-peeking');
+      render();
       el.hidden = false;
-      el.classList.remove('is-closing');
       el.classList.add('is-open');
       document.body.classList.add('ptag-open');
       if (document.activeElement && !el.contains(document.activeElement)) {
@@ -753,10 +791,11 @@
       current = null;
       draft = null;
       quickAddOpen = false;
+      peeking = false;
       onSaved = null;
-      document.body.classList.remove('ptag-open');
+      document.body.classList.remove('ptag-open', 'ptag-peeking');
       if (rootEl) {
-        rootEl.classList.remove('is-open', 'is-over-qbs', 'is-over-cd');
+        rootEl.classList.remove('is-open', 'is-over-qbs', 'is-over-cd', 'is-peeking');
         rootEl.hidden = true;
       }
       const cb = onAfterClose;
@@ -790,7 +829,7 @@
         finishHide();
         if (!wasManual && hadNoReview) {
           const autoN = (current?.autoExitRefs?.length || pos.autoExitRefs?.length || 0);
-          window.showToast?.(autoN > 0 ? `已跳过主观标（${autoN} 项客观标签已自动生效）` : '已跳过，稍后可在「战绩」或「🏷 标签」中补标', 'info', 2000);
+          window.showToast?.(autoN > 0 ? `已跳过（${autoN} 项客观标签已生效）` : '已跳过，可随时在战绩中补标', 'info', 1800);
         }
       }
     }
@@ -824,7 +863,7 @@
         window.showToast?.('✓ 已保存，继续下一笔', 'ok', 1400);
       } else {
         finishHide();
-        window.showToast?.(`✓ 已保存标签（主观 ${exitTags.length}${activeAutoCnt ? ` · 自动 ${activeAutoCnt}` : ''} · 开仓 ${entryTags.length}）`, 'ok', 1800);
+        window.showToast?.(`✓ 已保存（主观 ${exitTags.length}${activeAutoCnt ? ` · 自动 ${activeAutoCnt}` : ''} · 开仓 ${entryTags.length}）`, 'ok', 1700);
       }
     }
 
@@ -847,21 +886,56 @@
       }
       quickAddOpen = false;
       render();
-      window.showToast?.(`✓ 已新增并选中「${res.item.label}」`, 'ok', 1600);
+      window.showToast?.(`✓ 已新增并选中「${res.item.label}」`, 'ok', 1500);
     }
 
     function onClick(e) {
       if (!current || !draft) return;
-      if (e.target === rootEl) { close(false); return; }
+      if (e.target === rootEl) {
+        // 移动端点击卡片上方空白处直接「收起看K线」保留草稿，不再误关丢失！
+        if (isMobView() && !rootEl.classList.contains('is-over-qbs')) {
+          setPeeking(true);
+        } else {
+          close(false);
+        }
+        return;
+      }
       const el = e.target.closest('[data-pt]');
       if (!el) return;
       const act = el.dataset.pt;
       if (act === 'close' || act === 'skip') { close(false); return; }
       if (act === 'skip-all') { close(true); return; }
       if (act === 'save') { saveCurrent(); return; }
+      if (act === 'peek-chart') { setPeeking(true); return; }
+      if (act === 'unpeek') { setPeeking(false); return; }
+      if (act === 'tab') {
+        const idx = Number(el.dataset.step);
+        if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+          mobStep = idx;
+          quickAddOpen = false;
+          render();
+          rootEl?.querySelector('.ptag-body')?.scrollTo?.(0, 0);
+        }
+        return;
+      }
+      if (act === 'step-prev') {
+        mobStep = Math.max(0, mobStep - 1);
+        quickAddOpen = false;
+        render();
+        rootEl?.querySelector('.ptag-body')?.scrollTo?.(0, 0);
+        return;
+      }
+      if (act === 'step-next') {
+        mobStep = Math.min(2, mobStep + 1);
+        quickAddOpen = false;
+        render();
+        rootEl?.querySelector('.ptag-body')?.scrollTo?.(0, 0);
+        return;
+      }
       if (act === 'toggle-entry') { entryExpanded = !entryExpanded; render(); return; }
       if (act === 'toggle-qa') {
         quickAddOpen = !quickAddOpen;
+        if (quickAddOpen && isMobView()) quickAddPhase = mobStep === 0 ? 'entry' : 'exit';
         render();
         if (quickAddOpen) rootEl.querySelector('#ptagQaName')?.focus();
         return;
@@ -916,7 +990,7 @@
       const autoRefs = current.autoExitRefs || [];
       const reg = Reg();
       if (!autoRefs.length) {
-        return `<div class="ptag-grp"><span class="ptag-glbl">自动客观</span><div class="ptag-chips"><span style="font-size:11.5px;color:var(--muted);padding-top:4px">无回吐/保本/加仓特殊客观路径</span></div></div>`;
+        return `<div class="ptag-grp"><span class="ptag-glbl">自动客观</span><div class="ptag-chips"><span class="ptag-empty-note">无特殊客观路径</span></div></div>`;
       }
       const chips = autoRefs.map(r => {
         const dismissed = draft.dismissedAuto.has(r.id) || draft.dismissedAuto.has(r.label);
@@ -930,10 +1004,9 @@
       return `<div class="ptag-grp"><span class="ptag-glbl" title="系统根据盈亏/回吐/止损位置自动推导并生效，免手打">自动客观</span><div class="ptag-chips">${chips}</div></div>`;
     }
 
-    function renderExitGroups() {
+    function partitionExitItems() {
       const cat = getCatalog();
       const allExit = cat.items.filter(x => x.phase === 'exit').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-      // 精简平仓卡：客观路径/离场已由上方「自动客观」自动生效，此处聚焦主观执行与样本价值
       const subjectiveItems = [];
       const customGroups = new Map();
       const valueItems = [];
@@ -957,9 +1030,14 @@
           customGroups.get(g).push(it);
         }
       }
-
       const known = new Set(allExit.map(x => x.label));
       const orphans = [...draft.exitSet].filter(x => !known.has(x));
+      return { subjectiveItems, customGroups, valueItems, legacySelected, orphans };
+    }
+
+    function renderExitGroups(opts = {}) {
+      const includeValue = opts.includeValue !== false;
+      const { subjectiveItems, customGroups, valueItems, legacySelected, orphans } = partitionExitItems();
 
       const renderChip = it => {
         const on = draft.exitSet.has(it.label);
@@ -970,7 +1048,7 @@
       if (subjectiveItems.length) {
         html += `<div class="ptag-grp"><span class="ptag-glbl">主观执行</span><div class="ptag-chips">${subjectiveItems.map(renderChip).join('')}</div></div>`;
       }
-      if (valueItems.length) {
+      if (includeValue && valueItems.length) {
         html += `<div class="ptag-grp"><span class="ptag-glbl">样本价值</span><div class="ptag-chips">${valueItems.map(renderChip).join('')}</div></div>`;
       }
       for (const [gName, items] of customGroups.entries()) {
@@ -984,6 +1062,35 @@
         html += `<div class="ptag-grp"><span class="ptag-glbl">历史已选</span><div class="ptag-chips">${extras.map(renderChip).join('')}</div></div>`;
       }
       return html;
+    }
+
+    function renderValueCardsHtml() {
+      const { valueItems } = partitionExitItems();
+      const iconFor = it => {
+        if (it.id === 'exit:典型好机会' || it.tone === 'blue') return '★';
+        if (it.id === 'exit:经典错题' || it.tone === 'rose') return '⚑';
+        if (it.id === 'exit:噪音单' || it.tone === 'slate') return '✕';
+        return '◆';
+      };
+      const shortDesc = it => {
+        if (it.id === 'exit:典型好机会') return '符合系统的高质量标准机会';
+        if (it.id === 'exit:经典错题') return '典型误判或违纪，重点警示';
+        if (it.id === 'exit:噪音单') return '形态模糊的边缘单，归档降噪';
+        return String(it.desc || '').replace(/（已归并.*?）/g, '');
+      };
+      return `<div class="ptag-val-grid">
+        ${valueItems.map(it => {
+          const on = draft.exitSet.has(it.label);
+          return `<button type="button" class="ptag-val-card tone-${esc(it.tone || 'blue')}${on ? ' is-on' : ''}" data-pt="exit" data-val="${esc(it.label)}" aria-pressed="${on}">
+            <div class="ptag-vc-top">
+              <span class="ptag-vc-ico">${iconFor(it)}</span>
+              <b>${esc(it.label)}</b>
+              ${on ? '<span class="ptag-vc-chk">✓</span>' : ''}
+            </div>
+            <div class="ptag-vc-desc">${esc(shortDesc(it))}</div>
+          </button>`;
+        }).join('')}
+      </div>`;
     }
 
     function renderEntryGroups() {
@@ -1023,10 +1130,31 @@
       const el = ensureRoot();
       const c = Core();
       const pos = current.pos;
+      const isMob = isMobView();
+      const overQbs = el.classList.contains('is-over-qbs');
+      const canPeek = !overQbs;
       const isBlind = pos.isBlindActive && typeof trLocked === 'function' && trLocked();
       const isWin = pos.pnlU >= 0;
       const isShort = pos.side === '空';
       const symTxt = isBlind ? '当前盲测' : `${pos.sym || pos.symbol || '?'} · ${pos.tf || '1D'}`;
+
+      // 收起看K线胶囊态：完全让出图表区，支持手势缩放与平移，随时一键恢复打标且保留草稿
+      if (peeking && canPeek) {
+        const entryN = draft.entryMap.size;
+        const exitN = draft.exitSet.size;
+        const pickedN = entryN + exitN;
+        el.innerHTML = `
+          <div class="ptag-peek-pill" role="region" aria-label="收起看K线状态条">
+            <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}</span>
+            <b class="ptag-peek-sym">${esc(symTxt)}</b>
+            <span class="ptag-peek-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 0, 'U')}</span>
+            ${pickedN > 0 ? `<span class="ptag-peek-cnt tnum">已选 ${pickedN}</span>` : ''}
+            <button type="button" class="btn btn-primary ptag-peek-open" data-pt="unpeek">继续打标 ▴</button>
+            <button type="button" class="btn ptag-peek-x" data-pt="close" aria-label="关闭打标">✕</button>
+          </div>`;
+        return;
+      }
+
       const rTxt = pos.rFinal != null
         ? `${fmtSigned(pos.rFinal, 2, 'R')}${pos.maxR != null ? ` <small>最大 ${fmtSigned(pos.maxR, 2, 'R')}</small>` : ''}`
         : '';
@@ -1034,7 +1162,7 @@
         ? `<span class="ptag-pill is-warn tnum">回吐 ${pos.givebackR.toFixed(1)}R (${Math.round(pos.givebackPct)}%)</span>`
         : '';
       const holdTxt = pos.holdBars != null ? `持仓 ${pos.holdBars} 根` : '';
-      const qTxt = queue.length > 0 ? `<span class="ptag-pill is-info tnum">还有 ${queue.length} 笔待标</span>` : '';
+      const qTxt = queue.length > 0 ? `<span class="ptag-pill is-info tnum">还有 ${queue.length} 笔</span>` : '';
       const modePill = current.badgeText ? `<span class="ptag-pill is-info">${esc(current.badgeText)}</span>` : '';
       const entrySelected = serializeEntryDraft();
       const activeAutoCnt = (current.autoExitRefs || []).filter(r => !draft.dismissedAuto.has(r.id) && !draft.dismissedAuto.has(r.label)).length;
@@ -1055,8 +1183,104 @@
       const secActsHtml = `
         <div class="ptag-sec-acts">
           <button type="button" class="btn ptag-mini${quickAddOpen ? ' active' : ''}" data-pt="toggle-qa">＋ 新标签</button>
-          <button type="button" class="btn ptag-mini" data-pt="open-studio">管理标签 ↗</button>
+          <button type="button" class="btn ptag-mini" data-pt="open-studio">管理 ↗</button>
         </div>`;
+
+      const peekBtnHtml = canPeek
+        ? `<button type="button" class="btn ptag-peek-btn" data-pt="peek-chart" title="收起卡片查看 K 线走势（草稿自动保留）">${ptIco('eye')}<span>看K线</span></button>`
+        : '';
+
+      if (isMob) {
+        // 移动端：3 页选项卡向导（1 开仓 → 2 执行 → 3 归类），大号清晰字号 + 顶部随时切 Tab + 底部连续翻页
+        const part = partitionExitItems();
+        const valSet = new Set(part.valueItems.map(x => x.label));
+        const valCnt = [...draft.exitSet].filter(l => valSet.has(l)).length;
+        const execCnt = [...draft.exitSet].filter(l => !valSet.has(l)).length;
+        const tabMeta = [
+          { idx: 0, label: '开仓', cnt: entrySelected.length },
+          { idx: 1, label: '执行', cnt: execCnt + activeAutoCnt },
+          { idx: 2, label: '归类', cnt: valCnt + (draft.note.trim() ? 1 : 0) },
+        ];
+        const tabsHtml = `
+          <div class="ptag-mob-tabs" role="tablist" aria-label="交易打标步骤">
+            ${tabMeta.map(t => `
+              <button type="button" role="tab" aria-selected="${mobStep === t.idx}" class="ptag-mob-tab${mobStep === t.idx ? ' is-active' : ''}${t.cnt > 0 ? ' has-val' : ''}" data-pt="tab" data-step="${t.idx}">
+                <span class="ptag-mt-num">${t.idx + 1}</span>
+                <span>${t.label}</span>
+                ${t.cnt > 0 ? `<em class="ptag-mt-cnt tnum">${t.cnt}</em>` : ''}
+              </button>`).join('')}
+          </div>`;
+
+        const mobPanesHtml = `
+          <section class="ptag-sec ptag-mob-pane" data-pt-pane="0"${mobStep === 0 ? '' : ' hidden'}>
+            <div class="ptag-sec-head">
+              <h4>开仓信号 <small>点均线芯片右侧可切级别</small></h4>
+              ${secActsHtml}
+            </div>
+            ${mobStep === 0 ? qaBoxHtml : ''}
+            ${renderEntryGroups()}
+          </section>
+          <section class="ptag-sec ptag-mob-pane" data-pt-pane="1"${mobStep === 1 ? '' : ' hidden'}>
+            <div class="ptag-sec-head">
+              <h4>平仓执行 <small>自动客观可点纠错</small></h4>
+              ${secActsHtml}
+            </div>
+            ${mobStep === 1 ? qaBoxHtml : ''}
+            ${renderExitGroups({ includeValue: false })}
+          </section>
+          <section class="ptag-sec ptag-mob-pane" data-pt-pane="2"${mobStep === 2 ? '' : ' hidden'}>
+            <div class="ptag-sec-head">
+              <h4>机会 / 错题归类</h4>
+              ${secActsHtml}
+            </div>
+            ${mobStep === 2 ? qaBoxHtml : ''}
+            ${renderValueCardsHtml()}
+            <textarea id="ptagNote" class="ptag-note" rows="2" maxlength="240" placeholder="复盘一句话备注（可选）">${esc(draft.note)}</textarea>
+          </section>`;
+
+        const nextLabel = mobStep === 0 ? '下一页 · 执行 →' : '下一页 · 归类 →';
+        const mobFootHtml = `
+          <div class="ptag-foot is-mob-foot">
+            ${mobStep === 0
+              ? `<button type="button" class="btn ptag-mob-sec-btn" data-pt="skip">${current.manual ? '取消' : '跳过'}</button>`
+              : `<button type="button" class="btn ptag-mob-sec-btn" data-pt="step-prev">← 上一页</button>`}
+            ${mobStep < 2
+              ? `<button type="button" class="btn ptag-mob-sec-btn" data-pt="save">保存</button>
+                 <button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="step-next">${nextLabel}</button>`
+              : `<button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="save">✓ 保存标签</button>`}
+          </div>`;
+
+        el.innerHTML = `
+          <div class="ptag-card is-mob-wizard" role="dialog" aria-modal="true" aria-label="交易复盘打标">
+            <div class="ptag-handle" data-pt="${canPeek ? 'peek-chart' : 'close'}" title="${canPeek ? '点击或下滑收起看 K 线' : '关闭'}"><span></span></div>
+            <div class="ptag-head">
+              <div class="ptag-head-top">
+                <div class="ptag-head-main">
+                  <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}${pos.adds > 0 ? '+' + pos.adds : ''}</span>
+                  <b class="ptag-sym">${esc(symTxt)}${pos.pid != null ? ` #${pos.pid}` : ''}</b>
+                  <span class="ptag-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 0, 'U')}</span>
+                  ${qTxt}
+                </div>
+                <div class="ptag-head-acts">
+                  ${peekBtnHtml}
+                  <button type="button" class="btn ptag-x-inline" data-pt="close" aria-label="关闭">✕</button>
+                </div>
+              </div>
+              <div class="ptag-head-sub tnum">
+                <span>${fmtPx(pos.entryAvg)} → ${fmtPx(pos.exitAvg)}</span>
+                ${rTxt ? `<span class="ptag-r">${rTxt}</span>` : ''}
+                ${holdTxt ? `<span>${esc(holdTxt)}</span>` : ''}
+                ${pos.exitReason ? `<span class="ptag-reason">${esc(pos.exitReason)}</span>` : ''}
+                ${gbPill}
+                ${!current.manual && queue.length > 0 ? `<button type="button" class="ptag-skipall-lnk" data-pt="skip-all">跳过全部(${queue.length + 1})</button>` : ''}
+              </div>
+            </div>
+            ${tabsHtml}
+            <div class="ptag-body">${mobPanesHtml}</div>
+            ${mobFootHtml}
+          </div>`;
+        return;
+      }
 
       const bodySectionsHtml = current.entryFirst
         ? `
@@ -1101,12 +1325,18 @@
         <div class="ptag-card" role="dialog" aria-modal="true" aria-label="交易复盘打标">
           <div class="ptag-handle" aria-hidden="true"><span></span></div>
           <div class="ptag-head">
-            <div class="ptag-head-main">
-              <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}${pos.adds > 0 ? '+' + pos.adds : ''}</span>
-              <b class="ptag-sym">${esc(symTxt)}${pos.pid != null ? ` #${pos.pid}` : ''}</b>
-              <span class="ptag-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 1, 'U')} <small>(${fmtSigned(pos.pnlPct, 1, '%')})</small></span>
-              ${rTxt ? `<span class="ptag-r tnum">${rTxt}</span>` : ''}
-              ${modePill}
+            <div class="ptag-head-top">
+              <div class="ptag-head-main">
+                <span class="ptag-badge ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}${pos.adds > 0 ? '+' + pos.adds : ''}</span>
+                <b class="ptag-sym">${esc(symTxt)}${pos.pid != null ? ` #${pos.pid}` : ''}</b>
+                <span class="ptag-pnl tnum ${isWin ? 'up' : 'down'}">${fmtSigned(pos.pnlU, 1, 'U')} <small>(${fmtSigned(pos.pnlPct, 1, '%')})</small></span>
+                ${rTxt ? `<span class="ptag-r tnum">${rTxt}</span>` : ''}
+                ${modePill}
+              </div>
+              <div class="ptag-head-acts">
+                ${peekBtnHtml}
+                <button type="button" class="btn ptag-x-inline" data-pt="close" aria-label="跳过关闭 (Esc)">✕</button>
+              </div>
             </div>
             <div class="ptag-head-sub tnum">
               <span>${fmtPx(pos.entryAvg)} → ${fmtPx(pos.exitAvg)}</span>
@@ -1116,7 +1346,6 @@
               ${gbPill}
               ${qTxt}
             </div>
-            <button type="button" class="btn ptag-x" data-pt="close" aria-label="跳过关闭 (Esc)">✕</button>
           </div>
           <div class="ptag-body">
             ${bodySectionsHtml}
@@ -1134,9 +1363,19 @@
         </div>`;
     }
 
+    // 响应视口切换（桌面 ↔ 移动端动态重排）
+    window.addEventListener('resize', () => {
+      if (!current) return;
+      const nowMob = isMobView();
+      if (nowMob !== lastIsMob) {
+        lastIsMob = nowMob;
+        render();
+      }
+    });
+
     // 全局捕获 Enter（当卡片打开且焦点不在输入框/按钮上时）
     window.addEventListener('keydown', e => {
-      if (!current) return;
+      if (!current || peeking) return;
       if (window.isTagStudioOpen?.() && document.getElementById('tagStudioRoot')?.classList.contains('is-over-ptag')) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
@@ -1154,6 +1393,7 @@
       openForSessionPos,
       openForJournalRec,
       setDeferred,
+      setPeeking,
       close,
       refreshCatalog: () => { if (current) render(); },
     };
