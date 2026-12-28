@@ -3417,10 +3417,10 @@
       progress.notes[item.id] = { ...(progress.notes[item.id] || {}), ...notePatch, updatedAt: Date.now() };
     }
     saveProgress();
-    if (!questionsOf(item).length) {
-      const kinds = Array.isArray(opts?.kinds) && opts.kinds.length
-        ? opts.kinds
-        : (item.source === 'live' ? Q.suggestedKinds(item, pathOf(item), activeFlags(item)) : ['entry']);
+    if (Array.isArray(opts?.kinds) && opts.kinds.length) {
+      addQuestions(item, opts.kinds);
+    } else if (!questionsOf(item).length) {
+      const kinds = item.source === 'live' ? Q.suggestedKinds(item, pathOf(item), activeFlags(item)) : ['entry'];
       addQuestions(item, kinds);
     }
     refreshQuestionsFor(item);
@@ -3429,6 +3429,44 @@
     else if (document.getElementById('qbankSideHost')) renderSideTab();
     root.CaseIndex?.rebuild?.().catch?.(() => {});
     return item;
+  }
+
+  async function removeCaseById(caseId) {
+    const id = String(caseId || '').trim();
+    if (!id) return false;
+    await syncStore();
+    const hadCase = cases.has(id);
+    const now = Date.now();
+    progress.tombstones = progress.tombstones || { cases: {}, questions: {} };
+    progress.tombstones.cases = progress.tombstones.cases || {};
+    progress.tombstones.questions = progress.tombstones.questions || {};
+    let qRemoved = 0;
+    for (const [qid, q] of [...questions.entries()]) {
+      if (q && q.caseId === id) {
+        questions.delete(qid);
+        progress.tombstones.questions[qid] = now;
+        qRemoved++;
+      }
+    }
+    if (hadCase) {
+      cases.delete(id);
+      await dbDel(id).catch(() => {});
+    }
+    if (progress.curation && Object.prototype.hasOwnProperty.call(progress.curation, id)) {
+      delete progress.curation[id];
+    }
+    if (progress.curationUpdatedAt && Object.prototype.hasOwnProperty.call(progress.curationUpdatedAt, id)) {
+      delete progress.curationUpdatedAt[id];
+    }
+    progress.tombstones.cases[id] = now;
+    invalidateCaches();
+    saveProgress();
+    if (qRemoved > 0) saveQuestions();
+    updateGlobalBadges();
+    if (S.open) renderStudio();
+    else if (document.getElementById('qbankSideHost')) renderSideTab();
+    root.CaseIndex?.rebuild?.().catch?.(() => {});
+    return hadCase || qRemoved > 0;
   }
 
   async function importFromTrader(payload, opts = {}) {
@@ -3493,7 +3531,9 @@
     if (!session || !tl) return { ok: false, error: 'missing timeline' };
     await syncStore();
     const Q = Qc();
-    const sym = String(tl.sym || session.sym || 'BTC').split('+')[0].toUpperCase();
+    const isCrypto = session.mode === 'crypto_intraday';
+    const rawSym = String(tl.rawSym || tl.sym || session.sym || 'BTC').split('+')[0].trim();
+    const sym = rawSym.toUpperCase();
     const tf = tl.tf || session.tf || '1H';
     const dir = tl.side === '空' ? -1 : 1;
     const barTuples = _toTupleBars(bars, tl.entryTs, tl.exitTs);
@@ -3503,10 +3543,13 @@
     const closed = Math.max(openedRaw, closedRaw);
     const clampT = ts => Math.max(opened, Math.min(closed, _snapToBarTs(barTuples, ts)));
     const legs = [];
-    for (const e of (tl.entryLegs || [])) {
+    const entryLegs = Array.isArray(tl.entryLegs) ? tl.entryLegs : [];
+    for (let i = 0; i < entryLegs.length; i++) {
+      const e = entryLegs[i];
       const px = Number(e.price);
       if (Number.isFinite(e.ts) && px > 0) {
-        legs.push({ t: clampT(e.ts), price: px, role: e.isAdd ? '加' : '开' });
+        const isAddLeg = e.kind === 'add' || !!e.isAdd || (i > 0 && e.kind !== 'entry');
+        legs.push({ t: clampT(e.ts), price: px, role: isAddLeg ? '加' : '开' });
       }
     }
     if (!legs.length && Number.isFinite(opened) && Number(tl.avgEntry) > 0) {
@@ -3519,20 +3562,52 @@
       }
     }
     const qId = audit?.quadrant || diag?.recommendedQuadrant || '';
+    const lessonTxt = String(audit?.lesson || '').trim();
+    const sugTxt = String(diag?.suggestedAnswerText || '').trim();
     const noteParts = [];
-    if (audit?.lesson) noteParts.push(audit.lesson);
-    if (diag?.suggestedAnswerText) noteParts.push(diag.suggestedAnswerText);
+    if (lessonTxt && (!sugTxt || !sugTxt.includes(lessonTxt))) noteParts.push(lessonTxt);
+    if (sugTxt) noteParts.push(sugTxt);
+    const noteJoined = noteParts.join(' · ');
+
+    // 统一使用与 HoldingCore.fromSessions 一致的规范 ID，彻底避免「+历史补挑 / 日历入库」与盲视重审产生重复题
+    let canonicalId = '';
+    if (session.id != null && tl.posKey) {
+      for (const existing of cases.values()) {
+        if (existing && String(existing.sessionId) === String(session.id) && existing.posKey === tl.posKey && !String(existing.id).startsWith('pr-audit-')) {
+          canonicalId = existing.id;
+          break;
+        }
+      }
+    }
+    if (!canonicalId) {
+      if (session.id != null && tl.pid != null && Number.isFinite(Number(tl.entryTs))) {
+        const hKey = isCrypto
+          ? [tl.pid, rawSym, Math.round(Number(tl.entryTs)), tl.side].join('-')
+          : [tl.pid, Math.round(Number(tl.entryTs)), tl.side].join('-');
+        canonicalId = `pr-${session.id}-${hKey}`;
+      } else {
+        canonicalId = `pr-${session.id || Date.now()}-${String(tl.posKey || tl.pid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28)}`;
+      }
+    }
+    // 清理早期版本遗留的 pr-audit-* 重复档案，避免题库中同一笔交易双份出现
+    const legacyAuditId = `pr-audit-${session.id || ''}-${String(tl.posKey || tl.pid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28)}`;
+    if (legacyAuditId !== canonicalId && cases.has(legacyAuditId)) {
+      await removeCaseById(legacyAuditId).catch(() => {});
+    }
+
     const stopVal = Number(tl.initialStop ?? tl.finalStop);
     const payload = {
-      id: `pr-audit-${session.id || Date.now()}-${String(tl.posKey || tl.pid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28)}`,
+      id: canonicalId,
       source: 'practice',
       sessionId: session.id ?? null,
+      pid: tl.pid ?? null,
       posKey: tl.posKey || '',
       sym,
       tf,
       dir,
       opened,
       closed,
+      rawOpened: Number.isFinite(Number(tl.entryTs)) ? Math.round(Number(tl.entryTs)) : opened,
       avg: Number(tl.avgEntry),
       exit: Number(tl.exitPrice || tl.avgEntry),
       stop: Number.isFinite(stopVal) && stopVal > 0 ? stopVal : null,
@@ -3541,19 +3616,24 @@
       bars: barTuples,
       entryTags: Array.isArray(tl.entryTags) ? tl.entryTags.slice() : [],
       exitTags: Array.isArray(tl.exitTags) ? tl.exitTags.slice() : [],
-      reviewNote: noteParts.join(' · ') || tl.reviewNote || '',
-      note: noteParts.join(' · ') || '盲视重审收录',
+      reviewNote: noteJoined || tl.reviewNote || '',
+      note: noteJoined || '盲视重审收录',
+      tag: isCrypto ? '加密盲测' : '历史练习',
+      cryptoDrill: isCrypto,
       _editedAt: Date.now(),
     };
     // 严格遵守 100% 手动分级：绝不从 quadrant/PnL 自动猜测 valueTier
     const manualPri = Q.normalizeDecisionPriority(opts?.valueTier ?? audit?.qbPriority ?? '');
     const manualScenes = Q.normalizeSceneTags(opts?.sceneTags ?? audit?.sceneTags ?? []);
+    const reqKinds = (Array.isArray(diag?.suggestedQBankKinds) && diag.suggestedQBankKinds.length)
+      ? diag.suggestedQBankKinds
+      : ['entry'];
     const item = await importExternalCase(payload, {
       valueTier: manualPri,
       sceneTags: manualScenes,
-      text: noteParts.join(' · ') || '',
+      text: noteJoined || '',
       quadrant: qId,
-      kinds: ['entry'],
+      kinds: reqKinds,
     });
     const qs = questionsOf(item);
     return { ok: true, id: item.id, qCount: qs.length || 1 };
@@ -3725,7 +3805,7 @@
     openHistoryPickerModal, openDecisionTagModal,
     startBankDrill, startTraining, launchMainPractice, launchMainReplay,
     recordMainTrainerRun, gradeQuestion, hasNextInQueue, nextInQueue, syncStore,
-    importExternalCase, importFromTrader, openInboxRetag, approveFromAudit, importMissedSpot,
+    importExternalCase, removeCaseById, importFromTrader, openInboxRetag, approveFromAudit, importMissedSpot,
     getSyncSnapshot, applySyncSnapshot, getSummaryCounts,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -585,7 +585,7 @@
         ? `<div class="rc-s-note">📝 ${esc(it.raw.drillEval.note)}</div>`
         : '';
       const canReplaySess = it.sessionId != null && it.raw && it.mode !== 'manual' && Number.isFinite(Number(it.raw.startTs));
-      const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0);
+      const canAuditSess = canReplaySess && it.isValid && (it.raw.trades?.length > 0 || it.orders > 0 || (Array.isArray(it.raw.missedSpots) && it.raw.missedSpots.length > 0));
       const isOpen = forceExpand || (autoOpen && idx < (opts.autoOpenMax ?? 2));
       const ico = name => (root.MarketShared?.ico ? root.MarketShared.ico(name) : '');
       const hasBadges = !!(valHtml || regimeHtml || scoreHtml || auditProgHtml || (!valHtml && it.flag));

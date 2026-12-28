@@ -617,18 +617,25 @@
   function schedulePersistAudit(toastMsg = '') {
     const s = ST.session;
     if (!s || s.id == null) return;
+    const seq = (ST._saveSeq = (ST._saveSeq || 0) + 1);
+    const targetSid = s.id;
     const snapAudits = JSON.parse(JSON.stringify(s.tradeAudits || {}));
     const snapMissed = JSON.parse(JSON.stringify(s.missedSpots || []));
+    const snapDeletedSpots = JSON.parse(JSON.stringify(s.deletedSpotIds || {}));
     const ad = curAdapter();
     const run = async () => {
-      const updated = await persistSessionPatch(s.id, base => ({
+      const updated = await persistSessionPatch(targetSid, base => ({
         ...base,
         tradeAudits: snapAudits,
         missedSpots: snapMissed,
+        ...(Object.keys(snapDeletedSpots).length ? { deletedSpotIds: snapDeletedSpots } : {}),
       }), s);
       if (updated) {
-        ST.session.tradeAudits = updated.tradeAudits;
-        ST.session.missedSpots = updated.missedSpots;
+        if (seq === ST._saveSeq && ST.session?.id === targetSid) {
+          ST.session.tradeAudits = updated.tradeAudits;
+          ST.session.missedSpots = updated.missedSpots;
+          if (updated.deletedSpotIds) ST.session.deletedSpotIds = updated.deletedSpotIds;
+        }
         ad?.onSessionUpdated?.(updated);
       }
       if (toastMsg) root.showToast?.(toastMsg, 'ok', 1500);
@@ -1431,7 +1438,9 @@
         footBtnsHtml = `
           <button type="button" class="ra-foot-btn" data-ra-dock="sum-prev">← 上一页</button>
           ${audit.importedToQBank
-            ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入题库 ↗</button>`
+            ? (audit._qbankDirty
+                ? `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="sync-qbank" title="把最新改动同步回决策题库">↻ 同步题库</button>`
+                : `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入题库 ↗</button>`)
             : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入题库</button>`}
           <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(!isLastPos ? `下一笔 →` : '✓ 完成')}</button>`;
       }
@@ -1440,7 +1449,9 @@
         <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
         ${step.kind === 'summary'
           ? (audit.importedToQBank
-              ? `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入决策题库 ↗</button>`
+              ? (audit._qbankDirty
+                  ? `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="sync-qbank" title="把最新分级/场景/教训同步更新至决策题库">↻ 同步题库</button>`
+                  : `<button type="button" class="ra-foot-btn is-qbank is-done" data-ra-dock="open-qbank" title="打开决策题库查看">✓ 已入决策题库 ↗</button>`)
               : `<button type="button" class="ra-foot-btn is-qbank" data-ra-dock="to-qbank" title="收入决策题库">${ico('inbox')} 收入决策题库</button>`)
           : `<button type="button" class="ra-mini-btn ra-autonext-btn${ST.autoNext ? ' is-on' : ''}" data-ra-dock="toggle-autonext" title="评分后自动跳至下一步">自动步进${ST.autoNext ? ' ✓' : ''}</button>`}
         <button type="button" class="ra-foot-btn is-next" data-ra-dock="next">${esc(nextLbl)} <kbd>Space</kbd></button>`;
@@ -1609,9 +1620,20 @@
     if (!ST.session || !Array.isArray(ST.session.missedSpots)) return;
     const idx = ST.session.missedSpots.findIndex(x => x.id === spotId);
     if (idx < 0) return;
+    const removed = ST.session.missedSpots[idx];
     ST.session.missedSpots.splice(idx, 1);
+    ST.session.deletedSpotIds = { ...(ST.session.deletedSpotIds || {}), [spotId]: Date.now() };
     if (ST.focusedSpotId === spotId) ST.focusedSpotId = null;
     if (ST.deletingSpotId === spotId) ST.deletingSpotId = null;
+    // 若该漏单/忍手已收入决策题库，同步清理对应题库档案与题目（并写墓碑防止云端回流）
+    if (removed && (removed.importedToQBank || removed.importedCaseId)) {
+      const caseId = removed.importedCaseId || spotCaseIdOf(ST.session, removed);
+      if (caseId) {
+        const cleanFn = () => root.QBankUI?.removeCaseById?.(caseId).catch?.(() => {});
+        if (typeof root.QBankUI?.removeCaseById === 'function') cleanFn();
+        else root.LazyFeatures?.ensure?.('qbank').then(cleanFn).catch(() => {});
+      }
+    }
     schedulePersistAudit('✓ 已删除该条漏单/忍手标记');
     curAdapter()?.refreshVisuals?.({
       focusedPosKey: null,
@@ -1622,7 +1644,7 @@
     renderDock();
   }
 
-  async function approveCurrentToQBank() {
+  async function approveCurrentToQBank(opts = {}) {
     const tl = curTimeline();
     if (!tl || !ST.session) return;
     const audit = ensureAuditFor(tl.posKey);
@@ -1638,9 +1660,12 @@
         if (res?.ok) {
           audit.importedToQBank = true;
           audit.importedCaseId = res.id || null;
+          delete audit._qbankDirty;
           schedulePersistAudit();
           renderDock();
-          root.showToast?.(`✓ 已直入「🎯 决策题库」（生成 ${res.qCount || 1} 道决策题）`, 'ok', 2400);
+          root.showToast?.(opts.isResync
+            ? `✓ 已同步最新改动至决策题库（共 ${res.qCount || 1} 道题）`
+            : `✓ 已直入「🎯 决策题库」（生成 ${res.qCount || 1} 道决策题）`, 'ok', 2400);
           return;
         }
       }
@@ -1869,6 +1894,7 @@
       const picked = qBtn.dataset.raQuad;
       audit.quadrant = audit.quadrant === picked ? '' : picked;
       audit.completed = true;
+      if (audit.importedToQBank) audit._qbankDirty = true;
       audit.updatedAt = Date.now();
       schedulePersistAudit();
       renderDock();
@@ -1882,6 +1908,7 @@
       const audit = ensureAuditFor(tl.posKey);
       const val = qbPriBtn.dataset.raQbPri || '';
       audit.qbPriority = audit.qbPriority === val ? '' : val;
+      if (audit.importedToQBank) audit._qbankDirty = true;
       audit.updatedAt = Date.now();
       schedulePersistAudit();
       renderDock();
@@ -1899,6 +1926,7 @@
       if (i >= 0) arr.splice(i, 1);
       else arr.push(scId);
       audit.sceneTags = arr;
+      if (audit.importedToQBank) audit._qbankDirty = true;
       audit.updatedAt = Date.now();
       schedulePersistAudit();
       renderDock();
@@ -1993,6 +2021,8 @@
       saveSpotDraft(true);
     } else if (act === 'to-qbank') {
       approveCurrentToQBank();
+    } else if (act === 'sync-qbank') {
+      approveCurrentToQBank({ isResync: true });
     } else if (act === 'open-qbank') {
       openQBankStudio({ tab: 'train' });
     } else if (act === 'open-qbank-spots') {
@@ -2016,6 +2046,16 @@
       if (!tl) return;
       const audit = ensureAuditFor(tl.posKey);
       audit.lesson = t.value;
+      if (audit.importedToQBank && !audit._qbankDirty) {
+        audit._qbankDirty = true;
+        const btn = ST.rootEl?.querySelector('[data-ra-dock="open-qbank"]');
+        if (btn) {
+          btn.dataset.raDock = 'sync-qbank';
+          btn.classList.remove('is-done');
+          btn.textContent = '↻ 同步题库';
+          btn.title = '把最新教训同步回决策题库';
+        }
+      }
       audit.updatedAt = Date.now();
       schedulePersistAudit();
     } else if (t.classList.contains('ra-spot-note') && ST.spotDraft) {

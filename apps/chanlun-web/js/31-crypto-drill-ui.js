@@ -5148,7 +5148,7 @@
             const symsStr = (s.symbols || String(s.sym || '').split('+')).join('+');
             const condCls = s.cond === '爆仓' ? 'is-bad' : (s.cond === '放弃' || s.cond === '中断') ? 'is-muted' : 'is-ok';
             const hasCurve = Array.isArray(s.curve) && s.curve.length >= 2;
-            const hasTrades = Array.isArray(s.trades) && s.trades.length > 0;
+            const hasTrades = (Array.isArray(s.trades) && s.trades.length > 0) || (Array.isArray(s.missedSpots) && s.missedSpots.length > 0);
             const regimeTagHtml = root.PracticeGoals?.renderRegimeBadgeHtml
               ? root.PracticeGoals.renderRegimeBadgeHtml(s, { compact: true })
               : '';
