@@ -667,7 +667,7 @@
     const st = document.createElement('style');
     st.id = 'qbankUnifiedStyle';
     st.textContent = `
-      :root{--qb-up:#49d6ad;--qb-down:#ff8794;--qb-warn:#efbb6b;--qb-sky:#88bbff;--qb-muted:#97a8be;--qb-well:#0c121a;--qb-well2:#0e1520;--qb-track:#1a2534;--qb-line:#223042;--qb-line-dash:#263547;--qb-svg-line:#c9d6e6;--qb-svg-zero:#3a4a5e;--qb-svg-win-fill:rgba(73,214,173,.10);--qb-svg-loss-fill:rgba(255,135,148,.10)}
+      :root{--qb-up:#49d6ad;--qb-down:#ff8794;--qb-warn:#efbb6b;--qb-sky:#88bbff;--qb-muted:#97a8be;--qb-dim:#97a8be;--qb-accent:#6eb4ff;--qb-ink:#e3ebf5;--qb-well:#0c121a;--qb-well2:#0e1520;--qb-track:#1a2534;--qb-line:#223042;--qb-line-dash:#263547;--qb-svg-line:#c9d6e6;--qb-svg-zero:#3a4a5e;--qb-svg-win-fill:rgba(73,214,173,.10);--qb-svg-loss-fill:rgba(255,135,148,.10)}
       .qb-up{color:var(--up,#49d6ad)}.qb-down{color:var(--down,#ff8794)}.qb-warn{color:var(--qb-warn)}.qb-accent{color:var(--qb-sky)}.qb-dim{color:var(--muted,#97a8be);font-size:12px}
       .qb-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.qb-between{justify-content:space-between}
       .qb-pill{font-size:11px;font-weight:500;padding:1px 7px;border-radius:4px;background:rgba(136,187,255,.14);color:#88bbff;white-space:nowrap}
@@ -778,7 +778,7 @@
       .qbs-tag-empty.warn{color:#efbb6b;border-color:#6b4e24;background:rgba(239,187,107,.08)}
       .qbs-tag-note{font-size:12px;color:var(--ink-2,#cbd5e1);line-height:1.45;word-break:break-word}
 
-      :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#007aff;--qb-muted:#6e6e73;--qb-well:#f5f5f7;--qb-well2:#ececef;--qb-track:#e2e8f0;--qb-line:#e2e4e8;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
+      :root[data-theme="light"]{--qb-up:#089981;--qb-down:#e11d48;--qb-warn:#b45309;--qb-sky:#007aff;--qb-muted:#6e6e73;--qb-dim:#525866;--qb-accent:#007aff;--qb-ink:#1d1d1f;--qb-well:#f5f5f7;--qb-well2:#ececef;--qb-track:#e2e8f0;--qb-line:#e2e4e8;--qb-line-dash:#cbd5e1;--qb-svg-line:#334155;--qb-svg-zero:#cbd5e1;--qb-svg-win-fill:rgba(8,153,129,.12);--qb-svg-loss-fill:rgba(225,29,72,.10)}
       :root[data-theme="light"] .qb-pill,:root[data-theme="light"] .qb-pill.accent{background:#dbeafe;color:#1d4ed8}
       :root[data-theme="light"] .qb-pill.live{background:#ede9fe;color:#6d28d9}
       :root[data-theme="light"] .qb-pill.up{background:#d1fae5;color:#047857}
@@ -883,9 +883,11 @@
       .qbs-sc-pill.tone-violet{border-color:rgba(139,92,246,.45);color:#a78bfa;background:rgba(139,92,246,.1)}
       .qbs-sc-pill.tone-teal{border-color:rgba(20,184,166,.45);color:#2dd4bf;background:rgba(20,184,166,.1)}
       .qbs-filter-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+      .qbs-hp-grid{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:12px;align-items:start}
       .qbs-picker-list{display:grid;gap:6px;max-height:54vh;overflow:auto;padding-right:2px}
       .qbs-picker-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--qb-line);border-radius:8px;background:var(--qb-well);flex-wrap:wrap}
       .qbs-picker-row.sel{border-color:#3b82f6;background:rgba(59,130,246,.12)}
+      tr.qbs-kbd-sel{outline:2px solid var(--qb-accent,#0a84ff);outline-offset:-2px;background:rgba(10,132,255,.10)!important}
       :root[data-theme="light"] .qbs-pri-btn.active{color:#1d4ed8;background:#dbeafe;border-color:#3b82f6}
       :root[data-theme="light"] .qbs-pri-btn.on-core,:root[data-theme="light"] .qbs-pri-btn.is-core{color:#b45309;background:#fef3c7;border-color:#f59e0b}
       :root[data-theme="light"] .qbs-pri-btn.on-mistake,:root[data-theme="light"] .qbs-pri-btn.is-mistake{color:#be123c;background:#ffe4e6;border-color:#f43f5e}
@@ -898,29 +900,34 @@
       :root[data-theme="light"] .qbs-sc-pill.tone-violet{color:#6d28d9}
       :root[data-theme="light"] .qbs-sc-pill.tone-teal{color:#0f766e}
       @media(max-width:960px){.qbs-main{grid-template-columns:1fr;overflow:auto}.qbs-aside{border-right:none;border-bottom:1px solid var(--qb-line);max-height:300px}.qbs-grid2{grid-template-columns:1fr}.qbs-qrow{grid-template-columns:repeat(2,1fr)}}
-      @media(max-width:640px){
+      @media(max-width:768px){
+        .qbs-hp-grid{grid-template-columns:1fr}
+        .qbs-hp-grid .qbs-picker-list{max-height:32dvh}
         .qbs-top{flex-wrap:nowrap;gap:6px;padding:calc(7px + var(--qbs-sat)) calc(10px + var(--qbs-sar)) 7px calc(10px + var(--qbs-sal))}
         .qbs-top-left{gap:6px;flex:1;min-width:0}
         .qbs-top .qbs-kbd{display:none}
         .qbs-back-lbl{display:none}
-        #qbsBack{padding:5px 9px;min-height:34px;flex:0 0 auto}
+        #qbsBack{padding:5px 9px;min-height:36px;flex:0 0 auto}
         .qbs-nav{flex:1;min-width:0;padding:2px}
-        .qbs-nav button{flex:1;justify-content:center;padding:5px 6px;font-size:12px;gap:4px}
+        .qbs-nav button{flex:1;justify-content:center;padding:6px 6px;min-height:34px;font-size:12px;gap:4px}
         .qbs-nav .ms-ico{display:none}
-        .qbs-mob-more{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;flex:0 0 auto}
+        .qbs-mob-more{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;flex:0 0 auto}
         .qbs-top-acts{display:none;position:absolute;right:10px;top:calc(100% + 4px);z-index:40;flex-direction:column;align-items:stretch;gap:6px;min-width:176px;padding:8px;border-radius:12px;background:var(--surface,#12151b);border:1px solid var(--border-strong,#323845);box-shadow:0 16px 40px rgba(0,0,0,.45)}
         .qbs-top-acts.is-mob-open{display:flex}
-        .qbs-top-acts .qb-btn{width:100%;justify-content:flex-start;min-height:36px}
+        .qbs-top-acts .qb-btn{width:100%;justify-content:flex-start;min-height:38px}
         .qbs-work{padding:10px 10px calc(24px + var(--qbs-sab))}
         .qbs-panel{padding:10px 11px;margin-bottom:9px;border-radius:12px}
         .qbs-kpi-bar{gap:8px}
         .qbs-kpi-strip{gap:9px;width:100%}
         .qbs-kpi-item b{font-size:14.5px}
         .qbs-kpi-ctas{width:100%;margin-left:0}
-        .qbs-kpi-ctas .qb-btn{flex:1 1 auto;justify-content:center;min-height:36px;padding:6px 8px;font-size:12px}
-        .qbs-mob-ftog{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+        .qbs-kpi-ctas .qb-btn{flex:1 1 auto;justify-content:center;min-height:38px;padding:6px 8px;font-size:12.5px}
+        .qbs-mob-ftog{display:inline-flex;align-items:center;gap:4px;margin-left:auto;min-height:34px}
         .qbs-adv-filters{display:none}
         .qbs-adv-filters.is-open{display:block}
+        .qbs-sc-chip{min-height:34px;padding:5px 11px;font-size:12px}
+        .qbs-pri-btn.qbs-pri-ico{width:34px;height:34px;font-size:15px}
+        .qb-seg button{min-height:34px;padding:5px 9px}
         .qbs-train-tbl-wrap{overflow:visible!important}
         table.qbs-tbl.is-train-tbl,table.qbs-tbl.is-train-tbl tbody,table.qbs-tbl.is-train-tbl tr,table.qbs-tbl.is-train-tbl td{display:block;width:100%;box-sizing:border-box}
         table.qbs-tbl.is-train-tbl thead{display:none}
@@ -930,7 +937,7 @@
         table.qbs-tbl.is-train-tbl td.qbs-td-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
         table.qbs-tbl.is-train-tbl td.qbs-td-acts{margin-top:5px;padding-top:6px;border-top:1px solid var(--border,#242830)}
         table.qbs-tbl.is-train-tbl td.qbs-td-acts .qb-row{flex-wrap:wrap!important}
-        table.qbs-tbl.is-train-tbl td.qbs-td-acts .qb-btn{min-height:32px}
+        table.qbs-tbl.is-train-tbl td.qbs-td-acts .qb-btn{min-height:36px}
         table.qbs-tbl.is-train-tbl td.qbs-td-stat{display:inline-flex;align-items:center;gap:6px;width:auto;margin-right:10px}
       }
     `;
@@ -1061,10 +1068,11 @@
     open: false, tab: 'train', ledgerView: 'overview', period: 'all', dim: 'bySignal', ledgerFilter: null, tradeId: null,
     tradeSearch: '', tradeFilter: 'all', tradeLimit: 80, overviewLimit: 60, timelineLimit: 15,
     inboxMode: 'recommended', inboxCursor: null, inboxSession: null, inboxKinds: {},
-    trainFilter: 'due', trainSource: 'all', trainKind: 'all', trainScene: '', trainSym: '', trainQuery: '',
+    trainFilter: 'due', trainSource: 'all', trainKind: 'all', trainScene: '', trainSym: '', trainQuad: 'all', trainTf: '', trainLapsed: false, trainQuery: '', trainCursor: -1,
     mobFilterOpen: false, mobActOpen: false,
     ruleId: null,
   };
+  let _hpRefreshFn = null;
   const qbIco = name => (root.MarketShared?.ico ? root.MarketShared.ico(name) : '');
   function closeStudio() {
     if (!S.open) return;
@@ -1375,36 +1383,72 @@
   function renderLedgerTrade() {
     const main = document.getElementById('qbsLedgerMain');
     const base = periodLiveList();
-    const q = (S.tradeSearch || '').trim().toUpperCase();
-    let list = base.filter(c => {
-      if (q && !c.sym.includes(q) && !dt(c.opened, true).includes(q)) return false;
-      if (S.tradeFilter === 'unrev') return stageOf(c) < 1;
-      if (S.tradeFilter === 'big') return Math.abs(c.pnl || 0) >= 100;
-      if (S.tradeFilter === 'bars') return hasBars(c);
-      if (S.tradeFilter === 'nobars') return !hasBars(c);
-      return true;
-    });
-    // 大量历史交易时最新在前更易找；少量（<=20 笔）保持开仓正序方便串复盘
-    if (base.length > 20) list = list.slice().reverse();
-    if (!S.tradeId || !cases.has(S.tradeId) || (list.length && !list.some(c => c.id === S.tradeId))) {
-      S.tradeId = (list.find(c => stageOf(c) < 1) || list[0] || base[base.length - 1])?.id || null;
-    }
-    const shown = list.slice(0, S.tradeLimit);
-    main.innerHTML = `<aside class="qbs-aside">
-        ${base.length > 12 ? `<input class="qb-input" id="trAsideSearch" placeholder="搜品种或日期（如 SOL / 2026-12）" value="${esc(S.tradeSearch)}">
-        <div class="qb-row" style="gap:4px">${[['all', '全部'], ['unrev', '待复盘'], ['big', '|盈亏|≥100'], ['bars', '有K线'], ['nobars', '待拉']].map(([k, l]) => `<button type="button" class="qb-chip ${S.tradeFilter === k ? 'on' : ''}" data-tf="${k}" style="font-size:11px;padding:2px 7px">${l}</button>`).join('')}</div>` : ''}
-        <div class="qb-dim">${base.length > 20 ? `最新在前 · 共 ${list.length} 笔` : '按开仓时间正序'} · ○ 未复盘 ◐ 已定性 ● 已提炼</div>
+    const computeList = () => {
+      const q = (S.tradeSearch || '').trim().toUpperCase();
+      let list = base.filter(c => {
+        if (q && !c.sym.includes(q) && !dt(c.opened, true).includes(q)) return false;
+        if (S.tradeFilter === 'unrev') return stageOf(c) < 1;
+        if (S.tradeFilter === 'big') return Math.abs(c.pnl || 0) >= 100;
+        if (S.tradeFilter === 'bars') return hasBars(c);
+        if (S.tradeFilter === 'nobars') return !hasBars(c);
+        return true;
+      });
+      // 大量历史交易时最新在前更易找；少量（<=20 笔）保持开仓正序方便串复盘
+      if (base.length > 20) list = list.slice().reverse();
+      if (!S.tradeId || !cases.has(S.tradeId) || (list.length && !list.some(c => c.id === S.tradeId))) {
+        S.tradeId = (list.find(c => stageOf(c) < 1) || list[0] || base[base.length - 1])?.id || null;
+      }
+      return list;
+    };
+    const renderAsideListHtml = list => {
+      const shown = list.slice(0, S.tradeLimit);
+      return `<div class="qb-dim">${base.length > 20 ? `最新在前 · 共 ${list.length} 笔` : '按开仓时间正序'} · ○ 未复盘 ◐ 已定性 ● 已提炼</div>
         ${shown.map((c, i) => `<button type="button" class="qbs-item ${c.id === S.tradeId ? 'active' : ''}" data-open="${esc(c.id)}">
           <div class="qb-row qb-between"><span>${stageDot(c)} <span class="qb-dim">#${i + 1}</span> <b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span>${!hasBars(c) ? ' <span class="qb-dim" title="待拉K线">☁</span>' : ''}</span><b class="${clr(c.pnl)}">${signed(c.pnl)}</b></div>
           <div class="qb-row qb-between qb-dim" style="margin-top:3px"><span>${dt(c.opened)}</span>${activeFlags(c).filter(f => f.ruleId).length ? `<span class="qb-down">⚑ ${activeFlags(c).filter(f => f.ruleId).length}</span>` : ''}</div>
         </button>`).join('') || '<div class="qb-dim" style="padding:8px">没有符合筛选的交易</div>'}
-        ${list.length > shown.length ? `<button type="button" class="qb-btn sm wide" id="trAsideMore">加载更多（还有 ${list.length - shown.length} 笔）</button>` : ''}
+        ${list.length > shown.length ? `<button type="button" class="qb-btn sm wide" id="trAsideMore">加载更多（还有 ${list.length - shown.length} 笔）</button>` : ''}`;
+    };
+    const initList = computeList();
+    main.innerHTML = `<aside class="qbs-aside">
+        ${base.length > 12 ? `<input class="qb-input" id="trAsideSearch" placeholder="搜品种或日期（如 SOL / 2026-12）" value="${esc(S.tradeSearch)}">
+        <div class="qb-row" style="gap:4px">${[['all', '全部'], ['unrev', '待复盘'], ['big', '|盈亏|≥100'], ['bars', '有K线'], ['nobars', '待拉']].map(([k, l]) => `<button type="button" class="qb-chip ${S.tradeFilter === k ? 'on' : ''}" data-tf="${k}" style="font-size:11px;padding:2px 7px">${l}</button>`).join('')}</div>` : ''}
+        <div id="trAsideList" style="display:flex;flex-direction:column;gap:6px">${renderAsideListHtml(initList)}</div>
       </aside><section class="qbs-work" id="qbsDossier"></section>`;
+    const updateAsideList = () => {
+      const box = document.getElementById('trAsideList');
+      if (!box) return;
+      const list = computeList();
+      box.innerHTML = renderAsideListHtml(list);
+      document.getElementById('trAsideMore')?.addEventListener('click', () => { S.tradeLimit += 100; updateAsideList(); });
+      bindOpenTrade(box);
+      renderDossier(cases.get(S.tradeId));
+    };
     const inp = document.getElementById('trAsideSearch');
-    if (inp) inp.oninput = e => { S.tradeSearch = e.target.value; S.tradeLimit = 80; renderLedgerTrade(); const el = document.getElementById('trAsideSearch'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
-    main.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { S.tradeFilter = b.dataset.tf; S.tradeLimit = 80; renderLedgerTrade(); });
-    document.getElementById('trAsideMore')?.addEventListener('click', () => { S.tradeLimit += 100; renderLedgerTrade(); });
-    bindOpenTrade(main.querySelector('aside'));
+    if (inp) {
+      let composing = false;
+      inp.addEventListener('compositionstart', () => { composing = true; });
+      inp.addEventListener('compositionend', e => {
+        composing = false;
+        S.tradeSearch = e.target.value;
+        S.tradeLimit = 80;
+        updateAsideList();
+      });
+      inp.addEventListener('input', e => {
+        if (composing || e.isComposing) return;
+        S.tradeSearch = e.target.value;
+        S.tradeLimit = 80;
+        updateAsideList();
+      });
+    }
+    main.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => {
+      S.tradeFilter = b.dataset.tf;
+      S.tradeLimit = 80;
+      main.querySelectorAll('[data-tf]').forEach(x => x.classList.toggle('on', x.dataset.tf === S.tradeFilter));
+      updateAsideList();
+    });
+    document.getElementById('trAsideMore')?.addEventListener('click', () => { S.tradeLimit += 100; updateAsideList(); });
+    bindOpenTrade(document.getElementById('trAsideList') || main.querySelector('aside'));
     renderDossier(cases.get(S.tradeId));
   }
 
@@ -1835,7 +1879,9 @@
         await dbPut([updated]).catch(() => {});
         invalidateCaches();
         refreshQuestionsFor(updated);
+        if (document.getElementById('hpContent') && typeof _hpRefreshFn === 'function') _hpRefreshFn();
         if (S.open && S.tab === 'inbox') renderInbox();
+        else if (S.open && S.tab === 'train') renderTrain();
         updateGlobalBadges();
       },
     });
@@ -2197,7 +2243,28 @@
         .sort((a, b) => (b.closed || b.opened || 0) - (a.closed || a.opened || 0));
     };
 
+    mountModal(
+      `+ 从历史战绩补挑进「🎯 决策题库」 <span class="qb-pill dim" id="hpHeadCount">待补挑 0 笔</span>`,
+      `<div style="display:grid;gap:10px">
+        <div class="qb-row qb-between" style="flex-wrap:wrap;gap:8px">
+          <div class="qb-row" style="flex-wrap:wrap;gap:6px">
+            <div class="qb-seg" id="hpTypeRow"></div>
+            <input class="qb-input" id="hpSearch" style="width:190px;max-width:100%" placeholder="搜品种 / 标签 / 备注…" value="${esc(state.query)}">
+            <span id="hpSessWrap"></span>
+          </div>
+          <label class="qb-dim" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px">
+            <input type="checkbox" id="hpShowSkip" ${state.showSkipped ? 'checked' : ''}> 显示已忽略
+          </label>
+        </div>
+        <div id="hpContent"></div>
+      </div>`
+    );
+    const modal = document.querySelector('#qbankModalBackdrop .qb-modal');
+    if (modal) modal.style.width = 'min(860px, 96vw)';
+
     const renderPicker = () => {
+      const contentEl = document.getElementById('hpContent');
+      if (!contentEl) { _hpRefreshFn = null; return; }
       const basePool = getBasePool();
       const spotPoolCnt = basePool.filter(c => !!c.replaySpot).length;
       const tradePoolCnt = basePool.length - spotPoolCnt;
@@ -2221,93 +2288,71 @@
       }
       const cur = cases.get(state.cursor);
       const cat = Q.getDecisionSceneCatalog();
-      mountModal(
-        `+ 从历史战绩补挑进「🎯 决策题库」 <span class="qb-pill dim">待补挑 ${pool.length} 笔</span>`,
-        `<div style="display:grid;gap:10px">
-          <div class="qb-row qb-between" style="flex-wrap:wrap;gap:8px">
-            <div class="qb-row" style="flex-wrap:wrap;gap:6px">
-              <div class="qb-seg" id="hpTypeRow">
-                <button type="button" data-hptype="all" class="${state.typeFilter === 'all' ? 'active' : ''}">全部 ${basePool.length}</button>
-                <button type="button" data-hptype="trade" class="${state.typeFilter === 'trade' ? 'active' : ''}">成交单 ${tradePoolCnt}</button>
-                <button type="button" data-hptype="spot" class="${state.typeFilter === 'spot' ? 'active' : ''}">★ 漏单/忍手 ${spotPoolCnt}</button>
-              </div>
-              <input class="qb-input" id="hpSearch" style="width:190px" placeholder="搜品种 / 标签 / 备注…" value="${esc(state.query)}">
-              ${state.sessionId ? `<span class="qb-pill accent">限定单局 #${esc(state.sessionId)} <button type="button" id="hpClrSess" style="background:none;border:0;color:inherit;cursor:pointer;padding:0 0 0 4px">✕</button></span>` : ''}
-            </div>
-            <label class="qb-dim" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px">
-              <input type="checkbox" id="hpShowSkip" ${state.showSkipped ? 'checked' : ''}> 显示已忽略
-            </label>
-          </div>
-          ${pool.length ? `
-          <div style="display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:12px;align-items:start">
-            <div class="qbs-picker-list" id="hpList">
-              ${pool.slice(0, 120).map(c => `
-                <button type="button" class="qbs-item ${c.id === state.cursor ? 'active' : ''}" data-hpc="${esc(c.id)}">
-                  <div class="qb-row qb-between">
-                    <span>${c.replaySpot ? `${sourceBadgeHtml(c)} ` : ''}<b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '1D')}</span></span>
-                    ${c.replaySpot ? `<span class="qb-dim tnum">${px(c.avg)}</span>` : `<b class="${clr(c.pnl)}">${signed(c.pnl)}</b>`}
-                  </div>
-                  <div class="qb-dim" style="margin-top:2px;font-size:11px">${dt(c.opened, c.tf === '1D')} · ${esc((c.entryTags || []).slice(0, 2).join(' / ') || c.reviewNote?.slice(0, 20) || c.note?.slice(0, 22) || '无备注')}</div>
-                </button>`).join('')}
-            </div>
-            <div class="qbs-panel" style="margin:0;display:grid;gap:10px" id="hpDetail">
-              ${cur ? `
-                <div class="qb-row qb-between">
-                  <div>
-                    <div class="qb-row">${cur.replaySpot ? sourceBadgeHtml(cur) : ''}<b style="font-size:16px">${esc(cur.sym)} <span class="${cur.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(cur.dir)}</span></b> <span class="qb-pill dim">${esc(cur.tf || '1D')}</span> ${cur.replaySpot ? `<span class="qb-dim tnum">@ ${px(cur.avg)}</span>` : `<b class="${clr(cur.pnl)}">${signed(cur.pnl)} U</b>`}</div>
-                    <div class="qb-dim" style="margin-top:2px">${cur.replaySpot ? `点位时间 ${dt(cur.opened, cur.tf === '1D')} · 价格 ${px(cur.avg)}` : `${dt(cur.opened, cur.tf === '1D')} → ${dt(cur.closed, cur.tf === '1D')} · ${px(cur.avg)} → ${px(cur.exit)}`}</div>
-                  </div>
-                  <div class="qb-row">
-                    ${cur.replaySpot ? '' : '<button type="button" class="qb-btn sm" id="hpRetag">🏷 补标开平仓</button>'}
-                    <button type="button" class="qb-btn sm" id="hpView">👁 看图</button>
-                  </div>
-                </div>
-                ${cur.replaySpot ? '' : `<div class="qb-dim" style="font-size:12px">开仓：${esc((cur.entryTags || []).join('、') || '未打标')} ｜ 平仓：${esc((cur.exitTags || []).join('、') || '未打标')}</div>`}
-                <div>
-                  <div class="qb-dim" style="margin-bottom:4px">1. 题库分级（手动 · 默认不分级）</div>
-                  <div class="qb-row" id="hpPriRow">
-                    <button type="button" class="qbs-pri-btn ${state.pri === 'core' ? 'on-core' : ''}" data-hppri="core">⭐ 必刷精选</button>
-                    <button type="button" class="qbs-pri-btn ${state.pri === 'mistake' ? 'on-mistake' : ''}" data-hppri="mistake">⚑ 错题警示</button>
-                  </div>
-                </div>
-                <div>
-                  <div class="qb-dim" style="margin-bottom:4px">2. 决策场景标签（可多选）</div>
-                  <div class="qbs-sc-bar" id="hpScRow">${(cat.all || []).map(sc => `<button type="button" class="qbs-sc-chip ${state.scenes.has(sc.id) ? 'on' : ''}" data-hpsc="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)}</button>`).join('')}</div>
-                </div>
-                <div>
-                  <div class="qb-dim" style="margin-bottom:4px">3. 生成决策点题目</div>
-                  <div class="qb-row" id="hpKindRow">${(cur.replaySpot ? ['entry'] : ['entry', 'hold', 'exit']).map(k => `<button type="button" class="qb-chip ${state.kinds.has(k) ? 'on' : ''}" data-hpk="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}</div>
-                </div>
-                <input class="qb-input" id="hpNote" value="${esc(state.note)}" placeholder="一句话复盘教训（作为参考答案），可留空">
-                <div class="qb-row qb-between">
-                  <button type="button" class="qb-btn sm" id="hpSkip">忽略本笔</button>
-                  <button type="button" class="qb-btn ok" id="hpApprove">✓ 收入「🎯 决策题库」</button>
-                </div>` : '<div class="qb-dim">请选择左侧记录</div>'}
-            </div>
-          </div>` : `<div class="qb-dim" style="padding:28px;text-align:center">当前筛选下没有未入库的练习记录 🎉（可在每局「盲视重审 / 漏单管理」里直接一键收入，或随时来这里补挑）。</div>`}
-        </div>`
-      );
-      const modal = document.querySelector('#qbankModalBackdrop .qb-modal');
-      if (modal) modal.style.width = 'min(860px, 96vw)';
-      document.getElementById('hpTypeRow')?.addEventListener('click', e => {
-        const b = e.target.closest('[data-hptype]');
-        if (!b) return;
-        state.typeFilter = b.dataset.hptype || 'all';
-        state.cursor = null;
-        renderPicker();
-      });
-      const sInp = document.getElementById('hpSearch');
-      if (sInp) {
-        sInp.oninput = e => {
-          state.query = e.target.value;
-          renderPicker();
-          const el = document.getElementById('hpSearch');
-          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-        };
+      const cntEl = document.getElementById('hpHeadCount');
+      if (cntEl) cntEl.textContent = `待补挑 ${pool.length} 笔`;
+      const typeRow = document.getElementById('hpTypeRow');
+      if (typeRow) {
+        typeRow.innerHTML = `
+          <button type="button" data-hptype="all" class="${state.typeFilter === 'all' ? 'active' : ''}">全部 ${basePool.length}</button>
+          <button type="button" data-hptype="trade" class="${state.typeFilter === 'trade' ? 'active' : ''}">成交单 ${tradePoolCnt}</button>
+          <button type="button" data-hptype="spot" class="${state.typeFilter === 'spot' ? 'active' : ''}">★ 漏单/忍手 ${spotPoolCnt}</button>`;
       }
-      document.getElementById('hpClrSess')?.addEventListener('click', () => { state.sessionId = ''; renderPicker(); });
-      document.getElementById('hpShowSkip')?.addEventListener('change', e => { state.showSkipped = !!e.target.checked; renderPicker(); });
-      document.querySelectorAll('[data-hpc]').forEach(b => b.onclick = () => {
+      const sessWrap = document.getElementById('hpSessWrap');
+      if (sessWrap) {
+        sessWrap.innerHTML = state.sessionId
+          ? `<span class="qb-pill accent">限定单局 #${esc(state.sessionId)} <button type="button" id="hpClrSess" style="background:none;border:0;color:inherit;cursor:pointer;padding:0 0 0 4px">✕</button></span>`
+          : '';
+        document.getElementById('hpClrSess')?.addEventListener('click', () => { state.sessionId = ''; renderPicker(); });
+      }
+      contentEl.innerHTML = pool.length ? `
+        <div class="qbs-hp-grid">
+          <div class="qbs-picker-list" id="hpList">
+            ${pool.slice(0, 120).map(c => `
+              <button type="button" class="qbs-item ${c.id === state.cursor ? 'active' : ''}" data-hpc="${esc(c.id)}">
+                <div class="qb-row qb-between">
+                  <span>${c.replaySpot ? `${sourceBadgeHtml(c)} ` : ''}<b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '1D')}</span></span>
+                  ${c.replaySpot ? `<span class="qb-dim tnum">${px(c.avg)}</span>` : `<b class="${clr(c.pnl)}">${signed(c.pnl)}</b>`}
+                </div>
+                <div class="qb-dim" style="margin-top:2px;font-size:11px">${dt(c.opened, c.tf === '1D')} · ${esc((c.entryTags || []).slice(0, 2).join(' / ') || c.reviewNote?.slice(0, 20) || c.note?.slice(0, 22) || '无备注')}</div>
+              </button>`).join('')}
+          </div>
+          <div class="qbs-panel" style="margin:0;display:grid;gap:10px" id="hpDetail">
+            ${cur ? `
+              <div class="qb-row qb-between">
+                <div>
+                  <div class="qb-row">${cur.replaySpot ? sourceBadgeHtml(cur) : ''}<b style="font-size:16px">${esc(cur.sym)} <span class="${cur.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(cur.dir)}</span></b> <span class="qb-pill dim">${esc(cur.tf || '1D')}</span> ${cur.replaySpot ? `<span class="qb-dim tnum">@ ${px(cur.avg)}</span>` : `<b class="${clr(cur.pnl)}">${signed(cur.pnl)} U</b>`}</div>
+                  <div class="qb-dim" style="margin-top:2px">${cur.replaySpot ? `点位时间 ${dt(cur.opened, cur.tf === '1D')} · 价格 ${px(cur.avg)}` : `${dt(cur.opened, cur.tf === '1D')} → ${dt(cur.closed, cur.tf === '1D')} · ${px(cur.avg)} → ${px(cur.exit)}`}</div>
+                </div>
+                <div class="qb-row">
+                  ${cur.replaySpot ? '' : '<button type="button" class="qb-btn sm" id="hpRetag">🏷 补标开平仓</button>'}
+                  <button type="button" class="qb-btn sm" id="hpView">👁 看图</button>
+                </div>
+              </div>
+              ${cur.replaySpot ? '' : `<div class="qb-dim" style="font-size:12px">开仓：${esc((cur.entryTags || []).join('、') || '未打标')} ｜ 平仓：${esc((cur.exitTags || []).join('、') || '未打标')}</div>`}
+              <div>
+                <div class="qb-dim" style="margin-bottom:4px">1. 题库分级（手动 · 默认不分级）</div>
+                <div class="qb-row" id="hpPriRow">
+                  <button type="button" class="qbs-pri-btn ${state.pri === 'core' ? 'on-core' : ''}" data-hppri="core">⭐ 必刷精选</button>
+                  <button type="button" class="qbs-pri-btn ${state.pri === 'mistake' ? 'on-mistake' : ''}" data-hppri="mistake">⚑ 错题警示</button>
+                </div>
+              </div>
+              <div>
+                <div class="qb-dim" style="margin-bottom:4px">2. 决策场景标签（可多选）</div>
+                <div class="qbs-sc-bar" id="hpScRow">${(cat.all || []).map(sc => `<button type="button" class="qbs-sc-chip ${state.scenes.has(sc.id) ? 'on' : ''}" data-hpsc="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)}</button>`).join('')}</div>
+              </div>
+              <div>
+                <div class="qb-dim" style="margin-bottom:4px">3. 生成决策点题目</div>
+                <div class="qb-row" id="hpKindRow">${(cur.replaySpot ? ['entry'] : ['entry', 'hold', 'exit']).map(k => `<button type="button" class="qb-chip ${state.kinds.has(k) ? 'on' : ''}" data-hpk="${k}">${Q.DECISION_KINDS[k].icon} ${Q.DECISION_KINDS[k].label}</button>`).join('')}</div>
+              </div>
+              <input class="qb-input" id="hpNote" value="${esc(state.note)}" placeholder="一句话复盘教训（作为参考答案），可留空">
+              <div class="qb-row qb-between">
+                <button type="button" class="qb-btn sm" id="hpSkip">忽略本笔</button>
+                <button type="button" class="qb-btn ok" id="hpApprove">✓ 收入「🎯 决策题库」</button>
+              </div>` : '<div class="qb-dim">请选择左侧记录</div>'}
+          </div>
+        </div>` : `<div class="qb-dim" style="padding:28px;text-align:center">当前筛选下没有未入库的练习记录 🎉（可在每局「盲视重审 / 漏单管理」里直接一键收入，或随时来这里补挑）。</div>`;
+
+      contentEl.querySelectorAll('[data-hpc]').forEach(b => b.onclick = () => {
         state.cursor = b.dataset.hpc;
         const cObj = cases.get(state.cursor);
         if (cObj) {
@@ -2350,6 +2395,7 @@
       document.getElementById('hpSkip')?.addEventListener('click', () => {
         if (!cur) return;
         progress.curation[cur.id] = 'skipped';
+        progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [cur.id]: Date.now() };
         saveProgress();
         state.cursor = null;
         renderPicker();
@@ -2363,6 +2409,7 @@
         await dbPut([target]).catch(() => {});
         if (progress.tombstones?.cases?.[target.id]) delete progress.tombstones.cases[target.id];
         progress.curation[target.id] = 'approved';
+        progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [target.id]: Date.now() };
         setNote(target.id, {
           valueTier: Q.normalizeDecisionPriority(state.pri),
           sceneTags: Q.normalizeSceneTags([...state.scenes]),
@@ -2378,7 +2425,45 @@
         renderPicker();
       });
     };
+
+    document.getElementById('hpTypeRow')?.addEventListener('click', e => {
+      const b = e.target.closest('[data-hptype]');
+      if (!b) return;
+      state.typeFilter = b.dataset.hptype || 'all';
+      state.cursor = null;
+      renderPicker();
+    });
+    const sInp = document.getElementById('hpSearch');
+    if (sInp) {
+      let hpComposing = false;
+      sInp.addEventListener('compositionstart', () => { hpComposing = true; });
+      sInp.addEventListener('compositionend', e => {
+        hpComposing = false;
+        state.query = e.target.value;
+        renderPicker();
+      });
+      sInp.addEventListener('input', e => {
+        if (hpComposing || e.isComposing) return;
+        state.query = e.target.value;
+        renderPicker();
+      });
+    }
+    document.getElementById('hpShowSkip')?.addEventListener('change', e => { state.showSkipped = !!e.target.checked; renderPicker(); });
+    _hpRefreshFn = renderPicker;
     renderPicker();
+  }
+
+  let _curTrainList = [];
+  function _applyTrainCursor(scrollInto = true) {
+    const tb = document.getElementById('trTrainTbody');
+    if (!tb) return;
+    const rows = [...tb.querySelectorAll('tr[data-qidx]')];
+    if (!rows.length) { S.trainCursor = -1; return; }
+    if (S.trainCursor >= rows.length) S.trainCursor = rows.length - 1;
+    rows.forEach((r, i) => r.classList.toggle('qbs-kbd-sel', i === S.trainCursor));
+    if (scrollInto && S.trainCursor >= 0 && rows[S.trainCursor]) {
+      rows[S.trainCursor].scrollIntoView({ block: 'nearest' });
+    }
   }
 
   function renderTrain() {
@@ -2399,49 +2484,202 @@
       : S.trainFilter === 'core' ? coreAll
       : all.slice().sort((a, b) => (a.due || 0) - (b.due || 0));
 
-    // 二级筛选（来源 / 决策点 / 品种 / 搜索）——先用于计算场景标签实时计数
-    const qText = (S.trainQuery || '').trim().toLowerCase();
     const _normBaseSym = s => String(s || '').trim().toUpperCase().split('/')[0].replace(/(?:USDT|USDC|BUSD|USD|PERP)$/i, '');
-    const matchSecondary = q => {
-      const c = cases.get(q.caseId);
-      if (!c) return false;
-      if (S.trainSource && S.trainSource !== 'all' && sourceBucketOf(c) !== S.trainSource) return false;
-      if (S.trainKind && S.trainKind !== 'all' && q.kind !== S.trainKind) return false;
-      if (S.trainSym && c.sym !== S.trainSym && _normBaseSym(c.sym) !== _normBaseSym(S.trainSym)) return false;
-      if (qText) {
-        const meta = noteOf(c);
-        const scLabels = sceneTagsOfCase(c).map(id => Q.resolveSceneTagMeta(id).label).join(' ');
-        const hay = `${c.sym} ${c.tf || ''} ${q.prompt || ''} ${meta.text || ''} ${c.note || ''} ${scLabels} ${(c.entryTags || []).join(' ')} ${c.traderRef?.trader || ''}`.toLowerCase();
-        if (!hay.includes(qText)) return false;
+    const _tfOrder = ['15m', '1H', '4H', '1D', '1W'];
+    const allSyms = [...new Set(all.map(q => cases.get(q.caseId)?.sym).filter(Boolean))].sort();
+    const allTfs = [...new Set(all.map(q => cases.get(q.caseId)?.tf).filter(Boolean))].sort((a, b) => {
+      const ia = _tfOrder.indexOf(a), ib = _tfOrder.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return String(a).localeCompare(String(b));
+    });
+    const lapsedCnt = viewBase.filter(q => (q.lapses || 0) > 0).length;
+
+    const computeFiltered = () => {
+      const qText = (S.trainQuery || '').trim().toLowerCase();
+      const matchSecondary = q => {
+        const c = cases.get(q.caseId);
+        if (!c) return false;
+        if (S.trainSource && S.trainSource !== 'all' && sourceBucketOf(c) !== S.trainSource) return false;
+        if (S.trainKind && S.trainKind !== 'all' && q.kind !== S.trainKind) return false;
+        if (S.trainSym && c.sym !== S.trainSym && _normBaseSym(c.sym) !== _normBaseSym(S.trainSym)) return false;
+        if (S.trainQuad && S.trainQuad !== 'all') {
+          const metaQ = noteOf(c).quadrant || '';
+          if (metaQ !== S.trainQuad) return false;
+        }
+        if (S.trainTf && (c.tf || '') !== S.trainTf) return false;
+        if (S.trainLapsed && !((q.lapses || 0) > 0)) return false;
+        if (qText) {
+          const meta = noteOf(c);
+          const scLabels = sceneTagsOfCase(c).map(id => Q.resolveSceneTagMeta(id).label).join(' ');
+          const hay = `${c.sym} ${c.tf || ''} ${q.prompt || ''} ${meta.text || ''} ${c.note || ''} ${scLabels} ${(c.entryTags || []).join(' ')} ${c.traderRef?.trader || ''}`.toLowerCase();
+          if (!hay.includes(qText)) return false;
+        }
+        return true;
+      };
+      const preScene = viewBase.filter(matchSecondary);
+      const sceneCounts = new Map();
+      for (const q of preScene) {
+        const c = cases.get(q.caseId);
+        for (const scId of sceneTagsOfCase(c)) {
+          sceneCounts.set(scId, (sceneCounts.get(scId) || 0) + 1);
+        }
       }
-      return true;
+      const list = S.trainScene
+        ? preScene.filter(q => {
+            const tags = sceneTagsOfCase(cases.get(q.caseId));
+            const resolved = Q.resolveSceneTagMeta(S.trainScene);
+            return tags.includes(S.trainScene) || tags.includes(resolved.id) || tags.includes(resolved.label);
+          })
+        : preScene;
+      const subFilterCnt = (S.trainScene ? 1 : 0)
+        + (S.trainSource && S.trainSource !== 'all' ? 1 : 0)
+        + (S.trainKind && S.trainKind !== 'all' ? 1 : 0)
+        + (S.trainSym ? 1 : 0)
+        + (S.trainQuad && S.trainQuad !== 'all' ? 1 : 0)
+        + (S.trainTf ? 1 : 0)
+        + (S.trainLapsed ? 1 : 0)
+        + (qText ? 1 : 0);
+      return { preScene, sceneCounts, list, subFilterCnt, hasSubFilter: subFilterCnt > 0 };
     };
 
-    const preScene = viewBase.filter(matchSecondary);
-    const sceneCounts = new Map();
-    for (const q of preScene) {
+    const renderRowsHtml = (list, hasSubFilter) => list.map((q, idx) => {
       const c = cases.get(q.caseId);
-      for (const scId of sceneTagsOfCase(c)) {
-        sceneCounts.set(scId, (sceneCounts.get(scId) || 0) + 1);
-      }
-    }
+      const kd = Q.DECISION_KINDS[q.kind] || Q.DECISION_KINDS.entry;
+      const m = Q.masteryOf(q);
+      const pri = priorityOfCase(c);
+      const scIds = sceneTagsOfCase(c);
+      const lapsed = (q.lapses || 0) > 0 && (q.history || []).slice(-1)[0]?.grade !== 'right';
+      const meta = noteOf(c);
+      const lessonPreview = String(meta.reflection?.nextAction || meta.text || '').trim();
+      const quadBadge = meta.quadrant === 'wr' ? '<span class="qb-pill down" title="毒药单：入场不成立但侥幸盈利">☠ 毒药</span>' : '';
+      const canAudit = c.source === 'practice' && c.sessionId != null;
+      return `<tr data-qidx="${idx}" class="${idx === S.trainCursor ? 'qbs-kbd-sel' : ''}">
+        <td class="qbs-td-pri">
+          <div class="qbs-pri-pair">
+            <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'core' ? 'on-core' : ''}" data-tpri="core" data-tcid="${esc(c.id)}" title="${pri === 'core' ? '已标必刷精选（再次点击取消）' : '手动标为必刷精选'}">${pri === 'core' ? '★' : '☆'}</button>
+            <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'mistake' ? 'on-mistake' : ''}" data-tpri="mistake" data-tcid="${esc(c.id)}" title="${pri === 'mistake' ? '已标错题警示（再次点击取消）' : '手动标为错题警示'}">⚑</button>
+          </div>
+        </td>
+        <td style="white-space:normal;min-width:250px;max-width:440px">
+          <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
+            <span style="white-space:nowrap;font-weight:600">${kd.label}</span>
+            ${quadBadge}
+            ${lessonPreview
+              ? `<span>${esc(lessonPreview.slice(0, 72))}${lessonPreview.length > 72 ? '…' : ''}</span>`
+              : `<span class="qbs-prompt-sub">${esc(q.prompt)}</span>`}
+          </div>
+          <div class="qb-row" style="gap:4px;margin-top:4px">
+            ${scIds.map(sid => {
+              const sm = Q.resolveSceneTagMeta(sid);
+              return `<span class="qbs-sc-pill tone-${esc(sm.tone || 'slate')}">${esc(sm.label)}</span>`;
+            }).join('')}
+            <button type="button" class="qb-btn sm" data-ttag="${esc(c.id)}" title="编辑手动分级、决策场景标签与参考教训" style="padding:1px 6px;font-size:11px">${scIds.length ? '改标' : '+ 场景'}</button>
+          </div>
+        </td>
+        <td class="qbs-td-meta">
+          <div class="qb-row" style="gap:5px">${sourceBadgeHtml(c)} <b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '15m')}</span></div>
+          <div class="qb-dim" style="font-size:11px;margin-top:2px">${dt(c.opened, c.tf === '1D')}${Number.isFinite(c.pnl) && !c.replaySpot ? ` · <span class="${clr(c.pnl)}">${signed(c.pnl)}U</span>` : ''}</div>
+        </td>
+        <td class="num qbs-td-stat">
+          ${m == null ? '<span class="qb-dim">未练</span>' : `<b class="${m >= 0.8 ? 'qb-up' : m < 0.5 ? 'qb-down' : 'qb-warn'}">${pct(m)}</b>`}
+          ${lapsed ? `<span class="qb-down" style="font-size:10.5px" title="累计答错 ${q.lapses} 次">错${q.lapses > 1 ? q.lapses : ''}</span>` : ''}
+        </td>
+        <td class="qb-dim qbs-td-stat">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
+        <td class="qbs-td-acts">
+          <div class="qb-row" style="gap:4px;flex-wrap:nowrap">
+            <button type="button" class="qb-btn sm primary" data-tq="${esc(q.id)}">练这题</button>
+            <button type="button" class="qb-btn sm" data-tview="${esc(c.id)}" title="在主图打开完整历史复盘">看图</button>
+            ${canAudit ? `<button type="button" class="qb-btn sm" data-taudit="${esc(c.id)}" title="回到原局开启该笔交易的盲视重审">重审</button>` : ''}
+            ${c.source === 'trader' && c.traderRef ? `<button type="button" class="qb-btn sm" data-ttrader="${esc(c.id)}" title="跳回交易员三周期原单">原单</button>` : ''}
+            <button type="button" class="qb-btn sm" data-tdel="${esc(q.id)}" title="从题库移除">×</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('') || `<tr><td colspan="6" class="qb-dim" style="text-align:center;padding:24px">${S.trainFilter === 'due' && !hasSubFilter
+      ? '今日暂无待练题，可在盲视重审或右上角「+ 历史补挑」收入新题。'
+      : '当前筛选下暂无题目，可切换分组或重置筛选。'}</td></tr>`;
 
-    const list = S.trainScene
-      ? preScene.filter(q => {
-          const tags = sceneTagsOfCase(cases.get(q.caseId));
-          const resolved = Q.resolveSceneTagMeta(S.trainScene);
-          return tags.includes(S.trainScene) || tags.includes(resolved.id) || tags.includes(resolved.label);
-        })
-      : preScene;
+    const bindRowEvents = scope => {
+      scope.querySelectorAll('[data-tpri]').forEach(b => b.onclick = () => {
+        const cid = b.dataset.tcid;
+        const pVal = b.dataset.tpri;
+        const c = cases.get(cid);
+        if (!c) return;
+        const next = priorityOfCase(c) === pVal ? '' : pVal;
+        setNote(cid, { valueTier: next });
+        updateGlobalBadges();
+        renderStudio();
+      });
+      scope.querySelectorAll('[data-ttag]').forEach(b => b.onclick = () => {
+        const c = cases.get(b.dataset.ttag);
+        if (c) openDecisionTagModal(c);
+      });
+      scope.querySelectorAll('[data-tq]').forEach(b => b.onclick = () => {
+        const q = questions.get(b.dataset.tq);
+        if (!q) return;
+        TQ.ids = [q.id]; TQ.pos = 0;
+        launchQuestion(q);
+      });
+      scope.querySelectorAll('[data-tview]').forEach(b => b.onclick = () => {
+        const c = cases.get(b.dataset.tview);
+        if (c) launchMainReplay(c);
+      });
+      scope.querySelectorAll('[data-taudit]').forEach(b => b.onclick = async () => {
+        const c = cases.get(b.dataset.taudit);
+        if (!c || c.sessionId == null) return;
+        const ps = typeof PracticeStore !== 'undefined' ? PracticeStore : root.PracticeStore;
+        if (!ps) return;
+        const full = typeof ps.getFull === 'function'
+          ? ((await ps.getFull(c.sessionId)) || ps.list(true).find(s => String(s?.id) === String(c.sessionId)))
+          : ps.list(true).find(s => String(s?.id) === String(c.sessionId));
+        if (!full) { root.showToast?.('未找到原练习局记录', 'warn', 2000); return; }
+        closeStudio();
+        if (full.mode === 'crypto_intraday') {
+          if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, { openAudit: true, auditPosKey: c.posKey || null });
+          else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null }));
+        } else {
+          root.openMainReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null });
+        }
+      });
+      scope.querySelectorAll('[data-ttrader]').forEach(b => b.onclick = async () => {
+        const c = cases.get(b.dataset.ttrader);
+        if (!c?.traderRef) return;
+        closeStudio();
+        try {
+          const ok = await root.LazyFeatures?.ensure?.('traderReplay');
+          if (ok === false || typeof root.openTraderReplay !== 'function') {
+            throw new Error('交易员回放模块加载失败');
+          }
+          await root.openTraderReplay({ ds: c.traderRef.datasetId, tradeId: c.traderRef.tradeId });
+        } catch (err) {
+          root.showToast?.(`⚠ 无法打开交易员回放：${err?.message || err}`, 'warn', 2600);
+        }
+      });
+      scope.querySelectorAll('[data-tdel]').forEach(b => b.onclick = () => {
+        if (!confirm('从题库移除这道题？作答记录也会一并清除（并同步到其他设备）。')) return;
+        const qid = b.dataset.tdel;
+        questions.delete(qid);
+        progress.tombstones = progress.tombstones || { cases: {}, questions: {} };
+        progress.tombstones.questions = progress.tombstones.questions || {};
+        progress.tombstones.questions[qid] = Date.now();
+        saveProgress({ silent: true });
+        saveQuestions();
+        renderStudio();
+        updateGlobalBadges();
+      });
+    };
 
-    const allSyms = [...new Set(all.map(q => cases.get(q.caseId)?.sym).filter(Boolean))].sort();
+    const init = computeFiltered();
+    _curTrainList = init.list;
+    if (S.trainCursor >= init.list.length) S.trainCursor = init.list.length - 1;
+
     const srcCounts = { all: viewBase.length, live: 0, practice: 0, spot: 0, trader: 0 };
     for (const q of viewBase) {
       const b = sourceBucketOf(cases.get(q.caseId));
       if (srcCounts[b] != null) srcCounts[b]++;
     }
-    const subFilterCnt = (S.trainScene ? 1 : 0) + (S.trainSource && S.trainSource !== 'all' ? 1 : 0) + (S.trainKind && S.trainKind !== 'all' ? 1 : 0) + (S.trainSym ? 1 : 0) + (qText ? 1 : 0);
-    const hasSubFilter = subFilterCnt > 0;
     const manualTip = '★ 必刷精选与 ⚑ 错题警示 100% 由你手动点选，系统绝不按盈亏代猜；标为 ⚑ 错题在到期队列中优先出题，掌握后仍由你手动取消。';
 
     body().innerHTML = `<div class="qbs-main single"><div class="qbs-work">
@@ -2457,7 +2695,7 @@
           </div>
           <div class="qbs-kpi-ctas">
             <button type="button" class="qb-btn primary" id="trStart" ${due.length ? '' : 'disabled'}>${qbIco('play')} 开始今日训练 (${Math.min(due.length, DAILY_TRAIN)})</button>
-            <button type="button" class="qb-btn" id="trStartFiltered" ${list.length ? '' : 'disabled'} title="按当前勾选的分级、场景与来源条件组成专题队列连续盲练">专刷筛选 (${list.length})</button>
+            <button type="button" class="qb-btn" id="trStartFiltered" ${init.list.length ? '' : 'disabled'} title="按当前勾选的分级、场景与来源条件组成专题队列连续盲练">专刷筛选 (${init.list.length})</button>
           </div>
         </div>
       </div>
@@ -2472,7 +2710,7 @@
               ['all', `全部 ${all.length}`],
             ].map(([f, l]) => `<button type="button" data-tf="${f}" class="${S.trainFilter === f ? 'active' : ''}">${l}</button>`).join('')}
           </div>
-          <button type="button" class="qb-btn sm qbs-mob-ftog${(S.mobFilterOpen || hasSubFilter) ? ' primary' : ''}" id="trMobFilterTog" aria-expanded="${!!S.mobFilterOpen}">${qbIco('filter')} 筛选${subFilterCnt ? ` (${subFilterCnt})` : ''} ${S.mobFilterOpen ? '▴' : '▾'}</button>
+          <button type="button" class="qb-btn sm qbs-mob-ftog${(S.mobFilterOpen || init.hasSubFilter) ? ' primary' : ''}" id="trMobFilterTog" aria-expanded="${!!S.mobFilterOpen}">${qbIco('filter')} 筛选${init.subFilterCnt ? ` (${init.subFilterCnt})` : ''} ${S.mobFilterOpen ? '▴' : '▾'}</button>
         </div>
 
         <div class="qbs-adv-filters${S.mobFilterOpen ? ' is-open' : ''}">
@@ -2486,13 +2724,13 @@
                 ['trader', `交易员 ${srcCounts.trader}`],
               ].map(([src, l]) => `<button type="button" data-tsrc="${src}" class="${(S.trainSource || 'all') === src ? 'active' : ''}">${l}</button>`).join('')}
             </div>
-            <span class="qb-dim">匹配 <b>${list.length}</b> 题</span>
+            <span class="qb-dim" id="trMatchCnt">匹配 <b>${init.list.length}</b> 题 <span class="qbs-kbd" title="快捷导航：↑/↓ 或 J/K 选行，Enter 练题，/ 搜题">J/K · Enter · /</span></span>
           </div>
 
-          <div class="qbs-sc-bar">
-            <button type="button" class="qbs-sc-chip ${!S.trainScene ? 'on' : ''}" data-tsc="">全部场景 <span class="cnt">${preScene.length}</span></button>
+          <div class="qbs-sc-bar" id="trScBar">
+            <button type="button" class="qbs-sc-chip ${!S.trainScene ? 'on' : ''}" data-tsc="">全部场景 <span class="cnt">${init.preScene.length}</span></button>
             ${(sceneCat.all || []).map(sc => {
-              const cnt = sceneCounts.get(sc.id) || 0;
+              const cnt = init.sceneCounts.get(sc.id) || 0;
               const on = S.trainScene === sc.id;
               return `<button type="button" class="qbs-sc-chip ${on ? 'on' : ''}" data-tsc="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.label)} <span class="cnt">${cnt}</span></button>`;
             }).join('')}
@@ -2507,146 +2745,99 @@
               <option value="">全部品种 (${allSyms.length})</option>
               ${allSyms.map(sym => `<option value="${esc(sym)}" ${S.trainSym === sym ? 'selected' : ''}>${esc(sym)}</option>`).join('')}
             </select>
-            <input class="qb-input" id="trQueryInp" style="flex:1;min-width:150px;max-width:300px" value="${esc(S.trainQuery || '')}" placeholder="搜品种 / 教训 / 备注…">
-            ${hasSubFilter ? '<button type="button" class="qb-btn sm" id="trResetF">✕ 重置</button>' : ''}
+            <select class="qb-input" id="trTfSel" title="按 K 线级别筛选">
+              <option value="">全部周期</option>
+              ${allTfs.map(tf => `<option value="${esc(tf)}" ${S.trainTf === tf ? 'selected' : ''}>${esc(tf)}</option>`).join('')}
+            </select>
+            <select class="qb-input" id="trQuadSel" title="按四象限定性筛选（快速定位毒药单）">
+              <option value="all" ${(S.trainQuad || 'all') === 'all' ? 'selected' : ''}>全部象限</option>
+              <option value="wr" ${S.trainQuad === 'wr' ? 'selected' : ''}>☠ 毒药单（错但赚）</option>
+              <option value="ww" ${S.trainQuad === 'ww' ? 'selected' : ''}>✕ 错的亏损</option>
+              <option value="rw" ${S.trainQuad === 'rw' ? 'selected' : ''}>🛡 好单亏钱</option>
+              <option value="rr" ${S.trainQuad === 'rr' ? 'selected' : ''}>✓ 对的盈利</option>
+            </select>
+            <button type="button" class="qb-chip ${S.trainLapsed ? 'bad on' : ''}" id="trLapsedBtn" title="仅显示曾答错过的高遗忘易错题">🔁 曾答错 (${lapsedCnt})</button>
+            <input class="qb-input" id="trQueryInp" style="flex:1;min-width:150px;max-width:300px" value="${esc(S.trainQuery || '')}" placeholder="搜品种 / 教训 / 备注… (/)">
+            <button type="button" class="qb-btn sm" id="trResetF" ${init.hasSubFilter ? '' : 'hidden'}>✕ 重置</button>
           </div>
         </div>
 
         <div class="qbs-train-tbl-wrap" style="overflow:auto;margin-top:10px">
-        <table class="qbs-tbl is-train-tbl"><thead><tr><th style="width:72px">分级</th><th>决策点 &amp; 教训 / 场景</th><th>来源 &amp; 标的</th><th class="num">掌握</th><th>下次</th><th>操作</th></tr></thead><tbody>
-          ${list.map(q => {
-            const c = cases.get(q.caseId);
-            const kd = Q.DECISION_KINDS[q.kind] || Q.DECISION_KINDS.entry;
-            const m = Q.masteryOf(q);
-            const pri = priorityOfCase(c);
-            const scIds = sceneTagsOfCase(c);
-            const lapsed = (q.lapses || 0) > 0 && (q.history || []).slice(-1)[0]?.grade !== 'right';
-            const meta = noteOf(c);
-            const lessonPreview = String(meta.reflection?.nextAction || meta.text || '').trim();
-            return `<tr>
-              <td class="qbs-td-pri">
-                <div class="qbs-pri-pair">
-                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'core' ? 'on-core' : ''}" data-tpri="core" data-tcid="${esc(c.id)}" title="${pri === 'core' ? '已标必刷精选（再次点击取消）' : '手动标为必刷精选'}">${pri === 'core' ? '★' : '☆'}</button>
-                  <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'mistake' ? 'on-mistake' : ''}" data-tpri="mistake" data-tcid="${esc(c.id)}" title="${pri === 'mistake' ? '已标错题警示（再次点击取消）' : '手动标为错题警示'}">⚑</button>
-                </div>
-              </td>
-              <td style="white-space:normal;min-width:250px;max-width:440px">
-                <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
-                  <span style="white-space:nowrap;font-weight:600">${kd.label}</span>
-                  ${lessonPreview
-                    ? `<span>${esc(lessonPreview.slice(0, 72))}${lessonPreview.length > 72 ? '…' : ''}</span>`
-                    : `<span class="qbs-prompt-sub">${esc(q.prompt)}</span>`}
-                </div>
-                <div class="qb-row" style="gap:4px;margin-top:4px">
-                  ${scIds.map(sid => {
-                    const sm = Q.resolveSceneTagMeta(sid);
-                    return `<span class="qbs-sc-pill tone-${esc(sm.tone || 'slate')}">${esc(sm.label)}</span>`;
-                  }).join('')}
-                  <button type="button" class="qb-btn sm" data-ttag="${esc(c.id)}" title="编辑手动分级、决策场景标签与参考教训" style="padding:1px 6px;font-size:11px">${scIds.length ? '改标' : '+ 场景'}</button>
-                </div>
-              </td>
-              <td class="qbs-td-meta">
-                <div class="qb-row" style="gap:5px">${sourceBadgeHtml(c)} <b>${esc(c.sym)}</b> <span class="${c.dir === 1 ? 'qb-up' : 'qb-down'}">${sideStr(c.dir)}</span> <span class="qb-dim">${esc(c.tf || '15m')}</span></div>
-                <div class="qb-dim" style="font-size:11px;margin-top:2px">${dt(c.opened, c.tf === '1D')}${Number.isFinite(c.pnl) && !c.replaySpot ? ` · <span class="${clr(c.pnl)}">${signed(c.pnl)}U</span>` : ''}</div>
-              </td>
-              <td class="num qbs-td-stat">
-                ${m == null ? '<span class="qb-dim">未练</span>' : `<b class="${m >= 0.8 ? 'qb-up' : m < 0.5 ? 'qb-down' : 'qb-warn'}">${pct(m)}</b>`}
-                ${lapsed ? '<span class="qb-down" style="font-size:10.5px">错</span>' : ''}
-              </td>
-              <td class="qb-dim qbs-td-stat">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
-              <td class="qbs-td-acts">
-                <div class="qb-row" style="gap:4px;flex-wrap:nowrap">
-                  <button type="button" class="qb-btn sm primary" data-tq="${esc(q.id)}">练这题</button>
-                  <button type="button" class="qb-btn sm" data-tview="${esc(c.id)}" title="在主图打开完整历史复盘">看图</button>
-                  ${c.source === 'trader' && c.traderRef ? `<button type="button" class="qb-btn sm" data-ttrader="${esc(c.id)}" title="跳回交易员三周期原单">原单</button>` : ''}
-                  <button type="button" class="qb-btn sm" data-tdel="${esc(q.id)}" title="从题库移除">×</button>
-                </div>
-              </td>
-            </tr>`;
-          }).join('') || `<tr><td colspan="6" class="qb-dim" style="text-align:center;padding:24px">${S.trainFilter === 'due' && !hasSubFilter
-            ? '今日暂无待练题，可在盲视重审或右上角「+ 历史补挑」收入新题。'
-            : '当前筛选下暂无题目，可切换分组或重置筛选。'}</td></tr>`}
+        <table class="qbs-tbl is-train-tbl"><thead><tr><th style="width:72px">分级</th><th>决策点 &amp; 教训 / 场景</th><th>来源 &amp; 标的</th><th class="num">掌握</th><th>下次</th><th>操作</th></tr></thead><tbody id="trTrainTbody">
+          ${renderRowsHtml(init.list, init.hasSubFilter)}
         </tbody></table>
         </div>
       </div></div></div>`;
 
+    const updateTrainList = () => {
+      const next = computeFiltered();
+      _curTrainList = next.list;
+      if (S.trainCursor >= next.list.length) S.trainCursor = next.list.length - 1;
+      const tb = document.getElementById('trTrainTbody');
+      if (tb) {
+        tb.innerHTML = renderRowsHtml(next.list, next.hasSubFilter);
+        bindRowEvents(tb);
+      }
+      const startF = document.getElementById('trStartFiltered');
+      if (startF) {
+        startF.textContent = `专刷筛选 (${next.list.length})`;
+        startF.disabled = !next.list.length;
+      }
+      const cntEl = document.getElementById('trMatchCnt');
+      if (cntEl) cntEl.innerHTML = `匹配 <b>${next.list.length}</b> 题 <span class="qbs-kbd" title="快捷导航：↑/↓ 或 J/K 选行，Enter 练题，/ 搜题">J/K · Enter · /</span>`;
+      const scBar = document.getElementById('trScBar');
+      if (scBar) {
+        const allCnt = scBar.querySelector('[data-tsc=""] .cnt');
+        if (allCnt) allCnt.textContent = String(next.preScene.length);
+        for (const sc of (sceneCat.all || [])) {
+          const sp = scBar.querySelector(`[data-tsc="${CSS.escape(sc.id)}"] .cnt`);
+          if (sp) sp.textContent = String(next.sceneCounts.get(sc.id) || 0);
+        }
+      }
+      const rstBtn = document.getElementById('trResetF');
+      if (rstBtn) rstBtn.hidden = !next.hasSubFilter;
+    };
+
     document.getElementById('trStart').onclick = () => startTraining();
     document.getElementById('trStartFiltered').onclick = () => {
-      if (!list.length) return;
-      startTraining(list.slice(0, 30));
+      if (!_curTrainList.length) return;
+      startTraining(_curTrainList.slice(0, 30));
     };
     document.getElementById('trMobFilterTog')?.addEventListener('click', () => {
       S.mobFilterOpen = !S.mobFilterOpen;
       renderTrain();
     });
-    body().querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { S.trainFilter = b.dataset.tf; renderTrain(); });
-    body().querySelectorAll('[data-tsrc]').forEach(b => b.onclick = () => { S.trainSource = b.dataset.tsrc; renderTrain(); });
-    body().querySelectorAll('[data-tsc]').forEach(b => b.onclick = () => { S.trainScene = S.trainScene === b.dataset.tsc ? '' : b.dataset.tsc; renderTrain(); });
-    document.getElementById('trKindSel')?.addEventListener('change', e => { S.trainKind = e.target.value; renderTrain(); });
-    document.getElementById('trSymSel')?.addEventListener('change', e => { S.trainSym = e.target.value; renderTrain(); });
+    body().querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { S.trainFilter = b.dataset.tf; S.trainCursor = -1; renderTrain(); });
+    body().querySelectorAll('[data-tsrc]').forEach(b => b.onclick = () => { S.trainSource = b.dataset.tsrc; S.trainCursor = -1; renderTrain(); });
+    body().querySelectorAll('[data-tsc]').forEach(b => b.onclick = () => { S.trainScene = S.trainScene === b.dataset.tsc ? '' : b.dataset.tsc; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trKindSel')?.addEventListener('change', e => { S.trainKind = e.target.value; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trSymSel')?.addEventListener('change', e => { S.trainSym = e.target.value; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trTfSel')?.addEventListener('change', e => { S.trainTf = e.target.value; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trQuadSel')?.addEventListener('change', e => { S.trainQuad = e.target.value; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trLapsedBtn')?.addEventListener('click', () => { S.trainLapsed = !S.trainLapsed; S.trainCursor = -1; renderTrain(); });
     const qInp = document.getElementById('trQueryInp');
     if (qInp) {
-      qInp.oninput = e => {
+      let trComposing = false;
+      qInp.addEventListener('compositionstart', () => { trComposing = true; });
+      qInp.addEventListener('compositionend', e => {
+        trComposing = false;
         S.trainQuery = e.target.value;
-        renderTrain();
-        const el = document.getElementById('trQueryInp');
-        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-      };
+        S.trainCursor = -1;
+        updateTrainList();
+      });
+      qInp.addEventListener('input', e => {
+        if (trComposing || e.isComposing) return;
+        S.trainQuery = e.target.value;
+        S.trainCursor = -1;
+        updateTrainList();
+      });
     }
     document.getElementById('trResetF')?.addEventListener('click', () => {
-      S.trainScene = ''; S.trainSource = 'all'; S.trainKind = 'all'; S.trainSym = ''; S.trainQuery = '';
+      S.trainScene = ''; S.trainSource = 'all'; S.trainKind = 'all'; S.trainSym = ''; S.trainQuad = 'all'; S.trainTf = ''; S.trainLapsed = false; S.trainQuery = ''; S.trainCursor = -1;
       renderTrain();
     });
-    body().querySelectorAll('[data-tpri]').forEach(b => b.onclick = () => {
-      const cid = b.dataset.tcid;
-      const pVal = b.dataset.tpri;
-      const c = cases.get(cid);
-      if (!c) return;
-      const next = priorityOfCase(c) === pVal ? '' : pVal;
-      setNote(cid, { valueTier: next });
-      updateGlobalBadges();
-      renderStudio();
-    });
-    body().querySelectorAll('[data-ttag]').forEach(b => b.onclick = () => {
-      const c = cases.get(b.dataset.ttag);
-      if (c) openDecisionTagModal(c);
-    });
-    body().querySelectorAll('[data-tq]').forEach(b => b.onclick = () => {
-      const q = questions.get(b.dataset.tq);
-      if (!q) return;
-      TQ.ids = [q.id]; TQ.pos = 0;
-      launchQuestion(q);
-    });
-    body().querySelectorAll('[data-tview]').forEach(b => b.onclick = () => {
-      const c = cases.get(b.dataset.tview);
-      if (c) launchMainReplay(c);
-    });
-    body().querySelectorAll('[data-ttrader]').forEach(b => b.onclick = async () => {
-      const c = cases.get(b.dataset.ttrader);
-      if (!c?.traderRef) return;
-      closeStudio();
-      try {
-        const ok = await root.LazyFeatures?.ensure?.('traderReplay');
-        if (ok === false || typeof root.openTraderReplay !== 'function') {
-          throw new Error('交易员回放模块加载失败');
-        }
-        await root.openTraderReplay({ ds: c.traderRef.datasetId, tradeId: c.traderRef.tradeId });
-      } catch (err) {
-        root.showToast?.(`⚠ 无法打开交易员回放：${err?.message || err}`, 'warn', 2600);
-      }
-    });
-    body().querySelectorAll('[data-tdel]').forEach(b => b.onclick = () => {
-      if (!confirm('从题库移除这道题？作答记录也会一并清除（并同步到其他设备）。')) return;
-      const qid = b.dataset.tdel;
-      questions.delete(qid);
-      progress.tombstones = progress.tombstones || { cases: {}, questions: {} };
-      progress.tombstones.questions = progress.tombstones.questions || {};
-      progress.tombstones.questions[qid] = Date.now();
-      saveProgress({ silent: true });
-      saveQuestions();
-      renderStudio();
-      updateGlobalBadges();
-    });
+    const initTb = document.getElementById('trTrainTbody');
+    if (initTb) bindRowEvents(initTb);
   }
 
   // ==================== 六、经验库（规则与逻辑台共用） ====================
@@ -2891,7 +3082,7 @@
           <span class="qb-dim">${trade ? '手动复盘交易' : '典型点位（零剧透采集）'}</span>
         </div>
         <div id="qbRpCapNotice"></div>
-        ${fwdAvail < 2 ? `<div class="qb-dim" style="color:#eab308">ℹ 当前距最新 K 线仅剩 ${fwdAvail} 根，保存归档后待行情更新即可转主图盲练。</div>` : ''}
+        ${fwdAvail < 2 ? `<div class="qb-dim" style="color:var(--qb-warn)">ℹ 当前距最新 K 线仅剩 ${fwdAvail} 根，保存归档后待行情更新即可转主图盲练。</div>` : ''}
         <div class="qb-row" style="gap:10px;flex-wrap:wrap">
           ${trade ? '' : `<div style="display:grid;gap:4px"><small class="qb-dim">方向</small><div class="qb-row" id="qbRpDirRow">
             <button type="button" class="qb-chip ${curDir === 1 ? 'on' : ''}" data-rdir="1">做多</button>
@@ -2922,7 +3113,7 @@
         <label style="display:grid;gap:4px"><small class="qb-dim">题干（可选，留空使用默认提问）</small>
           <input class="qb-input" id="qbRpPrompt" maxlength="160" value="${esc(existingEntryQ && existingEntryQ.prompt !== defaultPrompt ? existingEntryQ.prompt : '')}" placeholder="${esc(defaultPrompt)}">
         </label>
-        <div id="qbRpErr" style="color:#f87171;font-size:12px"></div>
+        <div id="qbRpErr" style="color:var(--qb-down);font-size:12px"></div>
         <div class="qb-row" style="justify-content:flex-end;margin-top:2px;gap:8px">
           <button type="button" class="qb-btn" id="qbRpCancel">取消</button>
           <button type="submit" class="qb-btn primary" id="qbRpSave">✓ 收入「🎯 决策题库」</button>
@@ -2944,7 +3135,7 @@
         const res = Q.searchSimilar(Q.extractEntryBars({ source: 'practice', bars: preBarsOnly, opened, closed: opened, dir: curDir, avg, exit: avg }),
           [...cases.values()], { dir: curDir, topK: 1, minScore: 85, progress, excludeId: cid, featureCache: featCache, onlyApproved: true });
         const top = res.matches[0];
-        if (top) parts.push(`<div class="qb-dim" style="font-size:12px;color:#eab308">⚠ 题库已有高相似题：${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)}（入场前相似 ${top.score}%）</div>`);
+        if (top) parts.push(`<div class="qb-dim" style="font-size:12px;color:var(--qb-warn)">⚠ 题库已有高相似题：${esc(top.case.sym)} ${sideStr(top.case.dir)} ${dt(top.case.opened, true)}（入场前相似 ${top.score}%）</div>`);
       } catch {}
       box.innerHTML = parts.join('');
     };
@@ -3372,11 +3563,49 @@
 
   // ==================== 键盘 ====================
   document.addEventListener('keydown', e => {
-    if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.() || root.MirrorDrawer?.isOpen?.()) return;
+    if (root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.() || root.MirrorDrawer?.isOpen?.()
+      || root.isKbdModalOpen?.() || root.isSymPaletteOpen?.() || root.isEquityCurveModalOpen?.()) return;
     if (e.key === 'Escape') {
-      if (document.getElementById('qbankModalBackdrop')) { closeModal(); e.stopPropagation(); return; }
-      if (S.open) { closeStudio(); e.stopPropagation(); }
+      if (document.getElementById('qbankModalBackdrop')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeModal();
+        return;
+      }
+      if (S.open) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeStudio();
+      }
       return;
+    }
+    if (!S.open || S.tab !== 'train' || document.getElementById('qbankModalBackdrop')) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === '/') {
+      e.preventDefault();
+      if (!S.mobFilterOpen && window.innerWidth <= 768) {
+        S.mobFilterOpen = true;
+        renderTrain();
+      }
+      const inp = document.getElementById('trQueryInp');
+      if (inp) { inp.focus(); inp.select(); }
+      return;
+    }
+    if (!_curTrainList.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') {
+      e.preventDefault();
+      S.trainCursor = S.trainCursor < 0 ? 0 : Math.min(_curTrainList.length - 1, S.trainCursor + 1);
+      _applyTrainCursor(true);
+    } else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      S.trainCursor = S.trainCursor <= 0 ? 0 : S.trainCursor - 1;
+      _applyTrainCursor(true);
+    } else if (e.key === 'Enter' && S.trainCursor >= 0 && _curTrainList[S.trainCursor]) {
+      e.preventDefault();
+      const q = _curTrainList[S.trainCursor];
+      if (q) { TQ.ids = [q.id]; TQ.pos = 0; launchQuestion(q); }
     }
   }, true);
 
