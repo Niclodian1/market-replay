@@ -330,6 +330,10 @@
       :root[data-theme="light"] .trp-hud{color:#475569}
       :root[data-theme="light"] .trp-up{color:#059669}
       :root[data-theme="light"] .trp-dn{color:#e11d48}
+      :root[data-theme="light"] .trp-btn.warn{background:#fef3c7;border-color:#d97706;color:#b45309}
+      :root[data-theme="light"] .trp-btn.up{background:#d1fae5;border-color:#059669;color:#047857}
+      :root[data-theme="light"] .trp-side.long{background:#d1fae5;color:#047857}
+      :root[data-theme="light"] .trp-side.short{background:#ffe4e6;color:#be123c}
       :root[data-theme="light"] .trp-overlay{background:rgba(248,250,252,.88)}
       :root[data-theme="light"] .trp-table th{background:#f1f5f9;color:#475569}
       :root[data-theme="light"] .trp-table td{border-color:#e2e8f0}

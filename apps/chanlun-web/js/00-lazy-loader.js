@@ -26,7 +26,7 @@
     },
     goals: {
       bundle: `dist/feat-goals.bundle.js?v=${BUNDLE_V}`,
-      devFiles: ['js/34-practice-goals-core.js', 'js/34-practice-goals-ui.js'],
+      devFiles: ['js/34-practice-goals-ui.js'],
       onReady() {
         if (typeof window.setupPracticeGoals === 'function' && !window._practiceGoalsBooted) {
           window._practiceGoalsBooted = true;
@@ -191,45 +191,51 @@
   }
 
   function wireLazyTriggers() {
+    const runLazy = async (name, after, label = '功能模块') => {
+      try {
+        await ensure(name);
+        if (typeof after === 'function') after();
+      } catch (e) {
+        console.warn(`[lazy:${name}]`, e);
+        window.showToast?.(`⚠ ${label}加载失败，请检查网络或刷新重试`, 'warn', 2600);
+      }
+    };
+
     // 1. 画线菜单
     document.getElementById('drawPopBtn')?.addEventListener('pointerenter', () => { ensure('draw').catch(() => {}); }, { once: true, passive: true });
     document.getElementById('drawPopBtn')?.addEventListener('click', () => { ensure('draw').catch(() => {}); }, { capture: true, once: true });
-    document.getElementById('drawToggle')?.addEventListener('click', async e => {
+    document.getElementById('drawToggle')?.addEventListener('click', e => {
       if (_loaded.has('draw')) return;
       const btn = e.target.closest('button[data-tool]');
       if (!btn) return;
       e.stopImmediatePropagation();
-      await ensure('draw');
-      btn.click();
+      runLazy('draw', () => btn.click(), '画线模块');
     }, true);
 
     // 2. 指标菜单（MA突破 / 结构V3 / 三段背离）
     document.getElementById('indicatorPopBtn')?.addEventListener('pointerenter', () => { ensure('indicators').catch(() => {}); }, { once: true, passive: true });
     document.getElementById('indicatorPopBtn')?.addEventListener('click', () => { ensure('indicators').catch(() => {}); }, { capture: true, once: true });
-    document.getElementById('indicatorToggle')?.addEventListener('click', async e => {
+    document.getElementById('indicatorToggle')?.addEventListener('click', e => {
       if (_loaded.has('indicators')) return;
       const btn = e.target.closest('button');
       if (!btn) return;
       e.stopImmediatePropagation();
-      await ensure('indicators');
-      btn.click();
+      runLazy('indicators', () => btn.click(), '指标模块');
     }, true);
     ['annBtn', 'manualAddToolbar'].forEach(id => {
-      document.getElementById(id)?.addEventListener('click', async e => {
+      document.getElementById(id)?.addEventListener('click', e => {
         if (_loaded.has('indicators')) return;
         const btn = e.currentTarget;
         e.stopImmediatePropagation();
-        await ensure('indicators');
-        btn.click();
+        runLazy('indicators', () => btn.click(), '标注模块');
       }, true);
     });
 
     // 3. 逻辑台按钮与快捷键 G
-    document.getElementById('logicStudioBtn')?.addEventListener('click', async e => {
+    document.getElementById('logicStudioBtn')?.addEventListener('click', e => {
       if (_loaded.has('logic')) return;
       e.stopImmediatePropagation();
-      await ensure('logic');
-      window.openLogicStudio?.();
+      runLazy('logic', () => window.openLogicStudio?.(), '逻辑台模块');
     }, true);
 
     // 3b. 标签管理按钮与快捷键 T
@@ -237,36 +243,26 @@
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('pointerenter', () => { ensure('drill').catch(() => {}); }, { once: true, passive: true });
-      el.addEventListener('click', async () => {
-        try {
-          await ensure('drill');
-          window.openDrillEntry?.(id === 'replayDrillBtn' ? 'replay' : 'trainer');
-        } catch (e) {
-          console.warn('[lazy:drill]', e);
-          window.showToast?.('⚠ 下钻模块加载失败，请刷新重试', 'warn', 2600);
-        }
+      el.addEventListener('click', () => {
+        runLazy('drill', () => window.openDrillEntry?.(id === 'replayDrillBtn' ? 'replay' : 'trainer'), '下钻模块');
       });
     });
     document.getElementById('tagStudioBtn')?.addEventListener('pointerenter', () => { ensure('tags').catch(() => {}); }, { once: true, passive: true });
-    document.getElementById('tagStudioBtn')?.addEventListener('click', async e => {
+    document.getElementById('tagStudioBtn')?.addEventListener('click', e => {
       e.preventDefault();
-      if (!_loaded.has('tags')) await ensure('tags');
-      window.toggleTagStudio?.();
+      if (_loaded.has('tags')) { window.toggleTagStudio?.(); return; }
+      runLazy('tags', () => window.toggleTagStudio?.(), '标签管理模块');
     });
     ['reviewCalendarBtn', 'prOpenCalendarBtn'].forEach(id => {
       const btn = document.getElementById(id);
       if (!btn) return;
       btn.addEventListener('pointerenter', () => { ensure('calendar').catch(() => {}); }, { once: true, passive: true });
-      btn.addEventListener('click', async e => {
+      btn.addEventListener('click', e => {
         e.preventDefault();
-        try {
-          if (!_loaded.has('calendar')) await ensure('calendar');
+        runLazy('calendar', () => {
           if (id === 'reviewCalendarBtn') window.toggleReviewCalendar?.();
           else window.openReviewCalendar?.();
-        } catch (err) {
-          console.warn('[lazy:calendar]', err);
-          window.showToast?.('⚠ 复盘日历模块加载失败，请刷新重试', 'warn', 2600);
-        }
+        }, '复盘日历模块');
       });
     });
     try {
@@ -278,20 +274,18 @@
 
     // 4. 结构工作台与「结构」Tab
     document.querySelector('[data-side-tab="struct"]')?.addEventListener('click', () => { ensure('struct').catch(() => {}); }, { once: true });
-    document.getElementById('openStructStudioBtn')?.addEventListener('click', async e => {
+    document.getElementById('openStructStudioBtn')?.addEventListener('click', e => {
       if (_loaded.has('struct')) return;
       e.stopImmediatePropagation();
-      await ensure('struct');
-      document.getElementById('openStructStudioBtn')?.click();
+      runLazy('struct', () => document.getElementById('openStructStudioBtn')?.click(), '结构标注模块');
     }, true);
 
     // 5. 箱体按钮
-    document.querySelector('#overlayToggle button[data-ov="shelf"]')?.addEventListener('click', async e => {
+    document.querySelector('#overlayToggle button[data-ov="shelf"]')?.addEventListener('click', e => {
       if (_loaded.has('shelf')) return;
       const btn = e.currentTarget;
       e.stopImmediatePropagation();
-      await ensure('shelf');
-      btn.click();
+      runLazy('shelf', () => btn.click(), '箱体模块');
     }, true);
 
     // 5b. 题库顶栏一级按钮、侧栏 Tab、实盘档案与历史镜像按钮
@@ -327,39 +321,32 @@
     const qbankTopBtn = document.getElementById('qbankTopBtn');
     if (qbankTopBtn) {
       qbankTopBtn.addEventListener('pointerenter', () => { ensure('qbank').catch(() => {}); }, { once: true, passive: true });
-      qbankTopBtn.addEventListener('click', async () => {
-        await ensure('qbank');
-        window.QBankUI?.openStudio({ tab: 'train' });
+      qbankTopBtn.addEventListener('click', () => {
+        runLazy('qbank', () => window.QBankUI?.openStudio({ tab: 'train' }), '题库模块');
       });
     }
     document.querySelector('[data-side-tab="qbank"]')?.addEventListener('click', () => {
       ensure('qbank').then(() => window.QBankUI?.renderSideTab?.()).catch(() => {});
     });
     ['qbankRagBtn', 'jRagBtn'].forEach(id => {
-      document.getElementById(id)?.addEventListener('click', async () => {
-        await ensure('qbank');
-        const ctx = typeof window.getVisibleRightBar === 'function' ? window.getVisibleRightBar(220) : null;
-        if (typeof window.MirrorDrawer?.open === 'function') window.MirrorDrawer.open(ctx || {});
-        else window.QBankUI?.openRag?.();
+      document.getElementById(id)?.addEventListener('click', () => {
+        runLazy('qbank', () => {
+          const ctx = typeof window.getVisibleRightBar === 'function' ? window.getVisibleRightBar(220) : null;
+          if (typeof window.MirrorDrawer?.open === 'function') window.MirrorDrawer.open(ctx || {});
+          else window.QBankUI?.openRag?.();
+        }, '历史镜像模块');
       });
     });
-    document.getElementById('jWorkbenchBtn')?.addEventListener('click', async () => {
-      await ensure('qbank');
-      window.QBankUI?.openStudio({ tab: 'ledger' });
+    document.getElementById('jWorkbenchBtn')?.addEventListener('click', () => {
+      runLazy('qbank', () => window.QBankUI?.openStudio({ tab: 'ledger' }), '题库工作台');
     });
 
     // 5c. 交易员实盘三周期逐根回放工坊按钮与深链接 (#trader-replay / ?view=trader-replay)
     const trpBtn = document.getElementById('traderReplayBtn');
     if (trpBtn) {
       trpBtn.addEventListener('pointerenter', () => { ensure('traderReplay').catch(() => {}); }, { once: true, passive: true });
-      trpBtn.addEventListener('click', async () => {
-        try {
-          await ensure('traderReplay');
-          window.openTraderReplay?.();
-        } catch (e) {
-          console.warn('[lazy:traderReplay]', e);
-          window.showToast?.('⚠ 交易员回放模块加载失败，请刷新重试', 'warn', 2600);
-        }
+      trpBtn.addEventListener('click', () => {
+        runLazy('traderReplay', () => window.openTraderReplay?.(), '交易员回放模块');
       });
     }
     try {
@@ -373,14 +360,8 @@
     const cdBtn = document.getElementById('cryptoDrillBtn');
     if (cdBtn) {
       cdBtn.addEventListener('pointerenter', () => { ensure('cryptoDrill').catch(() => {}); }, { once: true, passive: true });
-      cdBtn.addEventListener('click', async () => {
-        try {
-          await ensure('cryptoDrill');
-          window.openCryptoDrill?.();
-        } catch (e) {
-          console.warn('[lazy:cryptoDrill]', e);
-          window.showToast?.('⚠ 加密货币复盘模块加载失败，请刷新重试', 'warn', 2600);
-        }
+      cdBtn.addEventListener('click', () => {
+        runLazy('cryptoDrill', () => window.openCryptoDrill?.(), '加密货币复盘模块');
       });
     }
     try {
@@ -396,35 +377,51 @@
       goalChip.addEventListener('pointerenter', () => { ensure('goals').catch(() => {}); }, { once: true, passive: true });
       goalChip.addEventListener('click', () => {
         if (!_loaded.has('goals')) {
-          ensure('goals').then(() => {
+          runLazy('goals', () => {
             window.PracticeGoals?.refresh?.();
             const panel = document.getElementById('goalPopPanel');
             if (panel && !panel.hidden) window.uiMotion?.positionPopover?.(goalChip, panel);
-          }).catch(() => {});
+          }, '目标进度模块');
         }
       });
     }
 
-    // 6. 首屏出图后的空闲预热: 仅加载用户已激活或默认可见的侧栏模块, 绝不阻塞 FCP
+    // 6. 首屏出图后的空闲预热: 首页概览态跳过重型工作台预热，进入工作台后再悄悄挂载
     const idle = root.requestIdleCallback || (fn => setTimeout(fn, 180));
-    idle(() => {
-      // 默认首屏显示「逻辑」Tab, 空闲时悄然挂载侧栏内容与顶栏周目标环
-      ensure('logic').catch(() => {});
-      ensure('goals').catch(() => {});
-      try {
-        if (localStorage.getItem('chanlun.cover67.indicator.v1') === 'on' ||
-            localStorage.getItem('chanlun.macd3seg.v3') === 'on' ||
-            new URLSearchParams(location.search).get('cover67')) {
-          ensure('indicators').catch(() => {});
+    let _preheatStarted = false;
+    const scheduleWorkspacePreheat = () => {
+      if (_preheatStarted) return;
+      _preheatStarted = true;
+      idle(() => {
+        // 默认工作台显示「逻辑」Tab, 空闲时悄然挂载侧栏内容与顶栏周目标环
+        ensure('logic').catch(() => {});
+        ensure('goals').catch(() => {});
+        try {
+          if (localStorage.getItem('chanlun.cover67.indicator.v1') === 'on' ||
+              localStorage.getItem('chanlun.macd3seg.v3') === 'on' ||
+              new URLSearchParams(location.search).get('cover67')) {
+            ensure('indicators').catch(() => {});
+          }
+          if (localStorage.getItem('chanlun.shelf.on.v1') === '1') {
+            ensure('shelf').catch(() => {});
+          }
+          if (localStorage.getItem('chan_drawings_v2') || localStorage.getItem('chan_drawings_v2:BTC')) {
+            ensure('draw').catch(() => {});
+          }
+        } catch {}
+      });
+    };
+    if (!document.body.classList.contains('is-home')) {
+      scheduleWorkspacePreheat();
+    } else if (typeof MutationObserver === 'function') {
+      const mo = new MutationObserver(() => {
+        if (!document.body.classList.contains('is-home')) {
+          mo.disconnect();
+          scheduleWorkspacePreheat();
         }
-        if (localStorage.getItem('chanlun.shelf.on.v1') === '1') {
-          ensure('shelf').catch(() => {});
-        }
-        if (localStorage.getItem('chan_drawings_v2') || localStorage.getItem('chan_drawings_v2:BTC')) {
-          ensure('draw').catch(() => {});
-        }
-      } catch {}
-    });
+      });
+      mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
   }
 
   root.LazyFeatures = { ensure, isLoaded: n => _loaded.has(n), wireLazyTriggers };

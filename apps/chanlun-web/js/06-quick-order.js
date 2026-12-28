@@ -1033,9 +1033,15 @@ function setupQuickOrder(){
     }
     chartEl.classList.toggle('qo-line-hover', qoHitStopLine(param.point.y) != null);
   });
-  setInterval(qoSyncBar, 200);
+  let _qoIdleTick = 0;
+  setInterval(() => {
+    if (document.hidden || document.body.classList.contains('is-home')) return;
+    if (!QO.open && (++_qoIdleTick % 5) !== 0) return;
+    qoSyncBar();
+  }, 200);
 }
 function qoSyncBar(){
+  if (document.hidden) return;
   const avail = qoAvailable();
   for (const id of ['quickOpenLong', 'quickOpenShort']){
     const b = document.getElementById(id);

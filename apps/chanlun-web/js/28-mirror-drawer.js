@@ -1059,6 +1059,8 @@
         #mirrorDrawerRoot { padding: 0; }
         .md-shell { flex-direction: column-reverse; width: 100vw; max-width: 100vw; gap: 0; }
         .md-drawer, .md-cmp-pane { width: 100vw; min-width: 0; max-width: 100vw; border-radius: 14px 14px 0 0; border-left: 0; border-right: 0; }
+        .md-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+        .md-cmp-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
         .md-shell.has-compare .md-drawer { height: 44%; border-radius: 0; }
         .md-cmp-pane { height: 56%; }
         .md-inline-cards { grid-template-columns: 1fr; }

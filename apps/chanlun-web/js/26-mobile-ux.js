@@ -275,7 +275,7 @@
       const drillOn0 = !!(drillEl0 && drillEl0.style.display !== 'none' && !drillEl0.disabled);
       const fastMode = revealed0 ? 'revealed' : 'trainer';
       const btnSig = `t|${revealed0?1:0}|${decOn0?1:0}|${drillOn0?1:0}`;
-      if (bar.dataset.mtbMode === fastMode && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
+      if (bar.dataset.mode === fastMode && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
         const progRaw = document.getElementById('trainerProgress')?.textContent?.trim() || '0/200';
         const progShort = progRaw.split('·')[0].trim();
         const elapsed = document.getElementById('trainerElapsed')?.textContent?.trim() || '00:00';
@@ -293,7 +293,7 @@
       const rpDrillEl0 = document.getElementById('replayDrillBtn');
       const rpDrillOn0 = !!(rpDrillEl0 && rpDrillEl0.style.display !== 'none' && !rpDrillEl0.disabled);
       const btnSig = `r|${isPlaying0?1:0}|${spd0}|${rpDrillOn0?1:0}`;
-      if (bar.dataset.mtbMode === 'replay' && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
+      if (bar.dataset.mode === 'replay' && bar._mtbFlatReady && bar._mtbBtnSig === btnSig) {
         const dateVal = document.getElementById('replayDate')?.value || '';
         const dateShort = dateVal ? dateVal.slice(2, 10) : '选日期';
         const dTxt = bar._mtbDateTxtEl?.isConnected ? bar._mtbDateTxtEl : (bar._mtbDateTxtEl = bar.querySelector('[data-mtb-date-txt]'));

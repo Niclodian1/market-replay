@@ -1991,13 +1991,15 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   .qo-mob-meta { padding: 4px 8px; font-size: 11px; gap: 6px; }
   .qo-mob-meta .qo-risk { font-size: 11px; }
 }
-/* ---- 手机横屏沉浸模式（高 < 500px 横屏）：收紧顶底，K 线满屏横向延展 ---- */
+/* ---- 手机横屏沉浸模式（高 < 500px 横屏）：收紧顶底，K 线满屏横向延展；侧栏抽屉右侧滑出，首页保持可滚 ---- */
 @media (max-height: 500px) and (orientation: landscape) and (max-width: 960px) {
-  html, body, #app { height: 100dvh; overflow: hidden; }
+  html:not(:has(body.is-home)), body:not(.is-home), body:not(.is-home) #app { height: 100dvh; overflow: hidden; }
+  body.is-home, body.is-home #app { height: auto; min-height: 100dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .layout { flex: 1 1 0; min-height: 0; overflow: hidden; }
   .chart-pane { flex: 1 1 0; min-height: 0 !important; height: 100%; }
   .chart-box { flex: 1 1 0; min-height: 0; height: 100%; }
-  .side { display: none !important; }
+  body:not(.mob-sheet-open) .side { display: none !important; }
+  body.mob-sheet-open .side { display: flex !important; flex-direction: column; position: fixed !important; top: 0; right: 0; bottom: 0; left: auto; width: min(360px, 76vw) !important; max-width: 76vw !important; height: 100dvh !important; max-height: 100dvh !important; z-index: 165; border-top: 0; border-left: 1px solid var(--border-strong); border-radius: 14px 0 0 14px; padding-right: env(safe-area-inset-right, 0px); background: var(--surface); box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45); transform: translate3d(0, 0, 0); pointer-events: auto; visibility: visible; }
   .tb-main { min-height: 36px; padding: 2px 8px; }
   .mob-dock { display: none !important; }
   .mob-thumb-bar { padding: 3px 10px calc(4px + env(safe-area-inset-bottom)); gap: 3px; }
@@ -7062,4 +7064,70 @@ html[data-theme="light"] .ra-sk-card.is-skip.is-on { background: #d1fae5; }
   .ra-eval-wrap .ra-manage-btn { font-size: 13px; min-height: 34px; padding: 5px 10px; }
   .ra-eval-wrap .ra-note-inp { font-size: 16px; height: 38px; }
 }
+
+/* ---- 触控屏 iOS 防聚焦缩放（覆盖平板与横屏大手机） ---- */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* ---- 移动端高频按钮触控热区与安全区增强 ---- */
+@media (max-width: 768px) {
+  .pm-mob-strip { height: 46px; padding: 0 10px; }
+  .pm-mob-strip .pm-mini { min-height: 34px; height: 34px; padding: 0 10px; font-size: 12px; }
+  .mtb-pill, .mtb-mini { min-height: 32px; }
+  .mtb-zbtn { width: 34px; height: 32px; }
+  .cov-gap-btn { min-height: 34px; padding: 5px 10px; }
+  .tagst-nav button { min-height: 34px; padding: 6px 12px; }
+  .tagst-close { width: 34px; height: 34px; }
+  .md-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+  .md-cmp-foot { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* ---- 浅色主题琥珀/柔色文字高对比校准 (WCAG AA) ---- */
+:root[data-theme="light"] .wknd-pill {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.48);
+}
+:root[data-theme="light"] .qo-exp button.active.exp-short,
+:root[data-theme="light"] .pos-exp-tag.exp-short,
+:root[data-theme="light"] .j-exp-dot.exp-short,
+:root[data-theme="light"] .cov-badge.tone-gold,
+:root[data-theme="light"] .cov-filter-chip,
+:root[data-theme="light"] .cov-mini-chip.is-add,
+:root[data-theme="light"] .cov-gap-btn.is-blind:hover,
+:root[data-theme="light"] .md-pill.is-star,
+:root[data-theme="light"] .ra-pill-mode,
+:root[data-theme="light"] .ra-prog-badge.is-part,
+:root[data-theme="light"] .ra-dtag.tone-amber,
+:root[data-theme="light"] .ra-prof-sub em.is-warn,
+:root[data-theme="light"] .ra-mini-btn.is-on {
+  color: #b45309;
+}
+:root[data-theme="light"] .cov-depth-pill.lv-5 {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(217, 119, 6, 0.52);
+}
+:root[data-theme="light"] .ra-mini-btn.is-on {
+  background: #fef3c7;
+  border-color: #d97706;
+}
+:root[data-theme="light"] .ra-mini-btn.is-danger,
+:root[data-theme="light"] .ra-mini-btn.is-ghost-danger:hover {
+  color: #be123c;
+  border-color: #e11d48;
+  background: #ffe4e6;
+}
+:root[data-theme="light"] .ra-mini-btn kbd,
+:root[data-theme="light"] .ra-foot-btn:not(.is-next):not(.is-pri):not(.is-qbank) kbd {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.18);
+  color: var(--ink-2);
+}
+
 

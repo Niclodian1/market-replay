@@ -305,6 +305,8 @@
       .rc-mb.is-trainer { background: var(--accent-soft); color: var(--accent); }
       .rc-mb.is-crypto { background: rgba(245, 158, 11, .16); color: #f59e0b; }
       .rc-mb.is-manual { background: rgba(168, 85, 247, .16); color: #a855f7; }
+      :root[data-theme="light"] .rc-mb.is-crypto { background: rgba(217, 119, 6, .12); color: #b45309; }
+      :root[data-theme="light"] .rc-mb.is-manual { background: rgba(147, 51, 234, .11); color: #7e22ce; }
       .rc-sess-body { padding: 0 10px 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; padding-top: 7px; }
       .rc-tr-row { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 0; border-bottom: 1px dashed var(--border); font-variant-numeric: tabular-nums; }
       .rc-tr-row:last-of-type { border-bottom: 0; }
@@ -358,15 +360,16 @@
       @media (max-width: 768px) {
         #reviewCalendarRoot { padding: 0; }
         .rc-modal, .rc-modal.is-day-only { width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
-        .rc-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; gap: 6px; }
+        .rc-head { padding: calc(8px + env(safe-area-inset-top, 0px)) 46px 8px 10px; gap: 6px; }
         .rc-title { font-size: 14px; }
         .rc-head-right { width: 100%; margin-left: 0; justify-content: space-between; }
-        .rc-close { position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: 10px; }
+        .rc-close { position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: 10px; min-width: 34px; min-height: 34px; }
         .rc-filters { padding: 6px 10px; gap: 6px; }
         .rc-sym-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; flex: 1 1 100%; }
         .rc-sym-pills::-webkit-scrollbar { display: none; }
         .rc-filter-right { width: 100%; margin-left: 0; justify-content: space-between; }
-        .rc-sym-sel { flex: 1 1 120px; min-width: 0; max-width: none; font-size: 11.5px; padding: 0 22px 0 7px; }
+        .rc-sym-sel { flex: 1 1 120px; min-width: 0; max-width: none; min-height: 38px; padding: 0 24px 0 9px; }
+        .rc-act-btn { min-height: 34px; padding: 5px 10px; font-size: 12px; }
         .rc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px 10px; }
         .rc-kpi { padding: 6px 8px; }
         .rc-kpi-v { font-size: 14px; }
