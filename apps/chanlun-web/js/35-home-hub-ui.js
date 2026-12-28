@@ -224,13 +224,37 @@
     }
   }
 
-  async function launchCryptoDrill() {
+  async function launchCryptoDrill(opts = {}) {
     closePopover();
     await ensureFeature('cryptoDrill');
     if (typeof root.openCryptoDrill === 'function') {
-      root.openCryptoDrill();
+      root.openCryptoDrill(opts);
     } else {
       root.showToast?.('加密复盘模块加载中，请稍试', 'info', 2000);
+    }
+  }
+
+  async function launchAuditSession(sessionId, mode) {
+    if (sessionId == null) return;
+    closePopover();
+    const ps = typeof PracticeStore !== 'undefined' ? PracticeStore : root.PracticeStore;
+    if (!ps) return;
+    const full = typeof ps.getFull === 'function'
+      ? ((await ps.getFull(sessionId)) || ps.list(true).find(s => String(s?.id) === String(sessionId)))
+      : ps.list(true).find(s => String(s?.id) === String(sessionId));
+    if (!full) {
+      root.showToast?.('未找到该复盘局记录', 'warn', 2000);
+      return;
+    }
+    if (full.mode === 'crypto_intraday' || mode === 'crypto') {
+      await ensureFeature('cryptoDrill');
+      if (typeof root.CryptoDrillUI?.openReviewSession === 'function') {
+        root.CryptoDrillUI.openReviewSession(full, { openAudit: true });
+      }
+      return;
+    }
+    if (typeof root.openMainReviewSession === 'function') {
+      await root.openMainReviewSession(full, { openAudit: true });
     }
   }
 
@@ -626,24 +650,61 @@
     const ti = ov.resumable?.trainerInterrupted;
     if (!cd && !ti) return '';
     const ico = name => (MS()?.ico ? MS().ico(name) : '');
+    const bars = [];
     if (cd) {
-      return `<div class="hh-resume-bar">
+      bars.push(`<div class="hh-resume-bar">
         <div class="hh-rb-main">
           <span class="hh-rb-tag">未完成草稿</span>
           <b>${ico('bolt')} 加密复盘 · ${esc(cd.symLabel || 'BTC')} (${esc(cd.tf || '15m')})</b>
           <span class="hh-dim tnum">进度 ${cd.step || 0}/${cd.forward || 200} 步</span>
         </div>
-        <button type="button" class="hh-btn is-primary" data-hh="resume-crypto">▶ 继续上一局</button>
-      </div>`;
+        <button type="button" class="hh-btn is-primary" data-hh="resume-crypto">▶ 继续加密盲测</button>
+      </div>`);
     }
-    return `<div class="hh-resume-bar">
-      <div class="hh-rb-main">
-        <span class="hh-rb-tag">中断练习</span>
-        <b>${ico('target')} 日线盲测 · ${esc(ti.tf || '1D')}</b>
-        <span class="hh-dim tnum">进度 ${ti.steps || 0}/${ti.maxSteps || 200} 步（盲测保护）</span>
-      </div>
-      <button type="button" class="hh-btn is-primary" data-hh="resume-trainer" data-id="${esc(ti.id)}">▶ 继续上一局</button>
-    </div>`;
+    if (ti) {
+      bars.push(`<div class="hh-resume-bar">
+        <div class="hh-rb-main">
+          <span class="hh-rb-tag">中断练习</span>
+          <b>${ico('target')} 日线盲测 · ${esc(ti.tf || '1D')}</b>
+          <span class="hh-dim tnum">进度 ${ti.steps || 0}/${ti.maxSteps || 200} 步（盲测保护）</span>
+        </div>
+        <button type="button" class="hh-btn is-primary" data-hh="resume-trainer" data-id="${esc(ti.id)}">▶ 继续日线盲测</button>
+      </div>`);
+    }
+    return bars.length > 1 ? `<div class="hh-resume-stack">${bars.join('')}</div>` : bars[0];
+  }
+
+  function renderAuditLoopStrip(ov) {
+    const rl = ov.reviewLoop;
+    if (!rl) return '';
+    const ap = rl.auditProfile || {};
+    const hasPending = rl.unauditedSessions > 0 && rl.latestUnaudited;
+    const hasStats = (ap.auditedPositions || 0) > 0;
+    if (!hasPending && !hasStats) return '';
+    const ico = name => (MS()?.ico ? MS().ico(name) : '');
+    const latest = rl.latestUnaudited;
+    const leftHtml = hasPending
+      ? `<div class="hh-au-left">
+          <span class="hh-au-badge tnum">${ico('eye')} 待重审 ${rl.unauditedSessions} 局 · ${rl.unauditedPositions} 笔</span>
+          <span class="hh-au-meta tnum">最近：<b>${esc(latest.sym)} ${esc(latest.tf)}</b>（待审 ${latest.unauditedPos}/${latest.totalPos} 笔）</span>
+        </div>`
+      : `<div class="hh-au-left">
+          <span class="hh-au-badge is-ok">${ico('eye')} 决策重审已清零</span>
+          <span class="hh-au-meta tnum">累计体检 <b>${ap.auditedPositions}</b> 笔决策</span>
+        </div>`;
+    const statPills = [];
+    if (ap.entryOkPct != null) statPills.push(`<span class="hh-au-stat" title="买点复核一致率">买点 <b>${ap.entryOkPct}%</b></span>`);
+    if (ap.addOkPct != null) statPills.push(`<span class="hh-au-stat" title="加仓复核一致率">加仓 <b>${ap.addOkPct}%</b></span>`);
+    if (ap.exitOkPct != null) statPills.push(`<span class="hh-au-stat" title="卖点/止损复核一致率">卖点 <b>${ap.exitOkPct}%</b></span>`);
+    if (ap.poisonCount > 0) statPills.push(`<span class="hh-au-stat is-poison" title="入场不成立但侥幸盈利的毒药单">☠ 毒药单 <b>${ap.poisonCount}</b></span>`);
+    const rightHtml = `
+      <div class="hh-au-right">
+        ${statPills.length ? `<div class="hh-au-stats tnum">${statPills.join('')}</div>` : ''}
+        ${hasPending
+          ? `<button type="button" class="hh-au-cta" data-hh="audit-latest" data-id="${esc(String(latest.id))}" data-mode="${esc(latest.mode)}">${ico('eye')}<span>立即重审 →</span></button>`
+          : `<button type="button" class="hh-link-btn" data-hh="open-cal">查看画像 ↗</button>`}
+      </div>`;
+    return `<section class="hh-audit-strip" aria-label="盲视重审闭环">${leftHtml}${rightHtml}</section>`;
   }
 
   function renderBtcCoverageRow(label, subDetail, count, weekDelta, covs) {
@@ -853,6 +914,8 @@
           </div>
         </section>
 
+        ${renderAuditLoopStrip(ov)}
+
         <section class="hh-overview" aria-label="复盘总览">
           <div class="hh-col-left">
             <section class="hh-card hh-card-matrix">
@@ -990,7 +1053,13 @@
     if (act === 'launch-crypto') { await launchCryptoDrill(); return; }
     if (act === 'launch-daily') { await enterWorkspace({ action: 'trainer-quick' }); return; }
     if (act === 'launch-manual') { await enterWorkspace({ action: 'replay' }); return; }
-    if (act === 'resume-crypto') { await launchCryptoDrill(); return; }
+    if (act === 'resume-crypto') { await launchCryptoDrill({ autoResume: true }); return; }
+    if (act === 'audit-latest') {
+      const sid = el.dataset.id;
+      const mode = el.dataset.mode || '';
+      if (sid) await launchAuditSession(Number.isFinite(Number(sid)) ? Number(sid) : sid, mode);
+      return;
+    }
     if (act === 'resume-trainer') {
       const sid = Number(el.dataset.id);
       await enterWorkspace({ action: 'chart', resumeTrainerId: Number.isFinite(sid) ? sid : null });
@@ -1168,7 +1237,7 @@
       }
       if (ST.openPop || hasBlockingOverlay()) return;
       if (e.key === '1') { e.preventDefault(); launchCryptoDrill(); }
-      else if (e.key === '2') { e.preventDefault(); enterWorkspace({ action: 'trainer' }); }
+      else if (e.key === '2') { e.preventDefault(); enterWorkspace({ action: 'trainer-quick' }); }
       else if (e.key === '3') { e.preventDefault(); enterWorkspace({ action: 'replay' }); }
       else if (e.key === 'j' || e.key === 'J') { e.preventDefault(); launchTodayDrill(); }
       else if (e.key === 'c' || e.key === 'C') { e.preventDefault(); launchCalendar({}); }

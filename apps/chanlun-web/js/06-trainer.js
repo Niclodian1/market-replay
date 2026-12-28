@@ -1258,6 +1258,7 @@ function showAnswerBanner(extra){
     spotBtnHtml +
     (TR.research ? `<span><button class="btn btn-outline" id="trReviewBtn">复盘</button></span>` : '') +
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">${ico('compass')} 起点</button></span>` +
+    (Number.isFinite(Number(TR.startTs)) ? `<span><button class="btn btn-outline" id="trRetryBtn" title="用同一品种/级别/起点再盲练一局（揭晓后自动对照战绩）">${ico('refresh')} 二刷</button></span>` : '') +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
     `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
     repeatCmpHtml +
@@ -1296,6 +1297,24 @@ function showAnswerBanner(extra){
   el.classList.remove('banner-in');
   requestAnimationFrame(() => el.classList.add('banner-in'));
   document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
+  document.getElementById('trRetryBtn')?.addEventListener('click', () => {
+    if (TR.active) { window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
+    if (positions.length) { window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
+    const steps = TR.maxStep || TR.step || 200;
+    TR.maxStep = Math.min(500, Math.max(20, +steps || 200));
+    enterTrainer({
+      repeat: {
+        sym: TR.sym || DATA?.meta?.symbol,
+        tf: TR.tf,
+        startTs: TR.startTs,
+        steps,
+        capital0: TR.capital0,
+        id: TR.archiveId,
+        mode: TR.research?.mode,
+        rule: TR.research?.rule,
+      },
+    });
+  });
   document.getElementById('trStartAuditBtn')?.addEventListener('click', () => {
     registerMainAuditAdapter();
     window.ReviewAuditUI?.openAuditDock?.('main', { session: getActiveMainAuditSession() });

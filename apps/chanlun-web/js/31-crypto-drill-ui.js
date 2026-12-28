@@ -3918,6 +3918,7 @@
           <button type="button" class="cd-btn" id="cdSpotPickBtn" title="${missedCnt ? '管理本局漏单/忍手' : '图上点选补标漏单/忍手'}">★ ${missedCnt ? `漏单/忍手 (${missedCnt})` : '补标漏单'}</button>
           <button type="button" class="cd-btn cd-rev-eval-tog" id="cdRevEvalTog" aria-expanded="false">趋势 ▾</button>
           <span class="pg-next-soft-hint" id="cdRevRegimeHint" hidden>未标趋势</span>
+          <button type="button" class="cd-btn" id="cdRevRetryBtn" title="同品种同起点立刻盲测二刷（揭晓后自动对比前后战绩）">🔄 二刷</button>
           <button type="button" class="cd-btn is-primary" id="cdRevNextBtn">${ico('refresh')}<span>下一题</span> <kbd>N</kbd></button>
           <button type="button" class="cd-btn" id="cdRevCloseBtn" title="收起横幅">✕</button>
         </div>
@@ -3997,6 +3998,18 @@
           label: `T+${Number.isInteger(pt.step) ? pt.step : (pt.step ?? i)}`,
         })),
       });
+    });
+    document.getElementById('cdRevRetryBtn')?.addEventListener('click', () => {
+      startNewDrill({
+        symbols: d.symbols.slice(),
+        tf: d.baseTf,
+        mode: 'blind',
+        forward: d.forward,
+        targetStartSec: d.startEndSec - d.baseTfSec,
+        startRevealed: false,
+        repeatOfSessionId: ST.archivedId ?? scoreTargetRow?.id ?? null,
+      });
+      root.showToast?.('🔄 同区间盲测二刷已开启（揭晓后自动对照本次战绩）', 'ok', 2400);
     });
     document.getElementById('cdRevNextBtn')?.addEventListener('click', () => startNewDrill());
     document.getElementById('cdRevCloseBtn')?.addEventListener('click', () => {
@@ -6752,6 +6765,19 @@
     if (!ST.drill && !wantsFresh) {
       const savedDraft = loadBlindDraft();
       if (savedDraft) {
+        if (opts.autoResume) {
+          ST.pendingDraft = null;
+          startNewDrill({
+            symbols: savedDraft.symbols,
+            tf: savedDraft.baseTf,
+            mode: 'blind',
+            forward: Number(savedDraft.forward) || 200,
+            targetStartSec: savedDraft.startTs,
+            repeatOfSessionId: savedDraft.repeatOfSessionId ?? null,
+            resumeDraft: savedDraft,
+          });
+          return;
+        }
         ST.pendingDraft = savedDraft;
         renderHeader();
         renderOverlay();

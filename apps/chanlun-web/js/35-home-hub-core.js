@@ -753,12 +753,131 @@
       trainerInterrupted: latestInterrupted,
     };
 
+    const reviewLoop = computeReviewLoopSummary(sessions);
+
     return {
       history,
       week,
       btc,
       miniCalendar,
       resumable,
+      reviewLoop,
+    };
+  }
+
+  // 轻量统计待盲视重审队列与三阶段决策一致性摘要（不依赖 ReviewAuditCore 懒加载）
+  function computeReviewLoopSummary(sessions) {
+    const valid = (Array.isArray(sessions) ? sessions : [])
+      .filter(s => s && typeof s === 'object' && (s.cond === '完成' || s.cond === '爆仓'))
+      .slice()
+      .sort((a, b) => (Number(b.ts) || Number(b.savedAt) || 0) - (Number(a.ts) || Number(a.savedAt) || 0));
+
+    let unauditedSessions = 0;
+    let unauditedPositions = 0;
+    let latestUnaudited = null;
+
+    let entryOk = 0, entryTot = 0;
+    let addOk = 0, addTot = 0;
+    let exitOk = 0, exitTot = 0;
+    let poisonCount = 0;
+    let auditedPositions = 0;
+
+    const rac = root.ReviewAuditCore;
+    if (rac && typeof rac.aggregateAuditStats === 'function') {
+      const agg = rac.aggregateAuditStats(valid);
+      entryOk = agg.stages?.entry?.ok || 0;
+      entryTot = agg.stages?.entry?.total || 0;
+      addOk = agg.stages?.add?.ok || 0;
+      addTot = agg.stages?.add?.total || 0;
+      exitOk = agg.stages?.exit?.ok || 0;
+      exitTot = agg.stages?.exit?.total || 0;
+      poisonCount = agg.quadrants?.wr || 0;
+      auditedPositions = agg.auditedPositions || 0;
+    }
+
+    for (const s of valid) {
+      const trades = Array.isArray(s.trades) ? s.trades : [];
+      const audits = (s.tradeAudits && typeof s.tradeAudits === 'object') ? s.tradeAudits : {};
+
+      // 计算本局唯一持仓数与未重审持仓数
+      if (trades.length > 0 && s.id != null && Number.isFinite(Number(s.startTs))) {
+        const posKeys = new Set();
+        for (let i = 0; i < trades.length; i++) {
+          const t = trades[i];
+          if (!t || typeof t !== 'object') continue;
+          const k = t.pos_key
+            ? String(t.pos_key)
+            : `${t.pid ?? i}|${t.symbol || s.sym || ''}|${t.tf || s.tf || ''}|${t.entry_ts ?? t.entry_time ?? i}|${t.side || ''}`;
+          posKeys.add(k);
+        }
+        const totalPos = posKeys.size;
+        if (totalPos > 0) {
+          let donePos = 0;
+          for (const au of Object.values(audits)) {
+            if (au && (au.completed || au.entry?.verdict || au.quadrant)) donePos++;
+          }
+          const rem = Math.max(0, totalPos - donePos);
+          if (rem > 0) {
+            unauditedSessions++;
+            unauditedPositions += rem;
+            if (!latestUnaudited) {
+              latestUnaudited = {
+                id: s.id,
+                sym: String(s.sym || (Array.isArray(s.symbols) ? s.symbols.join('+') : 'BTC')),
+                tf: normalizeTf(s.tf) || '1D',
+                mode: s.mode === 'crypto_intraday' ? 'crypto' : 'trainer',
+                ts: Number(s.ts) || Number(s.savedAt) || 0,
+                unauditedPos: rem,
+                totalPos,
+                pnl: Number(s.pnl) || 0,
+              };
+            }
+          }
+        }
+      }
+
+      // 若 ReviewAuditCore 尚未加载，执行同构轻量三阶段聚合
+      if (!(rac && typeof rac.aggregateAuditStats === 'function')) {
+        for (const au of Object.values(audits)) {
+          if (!au || typeof au !== 'object') continue;
+          let counted = false;
+          if (au.entry?.verdict) {
+            entryTot++;
+            if (au.entry.verdict === 'yes') entryOk++;
+            counted = true;
+          }
+          for (const ad of (au.adds || [])) {
+            if (!ad?.verdict) continue;
+            addTot++;
+            if (ad.verdict === 'yes') addOk++;
+            counted = true;
+          }
+          for (const ex of (au.exits || [])) {
+            if (!ex?.verdict) continue;
+            exitTot++;
+            if (ex.verdict === 'yes' || ex.verdict === 'good_exit' || ex.verdict === 'good_stop') exitOk++;
+            counted = true;
+          }
+          if (au.quadrant === 'wr') poisonCount++;
+          if (counted || au.completed || au.quadrant) auditedPositions++;
+        }
+      }
+    }
+
+    return {
+      unauditedSessions,
+      unauditedPositions,
+      latestUnaudited,
+      auditProfile: {
+        auditedPositions,
+        poisonCount,
+        entryOkPct: entryTot > 0 ? Math.round((entryOk / entryTot) * 100) : null,
+        addOkPct: addTot > 0 ? Math.round((addOk / addTot) * 100) : null,
+        exitOkPct: exitTot > 0 ? Math.round((exitOk / exitTot) * 100) : null,
+        entryTot,
+        addTot,
+        exitTot,
+      },
     };
   }
 
@@ -766,6 +885,7 @@
     VERSION,
     classifyTfBucket,
     normalizeTf,
+    computeReviewLoopSummary,
     computeHomeOverview,
   };
 });
