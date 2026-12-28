@@ -1172,6 +1172,7 @@
     'chanlun.quick.templates.v1',
     'chanlun.journal.sizing.v1',
     'chanlun.tags.catalog.v1',
+    'chanlun.tags.customAliasMap.v1',
     'chan.holding.progress.v1',
     'chan.qbank.questions.v1',
     'chan.qbank.logicTags.v1',
@@ -1179,12 +1180,40 @@
     'chanlun.logic.patterns.v1',
     'chanlun.logic.taboos.v1',
     'chanlun.logic.sbg.v1',
+    'chanlun.logic.prefs.v1',
     'chanlun.struct.v1',
+    'chanlun.struct.prefs.v1',
     'chanlun.ann.v1',
+    'chanlun.shelf.reviews.v1',
+    'chanlun.shelf.cfg.v4',
+    'chanlun.shelf.on',
+    'chanlun.shelf.autonext',
     'chan.crypto_drill.prefs.v1',
+    'chan.crypto_drill.draft.v1',
     'chan.trader_replay.annotations.v1',
     'chan.trader_replay.custom_tags.v1',
+    'chan.trader_replay.prefs.v1',
     'chan_drawings_v2',
+    'mr_practice_goals_v1',
+    'mr_practice_goals_celebrated_v1',
+    'chanlun.mirrorHelpfulness.v1',
+    'chanlun.auditDock.pos.v1',
+    'chanlun.auditDock.size.v1',
+    'chanlun.auditDock.autoNext.v1',
+    'chanlun.qo.riskPct.v1',
+    'chanlun.weekendHighlight.v1',
+    'chanlun.tradeMarks.mode.v1',
+    'chanlun.posWidget.pos.v2',
+    'chanlun.review_calendar.prefs.v1',
+    'chanlun.theme.v1',
+    'chanlun.ma.periods.v1',
+    'chanlun.pane.stretch.v2',
+    'chanlun.side.width.v1',
+    'chanlun.side.collapsed',
+    'chanlun.quick.min.v1',
+    'chanlun.cov.rail.v1',
+    'chanlun.cov.atlas.v1',
+    'chan_drill_macd_v1',
   ]);
   const _SAFE_KEY_SET = new Set(WORKSPACE_SAFE_KEYS);
 
@@ -1217,6 +1246,144 @@
     return { ok: true, sessions, storage, tagCatalog, qbankCases, traderAnnotations };
   }
 
+  function _itemUpdatedTs(x) {
+    if (!x || typeof x !== 'object') return 0;
+    return Math.max(Number(x.updatedAt) || 0, Number(x.savedAt) || 0, Number(x.createdAt) || 0, Number(x.ts) || 0);
+  }
+
+  function _mergeArrayById(a, b, idFn) {
+    const byId = new Map();
+    const order = [];
+    for (const item of a) {
+      const k = idFn(item);
+      byId.set(k, item);
+      order.push(k);
+    }
+    let added = 0, updated = 0;
+    for (const item of b) {
+      const k = idFn(item);
+      if (!byId.has(k)) {
+        byId.set(k, item);
+        order.push(k);
+        added++;
+      } else {
+        const cur = byId.get(k);
+        const curTs = _itemUpdatedTs(cur);
+        const incTs = _itemUpdatedTs(item);
+        const curHist = Array.isArray(cur?.history) ? cur.history.length : 0;
+        const incHist = Array.isArray(item?.history) ? item.history.length : 0;
+        const curReps = Number(cur?.reps) || 0;
+        const incReps = Number(item?.reps) || 0;
+        if (incTs > curTs || (incTs === curTs && (incHist > curHist || incReps > curReps))) {
+          byId.set(k, item);
+          updated++;
+        }
+      }
+    }
+    return { changed: added > 0 || updated > 0, list: order.map(k => byId.get(k)), added, updated };
+  }
+
+  function _mergeObjectMap(a, b) {
+    const out = { ...a };
+    let changed = false;
+    for (const [k, bv] of Object.entries(b)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      if (!(k in out) || out[k] == null || out[k] === '') {
+        out[k] = bv;
+        changed = true;
+      } else if (Array.isArray(out[k]) && Array.isArray(bv)) {
+        const r = _mergeArrayById(out[k], bv, x => x?.id || x?.key || JSON.stringify(x));
+        if (r.changed) { out[k] = r.list; changed = true; }
+      } else if (typeof out[k] === 'object' && typeof bv === 'object' && !Array.isArray(out[k]) && !Array.isArray(bv)) {
+        const curTs = _itemUpdatedTs(out[k]);
+        const incTs = _itemUpdatedTs(bv);
+        if (incTs > curTs) {
+          out[k] = { ...out[k], ...bv };
+          changed = true;
+        } else if (curTs === 0 && incTs === 0) {
+          const sub = _mergeObjectMap(out[k], bv);
+          if (sub.changed) { out[k] = sub.value; changed = true; }
+        }
+      }
+    }
+    return { changed, value: out };
+  }
+
+  function _mergeHoldingProgressFallback(a, b) {
+    const la = a && typeof a === 'object' ? a : {};
+    const lb = b && typeof b === 'object' ? b : {};
+    const notes = { ...(la.notes || {}) };
+    let changed = false;
+    for (const [id, bn] of Object.entries(lb.notes || {})) {
+      const an = notes[id];
+      if (!an) { notes[id] = bn; changed = true; continue; }
+      const at = Number(an.updatedAt) || 0, bt = Number(bn.updatedAt) || 0;
+      if (bt > at) {
+        notes[id] = { ...an, ...bn };
+        changed = true;
+      } else if (bt === at) {
+        const mergedScenes = [...new Set([...(Array.isArray(an.sceneTags) ? an.sceneTags : []), ...(Array.isArray(bn.sceneTags) ? bn.sceneTags : [])])];
+        const next = {
+          ...bn,
+          ...an,
+          valueTier: an.valueTier || bn.valueTier || '',
+          sceneTags: mergedScenes,
+        };
+        if (JSON.stringify(next) !== JSON.stringify(an)) { notes[id] = next; changed = true; }
+      }
+    }
+    const curationUpdatedAt = { ...(la.curationUpdatedAt || {}) };
+    const curation = { ...(la.curation || {}) };
+    const allCurIds = new Set([...Object.keys(curation), ...Object.keys(lb.curation || {})]);
+    for (const id of allCurIds) {
+      const lv = curation[id], rv = lb.curation?.[id];
+      if (rv === undefined || lv === rv) continue;
+      if (lv === undefined) {
+        curation[id] = rv;
+        if (lb.curationUpdatedAt?.[id]) curationUpdatedAt[id] = lb.curationUpdatedAt[id];
+        changed = true;
+        continue;
+      }
+      const lt = Number(la.curationUpdatedAt?.[id]) || Number(la.notes?.[id]?.updatedAt) || 0;
+      const rt = Number(lb.curationUpdatedAt?.[id]) || Number(lb.notes?.[id]?.updatedAt) || 0;
+      if (rt > lt || (rt === lt && rv === 'approved' && lv !== 'approved')) {
+        curation[id] = rv;
+        curationUpdatedAt[id] = Math.max(lt, rt);
+        changed = true;
+      }
+    }
+    const runKey = r => `${r?.id || ''}|${r?.at || 0}|${r?.via || ''}`;
+    const seenRuns = new Set((la.runs || []).map(runKey));
+    const runs = Array.isArray(la.runs) ? la.runs.slice() : [];
+    for (const r of (Array.isArray(lb.runs) ? lb.runs : [])) {
+      const k = runKey(r);
+      if (!seenRuns.has(k)) { seenRuns.add(k); runs.push(r); changed = true; }
+    }
+    runs.sort((x, y) => (Number(y?.at) || 0) - (Number(x?.at) || 0));
+    const triage = { ...(la.triage || {}) };
+    for (const [k, v] of Object.entries(lb.triage || {})) {
+      if (!triage[k] || (Number(v?.updatedAt) || 0) > (Number(triage[k]?.updatedAt) || 0)) {
+        triage[k] = v;
+        changed = true;
+      }
+    }
+    const tombstones = {
+      cases: { ...(la.tombstones?.cases || {}) },
+      questions: { ...(la.tombstones?.questions || {}) },
+    };
+    for (const bucket of ['cases', 'questions']) {
+      for (const [k, v] of Object.entries(lb.tombstones?.[bucket] || {})) {
+        const nv = Number(v) || 0;
+        if (nv > (Number(tombstones[bucket][k]) || 0)) {
+          tombstones[bucket][k] = nv;
+          changed = true;
+        }
+      }
+    }
+    const out = { ...lb, ...la, notes, runs: runs.slice(0, 1200), curation, curationUpdatedAt, triage, tombstones };
+    return { changed: changed || JSON.stringify(out) !== JSON.stringify(la), value: out };
+  }
+
   function mergeStorageValue(key, localRaw, incomingRaw) {
     if (typeof incomingRaw !== 'string' || !incomingRaw) return { changed: false, value: localRaw };
     if (localRaw == null || localRaw === '') return { changed: true, value: incomingRaw };
@@ -1235,18 +1402,11 @@
         }
         return added ? { changed: true, value: JSON.stringify(merged), added } : { changed: false, value: localRaw };
       }
-      if (key === 'chanlun.quick.templates.v1' || key === 'chan.qbank.questions.v1') {
+      if (key === 'chanlun.quick.templates.v1' || key === 'chan.qbank.questions.v1' || key === 'chan.qbank.logicTags.v1') {
         const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
         if (!Array.isArray(a) || !Array.isArray(b)) return { changed: false, value: localRaw };
-        const idOf = x => x?.id || x?.name || JSON.stringify(x);
-        const seen = new Set(a.map(idOf));
-        const merged = a.slice();
-        let added = 0;
-        for (const item of b) {
-          const k = idOf(item);
-          if (!seen.has(k)) { seen.add(k); merged.push(item); added++; }
-        }
-        return added ? { changed: true, value: JSON.stringify(merged), added } : { changed: false, value: localRaw };
+        const r = _mergeArrayById(a, b, x => (typeof x === 'string' ? x : (x?.id || x?.name || JSON.stringify(x))));
+        return r.changed ? { changed: true, value: JSON.stringify(r.list), added: r.added, updated: r.updated } : { changed: false, value: localRaw };
       }
       if (key === 'chan_trainer_recent_v1') {
         const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
@@ -1261,11 +1421,188 @@
         }
         return added ? { changed: true, value: JSON.stringify(merged.slice(0, 60)), added } : { changed: false, value: localRaw };
       }
+      if (key === 'chan.holding.progress.v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        const r = _mergeHoldingProgressFallback(a, b);
+        return r.changed ? { changed: true, value: JSON.stringify(r.value) } : { changed: false, value: localRaw };
+      }
+      if (key === 'chan_replay_coverage_v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        const cc = typeof root !== 'undefined' ? root.CoverageCore : null;
+        if (cc?.mergeCoverageStores) {
+          const merged = cc.mergeCoverageStores(a, b);
+          const out = JSON.stringify(merged);
+          return out !== localRaw ? { changed: true, value: out } : { changed: false, value: localRaw };
+        }
+        if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+          const r = _mergeObjectMap(a, b);
+          return r.changed ? { changed: true, value: JSON.stringify(r.value) } : { changed: false, value: localRaw };
+        }
+      }
+      if (
+        key === 'chanlun.logic.patterns.v1' ||
+        key === 'chanlun.logic.taboos.v1' ||
+        key === 'chanlun.logic.cards.v1' ||
+        key === 'chanlun.logic.sbg.v1' ||
+        key === 'chanlun.struct.v1' ||
+        key === 'chanlun.ann.v1' ||
+        key === 'chanlun.shelf.reviews.v1' ||
+        key === 'chanlun.tags.customAliasMap.v1' ||
+        key === 'chanlun.mirrorHelpfulness.v1' ||
+        key === 'chan_drawings_v2' ||
+        key.startsWith('chan_drawings_v2:')
+      ) {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        if (Array.isArray(a) && Array.isArray(b)) {
+          const r = _mergeArrayById(a, b, x => (typeof x === 'string' ? x : (x?.id || x?.key || x?.name || JSON.stringify(x))));
+          return r.changed ? { changed: true, value: JSON.stringify(r.list), added: r.added } : { changed: false, value: localRaw };
+        }
+        if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+          const r = _mergeObjectMap(a, b);
+          return r.changed ? { changed: true, value: JSON.stringify(r.value) } : { changed: false, value: localRaw };
+        }
+      }
+      if (key === 'mr_practice_goals_v1') {
+        const a = JSON.parse(localRaw), b = JSON.parse(incomingRaw);
+        if (a && b && typeof a === 'object' && typeof b === 'object') {
+          if ((Number(b.updatedAt) || 0) > (Number(a.updatedAt) || 0)) {
+            return { changed: true, value: incomingRaw };
+          }
+        }
+      }
     } catch {
       return { changed: false, value: localRaw };
     }
-    // 非数组配置类键：保留本机非空配置，不做破坏性覆盖
+    // 非结构化配置类键：保留本机非空配置，不做破坏性覆盖
     return { changed: false, value: localRaw };
+  }
+
+  /**
+   * Field-level lossless merge for two PracticeStore sessions sharing the same ID.
+   * Merges tradeAudits (per posKey by updatedAt), missedSpots (per id with deletedSpotIds tombstones),
+   * drillEval (by updatedAt), regimeTag (by regimeConfirmedAt), and preserves local heavy bars/openPositions.
+   */
+  function mergeSessionFields(localS, remoteS) {
+    if (!localS) return remoteS ? { ...remoteS } : null;
+    if (!remoteS) return { ...localS };
+    const lt = Number(localS.savedAt) || Number(localS.ts) || 0;
+    const rt = Number(remoteS.savedAt) || Number(remoteS.ts) || 0;
+    const win = rt > lt ? remoteS : localS;
+    const lose = rt > lt ? localS : remoteS;
+    const out = { ...lose, ...win };
+    out.savedAt = Math.max(Number(localS.savedAt) || 0, Number(remoteS.savedAt) || 0) || out.savedAt || Date.now();
+
+    // Preserve heavy local research bars/barsBySym if winner doesn't carry them
+    const wRes = win.research && typeof win.research === 'object' ? win.research : null;
+    const lRes = lose.research && typeof lose.research === 'object' ? lose.research : null;
+    if (wRes || lRes) {
+      const mergedRes = { ...(lRes || {}), ...(wRes || {}) };
+      if (!mergedRes.bars?.length && lRes?.bars?.length) mergedRes.bars = lRes.bars;
+      if (!mergedRes.barsBySym && lRes?.barsBySym) mergedRes.barsBySym = lRes.barsBySym;
+      if (!mergedRes.repeatOf && lRes?.repeatOf) mergedRes.repeatOf = lRes.repeatOf;
+      out.research = mergedRes;
+    }
+
+    // Preserve openPositions for interrupted sessions so margin is never evaporated
+    if (out.cond === '中断') {
+      if ((!Array.isArray(out.openPositions) || !out.openPositions.length) && Array.isArray(lose.openPositions) && lose.openPositions.length) {
+        out.openPositions = lose.openPositions;
+      }
+    }
+
+    // Preserve repeatOfSessionId
+    if (out.repeatOfSessionId == null && lose.repeatOfSessionId != null) {
+      out.repeatOfSessionId = lose.repeatOfSessionId;
+    }
+
+    // Merge tradeAudits per posKey by updatedAt
+    const la = localS.tradeAudits && typeof localS.tradeAudits === 'object' ? localS.tradeAudits : {};
+    const ra = remoteS.tradeAudits && typeof remoteS.tradeAudits === 'object' ? remoteS.tradeAudits : {};
+    const auditKeys = new Set([...Object.keys(la), ...Object.keys(ra)]);
+    if (auditKeys.size) {
+      const mergedAudits = {};
+      for (const pk of auditKeys) {
+        const a = la[pk], b = ra[pk];
+        if (!a) { mergedAudits[pk] = b; continue; }
+        if (!b) { mergedAudits[pk] = a; continue; }
+        const at = Number(a.updatedAt) || 0;
+        const bt = Number(b.updatedAt) || 0;
+        let chosen;
+        if (bt > at) chosen = { ...a, ...b };
+        else if (at > bt) chosen = { ...b, ...a };
+        else chosen = (b.completed && !a.completed) ? { ...a, ...b } : { ...b, ...a };
+        if (a.importedToQBank || b.importedToQBank) {
+          chosen.importedToQBank = true;
+          chosen.importedCaseId = chosen.importedCaseId || a.importedCaseId || b.importedCaseId || null;
+        }
+        mergedAudits[pk] = chosen;
+      }
+      out.tradeAudits = mergedAudits;
+    }
+
+    // Merge deletedSpotIds tombstones + missedSpots per id
+    const delSpots = { ...(localS.deletedSpotIds || {}), ...(remoteS.deletedSpotIds || {}) };
+    for (const [sid, ts] of Object.entries(remoteS.deletedSpotIds || {})) {
+      delSpots[sid] = Math.max(Number(delSpots[sid]) || 0, Number(ts) || 0);
+    }
+    if (Object.keys(delSpots).length) out.deletedSpotIds = delSpots;
+
+    const lSpots = Array.isArray(localS.missedSpots) ? localS.missedSpots : [];
+    const rSpots = Array.isArray(remoteS.missedSpots) ? remoteS.missedSpots : [];
+    if (lSpots.length || rSpots.length) {
+      const spotKey = sp => sp?.id || `${sp?.sym || ''}|${sp?.tf || ''}|${sp?.ts || 0}|${sp?.kind || ''}`;
+      const byId = new Map();
+      for (const sp of [...lSpots, ...rSpots]) {
+        if (!sp || typeof sp !== 'object') continue;
+        const k = spotKey(sp);
+        const spTs = Math.max(Number(sp.updatedAt) || 0, Number(sp.createdAt) || 0);
+        if (delSpots[k] && Number(delSpots[k]) >= spTs) continue;
+        const prev = byId.get(k);
+        if (!prev) {
+          byId.set(k, { ...sp });
+        } else {
+          const prevTs = Math.max(Number(prev.updatedAt) || 0, Number(prev.createdAt) || 0);
+          const merged = spTs >= prevTs ? { ...prev, ...sp } : { ...sp, ...prev };
+          if (prev.importedToQBank || sp.importedToQBank) {
+            merged.importedToQBank = true;
+            merged.importedCaseId = merged.importedCaseId || prev.importedCaseId || sp.importedCaseId || null;
+          }
+          byId.set(k, merged);
+        }
+      }
+      out.missedSpots = [...byId.values()].sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    }
+
+    // Merge drillEval by updatedAt (preserving autoStats if only one side computed it)
+    const le = localS.drillEval && typeof localS.drillEval === 'object' ? localS.drillEval : null;
+    const re = remoteS.drillEval && typeof remoteS.drillEval === 'object' ? remoteS.drillEval : null;
+    if (le || re) {
+      if (!le) out.drillEval = re;
+      else if (!re) out.drillEval = le;
+      else {
+        const letTs = Number(le.updatedAt) || 0;
+        const retTs = Number(re.updatedAt) || 0;
+        const ew = retTs > letTs ? re : le;
+        const el = retTs > letTs ? le : re;
+        out.drillEval = { ...el, ...ew, autoStats: ew.autoStats || el.autoStats || null };
+      }
+    }
+
+    // Merge regimeTag by regimeConfirmedAt
+    const lrc = Number(localS.regimeConfirmedAt) || 0;
+    const rrc = Number(remoteS.regimeConfirmedAt) || 0;
+    if (rrc > lrc && remoteS.regimeTag) {
+      out.regimeTag = remoteS.regimeTag;
+      out.regimeConfirmedAt = rrc;
+    } else if (lrc > rrc && localS.regimeTag) {
+      out.regimeTag = localS.regimeTag;
+      out.regimeConfirmedAt = lrc;
+    } else if (!out.regimeTag && lose.regimeTag) {
+      out.regimeTag = lose.regimeTag;
+      out.regimeConfirmedAt = lose.regimeConfirmedAt || null;
+    }
+
+    return out;
   }
 
   // ==================== 共享画线组件适配层（练习模式 & 加密复盘共用 DrawingManager） ====================
@@ -3175,6 +3512,6 @@
     QO, Weekend, TradeMarks, createTradeVisualPrimitive,
     STOP_RISK_PRESETS, STOP_RISK_STORAGE_KEY, fmtLev, loadStopRiskPct, saveStopRiskPct, calcStopRiskSizing, fmtCompactMargin, formatStopRiskToast,
     niceAxisTicks, analyzeEquityCurve,
-    WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue,
+    WORKSPACE_BACKUP_FORMAT, WORKSPACE_SAFE_KEYS, isSafeBackupStorageKey, validateWorkspaceBackup, mergeStorageValue, mergeSessionFields,
   };
 });

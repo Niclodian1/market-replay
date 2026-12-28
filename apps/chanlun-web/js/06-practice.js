@@ -580,9 +580,16 @@ function setupPracticeResearch(){
           });
       const traderSnap = window.TraderReplaySync?.getSyncSnapshot
         ? await window.TraderReplaySync.getSyncSnapshot()
-        : (() => {
+        : await (async () => {
             let annotations = {};
             try { annotations = JSON.parse(localStorage.getItem('chan.trader_replay.annotations.v1') || '{}') || {}; } catch {}
+            const idbRows = await _readIdbStoreSafe('chan_trader_replay_db_v1', 'annotations');
+            for (const r of idbRows) {
+              if (r && r.id) {
+                const cur = annotations[r.id];
+                if (!cur || (Number(r.updatedAt) || 0) >= (Number(cur.updatedAt) || 0)) annotations[r.id] = r;
+              }
+            }
             let customEntryTags = [];
             try { customEntryTags = JSON.parse(localStorage.getItem('chan.trader_replay.custom_tags.v1') || '[]') || []; } catch {}
             return { schema: 'trader-ann/1', annotations, customEntryTags };
@@ -621,62 +628,118 @@ function setupPracticeResearch(){
         await PracticeStore.ready;
         if(trLocked())return;
         const existing=new Set(PracticeStore.list(true).map(s=>s.id));
-        let sessAdded = 0;
+        let sessAdded = 0, sessUpdated = 0;
         for (const s of v.sessions){
-          if (existing.has(s.id)) continue;
           const row = s.cond === '进行中' ? { ...s, cond: '中断' } : s;
-          await PracticeStore.put(row);
-          existing.add(s.id);
-          sessAdded++;
+          if (!existing.has(s.id)) {
+            await PracticeStore.put(row);
+            existing.add(s.id);
+            sessAdded++;
+          } else if (MS?.mergeSessionFields) {
+            const curFull = typeof PracticeStore.getFull === 'function' ? await PracticeStore.getFull(s.id) : PracticeStore.list(true).find(x => x.id === s.id);
+            const merged = MS.mergeSessionFields(curFull, row);
+            if (merged && JSON.stringify(merged) !== JSON.stringify(curFull)) {
+              await PracticeStore.put(merged);
+              sessUpdated++;
+            }
+          }
         }
         let keysMerged = 0;
+        const mergedKeys = new Set();
         for (const [k, incoming] of Object.entries(v.storage)){
           if (k === 'chanlun.tags.catalog.v1') continue;
           const cur = localStorage.getItem(k);
           const res = MS.mergeStorageValue(k, cur, incoming);
           if (res.changed){
-            try { localStorage.setItem(k, res.value); keysMerged++; } catch {}
+            try { localStorage.setItem(k, res.value); keysMerged++; mergedKeys.add(k); } catch {}
           }
         }
-        let qbAdded = 0;
+        let qbAdded = 0, qbUpdated = 0;
         if (Array.isArray(v.qbankCases) && v.qbankCases.length) {
           const localCases = await _readIdbStoreSafe('chan_holding_library', 'cases');
           const localById = new Map(localCases.filter(c => c && c.id).map(c => [c.id, c]));
-          const toAdd = [];
+          const toPut = [];
           for (const inc of v.qbankCases) {
-            if (!inc || !inc.id || localById.has(inc.id)) continue;
-            toAdd.push(inc);
-            qbAdded++;
+            if (!inc || !inc.id) continue;
+            const cur = localById.get(inc.id);
+            if (!cur) {
+              toPut.push(inc);
+              qbAdded++;
+            } else if ((Number(inc.updatedAt) || 0) > (Number(cur.updatedAt) || 0)) {
+              const mergedCase = { ...cur, ...inc };
+              if (cur.bars?.length && !inc.bars?.length) mergedCase.bars = cur.bars;
+              if (cur.minutes?.length && !inc.minutes?.length) mergedCase.minutes = cur.minutes;
+              if (cur.barsStatus === 'ready' && mergedCase.bars?.length) mergedCase.barsStatus = 'ready';
+              toPut.push(mergedCase);
+              qbUpdated++;
+            }
           }
-          if (toAdd.length) {
-            await _putIdbRowsSafe('chan_holding_library', 'cases', 'id', toAdd);
+          if (toPut.length) {
+            await _putIdbRowsSafe('chan_holding_library', 'cases', 'id', toPut);
             await window.QBankUI?.syncStore?.(true)?.catch?.(() => {});
           }
         }
+        let traderMerged = false;
         if (v.traderAnnotations && typeof v.traderAnnotations === 'object') {
           const sc = window.PracticeSyncCore;
           if (sc?.mergeTraderAnnotations) {
             let localAnns = {}, localCustom = [];
             try { localAnns = JSON.parse(localStorage.getItem('chan.trader_replay.annotations.v1') || '{}') || {}; } catch {}
+            const idbRows = await _readIdbStoreSafe('chan_trader_replay_db_v1', 'annotations');
+            for (const r of idbRows) {
+              if (r && r.id && (!localAnns[r.id] || (Number(r.updatedAt) || 0) >= (Number(localAnns[r.id].updatedAt) || 0))) {
+                localAnns[r.id] = r;
+              }
+            }
             try { localCustom = JSON.parse(localStorage.getItem('chan.trader_replay.custom_tags.v1') || '[]') || []; } catch {}
             const m = sc.mergeTraderAnnotations({ annotations: localAnns, customEntryTags: localCustom }, v.traderAnnotations);
+            traderMerged = true;
             if (window.TraderReplaySync?.applySyncSnapshot) {
               await window.TraderReplaySync.applySyncSnapshot(m);
             } else {
               try { localStorage.setItem('chan.trader_replay.annotations.v1', JSON.stringify(m.annotations)); } catch {}
               try { localStorage.setItem('chan.trader_replay.custom_tags.v1', JSON.stringify(m.customEntryTags)); } catch {}
+              const rows = Object.entries(m.annotations || {}).map(([k, val]) => ({ ...val, id: k }));
+              if (rows.length && MS?.createIdbKv) {
+                try {
+                  const kv = MS.createIdbKv('chan_trader_replay_db_v1', 1, [
+                    { name: 'klines', keyPath: 'key' },
+                    { name: 'datasets', keyPath: 'id' },
+                    { name: 'annotations', keyPath: 'id' },
+                  ]);
+                  await kv.putMany('annotations', rows).catch(() => {});
+                } catch {}
+              }
             }
           }
         }
         const tagRes = v.tagCatalog && window.TagStore?.mergeImportedCatalog
           ? window.TagStore.mergeImportedCatalog(v.tagCatalog)
           : { added: 0 };
-        prEl('practiceStorageStatus').textContent = `全量合并恢复完成：新增 ${sessAdded} 局练习${qbAdded ? ` · 新增 ${qbAdded} 条题库案例` : ''} · 合并 ${keysMerged} 项工作区数据${tagRes.added > 0 ? ` · 新增 ${tagRes.added} 个标签` : ''}（未覆盖本机已有记录）。`;
-        window.showToast?.(`✓ 已合并恢复 ${sessAdded} 局练习${qbAdded ? ` · ${qbAdded} 条题库案例` : ''} · ${keysMerged} 项数据`, 'ok', 3200);
+        // Mark cloud sync dirty so next Gist sync pushes restored state instead of overwriting it
+        const ps = window.PracticeSync;
+        if (ps) {
+          if (qbAdded || qbUpdated || mergedKeys.has('chan.holding.progress.v1') || mergedKeys.has('chan.qbank.questions.v1') || mergedKeys.has('chan.qbank.logicTags.v1')) {
+            ps.markDirty?.('qbank');
+          }
+          if (traderMerged) ps.markDirty?.('trader');
+          if (mergedKeys.has('chan_trainer_recent_v1')) ps.markPrefsDirty?.('recent');
+          if (mergedKeys.has('chanlun.quick.templates.v1')) ps.markPrefsDirty?.('templates');
+          if (mergedKeys.has('chanlun.journal.sizing.v1')) ps.markPrefsDirty?.('sizing');
+          if (mergedKeys.has('chan_replay_coverage_v1')) ps.markPrefsDirty?.('coverage');
+          if (mergedKeys.has('mr_practice_goals_v1')) ps.markPrefsDirty?.('goals');
+          if (tagRes.added > 0) ps.markPrefsDirty?.('tags');
+        }
+        const sessMsg = `新增 ${sessAdded} 局${sessUpdated ? `、更新 ${sessUpdated} 局` : ''}`;
+        const qbMsg = (qbAdded || qbUpdated) ? ` · 题库 ${qbAdded ? `+${qbAdded}` : ''}${qbUpdated ? ` ↻${qbUpdated}` : ''}` : '';
+        prEl('practiceStorageStatus').textContent = `全量合并恢复完成：练习 ${sessMsg}${qbMsg} · 合并 ${keysMerged} 项工作区数据${tagRes.added > 0 ? ` · 新增 ${tagRes.added} 个标签` : ''}（已安全深度合并，未丢弃本机记录）。`;
+        window.showToast?.(`✓ 已合并恢复：${sessMsg}${qbMsg} · ${keysMerged} 项数据`, 'ok', 3200);
         window.dispatchEvent(new CustomEvent('chanlun:qbank-changed'));
         renderTrainerSessions(); renderTrainerStats();
         if (typeof renderJournal === 'function') renderJournal();
         window.CoverageUI?.scheduleRefresh?.();
+        window.HomeHub?.refresh?.();
+        window.PracticeGoals?.refresh?.();
         return;
       }
       const rows=prReadImport(doc);
