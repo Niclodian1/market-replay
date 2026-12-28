@@ -8,6 +8,7 @@
   const RECENT_KEY = 'chan_trainer_recent_v1';
   const TPL_KEY = 'chanlun.quick.templates.v1';
   const SIZE_KEY = 'chanlun.journal.sizing.v1';
+  const GOALS_KEY = 'mr_practice_goals_v1';
   const TOKEN_CREATE_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=chanlun-practice-sync';
 
   const Core = () => window.PracticeSyncCore;
@@ -36,6 +37,7 @@
             sizing: Number(raw.prefsUpdatedAt?.sizing) || 0,
             tags: Number(raw.prefsUpdatedAt?.tags) || 0,
             coverage: Number(raw.prefsUpdatedAt?.coverage) || 0,
+            goals: Number(raw.prefsUpdatedAt?.goals) || 0,
             qbank: Number(raw.prefsUpdatedAt?.qbank) || 0,
             trader: Number(raw.prefsUpdatedAt?.trader) || 0,
           },
@@ -45,7 +47,7 @@
     return {
       token: '', gistId: '', htmlUrl: '', lastSyncAt: 0, lastEtag: '',
       dirty: false, deviceId: genDeviceId(), tombstones: {},
-      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0, coverage: 0, qbank: 0, trader: 0 },
+      prefsUpdatedAt: { recent: 0, templates: 0, sizing: 0, tags: 0, coverage: 0, goals: 0, qbank: 0, trader: 0 },
     };
   }
 
@@ -244,6 +246,7 @@
       state: {
         notes: prog.notes && typeof prog.notes === 'object' ? prog.notes : {},
         curation: prog.curation && typeof prog.curation === 'object' ? prog.curation : {},
+        curationUpdatedAt: prog.curationUpdatedAt && typeof prog.curationUpdatedAt === 'object' ? prog.curationUpdatedAt : {},
         runs: Array.isArray(prog.runs) ? prog.runs : [],
         triage: prog.triage && typeof prog.triage === 'object' ? prog.triage : {},
         tombstones: {
@@ -284,6 +287,7 @@
           notes: st.notes || {},
           runs: Array.isArray(st.runs) ? st.runs : [],
           curation: st.curation || {},
+          curationUpdatedAt: st.curationUpdatedAt || {},
           triage: st.triage || {},
           tombstones: st.tombstones || { cases: {}, questions: {} },
         }));
@@ -385,6 +389,7 @@
       templates: manifest?.templates || { updatedAt: 0, items: [] },
       sizing: manifest?.sizing || { updatedAt: 0, value: null },
       tags: manifest?.tags || { updatedAt: 0, value: null },
+      goals: manifest?.goals || { updatedAt: 0, value: null },
       coverage: manifest?.coverage || { updatedAt: 0, value: null },
     };
   }
@@ -409,6 +414,7 @@
     const recentItems = readJsonLS(RECENT_KEY, []);
     const tplItems = readJsonLS(TPL_KEY, []);
     const sizingVal = readJsonLS(SIZE_KEY, null);
+    const goalsVal = readJsonLS(GOALS_KEY, null);
     const tagsVal = window.TagStore?.getStoredCatalogForSync?.() || null;
     const covVal = window.ReplayCoverage?.getRawForSync?.() || null;
     const qbSnap = typeof window.QBankUI?.getSyncSnapshot === 'function'
@@ -425,8 +431,9 @@
       recent: { updatedAt: cfg.prefsUpdatedAt.recent || 0, items: Array.isArray(recentItems) ? recentItems : [] },
       templates: { updatedAt: cfg.prefsUpdatedAt.templates || 0, items: Array.isArray(tplItems) ? tplItems : [] },
       sizing: { updatedAt: cfg.prefsUpdatedAt.sizing || 0, value: sizingVal },
-      tags: { updatedAt: cfg.prefsUpdatedAt.tags || (tagsVal?.updatedAt || 0), value: tagsVal },
-      coverage: { updatedAt: cfg.prefsUpdatedAt.coverage || (covVal?.updatedAt || 0), value: covVal },
+      tags: { updatedAt: Math.max(cfg.prefsUpdatedAt.tags || 0, Number(tagsVal?.updatedAt) || 0), value: tagsVal },
+      goals: { updatedAt: cfg.prefsUpdatedAt.goals || 0, value: goalsVal },
+      coverage: { updatedAt: Math.max(cfg.prefsUpdatedAt.coverage || 0, Number(covVal?.updatedAt) || 0), value: covVal },
       qbankCases: qbSnap?.cases || [],
       qbankState: qbSnap?.state || null,
       traderAnnotations: trSnap || null,
@@ -438,7 +445,7 @@
     for (const s of res.toWriteLocal) {
       const prev = localById.get(s.id);
       let row = s;
-      // 保留本机已有的完整 K 线快照（含单币 research.bars 与加密复盘多币 research.barsBySym）
+      // 保留本机已有的完整 K 线快照（含单币 research.bars 与加密复盘多币 research.barsBySym）与中断持仓
       if (prev?.research && row?.research) {
         const keepBars = !!(prev.research.bars?.length && (!row.research.bars || !row.research.bars.length));
         const prevBbs = prev.research.barsBySym;
@@ -456,6 +463,9 @@
             },
           };
         }
+      }
+      if (row.cond === '中断' && !(row.openPositions?.length) && prev?.openPositions?.length) {
+        row = { ...row, openPositions: prev.openPositions };
       }
       await PracticeStore.put(row, { preserveSavedAt: true, silent: true });
       changedSessions = true;
@@ -492,6 +502,12 @@
       cfg.prefsUpdatedAt.tags = upd.tags.updatedAt || Date.now();
       window.TagStore?.applyRemoteCatalog?.(upd.tags.value);
     }
+    if (upd.goals && upd.goals.value) {
+      cfg.prefsUpdatedAt.goals = upd.goals.updatedAt || Date.now();
+      try { localStorage.setItem(GOALS_KEY, JSON.stringify(upd.goals.value)); } catch {}
+      window.PracticeGoals?.refresh?.();
+      window.HomeHub?.refresh?.();
+    }
     if (upd.coverage && upd.coverage.value) {
       cfg.prefsUpdatedAt.coverage = upd.coverage.updatedAt || Date.now();
       window.ReplayCoverage?.applyRemoteSync?.(upd.coverage.value);
@@ -513,10 +529,12 @@
       }
     }
     cfg.tombstones = res.tombstones || {};
-    if (changedSessions) {
+    if (changedSessions || upd.coverage || upd.goals || res.qbankMerged?.changedLocal) {
       window.refreshPracticeUI?.();
       window.TagStore?.refreshTagBadges?.();
       window.CoverageUI?.refresh?.();
+      window.PracticeGoals?.refresh?.();
+      window.HomeHub?.refresh?.();
     }
   }
 

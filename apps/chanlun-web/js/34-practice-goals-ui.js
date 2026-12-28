@@ -354,6 +354,8 @@
         ST.goals = next;
         ST.editing = false;
         refresh();
+        try { root.PracticeSync?.markPrefsDirty?.('goals'); } catch {}
+        try { root.HomeHub?.refresh?.(); } catch {}
         root.showToast?.(`✓ 目标已保存：${next.focusSym === 'ALL' ? '全品种' : next.focusSym} · 周 ${next.sessions} 局 / ${next.days} 天 · 今日一局 ${next.tf} ${next.forward} 根`, 'ok', 2400);
       } else if (act === 'start-today') {
         await startTodayDrill();

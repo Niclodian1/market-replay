@@ -159,6 +159,9 @@
     if (st) {
       try { st.setItem(STORAGE_KEY, JSON.stringify(clean)); } catch {}
     }
+    if (!storage) {
+      try { root.PracticeSync?.markPrefsDirty?.('goals'); } catch {}
+    }
     return clean;
   }
 

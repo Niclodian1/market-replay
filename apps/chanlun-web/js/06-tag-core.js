@@ -371,11 +371,19 @@
       seenPhaseLabels.add(pk);
       items.push({ ...def, order: items.length });
     }
+    const deletedIds = {};
+    if (raw.deletedIds && typeof raw.deletedIds === 'object') {
+      for (const [k, v] of Object.entries(raw.deletedIds)) {
+        const ts = Number(v);
+        if (k && Number.isFinite(ts) && ts > 0 && !seenIds.has(k)) deletedIds[k] = ts;
+      }
+    }
     return {
       schema: SCHEMA,
       updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : 0,
       items,
       removedBuiltins: [...removedSet],
+      ...(Object.keys(deletedIds).length ? { deletedIds } : {}),
     };
   }
 
@@ -389,6 +397,7 @@
         aliases: Array.isArray(it.aliases) ? [...it.aliases] : [],
       })),
       removedBuiltins: [...(cat?.removedBuiltins || [])],
+      ...(cat?.deletedIds && typeof cat.deletedIds === 'object' ? { deletedIds: { ...cat.deletedIds } } : {}),
     };
   }
 
@@ -591,9 +600,11 @@
       ...(phase === 'drill' ? { drillKind: input?.drillKind || (group === '训练焦点' ? 'focus' : 'struct') } : {}),
       aliases: [],
       order: maxOrder + 1,
+      updatedAt: now,
     };
     next.items.push(item);
     next.removedBuiltins = next.removedBuiltins.filter(x => x !== id);
+    if (next.deletedIds && next.deletedIds[id]) delete next.deletedIds[id];
     next.updatedAt = now;
     return { ok: true, catalog: next, item };
   }
@@ -627,6 +638,7 @@
       ...(phase === 'scene' && patch?.icon !== undefined ? { icon: cleanStr(patch.icon, 8) || cur.icon || '🏷' } : {}),
       ...(phase === 'drill' ? { drillKind: group === '训练焦点' ? 'focus' : 'struct' } : {}),
       aliases,
+      updatedAt: now,
     };
     next.items[idx] = updated;
     next.updatedAt = now;
@@ -640,6 +652,8 @@
     const [removed] = next.items.splice(idx, 1);
     if (removed.builtin && !next.removedBuiltins.includes(removed.id)) {
       next.removedBuiltins.push(removed.id);
+    } else if (!removed.builtin) {
+      next.deletedIds = { ...(next.deletedIds || {}), [removed.id]: now };
     }
     next.updatedAt = now;
     return { ok: true, catalog: next, removed };

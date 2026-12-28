@@ -233,9 +233,17 @@
   }
 
   // 同步前瘦身：剥离可重建的大体积 K 线缓存与内存延迟占位字段，保留 100% 交易/标注/曲线/研究结论及紧凑 featureStub，兼容 prReadImport
+  // 注意：若为「中断」局且尚有未平持仓，保留精简 openPositions，避免换设备继续做题时已扣保证金凭空蒸发
   function packSession(s) {
     const { market, openPositions, ...rest } = s;
     const out = { ...rest, savedAt: Number.isFinite(s.savedAt) ? s.savedAt : (Number.isFinite(s.ts) ? s.ts : Date.now()) };
+    if (s.cond === '中断' && Array.isArray(openPositions) && openPositions.length) {
+      out.openPositions = openPositions.map(p => {
+        if (!p || typeof p !== 'object') return p;
+        const { bars: _b, market: _m, ...pRest } = p;
+        return pRest;
+      });
+    }
     if (out.research && typeof out.research === 'object') {
       const stub = _buildSessionFeatureStub(s);
       const { barsBySym: _dropBbs, ...rRest } = out.research;
@@ -267,6 +275,93 @@
     const rRich = reviewRichness(remote);
     if (rRich > lRich) return { winner: remote, source: 'remote' };
     return { winner: local, source: 'local' };
+  }
+
+  function _mergeSessionFallback(local, remote) {
+    const { winner, source } = pickNewerSession(local, remote);
+    const other = source === 'remote' ? local : remote;
+    if (!winner || !other) return winner || other;
+    const out = { ...winner };
+    out.savedAt = Math.max(Number(local?.savedAt) || 0, Number(remote?.savedAt) || 0);
+    // 1. tradeAudits 按 posKey 合并
+    if ((local.tradeAudits && typeof local.tradeAudits === 'object') || (remote.tradeAudits && typeof remote.tradeAudits === 'object')) {
+      const lA = (local.tradeAudits && typeof local.tradeAudits === 'object') ? local.tradeAudits : {};
+      const rA = (remote.tradeAudits && typeof remote.tradeAudits === 'object') ? remote.tradeAudits : {};
+      const mergedA = {};
+      for (const k of new Set([...Object.keys(lA), ...Object.keys(rA)])) {
+        const la = lA[k], ra = rA[k];
+        if (!la) mergedA[k] = { ...ra };
+        else if (!ra) mergedA[k] = { ...la };
+        else {
+          const lt = Number(la.auditedAt || la.updatedAt || 0);
+          const rt = Number(ra.auditedAt || ra.updatedAt || 0);
+          const pick = rt > lt ? ra : (lt > rt ? la : ((ra.lesson?.length || 0) + (ra.sceneTags?.length || 0) > (la.lesson?.length || 0) + (la.sceneTags?.length || 0) ? ra : la));
+          const alt = pick === ra ? la : ra;
+          mergedA[k] = { ...pick, importedToQBank: !!(pick.importedToQBank || alt.importedToQBank) };
+        }
+      }
+      out.tradeAudits = mergedA;
+    }
+    // 2. missedSpots + deletedSpotIds 按 id 合并
+    const delSpots = {};
+    for (const src of [local.deletedSpotIds, remote.deletedSpotIds]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const [id, ts] of Object.entries(src)) {
+        const n = Number(ts);
+        if (Number.isFinite(n) && n > (delSpots[id] || 0)) delSpots[id] = n;
+      }
+    }
+    if (Object.keys(delSpots).length) out.deletedSpotIds = delSpots;
+    if (Array.isArray(local.missedSpots) || Array.isArray(remote.missedSpots)) {
+      const spMap = new Map();
+      for (const arr of [local.missedSpots, remote.missedSpots]) {
+        if (!Array.isArray(arr)) continue;
+        for (const sp of arr) {
+          if (!sp) continue;
+          const id = String(sp.id || `${sp.ts}|${sp.side}|${sp.price}`);
+          const spAt = Number(sp.updatedAt || sp.createdAt || 0);
+          if ((delSpots[id] || 0) > spAt) continue;
+          const prev = spMap.get(id);
+          const prevAt = Number(prev?.updatedAt || prev?.createdAt || 0);
+          if (!prev || spAt > prevAt) spMap.set(id, { ...sp });
+        }
+      }
+      out.missedSpots = [...spMap.values()].sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+    }
+    // 3. drillEval / regimeTag / repeatOfSessionId 互补保留
+    if (local.drillEval || remote.drillEval) {
+      const ld = local.drillEval, rd = remote.drillEval;
+      if (!ld) out.drillEval = { ...rd };
+      else if (!rd) out.drillEval = { ...ld };
+      else {
+        const lt = Number(ld.updatedAt || 0), rt = Number(rd.updatedAt || 0);
+        const newer = rt >= lt ? rd : ld, older = rt >= lt ? ld : rd;
+        out.drillEval = {
+          ...older, ...newer,
+          structTags: [...new Set([...(newer.structTags || []), ...(older.structTags || [])])],
+          focusTags: [...new Set([...(newer.focusTags || []), ...(older.focusTags || [])])],
+          note: (newer.note && newer.note.trim()) ? newer.note : (older.note || ''),
+          valueTier: newer.valueTier || older.valueTier || '',
+        };
+      }
+    }
+    if (!out.regimeTag && other.regimeTag) out.regimeTag = other.regimeTag;
+    if (!out.repeatOfSessionId && other.repeatOfSessionId) out.repeatOfSessionId = other.repeatOfSessionId;
+    if (out.cond === '中断' && !(out.openPositions?.length) && other.openPositions?.length) {
+      out.openPositions = other.openPositions;
+    }
+    return out;
+  }
+
+  function mergeSessionPair(local, remote) {
+    if (!local) return { merged: remote, source: 'remote' };
+    if (!remote) return { merged: local, source: 'local' };
+    const { source } = pickNewerSession(local, remote);
+    const fn = root.MarketShared?.mergeSessionFields;
+    const rawMerged = typeof fn === 'function' ? fn(local, remote) : _mergeSessionFallback(local, remote);
+    // 确保同步输出仍遵循 packSession 规则（例如完成局不带 openPositions）
+    const merged = packSession(rawMerged);
+    return { merged, source };
   }
 
   function mergeRecent(localRecent, remoteRecent) {
@@ -426,7 +521,7 @@
     const ls = (localState && typeof localState === 'object') ? localState : {};
     const rs = (remoteState && typeof remoteState === 'object') ? remoteState : {};
 
-    // 1. notes（按 updatedAt 决胜，平手按内容丰富度）
+    // 1. notes（按 updatedAt 决胜，平手按内容丰富度并保留双方标签互补）
     const lNotes = (ls.notes && typeof ls.notes === 'object') ? ls.notes : {};
     const rNotes = (rs.notes && typeof rs.notes === 'object') ? rs.notes : {};
     const notes = {};
@@ -438,23 +533,56 @@
       const rt = Number(rn.updatedAt) || 0;
       if (rt > lt) notes[id] = { ...rn };
       else if (lt > rt) notes[id] = { ...ln };
-      else notes[id] = _noteRichness(rn) > _noteRichness(ln) ? { ...rn } : { ...ln };
+      else {
+        const pick = _noteRichness(rn) > _noteRichness(ln) ? rn : ln;
+        const alt = pick === rn ? ln : rn;
+        const mergedNote = { ...alt, ...pick };
+        if (!mergedNote.valueTier && alt.valueTier) mergedNote.valueTier = alt.valueTier;
+        if (Array.isArray(ln.sceneTags) || Array.isArray(rn.sceneTags)) {
+          mergedNote.sceneTags = [...new Set([...(pick.sceneTags || []), ...(alt.sceneTags || [])])];
+        }
+        if (Array.isArray(ln.logicTags) || Array.isArray(rn.logicTags)) {
+          mergedNote.logicTags = [...new Set([...(pick.logicTags || []), ...(alt.logicTags || [])])];
+        }
+        if (Array.isArray(ln.dismissedFlags) || Array.isArray(rn.dismissedFlags)) {
+          mergedNote.dismissedFlags = [...new Set([...(pick.dismissedFlags || []), ...(alt.dismissedFlags || [])])];
+        }
+        notes[id] = mergedNote;
+      }
     }
 
-    // 2. curation
+    // 2. curation（优先按 curationUpdatedAt 显式时间戳决胜，防止另一端「跳过/恢复待审」被旧 approved 覆写）
     const lCur = (ls.curation && typeof ls.curation === 'object') ? ls.curation : {};
     const rCur = (rs.curation && typeof rs.curation === 'object') ? rs.curation : {};
+    const lCurAt = (ls.curationUpdatedAt && typeof ls.curationUpdatedAt === 'object') ? ls.curationUpdatedAt : {};
+    const rCurAt = (rs.curationUpdatedAt && typeof rs.curationUpdatedAt === 'object') ? rs.curationUpdatedAt : {};
     const curation = {};
+    const curationUpdatedAt = {};
     for (const id of new Set([...Object.keys(lCur), ...Object.keys(rCur)])) {
       const lv = lCur[id], rv = rCur[id];
-      if (!lv) curation[id] = rv;
-      else if (!rv || lv === rv) curation[id] = lv;
-      else if (lv === 'approved' && rv === 'pending') curation[id] = 'approved';
-      else if (rv === 'approved' && lv === 'pending') curation[id] = 'approved';
-      else {
-        const lt = Number(lNotes[id]?.updatedAt) || 0;
-        const rt = Number(rNotes[id]?.updatedAt) || 0;
+      const lts = Number(lCurAt[id]) || 0;
+      const rts = Number(rCurAt[id]) || 0;
+      if (!lv) {
+        curation[id] = rv;
+        if (rts > 0) curationUpdatedAt[id] = rts;
+      } else if (!rv || lv === rv) {
+        curation[id] = lv;
+        const mx = Math.max(lts, rts);
+        if (mx > 0) curationUpdatedAt[id] = mx;
+      } else if ((lts > 0 || rts > 0) && lts !== rts) {
+        curation[id] = rts > lts ? rv : lv;
+        curationUpdatedAt[id] = Math.max(lts, rts);
+      } else if (lv === 'approved' && rv === 'pending') {
+        curation[id] = 'approved';
+        if (Math.max(lts, rts) > 0) curationUpdatedAt[id] = Math.max(lts, rts);
+      } else if (rv === 'approved' && lv === 'pending') {
+        curation[id] = 'approved';
+        if (Math.max(lts, rts) > 0) curationUpdatedAt[id] = Math.max(lts, rts);
+      } else {
+        const lt = Math.max(lts, Number(lNotes[id]?.updatedAt) || 0);
+        const rt = Math.max(rts, Number(rNotes[id]?.updatedAt) || 0);
         curation[id] = rt > lt ? rv : (lt > rt ? lv : (lv === 'approved' || rv === 'approved' ? 'approved' : lv));
+        if (Math.max(lts, rts) > 0) curationUpdatedAt[id] = Math.max(lts, rts);
       }
     }
 
@@ -536,6 +664,7 @@
     return {
       notes,
       curation,
+      ...(Object.keys(curationUpdatedAt).length ? { curationUpdatedAt } : {}),
       runs,
       triage,
       tombstones: { cases: caseTombs, questions: qTombs },
@@ -580,10 +709,66 @@
     return { schema: 'trader-ann/1', annotations, customEntryTags };
   }
 
+  // 非破坏性标签目录合并：以较新目录为基础，保留双方新增自定义标签并尊重 deletedIds 墓碑
+  function mergeTagsCatalog(localBox, remoteBox) {
+    const lt = Math.max(Number(localBox?.updatedAt) || 0, Number(localBox?.value?.updatedAt) || 0);
+    const rt = Math.max(Number(remoteBox?.updatedAt) || 0, Number(remoteBox?.value?.updatedAt) || 0);
+    const lv = (localBox?.value && typeof localBox.value === 'object' && Array.isArray(localBox.value.items)) ? localBox.value : null;
+    const rv = (remoteBox?.value && typeof remoteBox.value === 'object' && Array.isArray(remoteBox.value.items)) ? remoteBox.value : null;
+    if (!lv && !rv) return { updatedAt: Math.max(lt, rt), value: null, from: 'local' };
+    if (!lv) return { updatedAt: rt, value: rv, from: 'remote' };
+    if (!rv) return { updatedAt: lt, value: lv, from: 'local' };
+
+    const remoteNewer = rt > lt || (rt === lt && rv.items.length > lv.items.length);
+    const primary = remoteNewer ? rv : lv;
+    const secondary = remoteNewer ? lv : rv;
+
+    const deletedIds = {};
+    for (const src of [lv.deletedIds, rv.deletedIds]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const [id, ts] of Object.entries(src)) {
+        const n = Number(ts);
+        if (Number.isFinite(n) && n > (deletedIds[id] || 0)) deletedIds[id] = n;
+      }
+    }
+    const removedSet = new Set(Array.isArray(primary.removedBuiltins) ? primary.removedBuiltins : []);
+    const mergedItems = [];
+    const seenIds = new Set();
+    for (const it of primary.items) {
+      if (!it || !it.id) continue;
+      const itTs = Number(it.updatedAt || it.createdAt || primary.updatedAt || 0);
+      if (!it.builtin && (deletedIds[it.id] || 0) > itTs) continue;
+      mergedItems.push(it);
+      seenIds.add(it.id);
+    }
+    for (const it of secondary.items) {
+      if (!it || !it.id || seenIds.has(it.id)) continue;
+      if (it.builtin && removedSet.has(it.id)) continue;
+      if (!it.builtin) {
+        const itTs = Number(it.updatedAt || it.createdAt || secondary.updatedAt || 0);
+        if ((deletedIds[it.id] || 0) >= itTs && (deletedIds[it.id] || 0) > 0) continue;
+        mergedItems.push(it);
+        seenIds.add(it.id);
+      }
+    }
+    const maxAt = Math.max(lt, rt);
+    const value = {
+      ...primary,
+      updatedAt: maxAt,
+      items: mergedItems,
+      removedBuiltins: [...removedSet],
+      ...(Object.keys(deletedIds).length ? { deletedIds } : {}),
+    };
+    return { updatedAt: maxAt, value, from: remoteNewer ? 'remote' : 'local' };
+  }
+
   function _hasQBankStateData(st) {
     if (!st || typeof st !== 'object') return false;
     return (st.notes && Object.keys(st.notes).length > 0)
       || (st.curation && Object.keys(st.curation).length > 0)
+      || (st.curationUpdatedAt && Object.keys(st.curationUpdatedAt).length > 0)
+      || (st.triage && Object.keys(st.triage).length > 0)
+      || (Array.isArray(st.logicTags) && st.logicTags.length > 0)
       || (Array.isArray(st.questions) && st.questions.length > 0)
       || (Array.isArray(st.runs) && st.runs.length > 0)
       || (st.tombstones?.cases && Object.keys(st.tombstones.cases).length > 0)
@@ -628,7 +813,7 @@
       const delAt = tombstones[key] || 0;
       const ls = localMap.get(id) || null;
       const rs = remoteMap.get(id) || null;
-      const { winner, source } = pickNewerSession(ls, rs);
+      const { merged: winner } = mergeSessionPair(ls, rs);
       const winAt = winner ? (winner.savedAt || 0) : 0;
 
       if (!winner || delAt >= winAt) {
@@ -639,10 +824,14 @@
       if (delAt > 0) delete tombstones[key];
       mergedSessions.push(winner);
 
-      if (source === 'remote' && (!ls || (rs.savedAt || 0) > (ls.savedAt || 0) || JSON.stringify(rs) !== JSON.stringify(ls))) {
+      const winJson = JSON.stringify(winner);
+      const diffLocal = !ls || winJson !== JSON.stringify(ls);
+      const diffRemote = !rs || winJson !== JSON.stringify(rs);
+      if (diffLocal) {
         toWriteLocal.push(winner);
         pulledCount++;
-      } else if (source === 'local' && (!rs || (ls.savedAt || 0) > (rs.savedAt || 0) || JSON.stringify(ls) !== JSON.stringify(rs))) {
+      }
+      if (diffRemote) {
         pushedCount++;
       }
     }
@@ -660,10 +849,17 @@
     );
     const hasLocalTags = !!(local?.tags && (local.tags.updatedAt > 0 || (local.tags.value && Array.isArray(local.tags.value.items))));
     const hasRemoteTags = !!(remote?.tags && (remote.tags.updatedAt > 0 || (remote.tags.value && Array.isArray(remote.tags.value.items))));
-    const tagsRes = mergeLwwValue(
+    const tagsRes = mergeTagsCatalog(
       { updatedAt: local?.tags?.updatedAt || 0, value: local?.tags?.value || null },
       { updatedAt: remote?.tags?.updatedAt || 0, value: remote?.tags?.value || null },
-      v => !!(v && typeof v === 'object' && Array.isArray(v.items) && v.items.length > 0),
+    );
+    const goalsHasData = v => !!(v && typeof v === 'object' && (typeof v.focusSym === 'string' || Number.isFinite(Number(v.sessions))));
+    const hasLocalGoals = !!(local?.goals && ((local.goals.updatedAt || 0) > 0 || goalsHasData(local.goals.value)));
+    const hasRemoteGoals = !!(remote?.goals && ((remote.goals.updatedAt || 0) > 0 || goalsHasData(remote.goals.value)));
+    const goalsRes = mergeLwwValue(
+      { updatedAt: local?.goals?.updatedAt || 0, value: local?.goals?.value || null },
+      { updatedAt: remote?.goals?.updatedAt || 0, value: remote?.goals?.value || null },
+      goalsHasData,
     );
     const covHasData = v => !!(v && typeof v === 'object' && ((v.passes && Object.keys(v.passes).length > 0) || (v.deleted && Object.keys(v.deleted).length > 0)));
     const hasLocalCov = covHasData(local?.coverage?.value) || (local?.coverage?.updatedAt || 0) > 0;
@@ -715,9 +911,13 @@
     if (sizingRes.from === 'remote' && JSON.stringify(sizingRes.value) !== JSON.stringify(local?.sizing?.value || null)) {
       localPrefsUpdates.sizing = { updatedAt: sizingRes.updatedAt, value: sizingRes.value };
     }
-    if ((hasLocalTags || hasRemoteTags) && tagsRes.from === 'remote' && tagsRes.value
+    if ((hasLocalTags || hasRemoteTags) && tagsRes.value
       && JSON.stringify(tagsRes.value) !== JSON.stringify(local?.tags?.value || null)) {
       localPrefsUpdates.tags = { updatedAt: tagsRes.updatedAt, value: tagsRes.value };
+    }
+    if ((hasLocalGoals || hasRemoteGoals) && goalsRes.from === 'remote' && goalsRes.value
+      && JSON.stringify(goalsRes.value) !== JSON.stringify(local?.goals?.value || null)) {
+      localPrefsUpdates.goals = { updatedAt: goalsRes.updatedAt, value: goalsRes.value };
     }
     if (mergedCov && JSON.stringify(mergedCov) !== JSON.stringify(local?.coverage?.value || null)) {
       localPrefsUpdates.coverage = { updatedAt: mergedCov.updatedAt || now, value: mergedCov };
@@ -810,6 +1010,9 @@
       ...((hasLocalTags || hasRemoteTags || remote?.manifest?.tags)
         ? { tags: { updatedAt: tagsRes.updatedAt, value: tagsRes.value } }
         : {}),
+      ...((hasLocalGoals || hasRemoteGoals || remote?.manifest?.goals)
+        ? { goals: { updatedAt: goalsRes.updatedAt, value: goalsRes.value } }
+        : {}),
       ...(mergedCov
         ? { coverage: { updatedAt: mergedCov.updatedAt || 0, value: mergedCov } }
         : {}),
@@ -825,6 +1028,9 @@
       sizing: remote.manifest.sizing || { updatedAt: 0, value: null },
       ...((hasLocalTags || hasRemoteTags || remote.manifest.tags)
         ? { tags: remote.manifest.tags || { updatedAt: 0, value: null } }
+        : {}),
+      ...((hasLocalGoals || hasRemoteGoals || remote.manifest.goals)
+        ? { goals: remote.manifest.goals || { updatedAt: 0, value: null } }
         : {}),
       ...(mergedCov
         ? { coverage: remote.manifest.coverage || { updatedAt: 0, value: null } }
@@ -934,6 +1140,7 @@
     FORMAT, SCHEMA, GIST_MARKER, GIST_DESC, MANIFEST_FILE,
     QBANK_CASES_FILE, QBANK_STATE_FILE, TRADER_ANN_FILE, PAIR_PREFIX,
     fnv1aHex, bucketOf, bucketFileName, isSyncableSession, packSession,
+    mergeSessionPair, mergeTagsCatalog,
     stripHeavyCase, mergeQBankCases, mergeQBankState, mergeTraderAnnotations,
     merge, encodePairingCode, parseCredentialInput,
   };

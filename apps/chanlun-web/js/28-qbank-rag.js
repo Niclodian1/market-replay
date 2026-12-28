@@ -34,7 +34,7 @@
   let _db = null, _seeded = false;
   const cases = new Map();
   const featCache = new Map(), pathCache = new Map(), flagsCache = new Map();
-  let progress = { notes: {}, runs: [], curation: {}, triage: {}, tombstones: { cases: {}, questions: {} } };
+  let progress = { notes: {}, runs: [], curation: {}, curationUpdatedAt: {}, triage: {}, tombstones: { cases: {}, questions: {} } };
   let questions = new Map();
   let logicTags = [];
   let _suppressSyncDirty = false;
@@ -55,6 +55,7 @@
           notes: p.notes || {},
           runs: Array.isArray(p.runs) ? p.runs : [],
           curation: p.curation || {},
+          curationUpdatedAt: (p.curationUpdatedAt && typeof p.curationUpdatedAt === 'object') ? p.curationUpdatedAt : {},
           triage: p.triage || {},
           tombstones: {
             cases: (tb.cases && typeof tb.cases === 'object') ? tb.cases : {},
@@ -2010,7 +2011,11 @@
     });
     document.getElementById('ibOk').onclick = () => inboxApprove(c);
     document.getElementById('ibSkip')?.addEventListener('click', () => inboxSkip(c));
-    document.getElementById('ibRestore')?.addEventListener('click', () => { progress.curation[c.id] = 'pending'; saveProgress(); renderInbox(); });
+    document.getElementById('ibRestore')?.addEventListener('click', () => {
+      progress.curation[c.id] = 'pending';
+      progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [c.id]: Date.now() };
+      saveProgress(); renderInbox();
+    });
   }
   function bumpTriage() { const k = todayKey(); progress.triage = progress.triage || {}; progress.triage[k] = (progress.triage[k] || 0) + 1; }
   function moveCursorAfter(c) {
@@ -2026,6 +2031,7 @@
     await dbPut([c]).catch(() => {});
     const kinds = [...(S.inboxKinds[c.id] || ['entry'])];
     progress.curation[c.id] = 'approved';
+    progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [c.id]: Date.now() };
     setNote(c.id, { tag: document.getElementById('ibTag')?.value || noteOf(c).tag || '精选练习', text: opts.silent ? noteOf(c).text : (document.getElementById('ibNote')?.value.trim() ?? '') });
     bumpTriage(); saveProgress();
     const n = hasBars(c) ? addQuestions(c, kinds.length ? kinds : ['entry']) : 0;
@@ -2040,8 +2046,9 @@
     const nextId = moveCursorAfter(c);
     dbPut([c]).catch(() => {});
     progress.curation[c.id] = 'skipped';
+    progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [c.id]: Date.now() };
     const t = document.getElementById('ibNote')?.value.trim();
-    if (t) progress.notes[c.id] = { ...noteOf(c), text: t };
+    if (t) progress.notes[c.id] = { ...noteOf(c), text: t, updatedAt: Date.now() };
     bumpTriage(); saveProgress();
     S.inboxCursor = nextId; renderInbox(); updateGlobalBadges();
   }
@@ -3395,6 +3402,7 @@
     cases.set(item.id, item);
     invalidateCaches();
     progress.curation[item.id] = 'approved';
+    progress.curationUpdatedAt = { ...(progress.curationUpdatedAt || {}), [item.id]: Date.now() };
     const notePatch = {};
     if (opts && Object.prototype.hasOwnProperty.call(opts, 'valueTier')) {
       notePatch.valueTier = Q.normalizeDecisionPriority(opts.valueTier);
@@ -3616,6 +3624,7 @@
       state: {
         notes: progress.notes || {},
         curation: progress.curation || {},
+        curationUpdatedAt: progress.curationUpdatedAt || {},
         runs: progress.runs || [],
         triage: progress.triage || {},
         tombstones: progress.tombstones || { cases: {}, questions: {} },
@@ -3672,6 +3681,7 @@
           notes: st.notes && typeof st.notes === 'object' ? st.notes : (progress.notes || {}),
           runs: Array.isArray(st.runs) ? st.runs : (progress.runs || []),
           curation: st.curation && typeof st.curation === 'object' ? st.curation : (progress.curation || {}),
+          curationUpdatedAt: st.curationUpdatedAt && typeof st.curationUpdatedAt === 'object' ? st.curationUpdatedAt : (progress.curationUpdatedAt || {}),
           triage: st.triage && typeof st.triage === 'object' ? st.triage : (progress.triage || {}),
           tombstones: {
             cases: tb.cases && typeof tb.cases === 'object' ? tb.cases : {},

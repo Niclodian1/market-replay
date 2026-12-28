@@ -89,14 +89,15 @@
 
   function saveGoalsLocal(patch) {
     const next = { ...readGoals(), ...patch };
+    let saved = next;
     if (root.PracticeGoalsCore?.saveGoals) {
-      try { return root.PracticeGoalsCore.saveGoals(next); } catch {}
+      try { saved = root.PracticeGoalsCore.saveGoals(next); } catch {}
+    } else {
+      try { localStorage.setItem(GOALS_KEY, JSON.stringify(next)); } catch {}
     }
-    try {
-      localStorage.setItem(GOALS_KEY, JSON.stringify(next));
-      root.PracticeSync?.markPrefsDirty?.('goals');
-    } catch {}
-    return next;
+    try { root.PracticeSync?.markPrefsDirty?.('goals'); } catch {}
+    try { root.PracticeGoals?.refresh?.(); } catch {}
+    return saved;
   }
 
   function readSessions() {
