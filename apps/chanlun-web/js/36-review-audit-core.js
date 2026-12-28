@@ -31,7 +31,7 @@
   ]);
   const QUADRANT_BY_ID = Object.freeze(Object.fromEntries(QUADRANT_DEFS.map(q => [q.id, q])));
 
-  // 逐点重审各阶段的态度选项（对应快捷键 1-4）
+  // 逐点重审各阶段的态度选项（对应快捷键 1-5）
   const VERDICT_DEFS = Object.freeze({
     entry: Object.freeze([
       Object.freeze({ id: 'buy',     key: '1', icon: '✓', label: '会买',   short: '会买',   status: 'ok',   desc: '逻辑成立，继续开仓' }),
@@ -48,37 +48,67 @@
       Object.freeze({ id: 'sell',    key: '1', icon: '✓', label: '会卖',     short: '会卖',     status: 'ok',   desc: '破位或达标，离场合理' }),
       Object.freeze({ id: 'hold',    key: '2', icon: '◔', label: '拿住不卖', short: '拿不住',   status: 'bad',  desc: '结构未坏，被小回撤洗出' }),
       Object.freeze({ id: 'trim',    key: '3', icon: '✂', label: '减仓留底', short: '应留底仓', status: 'warn', desc: '全平偏急，宜减半留底' }),
-      Object.freeze({ id: 'earlier', key: '4', icon: '«', label: '应更早走', short: '走晚了',   status: 'warn', desc: '前期已转弱，应更早兑现' }),
+      Object.freeze({ id: 'earlier', key: '4', icon: '«', label: '该卖没卖', short: '该卖没卖', status: 'bad',  desc: '曾有好卖点或浮盈，贪心/犹豫拖到回吐转亏' }),
     ]),
     exit_stop: Object.freeze([
       Object.freeze({ id: 'ok_stop',    key: '1', icon: '✓', label: '合理止损', short: '正常认亏', status: 'ok',   desc: '按计划止损，正常损耗' }),
       Object.freeze({ id: 'tight_stop', key: '2', icon: '↔', label: '止损太紧', short: '损太紧',   status: 'warn', desc: '放进噪音区被插针扫出' }),
       Object.freeze({ id: 'early_be',   key: '3', icon: '◈', label: '保本太早', short: '保本太早', status: 'warn', desc: '未脱离成本区即推保本' }),
       Object.freeze({ id: 'bad_entry',  key: '4', icon: '✕', label: '本不该开', short: '源头错单', status: 'bad',  desc: '源头入场错误导致止损' }),
+      Object.freeze({ id: 'missed_tp',  key: '5', icon: '«', label: '该卖没卖', short: '该卖没卖', status: 'bad',  desc: '曾有浮盈未止盈，贪心坐回止损' }),
     ]),
   });
 
-  // 各阶段对应快捷归因芯片（低认知负担：按所选态度仅展示最相关的 3-5 个）
-  const REASONS_BY_STAGE = Object.freeze({
+  // 各态度精确对应的快捷归因芯片（按 verdict id 隔离，杜绝相反错误串台）
+  const MISSED_TP_REASONS = Object.freeze(['贪心想吃更多', '浮盈转亏', '没识别出卖点', '结构转弱未走', '未及时推保本']);
+  const REASONS_BY_VERDICT = Object.freeze({
     entry: Object.freeze({
-      ok:   ['买点完美', '结构清晰', '紧止损好盈亏比', '大周期共振'],
-      warn: ['情绪追单/抢跑', '触发力度不足', '止损不好设', '可等回踩确认'],
-      bad:  ['情绪追单/抢跑', '逆大周期', '假突破陷阱', '弱流动磨盘', '盈亏比差', '报复反手'],
+      buy:     ['买点完美', '结构清晰', '紧止损好盈亏比', '大周期共振'],
+      wait:    ['情绪追单/抢跑', '触发力度不足', '止损不好设', '可等回踩确认'],
+      skip:    ['情绪追单/抢跑', '逆大周期', '假突破陷阱', '弱流动磨盘', '盈亏比差', '报复反手'],
+      reverse: ['方向看反', '逆大周期', '假突破反杀', '忽略背驰/结构转折'],
     }),
     add: Object.freeze({
-      ok:   ['滚仓节奏好', '缩量回踩加仓', '已推保本安全加'],
-      warn: ['延伸末段过热', '应分批止盈', '空间不足'],
-      bad:  ['追高拉高成本', '未推保本就加仓', '无结构盲目加', '逆势摊平'],
+      add:  ['滚仓节奏好', '缩量回踩加仓', '已推保本安全加'],
+      skip: ['追高拉高成本', '未推保本就加仓', '无结构盲目加', '逆势摊平'],
+      trim: ['延伸末段过热', '应分批止盈', '空间不足'],
     }),
     exit_manual: Object.freeze({
-      ok:   ['严格执行', '目标位止盈', '逻辑证伪离场', '结构破位离场'],
-      warn: ['拿不住早平', '应分批留底仓', '利润大幅回吐', '结构早破未走'],
-      bad:  ['拿不住早平', '恐慌提前砍仓', '看盘心态波动', '未按计划持有'],
+      sell:    ['严格执行', '目标位止盈', '逻辑证伪离场', '结构破位离场'],
+      hold:    ['拿不住早平', '恐慌提前砍仓', '看盘心态波动', '未按计划持有'],
+      trim:    ['应分批留底仓', '全平偏急', '趋势未坏可留尾仓', '减半锁利更稳'],
+      earlier: MISSED_TP_REASONS,
     }),
     exit_stop: Object.freeze({
-      ok:   ['严格执行', '正常系统损耗', '移动止损锁利'],
+      ok_stop:    ['严格执行', '正常系统损耗', '移动止损锁利'],
+      tight_stop: ['止损放太紧', '插针噪音扫损', '未避开结构低/高点'],
+      early_be:   ['保本推太早', '未脱离成本区', '回踩测试即被扫'],
+      bad_entry:  ['源头入场错误', '逆势硬开', '扛单导致重损'],
+      missed_tp:  MISSED_TP_REASONS,
+    }),
+  });
+
+  // 兼容旧接口：按阶段状态聚合的回退归因池
+  const REASONS_BY_STAGE = Object.freeze({
+    entry: Object.freeze({
+      ok:   REASONS_BY_VERDICT.entry.buy,
+      warn: REASONS_BY_VERDICT.entry.wait,
+      bad:  REASONS_BY_VERDICT.entry.skip,
+    }),
+    add: Object.freeze({
+      ok:   REASONS_BY_VERDICT.add.add,
+      warn: REASONS_BY_VERDICT.add.trim,
+      bad:  REASONS_BY_VERDICT.add.skip,
+    }),
+    exit_manual: Object.freeze({
+      ok:   REASONS_BY_VERDICT.exit_manual.sell,
+      warn: REASONS_BY_VERDICT.exit_manual.trim,
+      bad:  [...REASONS_BY_VERDICT.exit_manual.hold, ...MISSED_TP_REASONS],
+    }),
+    exit_stop: Object.freeze({
+      ok:   REASONS_BY_VERDICT.exit_stop.ok_stop,
       warn: ['止损放太紧', '保本推太早', '插针噪音扫损'],
-      bad:  ['源头入场错误', '逆势硬开', '扛单导致重损'],
+      bad:  [...REASONS_BY_VERDICT.exit_stop.bad_entry, ...MISSED_TP_REASONS],
     }),
   });
 
@@ -169,7 +199,30 @@
 
   function verdictInfo(stageKind, verdictId) {
     const list = VERDICT_DEFS[stageKind] || [];
-    return list.find(v => v.id === verdictId) || null;
+    const hit = list.find(v => v.id === verdictId);
+    if (hit) return hit;
+    if (stageKind === 'exit_manual' || stageKind === 'exit_stop') {
+      const sibling = VERDICT_DEFS[stageKind === 'exit_stop' ? 'exit_manual' : 'exit_stop'] || [];
+      return sibling.find(v => v.id === verdictId) || null;
+    }
+    return null;
+  }
+
+  function reasonsForVerdict(stageKind, verdictId) {
+    if (!stageKind || !verdictId) return [];
+    const exact = REASONS_BY_VERDICT[stageKind]?.[verdictId];
+    if (Array.isArray(exact)) return exact;
+    if (stageKind === 'exit_manual' || stageKind === 'exit_stop') {
+      const siblingKind = stageKind === 'exit_stop' ? 'exit_manual' : 'exit_stop';
+      const siblingExact = REASONS_BY_VERDICT[siblingKind]?.[verdictId];
+      if (Array.isArray(siblingExact)) return siblingExact;
+    }
+    const info = verdictInfo(stageKind, verdictId);
+    return info ? (REASONS_BY_STAGE[stageKind]?.[info.status] || []) : [];
+  }
+
+  function isMissedTpVerdict(verdictId) {
+    return verdictId === 'missed_tp' || verdictId === 'earlier';
   }
 
   function isStopLikeReason(reason = '', exitTags = []) {
@@ -711,6 +764,37 @@
       exitLegs.forEach((ex, i) => {
         const isLast = i === exitLegs.length - 1;
         const pctTxt = `${Math.round((ex.ratio || 1) * 100)}%`;
+
+        // 严格因果计算截至当前离场点（含本根 K 线）为止曾到达的最高浮盈，零未来数据泄露
+        let stepMfeR = null;
+        let stepMfePct = null;
+        let stepMfePx = null;
+        const stepBarIdx = bars.length ? findBarIdxLe(bars, ex.ts) : -1;
+        if (bars.length && openIdx >= 0 && stepBarIdx >= openIdx) {
+          let bestFav = -Infinity;
+          for (let k = openIdx; k <= stepBarIdx; k++) {
+            const b = bars[k];
+            const favMove = dir === 1 ? (b.high - entryPrice0) : (entryPrice0 - b.low);
+            if (favMove > bestFav) {
+              bestFav = favMove;
+              stepMfePx = dir === 1 ? b.high : b.low;
+            }
+          }
+          const clampedFav = Math.max(0, bestFav);
+          if (riskPerUnit && riskPerUnit > 0) {
+            stepMfeR = +(clampedFav / riskPerUnit).toFixed(2);
+          }
+          if (entryPrice0 > 0 && clampedFav > 0) {
+            stepMfePct = +((clampedFav / entryPrice0) * 100).toFixed(2);
+          }
+        } else if (isLast && maxR != null && Number.isFinite(maxR)) {
+          stepMfeR = +Math.max(0, maxR).toFixed(2);
+        }
+        const legLost = (Number(ex.pnlU) || 0) < 0 || (isLast && totalPnlU < 0);
+        const hadMeaningfulProfit = (stepMfeR != null && stepMfeR >= 0.8)
+          || (stepMfeR == null && stepMfePct != null && stepMfePct >= 1.2);
+        const wasWinToLoss = legLost && hadMeaningfulProfit;
+
         steps.push({
           stepKey: `exit:${i}`,
           kind: 'exit',
@@ -728,6 +812,10 @@
           reason: ex.reason,
           exitTags: ex.exitTags,
           isStopLike: ex.isStopLike,
+          mfeRBefore: stepMfeR,
+          mfePctBefore: stepMfePct,
+          mfePxBefore: stepMfePx,
+          wasWinToLoss,
         });
       });
 
@@ -827,11 +915,13 @@
 
     // 3) 卖点/止损重审
     const exitAudits = Array.isArray(a.exits) ? a.exits : [];
+    let hasMissedTp = false;
     for (let i = 0; i < exitAudits.length; i++) {
       const ex = exitAudits[i];
       const vKind = ex?.isStopLike ? 'exit_stop' : 'exit_manual';
       const info = ex?.verdict ? verdictInfo(vKind, ex.verdict) : null;
       if (!info) continue;
+      if (isMissedTpVerdict(ex.verdict)) hasMissedTp = true;
       const stg = i < exitAudits.length - 1 ? `减${i + 1}` : '卖点';
       badges.push({ stage: stg, text: info.short, status: info.status, reasons: ex.reasons || [] });
       if (info.status !== 'ok') {
@@ -843,18 +933,21 @@
 
     if (!qbankKinds.size) qbankKinds.add('entry');
 
-    // 自动推荐四象限（基于 买点态度 × 盈亏；未审买点时按是否盈利/是否有错因粗推）
+    // 自动推荐四象限（基于 买点态度 × 盈亏；若买点对但因「该卖没卖」拖回亏损，纠偏为错单 wl 而非正常损耗 rl）
     const isWin = (timeline?.pnlU || 0) > 0;
+    const isLoss = (timeline?.pnlU || 0) < 0;
     let recommendedQuadrant = '';
     if (entV === 'buy') {
-      recommendedQuadrant = isWin ? 'rr' : 'rl';
-    } else if (entV === 'skip' || entV === 'reverse') {
+      if (isWin) recommendedQuadrant = 'rr';
+      else recommendedQuadrant = hasMissedTp ? 'wl' : 'rl';
+    } else if (entV === 'skip' || entV === 'reverse' || entV === 'wait') {
       recommendedQuadrant = isWin ? 'wr' : 'wl';
-    } else if (entV === 'wait') {
-      recommendedQuadrant = isWin ? 'wr' : 'wl';
+    } else if (hasMissedTp && isLoss) {
+      recommendedQuadrant = 'wl';
     }
 
     const isPoison = (a.quadrant || recommendedQuadrant) === 'wr';
+    const isWinToLossMissedTp = hasMissedTp && !isWin;
     const decidedSteps = badges.length;
     const okSteps = badges.filter(b => b.status === 'ok').length;
     const consistencyPct = decidedSteps > 0 ? Math.round((okSteps / decidedSteps) * 100) : null;
@@ -873,6 +966,8 @@
       consistencyPct,
       recommendedQuadrant,
       isPoison,
+      hasMissedTp,
+      isWinToLossMissedTp,
       suggestedQBankKinds: [...qbankKinds],
       suggestedAnswerText: summaryParts.join(' · '),
     };
@@ -897,6 +992,7 @@
     let auditedPositions = 0;
     let auditedSessions = 0;
     let poisonCount = 0;
+    let missedTpCount = 0;
     let missedSpotCount = 0;
     let goodSkipCount = 0;
 
@@ -953,6 +1049,7 @@
         }
         let posCounted = false;
         let posHasErr = false;
+        let posMissedTp = false;
 
         if (au.entry?.verdict) {
           const info = verdictInfo('entry', au.entry.verdict);
@@ -990,6 +1087,7 @@
           stages.exit.total++;
           stages.exit[info.status]++;
           posCounted = true;
+          if (isMissedTpVerdict(ex.verdict)) posMissedTp = true;
           if (info.status !== 'ok') {
             posHasErr = true;
             (ex.reasons || []).forEach(r => bumpReason('卖点', r));
@@ -998,6 +1096,7 @@
         }
 
         if (au.quadrant === 'wr') poisonCount++;
+        if (posMissedTp) missedTpCount++;
         if (posCounted) {
           auditedPositions++;
           sessHadAudit = true;
@@ -1039,6 +1138,7 @@
       auditedSessions,
       auditedPositions,
       poisonCount,
+      missedTpCount,
       missedSpotCount,
       goodSkipCount,
       valueCounts,
@@ -1171,6 +1271,7 @@
     QUADRANT_DEFS,
     QUADRANT_BY_ID,
     VERDICT_DEFS,
+    REASONS_BY_VERDICT,
     REASONS_BY_STAGE,
     FALLBACK_DRILL_STRUCT,
     FALLBACK_DRILL_FOCUS,
@@ -1179,6 +1280,8 @@
     isSessionStarred,
     valueTierInfo,
     verdictInfo,
+    reasonsForVerdict,
+    isMissedTpVerdict,
     posKeyOfTrade,
     analyzeDrillWindow,
     buildPositionTimelines,

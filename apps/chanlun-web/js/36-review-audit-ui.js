@@ -1,6 +1,6 @@
 // js/36-review-audit-ui.js — 双轨局后复盘统一工作台（加密复盘 + 日线练习共享）
 //   1. 增强版 200 根行情评价条（9类趋势 + 4档价值评级 + 可在标签管理增删的结构/训练焦点 + 客观指纹）
-//   2. 逐笔盲视决策重审驾驶舱（买点 → 加仓点 → 卖点 → 全貌体检 + 快捷键 1-4 / ←→ / Space / Tab / M / E）
+//   2. 逐笔盲视决策重审驾驶舱（买点 → 加仓点 → 卖点 → 全貌体检 + 快捷键 1-5 / ←→ / Space / Tab / M / E）
 //   3. 图上点击 K 线补标「踏空漏单 / 精彩忍手」并支持一键入题库
 //   4. 可复用的「三阶段决策失误画像」卡片与「二刷前后战绩对照」横幅
 (function (root) {
@@ -247,7 +247,7 @@
       <div class="ra-profile-card">
         <div class="ra-prof-head">
           <b>🎯 ${esc(title)}</b>
-          <span class="ra-prof-sub tnum">已重审 ${stats.auditedPositions} 笔${stats.poisonCount ? ` · <em class="is-warn">☠️ 毒药单 ${stats.poisonCount}</em>` : ''}${(stats.missedSpotCount || stats.goodSkipCount) ? ` · 漏单 ${stats.missedSpotCount} / 忍手 ${stats.goodSkipCount}` : ''}</span>
+          <span class="ra-prof-sub tnum">已重审 ${stats.auditedPositions} 笔${stats.poisonCount ? ` · <em class="is-warn">☠️ 毒药单 ${stats.poisonCount}</em>` : ''}${stats.missedTpCount ? ` · <em class="is-bad">该卖没卖 ${stats.missedTpCount}</em>` : ''}${(stats.missedSpotCount || stats.goodSkipCount) ? ` · 漏单 ${stats.missedSpotCount} / 忍手 ${stats.goodSkipCount}` : ''}</span>
         </div>
         ${stats.auditedPositions > 0 ? `
           <div class="ra-prof-bars">
@@ -609,6 +609,7 @@
       if (!Array.isArray(audit.exits)) audit.exits = [];
       let rec = audit.exits.find(x => x.legIdx === step.legIdx);
       if (!rec) { rec = { legIdx: step.legIdx, ts: step.ts, isStopLike: !!step.isStopLike, verdict: '', reasons: [], note: '' }; audit.exits.push(rec); }
+      else rec.isStopLike = !!step.isStopLike;
       Object.assign(rec, patch);
     }
     audit.updatedAt = Date.now();
@@ -1253,7 +1254,11 @@
       const rec = getStepAuditRecord(audit, step) || { verdict: '', reasons: [], note: '' };
       const vList = c.VERDICT_DEFS[step.verdictKind] || [];
       const pickedV = rec.verdict ? c.verdictInfo(step.verdictKind, rec.verdict) : null;
-      const reasonPool = pickedV ? (c.REASONS_BY_STAGE[step.verdictKind]?.[pickedV.status] || []) : [];
+      const reasonPool = pickedV
+        ? (typeof c.reasonsForVerdict === 'function'
+            ? c.reasonsForVerdict(step.verdictKind, pickedV.id)
+            : (c.REASONS_BY_STAGE[step.verdictKind]?.[pickedV.status] || []))
+        : [];
 
       let questionTxt = '';
       let ctxLineHtml = '';
@@ -1281,27 +1286,42 @@
           </div>`;
       } else {
         const isStop = !!step.isStopLike;
+        const peakTxt = (step.mfeRBefore != null && step.mfeRBefore >= 0.5)
+          ? `+${step.mfeRBefore.toFixed(1)}R`
+          : ((step.mfeRBefore == null && step.mfePctBefore != null && step.mfePctBefore >= 1.0)
+              ? `+${step.mfePctBefore.toFixed(1)}%`
+              : '');
+        const peakHtml = peakTxt ? `<span>曾浮盈 <b class="is-up">${peakTxt}</b></span>` : '';
+        const wtlHtml = step.wasWinToLoss ? `<span class="ra-ctx-warn-pill">浮盈转亏</span>` : '';
         questionTxt = isStop
-          ? `此处「${step.reason}」，再来一次你的止损/保本合理吗？`
+          ? (step.wasWinToLoss && peakTxt
+              ? `曾浮盈 ${peakTxt} 却「${step.reason}」，再来一次怎么处理？`
+              : `此处「${step.reason}」，再来一次你的止损/保本合理吗？`)
           : (step.partial
               ? `再来一次，你会在这里「减仓 ${Math.round((step.ratio || 0.5) * 100)}%」吗？`
-              : `再来一次，你会在这里「清仓卖出」吗？`);
+              : (step.wasWinToLoss && peakTxt
+                  ? `曾浮盈 ${peakTxt} 却拖到亏损清仓，再来一次会怎么卖？`
+                  : `再来一次，你会在这里「清仓卖出」吗？`));
         ctxLineHtml = `
           <div class="ra-ctx-bar tnum">
             <span>${step.partial ? '减仓' : '离场'} @ <b>${fmtPx(step.price)}</b></span>
             <span>本腿 <b class="${step.pnlU >= 0 ? 'is-up' : 'is-dn'}">${fmtU(step.pnlU)}</b></span>
+            ${peakHtml}
+            ${wtlHtml}
             <span>理由 <b>${esc(step.reason)}</b></span>
             <span class="ra-blind-tip">后续已遮蔽</span>
           </div>`;
       }
 
+      const oddTailCls = (vList.length >= 3 && vList.length % 2 === 1) ? ' has-odd-last' : '';
       mainBodyHtml = `
         ${ctxLineHtml}
         <div class="ra-question">${esc(questionTxt)}</div>
-        <div class="ra-verdicts">
+        <div class="ra-verdicts${oddTailCls}">
           ${vList.map(v => {
             const active = rec.verdict === v.id;
-            return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}" data-ra-verdict="${v.id}" title="${esc(v.desc)}">
+            const hint = !rec.verdict && !!step.wasWinToLoss && !!c.isMissedTpVerdict?.(v.id);
+            return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}${hint ? ' is-hint' : ''}" data-ra-verdict="${v.id}" title="${esc(v.desc)}">
               <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓</span>' : ''}<kbd>${v.key}</kbd></span>
               <span class="ra-v-desc">${esc(v.desc)}</span>
             </button>`;
@@ -1366,6 +1386,9 @@
           </div>
           <button type="button" class="ra-mini-btn" data-ra-dock="retag-trade">${ico('tag')} 修改标签</button>
         </div>`;
+      const missedTpWarnHtml = diag.isWinToLossMissedTp
+        ? `<div class="ra-missedtp-warn"><b>浮盈转亏（该卖没卖）</b>：曾有浮盈却拖回亏损离场，已建议归为「错单」并生成卖点题</div>`
+        : '';
 
       if (isMobSummary) {
         const qbCnt = (audit.qbPriority ? 1 : 0) + (Array.isArray(audit.sceneTags) ? audit.sceneTags.length : 0);
@@ -1385,6 +1408,7 @@
         mainBodyHtml = `
           <div class="ra-mob-pane" data-ra-sumpane="0"${sumTab === 0 ? '' : ' hidden'}>
             ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
+            ${missedTpWarnHtml}
             ${quadHtml}
             ${kpiHtml}
             ${diffHtml}
@@ -1402,6 +1426,7 @@
       } else {
         mainBodyHtml = `
           ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
+          ${missedTpWarnHtml}
           ${diffHtml}
           ${kpiHtml}
           ${quadHtml}
@@ -1419,7 +1444,8 @@
       ? (ST.stepIdx === tl.steps.length - 2 ? '揭示全貌 →' : `下一步 (${tl.steps[ST.stepIdx + 1]?.shortLabel}) →`)
       : (!isLastPos ? `下一笔 (#${ST.timelines[ST.posIdx + 1]?.posNum}) →` : '✓ 完成复盘');
 
-    const kbdHintHtml = isMob ? '' : `<div class="ra-kbd-hint"><kbd>1-4</kbd> 评分 · <kbd>Space</kbd> 下一步 · <kbd>E</kbd> 偷看 · <kbd>M</kbd> 补标 · <kbd>W</kbd> 宽屏</div>`;
+    const maxVerdictKey = (step.kind !== 'summary' && c.VERDICT_DEFS[step.verdictKind]?.length) || 5;
+    const kbdHintHtml = isMob ? '' : `<div class="ra-kbd-hint"><kbd>1-${maxVerdictKey}</kbd> 评分 · <kbd>Space</kbd> 下一步 · <kbd>E</kbd> 偷看 · <kbd>M</kbd> 补标 · <kbd>W</kbd> 宽屏</div>`;
     const blindTip = curAdapter()?.isOverCrypto?.()
       ? '未来K线已严格遮蔽 · 可直接切顶部 15m / 1H / 4H 核对大周期'
       : '未来K线已严格遮蔽';
@@ -2223,13 +2249,15 @@
       ST.peekFull = !ST.peekFull;
       syncChartToCurrentStep();
       renderDock();
-    } else if (step.kind !== 'summary' && ['1', '2', '3', '4'].includes(k)) {
+    } else if (step.kind !== 'summary' && ['1', '2', '3', '4', '5'].includes(k)) {
       const vList = Core()?.VERDICT_DEFS?.[step.verdictKind] || [];
       const hit = vList.find(v => v.key === k);
       if (hit) {
         e.preventDefault(); e.stopImmediatePropagation();
         const audit = ensureAuditFor(tl.posKey);
-        setStepAuditRecord(audit, step, { verdict: hit.id, reasons: [] });
+        const cur = getStepAuditRecord(audit, step);
+        const nextReasons = cur?.verdict === hit.id ? (cur.reasons || []) : [];
+        setStepAuditRecord(audit, step, { verdict: hit.id, reasons: nextReasons });
         schedulePersistAudit();
         renderDock();
         if (ST.autoNext) scheduleAutoNext();

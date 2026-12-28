@@ -380,3 +380,157 @@ test('MarketShared.TradeMarks: 默认淡标防遮挡，支持 淡→隐→显 �
   assert.equal(TradeMarks.setMode('invalid_xyz'), 'subtle');
 });
 
+test('VERDICT_DEFS & reasonsForVerdict: 止损点第5键「该卖没卖」与手动卖点强化，归因芯片按态度严格隔离', () => {
+  const stopVs = ReviewAuditCore.VERDICT_DEFS.exit_stop;
+  assert.equal(stopVs.length, 5);
+  assert.deepEqual(stopVs.map(v => v.key), ['1', '2', '3', '4', '5']);
+  const missedTp = stopVs.find(v => v.id === 'missed_tp');
+  assert.ok(missedTp);
+  assert.equal(missedTp.label, '该卖没卖');
+  assert.equal(missedTp.status, 'bad');
+
+  const manVs = ReviewAuditCore.VERDICT_DEFS.exit_manual;
+  assert.equal(manVs.length, 4);
+  const earlier = manVs.find(v => v.id === 'earlier');
+  assert.ok(earlier);
+  assert.equal(earlier.label, '该卖没卖');
+  assert.equal(earlier.status, 'bad');
+
+  // 归因芯片隔离：选「该卖没卖」只出贪心/浮盈转亏类芯片，不再串台「拿不住早平 / 应分批留底仓」
+  const stopMissedReasons = ReviewAuditCore.reasonsForVerdict('exit_stop', 'missed_tp');
+  const manMissedReasons = ReviewAuditCore.reasonsForVerdict('exit_manual', 'earlier');
+  assert.ok(stopMissedReasons.includes('贪心想吃更多'));
+  assert.ok(stopMissedReasons.includes('浮盈转亏'));
+  assert.ok(stopMissedReasons.includes('没识别出卖点'));
+  assert.deepEqual(manMissedReasons, stopMissedReasons);
+  assert.ok(!manMissedReasons.includes('拿不住早平'));
+  assert.ok(!manMissedReasons.includes('应分批留底仓'));
+
+  // 选「减仓留底」不混入「拿不住早平」或「贪心想吃更多」
+  const trimReasons = ReviewAuditCore.reasonsForVerdict('exit_manual', 'trim');
+  assert.ok(trimReasons.includes('应分批留底仓'));
+  assert.ok(!trimReasons.includes('拿不住早平'));
+  assert.ok(!trimReasons.includes('贪心想吃更多'));
+
+  // 同族回退：即便 isStopLike 缺失，verdictInfo 与 reasonsForVerdict 仍可解析 missed_tp
+  assert.equal(ReviewAuditCore.verdictInfo('exit_manual', 'missed_tp')?.label, '该卖没卖');
+  assert.ok(ReviewAuditCore.reasonsForVerdict('exit_manual', 'missed_tp').includes('浮盈转亏'));
+});
+
+test('buildPositionTimelines: 卖点因果最高浮盈 mfeRBefore 严格零未来泄露，并准确标记浮盈转亏', () => {
+  // 开多 @ 100，初损 95（1R = 5）；先涨到 104 (+0.8R) 减仓，后冲高到 112 (+2.4R)，最后跌回 95 止损
+  const bars = [
+    { time: 1000, open: 100, high: 101, low: 99,  close: 100 },
+    { time: 2000, open: 100, high: 104, low: 99,  close: 103 }, // partial exit bar: max up to here = +0.8R
+    { time: 3000, open: 103, high: 112, low: 102, close: 110 }, // later spike: +2.4R (future relative to exit:0!)
+    { time: 4000, open: 110, high: 110, low: 94,  close: 95  }, // stop-loss bar
+  ];
+  const session = {
+    id: 901,
+    sym: 'BTC',
+    tf: '1H',
+    trades: [
+      {
+        pid: 1, sym: 'BTC', side: '多',
+        entry: 100, entry_ts: 1000,
+        origin_stop: 95, initial_stop: 95,
+        exit_price: 103, exit_ts: 2000,
+        ratio: 0.3, partial: true, pnl_u: 180, exit_reason: '手动减仓',
+      },
+      {
+        pid: 1, sym: 'BTC', side: '多',
+        entry: 100, entry_ts: 1000,
+        origin_stop: 95, initial_stop: 95,
+        exit_price: 95, exit_ts: 4000,
+        ratio: 0.7, partial: false, pnl_u: -700, exit_reason: '触发止损',
+      },
+    ],
+  };
+  const tls = ReviewAuditCore.buildPositionTimelines(session, { BTC: bars }, { tfSec: 3600 });
+  assert.equal(tls.length, 1);
+  const exitSteps = tls[0].steps.filter(s => s.kind === 'exit');
+  assert.equal(exitSteps.length, 2);
+
+  // 第 1 个减仓点绝不可偷看到 t=3000 的 +2.4R
+  assert.equal(exitSteps[0].mfeRBefore, 0.8);
+  assert.equal(exitSteps[0].wasWinToLoss, false);
+
+  // 第 2 个触损点已走过 t=3000，因果最高浮盈为 +2.4R 且本腿亏损 -> wasWinToLoss = true
+  assert.equal(exitSteps[1].verdictKind, 'exit_stop');
+  assert.equal(exitSteps[1].mfeRBefore, 2.4);
+  assert.equal(exitSteps[1].wasWinToLoss, true);
+});
+
+test('diagnoseAudit & aggregateAuditStats: 买点对但「该卖没卖」拖回亏损纠偏为错单(wl)并计入失误统计', () => {
+  const lossTl = { posKey: '1|BTC|1H|1000|多', pnlU: -600, rFinal: -1.0, mfeR: 2.2 };
+  const winTl  = { posKey: '2|BTC|1H|2000|多', pnlU: 400,  rFinal: 0.6,  mfeR: 2.5 };
+
+  // 1) 买点对 + 止损选「该卖没卖」+ 亏损 -> 纠偏为 wl 错单，非 rl 正常损耗
+  const diagMissedStop = ReviewAuditCore.diagnoseAudit(lossTl, {
+    entry: { verdict: 'buy', reasons: ['买点完美'] },
+    adds: [],
+    exits: [{ legIdx: 0, isStopLike: true, verdict: 'missed_tp', reasons: ['贪心想吃更多', '浮盈转亏'] }],
+  });
+  assert.equal(diagMissedStop.recommendedQuadrant, 'wl');
+  assert.equal(diagMissedStop.hasMissedTp, true);
+  assert.equal(diagMissedStop.isWinToLossMissedTp, true);
+  assert.ok(diagMissedStop.suggestedQBankKinds.includes('exit'));
+  assert.ok(diagMissedStop.mismatches.some(m => m.includes('该卖没卖') && m.includes('贪心想吃更多')));
+
+  // 2) 买点对 + 手动清仓选「该卖没卖(earlier)」+ 亏损 -> 同样纠偏为 wl 错单
+  const diagMissedManual = ReviewAuditCore.diagnoseAudit(lossTl, {
+    entry: { verdict: 'buy', reasons: [] },
+    adds: [],
+    exits: [{ legIdx: 0, isStopLike: false, verdict: 'earlier', reasons: ['没识别出卖点'] }],
+  });
+  assert.equal(diagMissedManual.recommendedQuadrant, 'wl');
+  assert.equal(diagMissedManual.isWinToLossMissedTp, true);
+
+  // 3) 买点对 + 正常止损(ok_stop) + 亏损 -> 仍推荐 rl 正常损耗
+  const diagOkStop = ReviewAuditCore.diagnoseAudit(lossTl, {
+    entry: { verdict: 'buy', reasons: [] },
+    adds: [],
+    exits: [{ legIdx: 0, isStopLike: true, verdict: 'ok_stop', reasons: ['严格执行'] }],
+  });
+  assert.equal(diagOkStop.recommendedQuadrant, 'rl');
+  assert.equal(diagOkStop.isWinToLossMissedTp, false);
+
+  // 4) 买点对 + 最终仍盈利但回吐(earlier) -> 仍归为 rr 复利单，但记入 hasMissedTp 与卖点题推荐
+  const diagWinGiveback = ReviewAuditCore.diagnoseAudit(winTl, {
+    entry: { verdict: 'buy', reasons: [] },
+    adds: [],
+    exits: [{ legIdx: 0, isStopLike: false, verdict: 'earlier', reasons: ['贪心想吃更多'] }],
+  });
+  assert.equal(diagWinGiveback.recommendedQuadrant, 'rr');
+  assert.equal(diagWinGiveback.hasMissedTp, true);
+  assert.equal(diagWinGiveback.isWinToLossMissedTp, false);
+  assert.ok(diagWinGiveback.suggestedQBankKinds.includes('exit'));
+
+  // 5) 跨局聚合准确统计 missedTpCount、stages.exit.bad 与 topReasons
+  const agg = ReviewAuditCore.aggregateAuditStats([
+    {
+      id: 1001, cond: '完成', mode: 'crypto_intraday', sym: 'BTC', tf: '1H',
+      tradeAudits: {
+        '1|BTC|1H|1000|多': {
+          posKey: '1|BTC|1H|1000|多',
+          entry: { verdict: 'buy', reasons: [] },
+          exits: [{ legIdx: 0, isStopLike: true, verdict: 'missed_tp', reasons: ['贪心想吃更多', '浮盈转亏'] }],
+        },
+        '2|BTC|1H|2000|多': {
+          posKey: '2|BTC|1H|2000|多',
+          entry: { verdict: 'buy', reasons: [] },
+          exits: [{ legIdx: 0, isStopLike: false, verdict: 'earlier', reasons: ['贪心想吃更多'] }],
+        },
+      },
+    },
+  ]);
+  assert.equal(agg.missedTpCount, 2);
+  assert.equal(agg.stages.exit.total, 2);
+  assert.equal(agg.stages.exit.bad, 2);
+  assert.equal(agg.stages.exit.ok, 0);
+  assert.equal(agg.topReasons[0].stage, '卖点');
+  assert.equal(agg.topReasons[0].reason, '贪心想吃更多');
+  assert.equal(agg.topReasons[0].count, 2);
+});
+
+

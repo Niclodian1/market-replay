@@ -874,7 +874,7 @@
             </div>
             <div class="km-sec">
               <h4>盲视重审（复盘审计）</h4>
-              <div class="km-row"><span>当前动作评分（1 坚决 ~ 4 错单）</span><span><kbd>1</kbd> – <kbd>4</kbd></span></div>
+              <div class="km-row"><span>当前动作评分（含 5 该卖没卖）</span><span><kbd>1</kbd> – <kbd>5</kbd></span></div>
               <div class="km-row"><span>上一步 / 下一步 / 切换持仓</span><span><kbd>←</kbd> / <kbd>→</kbd> <kbd>Space</kbd> · <kbd>Tab</kbd></span></div>
               <div class="km-row"><span>切换偷看全图 / 恢复盲视</span><span><kbd>E</kbd></span></div>
               <div class="km-row"><span>进入 / 退出「补标漏单」拾取</span><span><kbd>M</kbd></span></div>
