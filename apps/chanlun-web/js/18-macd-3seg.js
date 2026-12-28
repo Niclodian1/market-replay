@@ -839,7 +839,7 @@ function macd3segEnable(on) {
   st.textContent = `
     .m3s-tbl{width:100%;border-collapse:collapse;font-size:11px;margin:6px 0;font-variant-numeric:tabular-nums}
     .m3s-tbl th,.m3s-tbl td{padding:3px 5px;border-bottom:1px solid var(--border);text-align:left}.m3s-tbl small{color:var(--muted)}
-    .m3s-popup{max-width:440px;z-index:1250}
+    .m3s-popup{max-width:440px;z-index:202}
     .m3s-card-sec{font-size:11px;font-weight:700;color:var(--ink-2);margin:8px 0 4px;padding-top:6px;border-top:1px solid var(--border)}
     .m3s-stat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:6px}
     .m3s-stat-cell{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:4px 6px;text-align:center}

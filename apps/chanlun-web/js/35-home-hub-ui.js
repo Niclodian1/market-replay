@@ -43,6 +43,10 @@
     if (root.isPostTradeTagOpen?.()) return true;
     if (root.isCoverageAtlasOpen?.()) return true;
     if (root.isReviewCalendarOpen?.()) return true;
+    if (root.isEquityCurveModalOpen?.()) return true;
+    if (root.isKbdModalOpen?.()) return true;
+    if (root.isSymPaletteOpen?.()) return true;
+    if (root.isTrainerConfigOpen?.()) return true;
     if (root.MirrorDrawer?.isOpen?.()) return true;
     const ids = ['reviewCalendarRoot', 'qbankStudioRoot', 'logicStudioRoot', 'qbankModalBackdrop'];
     for (const id of ids) {

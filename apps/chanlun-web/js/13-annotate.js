@@ -2077,6 +2077,7 @@ function annPanelBuild() {
   inp('#annNote').addEventListener('change', e => { clearTimeout(noteTimer);const sg=ANN.sigs[ANN.idx];saveNote(e.target.value,sg?annKey(sg.i):null); });
   window.addEventListener('keydown', e => {
     if (!ANN.on) return;
+    if (window.isTopModalBlocking?.({ includeOverlays: true })) return;
     if(e.key==='Escape'&&ANN_CHART_PICK.target){e.preventDefault();annCancelChartPick();return;}
     const tag = (document.activeElement && document.activeElement.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

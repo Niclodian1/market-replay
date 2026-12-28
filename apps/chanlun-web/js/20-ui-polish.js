@@ -836,16 +836,17 @@
           </div>
           <div class="km-grid">
             <div class="km-sec">
-              <h4>导航与工作台</h4>
+              <h4>主页、导航与工作台</h4>
+              <div class="km-row"><span>主页快捷入口：加密 / 日线 / 手动</span><span><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></span></div>
+              <div class="km-row"><span>一键开启「今日一局」空白区盲测</span><span><kbd>J</kbd></span></div>
+              <div class="km-row"><span>打开 / 关闭月度复盘日历</span><span><kbd>C</kbd></span></div>
               <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
-              <div class="km-row"><span>打开 / 关闭月度复盘日历</span><span><kbd>C</kbd></span></div>
-              <div class="km-row"><span>一键开启「今日一局」空白区盲测</span><span><kbd>J</kbd></span></div>
-              <div class="km-row"><span>1D/1W 复盘/练习下钻找买点（支持分屏/MACD/浮盈加仓）</span><span><kbd>D</kbd></span></div>
+              <div class="km-row"><span>1D/1W 复盘/练习下钻找买点</span><span><kbd>D</kbd></span></div>
               <div class="km-row"><span>手动复盘当前 K 线收入题库</span><span><kbd>M</kbd></span></div>
-              <div class="km-row"><span>查看 / 关闭快捷键帮助</span><span><kbd>?</kbd></span></div>
-              <div class="km-row"><span>专注纯图模式（隐藏副图与侧栏）</span><span><kbd>F</kbd></span></div>
+              <div class="km-row"><span>专注纯图模式 / 快捷键帮助</span><span><kbd>F</kbd> / <kbd>?</kbd></span></div>
+              <div class="km-row"><span>题库切题 / 打开 / 聚焦搜索</span><span><kbd>↑</kbd><kbd>↓</kbd> <kbd>J</kbd><kbd>K</kbd> · <kbd>Enter</kbd> · <kbd>/</kbd></span></div>
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
             </div>
             <div class="km-sec">
@@ -859,17 +860,25 @@
               <div class="km-row"><span>图上直接拖拽止损线调价（自动反算杠杆）</span><span>按住止损线拖动</span></div>
               <div class="km-row"><span>确认开仓 / 展开更多设置</span><span><kbd>Enter</kbd> / <kbd>H</kbd></span></div>
               <div class="km-row"><span>开仓条内练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
-              <div class="km-row"><span>套用下单信号模板</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
+              <div class="km-row"><span>套用下单信号模板（仅单币模式）</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
             </div>
             <div class="km-sec">
-              <h4>步进、测距与资金曲线</h4>
-              <div class="km-row"><span>复盘前后步进 / 盲测下一根</span><span><kbd>←</kbd> / <kbd>→</kbd> · <kbd>Space</kbd></span></div>
-              <div class="km-row"><span>练习 / 加密演练快进 5 根（遇事件自动停）</span><span><kbd>Shift</kbd> + <kbd>→</kbd></span></div>
-              <div class="km-row"><span>两点测距（幅度 / 根数）</span><span><kbd>Shift</kbd> + 单击起终点</span></div>
-              <div class="km-row"><span>资金曲线放大窗缩放 / 重置</span><span>滚轮 / 框选 · <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></span></div>
-              <div class="km-row"><span>删除选中画线 / 取消绘制</span><span><kbd>Delete</kbd> / 右键</span></div>
-              <div class="km-row"><span>结构标注退回上一点 / 取消</span><span><kbd>Backspace</kbd> / <kbd>Esc</kbd></span></div>
+              <h4>加密复盘与步进测距</h4>
+              <div class="km-row"><span>步进 / 盲测下一根 / 快进 5 根</span><span><kbd>→</kbd> <kbd>Space</kbd> · <kbd>Shift</kbd>+<kbd>→</kbd></span></div>
+              <div class="km-row"><span>多币切换焦点 / 放大单币 / 还原</span><span><kbd>1</kbd>–<kbd>3</kbd> · <kbd>F</kbd> · <kbd>0</kbd></span></div>
+              <div class="km-row"><span>自动播放 / 提前揭示 / 下一题</span><span><kbd>P</kbd> · <kbd>R</kbd> · <kbd>N</kbd></span></div>
+              <div class="km-row"><span>K 线标记（信号 / 观察）</span><span><kbd>Q</kbd> / <kbd>W</kbd></span></div>
+              <div class="km-row"><span>水平线 / 趋势线 / 删画线</span><span><kbd>H</kbd> / <kbd>L</kbd> · <kbd>Delete</kbd></span></div>
+              <div class="km-row"><span>两点测距 / 资金曲线缩放</span><span><kbd>Shift</kbd>+单击 · <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></span></div>
               <div class="km-row"><span>重置副图或侧栏尺寸</span><span>双击分隔条</span></div>
+            </div>
+            <div class="km-sec">
+              <h4>盲视重审（复盘审计）</h4>
+              <div class="km-row"><span>当前动作评分（1 坚决 ~ 4 错单）</span><span><kbd>1</kbd> – <kbd>4</kbd></span></div>
+              <div class="km-row"><span>上一步 / 下一步 / 切换持仓</span><span><kbd>←</kbd> / <kbd>→</kbd> <kbd>Space</kbd> · <kbd>Tab</kbd></span></div>
+              <div class="km-row"><span>切换偷看全图 / 恢复盲视</span><span><kbd>E</kbd></span></div>
+              <div class="km-row"><span>进入 / 退出「补标漏单」拾取</span><span><kbd>M</kbd></span></div>
+              <div class="km-row"><span>桌面宽屏 / 常规卡片切换</span><span><kbd>W</kbd></span></div>
             </div>
           </div>
         </div>`;
@@ -1611,6 +1620,7 @@
       || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
       || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
       || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
+      || (typeof window.MirrorDrawer?.isOpen === 'function' && window.MirrorDrawer.isOpen())
       || qbankOpen
       || !!document.getElementById('qbankModalBackdrop');
     if (base || !opts?.includeOverlays) return base;
@@ -1745,6 +1755,12 @@
         if (tagOpen) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
         }
+        if (typeof window.MirrorDrawer?.isOpen === 'function' && window.MirrorDrawer.isOpen()) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (typeof window.MirrorDrawer.handleEscape === 'function') window.MirrorDrawer.handleEscape();
+          else window.MirrorDrawer.close?.();
+          return;
+        }
         if (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen()) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeReviewCalendar?.(); return;
         }
@@ -1787,6 +1803,7 @@
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+      const isHomeView = document.body.classList.contains('is-home');
       const topModalOpen = typeof window.isTopModalBlocking === 'function'
         ? window.isTopModalBlocking()
         : (eqmOpen
@@ -1797,6 +1814,7 @@
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
+          || (typeof window.MirrorDrawer?.isOpen === 'function' && window.MirrorDrawer.isOpen())
           || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
           || !!document.getElementById('qbankModalBackdrop'));
       const anyOverlayOpen = topModalOpen || paletteOpen || kbdOpen
@@ -1807,7 +1825,7 @@
         e.preventDefault();
         window.toggleKbdModal();
       } else if (e.key.toLowerCase() === 'f') {
-        if (anyOverlayOpen) return;
+        if (anyOverlayOpen || isHomeView) return;
         e.preventDefault();
         toggleFocusChart();
       } else if (e.key.toLowerCase() === 'g') {
@@ -1816,14 +1834,14 @@
         if (typeof window.toggleLogicStudio === 'function') window.toggleLogicStudio();
         else window.LazyFeatures?.ensure('logic').then(() => window.toggleLogicStudio?.());
       } else if (e.key.toLowerCase() === 'd') {
-        if (anyOverlayOpen || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
+        if (anyOverlayOpen || isHomeView || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
         const ctlId = (typeof trLocked === 'function' && trLocked()) ? 'trainerCtl' : 'replayCtl';
         const btnId = ctlId === 'trainerCtl' ? 'trainerDrillBtn' : 'replayDrillBtn';
         const ctl = document.getElementById(ctlId);
         const db = document.getElementById(btnId);
         if (ctl && ctl.style.display !== 'none' && db && db.style.display !== 'none' && !db.disabled) { e.preventDefault(); db.click(); }
       } else if (e.key.toLowerCase() === 'm') {
-        if (anyOverlayOpen || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
+        if (anyOverlayOpen || isHomeView || (typeof qoIsOpen === 'function' && qoIsOpen())) return;
         if (typeof window.isManualReplayActive === 'function' && window.isManualReplayActive()) {
           e.preventDefault();
           window.openReplayCapture?.();
@@ -1836,6 +1854,7 @@
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
           || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
           || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (typeof window.MirrorDrawer?.isOpen === 'function' && window.MirrorDrawer.isOpen())
           || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
           || !!document.getElementById('qbankModalBackdrop')) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
@@ -1843,6 +1862,7 @@
         if (typeof window.toggleTagStudio === 'function') window.toggleTagStudio();
         else window.LazyFeatures?.ensure('tags').then(() => window.toggleTagStudio?.());
       } else if (e.key.toLowerCase() === 'c') {
+        if (isHomeView) return;
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
           || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
           || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
@@ -1850,6 +1870,7 @@
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
           || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
           || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
+          || (typeof window.MirrorDrawer?.isOpen === 'function' && window.MirrorDrawer.isOpen())
           || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
           || !!document.getElementById('qbankModalBackdrop')) return;
         if (typeof qoIsOpen === 'function' && qoIsOpen()) return;
@@ -1857,6 +1878,7 @@
         if (typeof window.toggleReviewCalendar === 'function') window.toggleReviewCalendar();
         else window.LazyFeatures?.ensure('calendar').then(() => window.toggleReviewCalendar?.());
       } else if (e.key.toLowerCase() === 'j') {
+        if (isHomeView) return;
         if (anyOverlayOpen || eqmOpen
           || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
           || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())

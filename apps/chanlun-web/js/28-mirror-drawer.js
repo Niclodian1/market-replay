@@ -1739,17 +1739,24 @@
     else if (ch === 'incBelow') { ST.includeBelowP85 = e.target.checked; runSearch(); }
   }
 
+  function handleEscape() {
+    if (!ST.open) return false;
+    if (ST.tagPickerOpen) { ST.tagPickerOpen = false; renderDrawer(); return true; }
+    if (ST.compare.open) { closeComparePane(); return true; }
+    close();
+    return true;
+  }
+
   // 全局键盘支持：Esc 逐层关闭（对照窗格 → 标签选择器 → 抽屉）；→ 在 L2 对照中逐根揭示
   window.addEventListener('keydown', e => {
     if (!ST.open) return;
+    if (root.isEquityCurveModalOpen?.() || root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (ST.tagPickerOpen) { ST.tagPickerOpen = false; renderDrawer(); return; }
-      if (ST.compare.open) { closeComparePane(); return; }
-      close();
+      handleEscape();
       return;
     }
     if (e.key === 'ArrowRight' && ST.compare.open && !isBlindLocked()) {
@@ -1995,6 +2002,7 @@
     notifyDecisionCommit,
     setAnchor,
     isOpen,
+    handleEscape,
     close,
     renderInlinePanel,
   };

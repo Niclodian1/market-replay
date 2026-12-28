@@ -2473,6 +2473,7 @@ function setupTrainer(){
     }
     if (!trLocked()||prDraft) return;
     if (window.isTopModalBlocking?.({ includeOverlays: true })
+      || (typeof qoIsOpen === 'function' && qoIsOpen())
       || window.isPostTradeTagOpen?.() || window.isTagStudioOpen?.() || window.isDrillEntryOpen?.()
       || window.isTraderReplayOpen?.() || window.isEquityCurveModalOpen?.()) return;
     const tag = document.activeElement && document.activeElement.tagName;

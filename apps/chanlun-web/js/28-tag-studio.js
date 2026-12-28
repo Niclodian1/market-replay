@@ -147,6 +147,26 @@
     ST.rootEl.addEventListener('change', onChange);
     ST.rootEl.addEventListener('input', onInput);
     ST.rootEl.addEventListener('keydown', onKeydown);
+    if (!ST._winKeyBound) {
+      ST._winKeyBound = true;
+      window.addEventListener('keydown', e => {
+        if (!ST.open || e.key !== 'Escape') return;
+        if (window.isEquityCurveModalOpen?.()) return;
+        if (window.isPostTradeTagOpen?.() && !ST.overPtag) return;
+        if (ST.editingId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          ST.editingId = null;
+          ST.editDraft = null;
+          renderFull();
+        } else if (ST.deletingId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          ST.deletingId = null;
+          renderFull();
+        }
+      }, true);
+    }
     return ST.rootEl;
   }
 

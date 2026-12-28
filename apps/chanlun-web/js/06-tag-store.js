@@ -736,8 +736,11 @@
       if (typeof stopPlay === 'function') stopPlay();
       const el = ensureRoot();
       const qbsEl = document.getElementById('qbankStudioRoot');
+      const tagstEl = document.getElementById('tagStudioRoot');
       el.classList.toggle('is-over-qbs', !!(qbsEl && !qbsEl.hidden));
       el.classList.toggle('is-over-cd', !!window.isCryptoDrillOpen?.());
+      el.classList.toggle('is-over-tagst', !!(window.isTagStudioOpen?.() && !tagstEl?.classList.contains('is-over-ptag')));
+      el.classList.toggle('is-over-mirror', !!window.MirrorDrawer?.isOpen?.());
       el.classList.remove('is-closing', 'is-peeking');
       document.body.classList.remove('ptag-peeking');
       render();
@@ -818,7 +821,7 @@
       onSaved = null;
       document.body.classList.remove('ptag-open', 'ptag-peeking');
       if (rootEl) {
-        rootEl.classList.remove('is-open', 'is-over-qbs', 'is-over-cd', 'is-peeking');
+        rootEl.classList.remove('is-open', 'is-over-qbs', 'is-over-cd', 'is-over-tagst', 'is-over-mirror', 'is-peeking');
         rootEl.hidden = true;
       }
       const cb = onAfterClose;

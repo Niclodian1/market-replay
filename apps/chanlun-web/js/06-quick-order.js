@@ -808,7 +808,10 @@ function qoTopModalOpen(){
     window.isCryptoDrillOpen?.() ||
     window.isCoverageAtlasOpen?.() ||
     window.isReviewCalendarOpen?.() ||
-    window.isEquityCurveModalOpen?.()
+    window.isEquityCurveModalOpen?.() ||
+    window.MirrorDrawer?.isOpen?.() ||
+    (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden) ||
+    document.getElementById('qbankModalBackdrop')
   );
 }
 function qoOnKey(e){

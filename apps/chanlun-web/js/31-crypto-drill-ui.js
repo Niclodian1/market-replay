@@ -2671,8 +2671,10 @@
 
   function syncMobBackdrop() {
     const bd = document.getElementById('cdMobBackdrop');
+    const sheetActive = !!(ST.isCompact && (ST.mobSheet || ST.drawerOpen));
+    document.body.classList.toggle('cd-sheet-open', sheetActive);
     if (!bd) return;
-    bd.hidden = !(ST.isCompact && (ST.mobSheet || ST.drawerOpen));
+    bd.hidden = !sheetActive;
   }
 
   function closeMobSheets() {
@@ -4406,6 +4408,7 @@
       el.hidden = true;
     }
     document.getElementById('cryptoDrillModal')?.classList.remove('is-qo-open');
+    document.body.classList.remove('cd-qo-open');
     resizeVisibleCharts();
   }
 
@@ -4521,6 +4524,7 @@
     if (!ST.qo.open || !ST.drill || !ST.lastFrame || !ST.portfolio) {
       el.hidden = true;
       modal?.classList.remove('is-qo-open');
+      document.body.classList.remove('cd-qo-open');
       qoClearLines();
       return;
     }
@@ -4529,6 +4533,7 @@
     if (!fs) {
       el.hidden = true;
       modal?.classList.remove('is-qo-open');
+      document.body.classList.remove('cd-qo-open');
       return;
     }
 
@@ -4658,6 +4663,7 @@
 
     el.hidden = false;
     modal?.classList.add('is-qo-open');
+    document.body.classList.add('cd-qo-open');
     qoDrawLines();
     resizeVisibleCharts();
   }
@@ -5434,6 +5440,7 @@
     if (!ST.open) return;
     if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.() || root.isReviewCalendarOpen?.()
       || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.() || root.isReviewAuditOpen?.()
+      || root.MirrorDrawer?.isOpen?.() || root.isKbdModalOpen?.() || root.isSymPaletteOpen?.()
       || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
       || !!document.getElementById('qbankModalBackdrop')) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -5485,6 +5492,8 @@
         qoApplyTemplate(+k - 1);
         return;
       }
+      // 避免开仓条打开时 Space/→/R/P/E/Q/W/V/X 穿透触发步进或平仓
+      return;
     }
 
     if (e.key === 'Escape') {
@@ -5498,6 +5507,8 @@
       closeStudio();
       return;
     }
+
+    if (ST.pendingDraft) return;
 
     if (e.key === 'ArrowRight' || e.key === ' ') {
       e.preventDefault();
@@ -6810,7 +6821,7 @@
     const modal = document.getElementById('cryptoDrillModal');
     if (modal) modal.hidden = true;
     document.body.style.overflow = '';
-    document.body.classList.remove('cd-studio-open');
+    document.body.classList.remove('cd-studio-open', 'cd-qo-open', 'cd-sheet-open');
     root.PosManager?.setActiveMode?.('main');
     if (document.body.classList.contains('is-home')) {
       root.HomeHub?.refresh?.();

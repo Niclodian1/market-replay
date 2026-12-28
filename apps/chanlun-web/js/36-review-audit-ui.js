@@ -2163,7 +2163,13 @@
       return;
     }
     if (!ST.open || ST.collapsed) return;
-    if (root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()) return;
+    if (root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
+      || root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.()
+      || root.isReviewCalendarOpen?.() || root.MirrorDrawer?.isOpen?.()
+      || root.isLogicStudioOpen?.() || root.isKbdModalOpen?.()
+      || root.isSymPaletteOpen?.()
+      || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
+      || !!document.getElementById('qbankModalBackdrop')) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
       if (e.key === 'Escape') document.activeElement.blur?.();
@@ -2363,6 +2369,7 @@
     cancelSpotPick,
     getVisualState,
     isOpen: () => ST.open,
+    isExpanded: () => !!(ST.open && !ST.collapsed),
     isActiveFor: key => ST.open && ST.adapterKey === key,
     renderValueBadgeHtml,
     renderDrillTagsHtml,
@@ -2371,4 +2378,5 @@
     renderAuditProfileHtml,
   };
   root.isReviewAuditOpen = () => ST.open;
+  root.isReviewAuditExpanded = () => !!(ST.open && !ST.collapsed);
 })(typeof window !== 'undefined' ? window : globalThis);
