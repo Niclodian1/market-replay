@@ -1032,6 +1032,7 @@
     const reg = _reg();
     const regimeSplit = (reg && regimeTag) ? reg.splitRegime9(regimeTag) : null;
 
+    const perTradeSym = first.sym || String(first.symbol || '').split('/')[0] || '';
     const basePos = {
       uid,
       posKey,
@@ -1041,8 +1042,8 @@
       source: meta.source || (first.mode === 'trainer' ? 'trainer' : 'replay'),
       sessionCond: meta.sessionCond || null,
       isBlindActive: !!meta.isBlindActive,
-      sym: meta.sym || first.sym || String(first.symbol || '').split('/')[0] || '',
-      symbol: first.symbol || meta.sym || '',
+      sym: perTradeSym || meta.sym || '',
+      symbol: first.symbol || perTradeSym || meta.sym || '',
       tf: first.tf || meta.tf || '1D',
       pid: first.pid ?? null,
       side: first.side || '多',
@@ -1196,7 +1197,7 @@
     if (activeSession && Array.isArray(activeSession.trades)) {
       const meta = {
         sessionId: activeSession.id,
-        source: 'trainer',
+        source: activeSession.mode === 'crypto_intraday' ? 'crypto' : 'trainer',
         sessionCond: activeSession.cond || '进行中',
         isBlindActive: !!activeSession.isBlind,
         sym: activeSession.sym || '',
@@ -1218,7 +1219,7 @@
       const keep = cond === '完成' || cond === '爆仓' || (includeAborted && cond !== '进行中');
       const meta = {
         sessionId: s.id,
-        source: 'trainer',
+        source: s.mode === 'crypto_intraday' ? 'crypto' : 'trainer',
         sessionCond: cond,
         isBlindActive: false,
         sym: s.sym || '',

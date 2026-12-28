@@ -705,6 +705,7 @@
       : '';
     const auditProfileHtml = root.ReviewAuditUI?.renderAuditProfileHtml
       ? root.ReviewAuditUI.renderAuditProfileHtml(monthRawSessions, {
+          symFilter: ST.symFilter,
           title: '本月决策一致性与失误画像',
         })
       : '';
@@ -1324,6 +1325,10 @@
         }
       }
       wantsDayOnly = !!(opts.dayOnly && explicitYmd);
+      if (wantsDayOnly) {
+        if (opts.mode == null) ST.modeFilter = 'all';
+        if (symArg == null) ST.symFilter = 'ALL';
+      }
     }
     const wasOpen = ST.open;
     ST.open = true;

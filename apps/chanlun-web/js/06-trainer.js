@@ -1630,6 +1630,7 @@ async function resumeInterruptedTrainer(sessionId){
     TR.curve = Array.isArray(full.curve) ? structuredClone(full.curve) : [];
     TR.hadAdds = !!full.hadAdds;
     TR.addPnlRealized = Number(full.addPnlRealized) || 0;
+    TR.repeatOfSessionId = full.repeatOfSessionId ?? null;
     TR.research = full.research ? structuredClone(full.research) : null;
     TR.caseRef = null; TR.casePool = null; TR.qbQuestion = null; TR.qbCheckpoints = null;
     prCloseDecision();

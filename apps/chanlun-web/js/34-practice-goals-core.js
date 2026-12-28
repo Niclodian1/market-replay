@@ -222,8 +222,10 @@
 
       for (const leg of legs) {
         pnlU += Number(leg.pnl_u) || 0;
+        const initR0 = finiteOrNull(leg.initial_r0);
         const lr0 = finiteOrNull(leg.r0);
-        if (lr0 != null && lr0 > 0 && r0 == null) r0 = lr0;
+        if (initR0 != null && initR0 > 0) r0 = initR0;
+        else if (lr0 != null && lr0 > 0 && r0 == null) r0 = lr0;
         const lrf = finiteOrNull(leg.r_final);
         if (lrf != null) rFinal = lrf;
         const ls = finiteOrNull(leg.initial_stop);
@@ -240,7 +242,10 @@
         hasStop = true;
       }
 
-      const posR = rFinal != null ? rFinal : (r0 != null && r0 > 0 ? +(pnlU / r0).toFixed(2) : null);
+      const hasPartial = legs.length > 1 && legs.some(l => l && l.partial);
+      const posR = (hasPartial && r0 != null && r0 > 0)
+        ? +(pnlU / r0).toFixed(2)
+        : (rFinal != null ? rFinal : (r0 != null && r0 > 0 ? +(pnlU / r0).toFixed(2) : null));
 
       positions.push({
         order: g.order,

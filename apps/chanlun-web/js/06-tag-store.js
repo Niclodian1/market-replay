@@ -502,6 +502,26 @@
       return;
     }
     window.closeTagStudio?.();
+    // 加密复盘持仓直达加密复盘回看（避免向日线主图传入 BTC+ETH+SOL 或 15m 失效）
+    if (pos.sessionId != null && (pos.source === 'crypto' || ['15m', '1H', '4H'].includes(pos.tf))) {
+      try {
+        const ps = typeof PracticeStore !== 'undefined' ? PracticeStore : window.PracticeStore;
+        const full = ps && (typeof ps.getFull === 'function'
+          ? ((await ps.getFull(pos.sessionId)) || ps.list(true).find(s => String(s?.id) === String(pos.sessionId)))
+          : ps.list(true).find(s => String(s?.id) === String(pos.sessionId)));
+        if (full && full.mode === 'crypto_intraday') {
+          if (!window.CryptoDrillUI?.openReviewSession && window.LazyFeatures?.ensure) {
+            await window.LazyFeatures.ensure('cryptoDrill');
+          }
+          if (typeof window.CryptoDrillUI?.openReviewSession === 'function') {
+            window.CryptoDrillUI.openReviewSession(full, { openAudit: false });
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('[TagStore.jumpToPosition:crypto]', e);
+      }
+    }
     if (window.HomeHub?.isHome?.()) {
       await window.HomeHub.enterWorkspace?.();
     }

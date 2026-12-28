@@ -2401,12 +2401,13 @@
 
     // 二级筛选（来源 / 决策点 / 品种 / 搜索）——先用于计算场景标签实时计数
     const qText = (S.trainQuery || '').trim().toLowerCase();
+    const _normBaseSym = s => String(s || '').trim().toUpperCase().split('/')[0].replace(/(?:USDT|USDC|BUSD|USD|PERP)$/i, '');
     const matchSecondary = q => {
       const c = cases.get(q.caseId);
       if (!c) return false;
       if (S.trainSource && S.trainSource !== 'all' && sourceBucketOf(c) !== S.trainSource) return false;
       if (S.trainKind && S.trainKind !== 'all' && q.kind !== S.trainKind) return false;
-      if (S.trainSym && c.sym !== S.trainSym) return false;
+      if (S.trainSym && c.sym !== S.trainSym && _normBaseSym(c.sym) !== _normBaseSym(S.trainSym)) return false;
       if (qText) {
         const meta = noteOf(c);
         const scLabels = sceneTagsOfCase(c).map(id => Q.resolveSceneTagMeta(id).label).join(' ');

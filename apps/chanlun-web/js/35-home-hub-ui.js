@@ -572,12 +572,15 @@
           </div>
           <div class="hh-field-row">
             <label class="hh-field"><span>每周局数</span>
-              <input type="number" name="sessions" class="hh-inp tnum" min="1" max="100" value="${Number(g.sessions) || 35}">
+              <input type="number" name="sessions" class="hh-inp tnum" min="1" max="200" value="${Number(g.sessions) || 35}">
             </label>
             <label class="hh-field"><span>活跃天数</span>
               <input type="number" name="days" class="hh-inp tnum" min="1" max="7" value="${Number(g.days) || 5}">
             </label>
           </div>
+          <label class="hh-field"><span>过程分达标线（0–100）</span>
+            <input type="number" name="minScore" class="hh-inp tnum" min="0" max="100" value="${Number.isFinite(Number(g.minScore)) ? Number(g.minScore) : 70}">
+          </label>
           <div class="hh-pop-actions">
             <button type="button" class="hh-btn" data-hh="close-pop">取消</button>
             <button type="submit" class="hh-btn is-primary">保存</button>
@@ -760,10 +763,10 @@
             <button type="button" class="hh-top-btn is-qbank hh-desk-only" data-hh="open-qbank" title="决策题库与实盘档案">
               ${ico('book')}<span>题库</span>${qb.due > 0 ? `<span class="hh-top-qb-badge tnum">${qb.due > 99 ? '99+' : qb.due}</span>` : ''}
             </button>
-            <button type="button" class="hh-goal-pill hh-desk-only tnum${goal.allMet ? ' is-met' : ''}" data-hh="toggle-pop" data-pop="goals" title="本周目标：${goal.validSessions}/${goal.sessionsTarget} 局 · 活跃 ${w.activeDays}/${goal.daysTarget} 天">
+            <button type="button" class="hh-goal-pill hh-desk-only tnum${goal.allMet ? ' is-met' : ''}" data-hh="toggle-pop" data-pop="goals" title="本周目标：${goal.validSessions}/${goal.sessionsTarget} 局 · 活跃 ${goal.activeDays ?? w.activeDays}/${goal.daysTarget} 天">
               <b>${goal.validSessions}/${goal.sessionsTarget}</b>
               <span class="hh-gp-sep">·</span>
-              <span>${w.activeDays}/${goal.daysTarget}天</span>
+              <span>${goal.activeDays ?? w.activeDays}/${goal.daysTarget}天</span>
             </button>
             <button type="button" class="hh-sync-btn${ST.openPop === 'sync' ? ' active' : ''}" data-hh="toggle-pop" data-pop="sync" title="${esc(dot.tip)}" aria-label="多端云同步">
               <svg class="hh-cloud" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 15.5h8.1a3.4 3.4 0 0 0 .5-6.76A4.8 4.8 0 0 0 5.5 7.4a3.6 3.6 0 0 0 .7 8.1Z"/></svg>
@@ -884,7 +887,7 @@
 
               <div class="hh-goal-bar" role="button" tabindex="0" data-hh="toggle-pop" data-pop="goals" title="调整周目标">
                 <div class="hh-gb-top tnum">
-                  <span>${esc(goal.focusSym)} 周目标 <b>${goal.validSessions}/${goal.sessionsTarget}</b> · <b>${w.activeDays}/${goal.daysTarget}</b>天</span>
+                  <span>${esc(goal.focusSym)} 周目标 <b>${goal.validSessions}/${goal.sessionsTarget}</b> · <b>${goal.activeDays ?? w.activeDays}/${goal.daysTarget}</b>天</span>
                   <span class="hh-gb-right">${w.streak > 0 ? `连刷 <b>${w.streak}</b> 天` : (w.todayDone ? '今日已完成' : '今日待开局')}</span>
                 </div>
                 <div class="hh-gb-track"><i style="width:${goalPct.toFixed(1)}%"></i></div>
@@ -1097,12 +1100,14 @@
     }
 
     if (kind === 'goals-save') {
+      const minScoreRaw = Number(form.elements.minScore?.value);
       const patch = {
         focusSym: String(form.elements.focusSym?.value || 'BTC'),
         tf: String(form.elements.tf?.value || '15m'),
         forward: Number(form.elements.forward?.value) || 200,
-        sessions: Math.max(1, Math.min(100, Number(form.elements.sessions?.value) || 35)),
+        sessions: Math.max(1, Math.min(200, Number(form.elements.sessions?.value) || 35)),
         days: Math.max(1, Math.min(7, Number(form.elements.days?.value) || 5)),
+        minScore: Number.isFinite(minScoreRaw) ? Math.max(0, Math.min(100, Math.round(minScoreRaw))) : 70,
       };
       saveGoalsLocal(patch);
       root.PracticeGoals?.refresh?.();

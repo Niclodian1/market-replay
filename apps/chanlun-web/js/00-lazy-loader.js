@@ -307,8 +307,13 @@
           return;
         }
         const qs = JSON.parse(localStorage.getItem('chan.qbank.questions.v1') || '[]');
+        const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || '{}') || {};
+        const qTb = prog.tombstones?.questions || {};
+        const cTb = prog.tombstones?.cases || {};
         const now = Date.now();
-        const dueN = Array.isArray(qs) ? qs.filter(q => q && q.id && (Number(q.due) || 0) <= now).length : 0;
+        const dueN = Array.isArray(qs)
+          ? qs.filter(q => q && q.id && !qTb[q.id] && !(q.caseId && cTb[q.caseId]) && (Number(q.due) || 0) <= now).length
+          : 0;
         const txt = dueN > 99 ? '99+' : (dueN ? String(dueN) : '');
         const tb = document.getElementById('qbankTopBadge');
         if (tb) { tb.textContent = txt; tb.hidden = !txt; }

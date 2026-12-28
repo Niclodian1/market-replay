@@ -941,7 +941,9 @@
 
       for (const au of entries) {
         if (symFilter !== 'ALL' && au.posKey) {
-          const pkSym = normalizeSym(String(au.posKey).split('|')[0]);
+          const parts = String(au.posKey).split('|');
+          const rawPkSym = /^\d+$/.test(parts[0] || '') ? (parts[1] || '') : (parts[0] || '');
+          const pkSym = normalizeSym(rawPkSym);
           if (pkSym && pkSym !== symFilter) continue;
         }
         let posCounted = false;

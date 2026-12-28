@@ -114,6 +114,7 @@
         forward: d.forward,
         topic: d.topic || 'random',
         era: d.era || 'all',
+        repeatOfSessionId: ST.repeatOfSessionId ?? null,
         capital0: ST.portfolio.capital0,
         durSec,
         marks: (ST.marks || []).slice(0, 120),
@@ -620,8 +621,8 @@
       if (draft) {
         const stepNow = getBaseStep(builtDrill, ST.cursorEndSec);
         root.showToast?.(`↩ 已恢复上次中断加密盲测：T+${stepNow}/${builtDrill.forward}${ST.portfolio.positions.length ? ` · ${ST.portfolio.positions.length} 笔在仓` : ''}`, 'ok', 3200);
-        if (draft.viewTf && draft.viewTf !== builtDrill.baseTf && C().TF_SEC[draft.viewTf] && typeof switchViewTf === 'function') {
-          switchViewTf(draft.viewTf);
+        if (draft.viewTf && draft.viewTf !== builtDrill.baseTf && C().TF_SEC[draft.viewTf] && typeof switchDrillTimeframe === 'function') {
+          switchDrillTimeframe(draft.viewTf);
         }
       } else if (opts.reviewSession) {
         root.showToast?.(`📼 已载入历史回看：${opts.reviewSession.sym} · ${opts.reviewSession.tf}`, 'info', 2400);
@@ -4058,6 +4059,7 @@
           mode: 'blind',
           forward: Number(draft.forward) || 200,
           targetStartSec: draft.startTs,
+          repeatOfSessionId: draft.repeatOfSessionId ?? null,
           resumeDraft: draft,
         });
       });
@@ -5139,7 +5141,7 @@
         : '';
 
       const auditProfileHtml = root.ReviewAuditUI?.renderAuditProfileHtml
-        ? root.ReviewAuditUI.renderAuditProfileHtml(finished, { title: '三阶段决策失误画像' })
+        ? root.ReviewAuditUI.renderAuditProfileHtml(finished, { symFilter: ST.historySymFilter, title: '三阶段决策失误画像' })
         : '';
 
       const listHtml = filtered.length
@@ -5241,9 +5243,20 @@
 
     el.querySelectorAll('[data-save-sltp]').forEach(b => b.addEventListener('click', () => {
       const id = Number(b.dataset.saveSltp);
-      const slVal = el.querySelector(`[data-edit-sl="${id}"]`)?.value;
-      const tpVal = el.querySelector(`[data-edit-tp="${id}"]`)?.value;
-      ST.portfolio?.updateStopTp(id, { stop: slVal === '' ? null : Number(slVal), tp: tpVal === '' ? null : Number(tpVal) });
+      const pos = ST.portfolio?.positions?.find(p => p.id === id);
+      if (!pos) return;
+      const slRaw = String(el.querySelector(`[data-edit-sl="${id}"]`)?.value ?? '').trim();
+      const tpRaw = String(el.querySelector(`[data-edit-tp="${id}"]`)?.value ?? '').trim();
+      const refPrice = ST.lastFrame?.perSym?.[pos.sym]?.curBar?.close ?? C().posAvgEntryOf(pos);
+      const res = ST.portfolio?.updateStopTp(id, {
+        stop: slRaw === '' ? null : Number(slRaw),
+        tp: tpRaw === '' ? null : Number(tpRaw),
+        refPrice,
+      });
+      if (!res?.ok) {
+        root.showToast?.(`⚠ ${res?.error || '止损/止盈参数无效'}`, 'warn', 2200);
+        return;
+      }
       renderFrame({ fitMode: 'none' });
       root.showToast?.('✓ 已更新止损/止盈', 'ok', 1400);
     }));

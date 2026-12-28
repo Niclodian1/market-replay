@@ -1852,16 +1852,47 @@
       return { ok: true, pos };
     }
 
-    function updateStopTp(posId, { stop, tp }) {
+    function updateStopTp(posId, { stop, tp, refPrice } = {}) {
       const pos = positions.find(p => p.id === posId);
       if (!pos) return { ok: false, error: '持仓不存在' };
+      const ref = Number(refPrice);
+      const hasRef = Number.isFinite(ref) && ref > 0;
+      let nextStop = pos.stop;
+      let nextTp = pos.tp;
       if (stop !== undefined) {
-        pos.stop = (stop != null && stop !== '' && Number.isFinite(Number(stop)) && Number(stop) > 0) ? Number(stop) : null;
-        if (pos.originStop == null && pos.stop != null) pos.originStop = pos.stop;
-        ensurePosRisk(pos);
+        if (stop === null || stop === '') {
+          nextStop = null;
+        } else {
+          const sv = Number(stop);
+          if (!Number.isFinite(sv) || sv <= 0) return { ok: false, error: '止损价必须为大于 0 的数字' };
+          if (hasRef) {
+            const validSide = pos.side === '空' ? sv > ref : sv < ref;
+            if (!validSide) return { ok: false, error: `${pos.side}单止损价必须位于现价不利一侧` };
+          }
+          nextStop = sv;
+        }
       }
       if (tp !== undefined) {
-        pos.tp = (tp != null && tp !== '' && Number.isFinite(Number(tp)) && Number(tp) > 0) ? Number(tp) : null;
+        if (tp === null || tp === '') {
+          nextTp = null;
+        } else {
+          const tv = Number(tp);
+          if (!Number.isFinite(tv) || tv <= 0) return { ok: false, error: '止盈价必须为大于 0 的数字' };
+          if (hasRef) {
+            const validSide = pos.side === '空' ? tv < ref : tv > ref;
+            if (!validSide) return { ok: false, error: `${pos.side}单止盈价必须位于现价有利一侧` };
+          }
+          nextTp = tv;
+        }
+      }
+      if (stop !== undefined) {
+        pos.stop = nextStop;
+        if (pos.originStop == null && pos.stop != null) pos.originStop = pos.stop;
+        ensurePosRisk(pos);
+        if (pos.initialR0 == null && pos.r0 != null && pos.r0 > 0) pos.initialR0 = pos.r0;
+      }
+      if (tp !== undefined) {
+        pos.tp = nextTp;
       }
       return { ok: true, pos };
     }
@@ -1911,6 +1942,7 @@
       const pnlPct = marginClosed > 0 ? +((pnlU / marginClosed) * 100).toFixed(2) : 0;
 
       const r0 = ensurePosRisk(pos);
+      if (pos.initialR0 == null && r0 != null && r0 > 0) pos.initialR0 = r0;
       const rFinal = r0 ? +(posPnlAt(pos, px) / r0).toFixed(2) : null;
       const maxR = pos.maxR != null ? +pos.maxR.toFixed(2) : rFinal;
 
@@ -1947,6 +1979,7 @@
         final_stop: pos.stop ?? null,
         tp: pos.tp ?? null,
         r0: r0 != null ? +r0.toFixed(6) : null,
+        initial_r0: pos.initialR0 != null ? +pos.initialR0.toFixed(6) : (r0 != null ? +r0.toFixed(6) : null),
         r_final: rFinal,
         max_r: maxR,
         reason: String(reason || '手动平仓'),
@@ -2113,11 +2146,15 @@
       for (const tr of closedTrades) {
         const key = `${tr.pid}|${tr.symbol}`;
         let g = groups.get(key);
-        if (!g) { g = { sym: tr.symbol, pnl: 0, closed: false, rFinal: null }; groups.set(key, g); }
+        if (!g) { g = { sym: tr.symbol, pnl: 0, closed: false, rFinal: null, initR0: null, hadPartial: false }; groups.set(key, g); }
         g.pnl += Number(tr.pnl_u) || 0;
+        if (tr.partial) g.hadPartial = true;
+        if (Number.isFinite(Number(tr.initial_r0)) && Number(tr.initial_r0) > 0) g.initR0 = Number(tr.initial_r0);
+        else if (g.initR0 == null && Number.isFinite(Number(tr.r0)) && Number(tr.r0) > 0) g.initR0 = Number(tr.r0);
         if (!tr.partial) {
           g.closed = true;
-          if (tr.r_final != null) g.rFinal = tr.r_final;
+          if (g.hadPartial && g.initR0 > 0) g.rFinal = +(g.pnl / g.initR0).toFixed(2);
+          else if (tr.r_final != null) g.rFinal = tr.r_final;
         }
       }
       for (const g of groups.values()) {
