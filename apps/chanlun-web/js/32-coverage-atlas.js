@@ -88,9 +88,11 @@
 
   function setBackgroundInert(on) {
     if (on) {
+      if (ST._inertApplied) return;
+      ST._inertApplied = true;
       ST.inertEls = [];
       for (const el of document.body.children) {
-        if (!el || el.id === 'coverageAtlasRoot' || el.id === 'toastHost') continue;
+        if (!el || el.id === 'coverageAtlasRoot' || el.id === 'toastHost' || el.id === 'eqModalBackdrop') continue;
         if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'LINK') continue;
         if (!el.inert) {
           el.inert = true;
@@ -98,10 +100,11 @@
         }
       }
     } else {
-      for (const el of ST.inertEls) {
+      for (const el of (ST.inertEls || [])) {
         try { el.inert = false; } catch {}
       }
       ST.inertEls = [];
+      ST._inertApplied = false;
     }
   }
 
@@ -1005,7 +1008,7 @@
                 x: i,
                 y: Number(p.cumPnl) || 0,
                 delta: Number(p.pnlU) || 0,
-                label: i === 0 ? '起点' : (p.exitTs ? ymdUtc(p.exitTs) : `第${i}笔`),
+                label: i === 0 ? '起点' : (p.exitTs ? fmtYmd(p.exitTs) : `第${i}笔`),
                 meta: i === 0 ? '' : `第 ${i} 笔 · 单笔 ${fmtSignedU(p.pnlU || 0)}`,
               })),
             } : null;
@@ -2015,6 +2018,7 @@
 
   function handleAtlasKeyDown(e) {
     if (!ST.atlasOpen) return;
+    if (root.isEquityCurveModalOpen?.()) return;
     const modal = document.getElementById('coverageAtlasModal');
     if (!modal) return;
 

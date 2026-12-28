@@ -993,7 +993,7 @@
       return;
     }
     if (act === 'open-btc-atlas') {
-      await launchCoverage({ tab: 'crypto', sym: 'BTC' });
+      await launchCoverage({ tab: 'crypto', cryptoSym: 'BTC', sym: 'BTC' });
       return;
     }
     if (act === 'open-cal') {

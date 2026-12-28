@@ -72,7 +72,7 @@ try {
 try {
   const saved = JSON.parse(localStorage.getItem(key));
   if (saved && typeof saved === 'object') {
-    progress = {notes: saved.notes || {}, runs: saved.runs || [], curation: saved.curation || {}};
+    progress = { ...saved, notes: saved.notes || {}, runs: saved.runs || [], curation: saved.curation || {} };
   }
 } catch {}
 

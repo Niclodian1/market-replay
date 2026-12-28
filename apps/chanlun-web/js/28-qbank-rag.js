@@ -313,6 +313,7 @@
     }
     closeModal(); closeStudio();
     if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+    if (root.HomeHub?.isHome?.()) await root.HomeHub.enterWorkspace?.();
     const question = opts.question !== undefined ? opts.question : primaryQuestion(c);
     if (typeof root.enterCaseTrainer === 'function') await root.enterCaseTrainer(c, { ...opts, question });
   }
@@ -325,6 +326,7 @@
     }
     closeModal(); closeStudio();
     if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+    if (root.HomeHub?.isHome?.()) await root.HomeHub.enterWorkspace?.();
     if (typeof root.openCaseOnMainChart === 'function') await root.openCaseOnMainChart(c, opts);
   }
   function recordMainTrainerRun(caseId, info = {}) {
@@ -2616,8 +2618,11 @@
       if (!c?.traderRef) return;
       closeStudio();
       try {
-        await root.LazyFeatures?.ensure?.('trader');
-        await root.openTraderReplay?.({ ds: c.traderRef.datasetId, tradeId: c.traderRef.tradeId });
+        const ok = await root.LazyFeatures?.ensure?.('traderReplay');
+        if (ok === false || typeof root.openTraderReplay !== 'function') {
+          throw new Error('交易员回放模块加载失败');
+        }
+        await root.openTraderReplay({ ds: c.traderRef.datasetId, tradeId: c.traderRef.tradeId });
       } catch (err) {
         root.showToast?.(`⚠ 无法打开交易员回放：${err?.message || err}`, 'warn', 2600);
       }
@@ -3153,7 +3158,7 @@
         </label>
         <div class="qb-dim" style="margin-top:4px">其余历史单会瞬间入库（总览、年份统计、冷却期/连亏自动标记立刻可用），随时点开单笔自动拉 K 线，或在「实盘档案」点「☁ 批量补 K 线 / 出题」。</div>
       </div>
-      <div id="impProgWrap" hidden style="display:grid;gap:6px">
+      <div id="impProgWrap" hidden style="gap:6px">
         <div class="qb-dim" id="impProgTxt">准备导入…</div>
         <div style="height:6px;background:var(--qb-track);border-radius:999px;overflow:hidden"><div id="impBar" style="height:100%;width:0;background:var(--qb-sky);transition:width .15s"></div></div>
       </div>
@@ -3195,6 +3200,7 @@
           const txt = document.getElementById('impProgTxt');
           const bar = document.getElementById('impBar');
           wrap.hidden = false;
+          wrap.style.display = 'grid';
           cancelBtn.textContent = '⏹ 停止拉取（已导入数据保留）';
           let ok = 0, fail = 0;
           for (let i = 0; i < toHydrate.length; i++) {
@@ -3242,7 +3248,7 @@
         <input type="checkbox" id="bhGenQ" checked>
         <span>拉取成功后自动按走势类型生成决策点训练题（浮盈大回吐 → 持有/兑现，违规 → 再入场等）</span>
       </label>
-      <div id="bhProgWrap" hidden style="display:grid;gap:6px">
+      <div id="bhProgWrap" hidden style="gap:6px">
         <div class="qb-dim" id="bhProgTxt">准备中…</div>
         <div style="height:6px;background:var(--qb-track);border-radius:999px;overflow:hidden"><div id="bhBar" style="height:100%;width:0;background:var(--qb-up);transition:width .15s"></div></div>
       </div>
@@ -3260,7 +3266,8 @@
       if (!list.length) { root.showToast?.('该批次没有待拉取的交易', 'warn'); return; }
       goBtn.disabled = true; modeSel.disabled = true;
       const genQuestions = !!document.getElementById('bhGenQ')?.checked;
-      document.getElementById('bhProgWrap').hidden = false;
+      const bhWrap = document.getElementById('bhProgWrap');
+      if (bhWrap) { bhWrap.hidden = false; bhWrap.style.display = 'grid'; }
       cancelBtn.textContent = '⏹ 停止';
       const txt = document.getElementById('bhProgTxt'), bar = document.getElementById('bhBar');
       let ok = 0, fail = 0;

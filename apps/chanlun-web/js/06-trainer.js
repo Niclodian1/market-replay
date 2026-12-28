@@ -3020,7 +3020,7 @@ async function openMainReviewSession(row, opts = {}) {
   }
   if (TR.active && TR.revealed) endTrainer();
   if (typeof window.HomeHub?.isHome === 'function' && window.HomeHub.isHome()) {
-    window.HomeHub.enterWorkspace?.();
+    await window.HomeHub.enterWorkspace?.();
   }
   if (typeof window.closeReviewCalendar === 'function' && window.isReviewCalendarOpen?.()) {
     window.closeReviewCalendar();
@@ -3054,10 +3054,14 @@ async function openMainReviewSession(row, opts = {}) {
         `<button type="button" class="btn tr-banner-close" id="trBannerClose" aria-label="关闭历史复盘">✕</button>` +
         `<div class="pg-regime-slot" id="trBannerRegimeSlot"></div>`;
       el.style.display = 'flex';
-      const slot = document.getElementById('trBannerRegimeSlot');
-      if (slot && window.ReviewAuditUI?.mountDrillEvalBar && window.PracticeGoalsCore) {
-        window.ReviewAuditUI.mountDrillEvalBar(slot, row, { sessionId: row.id });
-      }
+      const mountEval = () => {
+        const slot = document.getElementById('trBannerRegimeSlot');
+        if (slot && window.ReviewAuditUI?.mountDrillEvalBar && window.PracticeGoalsCore) {
+          window.ReviewAuditUI.mountDrillEvalBar(slot, row, { sessionId: row.id });
+        }
+      };
+      if (window.PracticeGoalsCore) mountEval();
+      else window.LazyFeatures?.ensure?.('goals').then(mountEval).catch(() => {});
       document.getElementById('trBannerClose')?.addEventListener('click', () => {
         if (window.ReviewAuditUI?.isActiveFor?.('main')) window.ReviewAuditUI.closeAuditDock();
         window._mainReviewSession = null;

@@ -502,6 +502,9 @@
       return;
     }
     window.closeTagStudio?.();
+    if (window.HomeHub?.isHome?.()) {
+      await window.HomeHub.enterWorkspace?.();
+    }
     try {
       if (typeof currentSym !== 'undefined' && currentSym !== targetSym && typeof switchSymbol === 'function') {
         const hasOpt = !!document.querySelector(`#symSelect option[value="${CSS.escape(targetSym)}"]`);

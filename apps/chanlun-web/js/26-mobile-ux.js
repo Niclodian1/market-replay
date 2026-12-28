@@ -523,7 +523,7 @@
       </div>
       <div class="mms-ma-row">
         <span>均线周期</span>
-        <input id="mobMaInput" type="text" inputmode="decimal" value="${esc(maVal)}" placeholder="20,60,120">
+        <input id="mobMaInput" type="text" inputmode="text" value="${esc(maVal)}" placeholder="20,60,120">
         <button type="button" class="btn" data-mms="ma-apply">应用</button>
       </div>
       <div class="mms-sec">专业工具与外观</div>
@@ -575,7 +575,7 @@
         const mobInp = document.getElementById('mobMaInput');
         const realInp = document.getElementById('maPeriods');
         if (mobInp && realInp) {
-          realInp.value = mobInp.value.trim();
+          realInp.value = mobInp.value.trim().replace(/[，。.\s;/]+/g, ',').replace(/^,+|,+$/g, '');
           realInp.dispatchEvent(new Event('change', { bubbles: true }));
         }
         closeMoreSheet();
