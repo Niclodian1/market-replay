@@ -6,7 +6,7 @@
   'use strict';
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-  const MQ = window.matchMedia('(max-width: 768px)');
+  const MQ = window.matchMedia('(max-width: 768px), (max-height: 500px) and (orientation: landscape) and (max-width: 960px)');
   const isMobile = () => MQ.matches;
 
   const DOCK_TABS = [

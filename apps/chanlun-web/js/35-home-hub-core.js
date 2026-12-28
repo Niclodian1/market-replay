@@ -791,7 +791,7 @@
       addTot = agg.stages?.add?.total || 0;
       exitOk = agg.stages?.exit?.ok || 0;
       exitTot = agg.stages?.exit?.total || 0;
-      poisonCount = agg.quadrants?.wr || 0;
+      poisonCount = agg.poisonCount || 0;
       auditedPositions = agg.auditedPositions || 0;
     }
 
@@ -843,19 +843,19 @@
           let counted = false;
           if (au.entry?.verdict) {
             entryTot++;
-            if (au.entry.verdict === 'yes') entryOk++;
+            if (au.entry.verdict === 'buy') entryOk++;
             counted = true;
           }
           for (const ad of (au.adds || [])) {
             if (!ad?.verdict) continue;
             addTot++;
-            if (ad.verdict === 'yes') addOk++;
+            if (ad.verdict === 'add') addOk++;
             counted = true;
           }
           for (const ex of (au.exits || [])) {
             if (!ex?.verdict) continue;
             exitTot++;
-            if (ex.verdict === 'yes' || ex.verdict === 'good_exit' || ex.verdict === 'good_stop') exitOk++;
+            if (ex.verdict === 'sell' || ex.verdict === 'ok_stop') exitOk++;
             counted = true;
           }
           if (au.quadrant === 'wr') poisonCount++;

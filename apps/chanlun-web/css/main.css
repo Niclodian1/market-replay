@@ -1999,7 +1999,12 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
   .chart-pane { flex: 1 1 0; min-height: 0 !important; height: 100%; }
   .chart-box { flex: 1 1 0; min-height: 0; height: 100%; }
   body:not(.mob-sheet-open) .side { display: none !important; }
+  .mob-backdrop { display: block; position: fixed; inset: 0; z-index: 150; background: rgba(3, 6, 12, 0.56); backdrop-filter: blur(2px); opacity: 0; pointer-events: none; transition: opacity 0.22s ease; }
+  .mob-backdrop[hidden] { display: none !important; }
+  body.mob-sheet-open .mob-backdrop, body.mob-more-open .mob-backdrop { opacity: 1; pointer-events: auto; }
   body.mob-sheet-open .side { display: flex !important; flex-direction: column; position: fixed !important; top: 0; right: 0; bottom: 0; left: auto; width: min(360px, 76vw) !important; max-width: 76vw !important; height: 100dvh !important; max-height: 100dvh !important; z-index: 165; border-top: 0; border-left: 1px solid var(--border-strong); border-radius: 14px 0 0 14px; padding-right: env(safe-area-inset-right, 0px); background: var(--surface); box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45); transform: translate3d(0, 0, 0); pointer-events: auto; visibility: visible; }
+  .side .side-header { padding: 4px 10px 8px; flex: 0 0 auto; }
+  .side [data-tab-pane] { flex: 1 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 16px; }
   .tb-main { min-height: 36px; padding: 2px 8px; }
   .mob-dock { display: none !important; }
   .mob-thumb-bar { padding: 3px 10px calc(4px + env(safe-area-inset-bottom)); gap: 3px; }

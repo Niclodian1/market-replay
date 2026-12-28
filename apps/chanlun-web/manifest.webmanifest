@@ -1,7 +1,7 @@
 {
   "name": "行情复盘与逻辑工坊 · Market Replay",
   "short_name": "复盘工坊",
-  "description": "46 品种全市场日/周线无损 K 线复盘、盲测练习、缠论结构与交易逻辑工坊",
+  "description": "58 品种全市场日/周线无损 K 线复盘、盲测练习、缠论结构与交易逻辑工坊",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

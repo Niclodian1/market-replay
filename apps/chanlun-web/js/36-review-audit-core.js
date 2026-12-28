@@ -917,7 +917,12 @@
       if (modeFilter === 'crypto' && !isCrypto) continue;
       if (modeFilter === 'trainer' && isCrypto) continue;
       if (symFilter !== 'ALL') {
-        const syms = pg?.sessionSymbolsOf ? pg.sessionSymbolsOf(s) : [normalizeSym(s.sym)];
+        const syms = pg?.sessionSymbolsOf
+          ? pg.sessionSymbolsOf(s)
+          : [...new Set([
+            ...(Array.isArray(s.symbols) ? s.symbols : []),
+            ...String(s.sym || '').split(/[+,/\s]+/),
+          ].map(normalizeSym).filter(Boolean))];
         if (!syms.includes(symFilter)) continue;
       }
 
