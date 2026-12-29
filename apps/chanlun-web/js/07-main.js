@@ -827,6 +827,9 @@ const __shouldStartHome = !(__initSym || QP.get('detail') || QP.get('t') || QP.g
 if (__shouldStartHome && typeof document !== 'undefined' && document.body) {
   document.body.classList.add('is-home');
 }
+if (typeof document !== 'undefined' && document.documentElement) {
+  document.documentElement.dataset.bootDone = '1';
+}
 
 let __defaultChartLoadPromise = null;
 window._ensureDefaultChartLoaded = function ensureDefaultChartLoaded(){
