@@ -102,22 +102,27 @@
 
   // 200 根 K 线局后评价标签（phase: 'drill'），支持在「🏷 标签管理」中自由增删改与恢复默认
   const BUILTIN_DRILL_DEFS = [
-    // 行情结构特征（8 项）
-    { id: 'drill:smooth_trend',  label: '顺滑单边',     group: '行情结构', tone: 'emerald', drillKind: 'struct', desc: '结构干净、均线发散、回踩给标准顺势机会' },
-    { id: 'drill:fakeout_sweep', label: '假突破洗盘',   group: '行情结构', tone: 'violet',  drillKind: 'struct', desc: '上下插针扫流动性后走真方向，考验防陷阱能力' },
-    { id: 'drill:squeeze_break', label: '收敛蓄势爆发', group: '行情结构', tone: 'blue',    drillKind: 'struct', desc: '窄幅箱体或均线粘合末端放量启动' },
-    { id: 'drill:whipsaw_chop',  label: '宽幅拉锯绞肉', group: '行情结构', tone: 'rose',    drillKind: 'struct', desc: '无序来回打脸，考验识别边界与空仓忍手' },
-    { id: 'drill:spike_vrev',    label: '急拉急砸插针', group: '行情结构', tone: 'amber',   drillKind: 'struct', desc: '脉冲极端波动、画门或 V 反，考验风控止损' },
-    { id: 'drill:step_pullback', label: '阶梯回踩滚仓', group: '行情结构', tone: 'teal',    drillKind: 'struct', desc: '趋势中给出多次教科书式回踩买点与加仓窗口' },
-    { id: 'drill:key_level',     label: '关键位博弈',   group: '行情结构', tone: 'cyan',    drillKind: 'struct', desc: '前高/前低/箱体边界或大级别均线反复测试' },
-    { id: 'drill:weekend_grind', label: '周末磨盘弱流', group: '行情结构', tone: 'slate',   drillKind: 'struct', desc: '低波动横盘或周末低流动性磨损行情' },
-    // 训练焦点（6 项）
-    { id: 'drill:focus_entry',   label: '练入场识别',   group: '训练焦点', tone: 'blue',    drillKind: 'focus',  desc: '重点训练买点信号辨识与止损定位' },
-    { id: 'drill:focus_fakeout', label: '练防假突破',   group: '训练焦点', tone: 'violet',  drillKind: 'focus',  desc: '重点训练识破扫流动性假突破与等待确认' },
-    { id: 'drill:focus_hold',    label: '练持仓拿住',   group: '训练焦点', tone: 'emerald', drillKind: 'focus',  desc: '重点训练趋势持仓定力、不被小回撤洗出' },
-    { id: 'drill:focus_pyramid', label: '练浮盈加仓',   group: '训练焦点', tone: 'teal',    drillKind: 'focus',  desc: '重点训练顺势回踩滚仓与成本保护' },
-    { id: 'drill:focus_exit',    label: '练逃顶止盈',   group: '训练焦点', tone: 'amber',   drillKind: 'focus',  desc: '重点训练分批止盈与趋势转弱兑现' },
-    { id: 'drill:focus_sit',     label: '练空仓忍手',   group: '训练焦点', tone: 'slate',   drillKind: 'focus',  desc: '重点训练垃圾/绞肉行情中克制开仓冲动' },
+    // 行情结构与机会形态（10 项）
+    { id: 'drill:key_level_cluster', label: '围绕关键位连续给机会', group: '行情结构', tone: 'blue',    drillKind: 'struct', desc: '前高/前低/均线/箱体边沿多次测试并连续触发买卖点，最适合逐根二刷打磨最优介入方案' },
+    { id: 'drill:smooth_trend',      label: '顺滑单边',           group: '行情结构', tone: 'emerald', drillKind: 'struct', desc: '结构干净、均线发散、回踩给标准顺势机会' },
+    { id: 'drill:step_pullback',     label: '阶梯回踩滚仓',       group: '行情结构', tone: 'teal',    drillKind: 'struct', desc: '趋势中给出多次教科书式回踩买点与加仓窗口' },
+    { id: 'drill:squeeze_break',     label: '收敛蓄势爆发',       group: '行情结构', tone: 'blue',    drillKind: 'struct', desc: '窄幅箱体或均线粘合末端放量启动' },
+    { id: 'drill:double_retest',     label: '二次测试确认',       group: '行情结构', tone: 'cyan',    drillKind: 'struct', desc: '双底/双顶或突破后回踩不破完成二次确认，考验耐心等待' },
+    { id: 'drill:fakeout_sweep',     label: '假突破洗盘',         group: '行情结构', tone: 'violet',  drillKind: 'struct', desc: '上下插针扫流动性后走真方向，考验防陷阱能力' },
+    { id: 'drill:key_level',         label: '关键位博弈',         group: '行情结构', tone: 'cyan',    drillKind: 'struct', desc: '前高/前低/箱体边界或大级别均线反复测试拉扯' },
+    { id: 'drill:spike_vrev',        label: '急拉急砸插针',       group: '行情结构', tone: 'amber',   drillKind: 'struct', desc: '脉冲极端波动、画门或 V 反，考验风控止损' },
+    { id: 'drill:whipsaw_chop',      label: '宽幅拉锯绞肉',       group: '行情结构', tone: 'rose',    drillKind: 'struct', desc: '无序来回打脸，考验识别边界与空仓忍手' },
+    { id: 'drill:weekend_grind',     label: '周末磨盘弱流',       group: '行情结构', tone: 'slate',   drillKind: 'struct', desc: '低波动横盘或周末低流动性磨损行情' },
+    // 核心训练焦点（9 项）
+    { id: 'drill:focus_select',      label: '连续机会择优',       group: '训练焦点', tone: 'blue',    drillKind: 'focus',  desc: '围绕关键位连续出现多个信号时筛选最优买点，避免高频试错磨损' },
+    { id: 'drill:focus_entry',       label: '入场信号识别',       group: '训练焦点', tone: 'blue',    drillKind: 'focus',  desc: '重点训练买点信号辨识与右侧确认触发', aliases: ['练入场识别'] },
+    { id: 'drill:focus_fakeout',     label: '防假突破陷阱',       group: '训练焦点', tone: 'violet',  drillKind: 'focus',  desc: '重点训练识破扫流动性假突破与等待收盘确认', aliases: ['练防假突破'] },
+    { id: 'drill:focus_mtf',         label: '大周期共振过滤',     group: '训练焦点', tone: 'cyan',    drillKind: 'focus',  desc: '结合 4H/1H/1D 大周期定方向，过滤逆势杂波信号' },
+    { id: 'drill:focus_stop',        label: '止损定位与试错',     group: '训练焦点', tone: 'amber',   drillKind: 'focus',  desc: '避开插针噪音区合理设止损，用可控小损博高盈亏比' },
+    { id: 'drill:focus_hold',        label: '拿住利润抗洗盘',     group: '训练焦点', tone: 'emerald', drillKind: 'focus',  desc: '重点训练趋势持仓定力、不被中途大阴线洗出', aliases: ['练持仓拿住'] },
+    { id: 'drill:focus_pyramid',     label: '浮盈加仓滚仓',       group: '训练焦点', tone: 'teal',    drillKind: 'focus',  desc: '重点训练顺势回踩滚仓与推保本成本保护', aliases: ['练浮盈加仓'] },
+    { id: 'drill:focus_exit',        label: '见顶止盈防回吐',     group: '训练焦点', tone: 'amber',   drillKind: 'focus',  desc: '重点训练前高阻力分批止盈与趋势转弱兑现，杜绝贪心浮盈转亏', aliases: ['练逃顶止盈'] },
+    { id: 'drill:focus_sit',         label: '空仓忍手控回撤',     group: '训练焦点', tone: 'slate',   drillKind: 'focus',  desc: '重点训练垃圾/绞肉行情中克制开仓冲动', aliases: ['练空仓忍手'] },
   ];
 
   // 决策题库精细场景标签（phase: 'scene'），支持在「🏷 标签管理」中自由增删改与恢复默认

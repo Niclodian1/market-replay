@@ -195,9 +195,10 @@ test('10. holding.html Apple PWA parity, 2-tap quit confirm & synchronized cache
   assert.match(holdingJs, /is-armed/, 'holding.js blind quit must use 2-tap armed confirmation');
   assert.match(holdingJs, /setMobListOpen/, 'holding.js must collapse mobile case drawer when selecting a case');
 
-  const V = '20261229r2';
-  assert.match(swJs, new RegExp(`CACHE_V\\s*=\\s*'${V}'`), `sw.js CACHE_V must be ${V}`);
-  assert.match(lazyJs, new RegExp(`BUNDLE_V\\s*=\\s*'${V}'`), `00-lazy-loader.js BUNDLE_V must be ${V}`);
+  const m = swJs.match(/CACHE_V\s*=\s*'([^']+)'/);
+  assert.ok(m && m[1], 'sw.js must define CACHE_V');
+  const V = m[1];
+  assert.match(lazyJs, new RegExp(`BUNDLE_V\\s*=\\s*'${V}'`), `00-lazy-loader.js BUNDLE_V must match sw.js ${V}`);
   assert.ok(indexHtml.includes(`?v=${V}`), `index.html assets must reference ?v=${V}`);
   assert.ok(holdingHtml.includes(`?v=${V}`), `holding.html assets must reference ?v=${V}`);
 });

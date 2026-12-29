@@ -266,8 +266,11 @@
     if (remote.flag && !local.flag) return { winner: remote, source: 'remote' };
     const reviewRichness = s =>
       (s?.drillEval?.starred ? 2 : 0) +
+      (s?.drillEval?.repracticeTier ? 2 : 0) +
       (s?.drillEval?.valueTier ? 2 : 0) +
+      (s?.drillEval?.difficulty ? 1 : 0) +
       (s?.drillEval?.structTags?.length || 0) +
+      (s?.drillEval?.focusTags?.length || 0) +
       (s?.tradeAudits ? Object.keys(s.tradeAudits).length * 3 : 0) +
       (s?.missedSpots?.length || 0) +
       (s?.regimeTag ? 1 : 0);
@@ -336,12 +339,19 @@
       else {
         const lt = Number(ld.updatedAt || 0), rt = Number(rd.updatedAt || 0);
         const newer = rt >= lt ? rd : ld, older = rt >= lt ? ld : rd;
+        const newerWins = (rt !== lt);
         out.drillEval = {
           ...older, ...newer,
           structTags: [...new Set([...(newer.structTags || []), ...(older.structTags || [])])],
           focusTags: [...new Set([...(newer.focusTags || []), ...(older.focusTags || [])])],
           note: (newer.note && newer.note.trim()) ? newer.note : (older.note || ''),
           valueTier: newer.valueTier || older.valueTier || '',
+          repracticeTier: (newerWins && Object.prototype.hasOwnProperty.call(newer, 'repracticeTier'))
+            ? (newer.repracticeTier || '')
+            : (newer.repracticeTier || older.repracticeTier || ''),
+          difficulty: (newerWins && Object.prototype.hasOwnProperty.call(newer, 'difficulty'))
+            ? (newer.difficulty || '')
+            : (newer.difficulty || older.difficulty || ''),
         };
       }
     }

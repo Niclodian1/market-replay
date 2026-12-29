@@ -964,7 +964,7 @@
       if (act === 'unpeek') { setPeeking(false); return; }
       if (act === 'tab') {
         const idx = Number(el.dataset.step);
-        if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+        if (Number.isInteger(idx) && idx >= 0 && idx <= 1) {
           mobStep = idx;
           quickAddOpen = false;
           render();
@@ -980,7 +980,7 @@
         return;
       }
       if (act === 'step-next') {
-        mobStep = Math.min(2, mobStep + 1);
+        mobStep = Math.min(1, mobStep + 1);
         quickAddOpen = false;
         render();
         rootEl?.querySelector('.ptag-body')?.scrollTo?.(0, 0);
@@ -1072,8 +1072,8 @@
           continue;
         }
         if (it.valueTag) {
-          if (it.id === 'exit:值得复盘' && !draft.exitSet.has(it.label)) continue;
-          valueItems.push(it);
+          // 机会归类与题库分级已统一收口到盲视重审，此处隐藏旧版「样本价值」活跃项，仅保留历史已选项以便无损查看或取消
+          if (draft.exitSet.has(it.label)) legacySelected.push(it);
           continue;
         }
         if (it.builtin || it.group === '主观执行' || it.group === '止盈止损') {
@@ -1245,18 +1245,15 @@
         : '';
 
       if (isMob) {
-        // 移动端：3 页选项卡向导（1 开仓 → 2 执行 → 3 归类），大号清晰字号 + 顶部随时切 Tab + 底部连续翻页
-        const part = partitionExitItems();
-        const valSet = new Set(part.valueItems.map(x => x.label));
-        const valCnt = [...draft.exitSet].filter(l => valSet.has(l)).length;
-        const execCnt = [...draft.exitSet].filter(l => !valSet.has(l)).length;
+        // 移动端：2 页选项卡向导（1 开仓 → 2 执行与备注），彻底去除旧版样本价值二次归类
+        mobStep = Math.max(0, Math.min(1, Number(mobStep) || 0));
+        const execCnt = draft.exitSet.size + activeAutoCnt + (draft.note.trim() ? 1 : 0);
         const tabMeta = [
           { idx: 0, label: '开仓', cnt: entrySelected.length },
-          { idx: 1, label: '执行', cnt: execCnt + activeAutoCnt },
-          { idx: 2, label: '归类', cnt: valCnt + (draft.note.trim() ? 1 : 0) },
+          { idx: 1, label: '执行与备注', cnt: execCnt },
         ];
         const tabsHtml = `
-          <div class="ptag-mob-tabs" role="tablist" aria-label="交易打标步骤">
+          <div class="ptag-mob-tabs is-2col" role="tablist" aria-label="交易打标步骤">
             ${tabMeta.map(t => `
               <button type="button" role="tab" aria-selected="${mobStep === t.idx}" class="ptag-mob-tab${mobStep === t.idx ? ' is-active' : ''}${t.cnt > 0 ? ' has-val' : ''}" data-pt="tab" data-step="${t.idx}">
                 <span class="ptag-mt-num">${t.idx + 1}</span>
@@ -1281,27 +1278,17 @@
             </div>
             ${mobStep === 1 ? qaBoxHtml : ''}
             ${renderExitGroups({ includeValue: false })}
-          </section>
-          <section class="ptag-sec ptag-mob-pane" data-pt-pane="2"${mobStep === 2 ? '' : ' hidden'}>
-            <div class="ptag-sec-head">
-              <h4>机会 / 错题归类</h4>
-              ${secActsHtml}
-            </div>
-            ${mobStep === 2 ? qaBoxHtml : ''}
-            ${renderValueCardsHtml()}
             <textarea id="ptagNote" class="ptag-note" rows="2" maxlength="240" placeholder="复盘一句话备注（可选）">${esc(draft.note)}</textarea>
           </section>`;
 
-        const nextLabel = mobStep === 0 ? '下一页 · 执行 →' : '下一页 · 归类 →';
         const mobFootHtml = `
           <div class="ptag-foot is-mob-foot">
             ${mobStep === 0
-              ? `<button type="button" class="btn ptag-mob-sec-btn" data-pt="skip">${current.manual ? '取消' : '跳过'}</button>`
-              : `<button type="button" class="btn ptag-mob-sec-btn" data-pt="step-prev">← 上一页</button>`}
-            ${mobStep < 2
-              ? `<button type="button" class="btn ptag-mob-sec-btn" data-pt="save">保存</button>
-                 <button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="step-next">${nextLabel}</button>`
-              : `<button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="save">✓ 保存标签</button>`}
+              ? `<button type="button" class="btn ptag-mob-sec-btn" data-pt="skip">${current.manual ? '取消' : '跳过'}</button>
+                 <button type="button" class="btn ptag-mob-sec-btn" data-pt="save">保存</button>
+                 <button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="step-next">下一页 · 执行与备注 →</button>`
+              : `<button type="button" class="btn ptag-mob-sec-btn" data-pt="step-prev">← 上一页</button>
+                 <button type="button" class="btn btn-primary ptag-mob-pri-btn" data-pt="save">✓ 保存标签</button>`}
           </div>`;
 
         el.innerHTML = `

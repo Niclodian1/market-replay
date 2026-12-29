@@ -742,8 +742,8 @@
     // 200根行情/决策场景标签按分组展示；开平仓标签按 3 层规范结构展示
     const byTier = phase === 'drill'
       ? new Map([
-          ['行情结构', { title: '行情结构特征（描述这 200 根客观走势特征 · 可自由删减）', items: [] }],
-          ['训练焦点', { title: '训练焦点（旧版兼容分组 · 可按需保留或删除）', items: [] }],
+          ['行情结构', { title: '行情结构与机会形态（描述这 200 根客观走势特征 · 可自由删减）', items: [] }],
+          ['训练焦点', { title: '核心训练焦点（描述这道题考什么能力 · 与行情结构配合使用）', items: [] }],
         ])
       : (phase === 'scene'
           ? new Map([
@@ -791,7 +791,7 @@
             <button type="button" class="${phase === 'entry' ? 'active' : ''}" data-ts="m-phase" data-val="entry">开仓前 · Setup (${entryCnt})</button>
             <button type="button" class="${phase === 'exit' ? 'active' : ''}" data-ts="m-phase" data-val="exit">平仓后 · 执行复盘 (${exitCnt})</button>
             <button type="button" class="${phase === 'scene' ? 'active' : ''}" data-ts="m-phase" data-val="scene">决策场景 (${sceneCnt})</button>
-            <button type="button" class="${phase === 'drill' ? 'active' : ''}" data-ts="m-phase" data-val="drill">200根行情 (${drillCnt})</button>
+            <button type="button" class="${phase === 'drill' ? 'active' : ''}" data-ts="m-phase" data-val="drill">200根练习题 (${drillCnt})</button>
           </div>
           ${!isExtraPhase ? `<div class="seg" title="按 3 层规范体系过滤">
             <button type="button" class="${ST.manageTier === 'all' ? 'active' : ''}" data-ts="m-tier" data-val="all">全层级</button>
@@ -807,7 +807,7 @@
         </div>
 
         <div class="tagst-create-card">
-          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : (phase === 'drill' ? '200根行情 (客观结构)' : (phase === 'scene' ? '决策题库场景' : '平仓后 (主观复盘)'))}标签</div>
+          <div class="tagst-cc-title">新建${phase === 'entry' ? '开仓前 (Setup)' : (phase === 'drill' ? '200根练习题（结构 / 焦点）' : (phase === 'scene' ? '决策题库场景' : '平仓后 (主观复盘)'))}标签</div>
           <div class="tagst-cc-grid">
             <input id="tagstNewLabel" class="tagst-inp" maxlength="${c.MAX_LABEL_LEN}" value="${esc(cd.label)}" placeholder="标签名称（必填，≤${c.MAX_LABEL_LEN}字）">
             <select id="tagstNewGroup" class="tagst-sel" data-ts-ch="newGroupSel">

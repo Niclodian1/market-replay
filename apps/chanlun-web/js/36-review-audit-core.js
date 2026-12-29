@@ -23,6 +23,22 @@
   ]);
   const VALUE_TIER_BY_ID = Object.freeze(Object.fromEntries(VALUE_TIERS.map(t => [t.id, t])));
 
+  // 200 根整局练习题二刷价值分级（替代弱语义的「收藏」，聚焦训练价值而非对错）
+  const REPRACTICE_TIERS = Object.freeze([
+    Object.freeze({ id: 'repeat', icon: '🔁', label: '值得反复练', short: '反复练', tone: 'blue',  desc: '围绕关键位连续给机会或高博弈走势，逐根反复练习打磨最优方案' }),
+    Object.freeze({ id: 'ref',    icon: '📌', label: '典型参考',   short: '参考',   tone: 'teal',  desc: '教科书级行情样本，留档对照回看，不必高频二刷' }),
+    Object.freeze({ id: 'noise',  icon: '⊘',  label: '噪音跳过',   short: '噪音',   tone: 'slate', desc: '死水或无序磨损行情，历史列表弱化，二刷自动避开' }),
+  ]);
+  const REPRACTICE_TIER_BY_ID = Object.freeze(Object.fromEntries(REPRACTICE_TIERS.map(t => [t.id, t])));
+
+  // 200 根整局练习题难度评级（3 选 1 单选胶囊）
+  const DRILL_DIFFICULTIES = Object.freeze([
+    Object.freeze({ id: 'easy',   icon: '🟢', label: '标准送分', short: '送分', tone: 'emerald', desc: '结构清晰顺滑，适合建立标准买点肌肉记忆' }),
+    Object.freeze({ id: 'medium', icon: '🟡', label: '多轮博弈', short: '博弈', tone: 'amber',   desc: '关键位多次拉扯或需二次确认，考验连续机会择优' }),
+    Object.freeze({ id: 'hard',   icon: '🔴', label: '高难陷阱', short: '高难', tone: 'rose',    desc: '频发假突破、插针洗盘或剧烈反转，考验风控与忍手' }),
+  ]);
+  const DRILL_DIFFICULTY_BY_ID = Object.freeze(Object.fromEntries(DRILL_DIFFICULTIES.map(d => [d.id, d])));
+
   const QUADRANT_DEFS = Object.freeze([
     Object.freeze({ id: 'rr', label: '复利单',   sub: '逻辑对 + 赚', tone: 'emerald', icon: '💎' }),
     Object.freeze({ id: 'rl', label: '正常损耗', sub: '逻辑对 + 亏', tone: 'blue',    icon: '🛡' }),
@@ -30,6 +46,18 @@
     Object.freeze({ id: 'wr', label: '毒药单',   sub: '逻辑错 + 赚', tone: 'amber',   icon: '☠️' }),
   ]);
   const QUADRANT_BY_ID = Object.freeze(Object.fromEntries(QUADRANT_DEFS.map(q => [q.id, q])));
+
+  // 已成交单据「全貌体检」统一 6 选 1 归类卡片（一次点击自动双写 quadrant + 对应 sceneTag，消除二次重复归类）
+  const TRADE_CLASS_DEFS = Object.freeze([
+    Object.freeze({ id: 'scene:std_smooth',   quadrant: 'rr', icon: '🎯', label: '复利 · 顺滑兑现', short: '顺滑复利', tone: 'emerald', desc: '标准结构 + 买点对 + 顺滑盈利兑现' }),
+    Object.freeze({ id: 'scene:std_washout',  quadrant: 'rr', icon: '🌊', label: '复利 · 洗盘兑现', short: '洗盘复利', tone: 'cyan',    desc: '标准买点拿住盈利，中途经历强回踩或大阴线洗盘' }),
+    Object.freeze({ id: 'scene:std_failed',   quadrant: 'rl', icon: '🛡', label: '损耗 · 标准失效', short: '正常损耗', tone: 'blue',    desc: '标准结构严格按规则止损，属于系统正常成本' }),
+    Object.freeze({ id: 'scene:exec_flaw',    quadrant: 'wl', icon: '✂️', label: '错单 · 买对做差', short: '执行失误', tone: 'violet',  desc: '买点合格但洗出早平、卖飞、贪心转亏或乱加仓' }),
+    Object.freeze({ id: 'scene:nonstd_loss',  quadrant: 'wl', icon: '❌', label: '错单 · 违规入场', short: '违规亏损', tone: 'rose',    desc: '非标结构、追高、逆势或抢跑入场导致亏损' }),
+    Object.freeze({ id: 'scene:nonstd_lucky', quadrant: 'wr', icon: '☠️', label: '毒药 · 非标侥幸', short: '毒药单',   tone: 'amber',   desc: '入场逻辑不成立但侥幸盈利（警惕强化坏习惯）' }),
+  ]);
+  const TRADE_CLASS_BY_ID = Object.freeze(Object.fromEntries(TRADE_CLASS_DEFS.map(x => [x.id, x])));
+  const TRADE_CLASS_IDS = Object.freeze(new Set(TRADE_CLASS_DEFS.map(x => x.id)));
 
   // 逐点重审各阶段的态度选项（对应快捷键 1-5）
   const VERDICT_DEFS = Object.freeze({
@@ -113,23 +141,28 @@
   });
 
   const FALLBACK_DRILL_STRUCT = Object.freeze([
-    { id: 'drill:smooth_trend',  key: 'smooth_trend',  label: '顺滑单边',     tone: 'emerald' },
-    { id: 'drill:fakeout_sweep', key: 'fakeout_sweep', label: '假突破洗盘',   tone: 'violet' },
-    { id: 'drill:squeeze_break', key: 'squeeze_break', label: '收敛蓄势爆发', tone: 'blue' },
-    { id: 'drill:whipsaw_chop',  key: 'whipsaw_chop',  label: '宽幅拉锯绞肉', tone: 'rose' },
-    { id: 'drill:spike_vrev',    key: 'spike_vrev',    label: '急拉急砸插针', tone: 'amber' },
-    { id: 'drill:step_pullback', key: 'step_pullback', label: '阶梯回踩滚仓', tone: 'teal' },
-    { id: 'drill:key_level',     key: 'key_level',     label: '关键位博弈',   tone: 'cyan' },
-    { id: 'drill:weekend_grind', key: 'weekend_grind', label: '周末磨盘弱流', tone: 'slate' },
+    { id: 'drill:key_level_cluster', key: 'key_level_cluster', label: '围绕关键位连续给机会', tone: 'blue' },
+    { id: 'drill:smooth_trend',      key: 'smooth_trend',      label: '顺滑单边',           tone: 'emerald' },
+    { id: 'drill:step_pullback',     key: 'step_pullback',     label: '阶梯回踩滚仓',       tone: 'teal' },
+    { id: 'drill:squeeze_break',     key: 'squeeze_break',     label: '收敛蓄势爆发',       tone: 'blue' },
+    { id: 'drill:double_retest',     key: 'double_retest',     label: '二次测试确认',       tone: 'cyan' },
+    { id: 'drill:fakeout_sweep',     key: 'fakeout_sweep',     label: '假突破洗盘',         tone: 'violet' },
+    { id: 'drill:key_level',         key: 'key_level',         label: '关键位博弈',         tone: 'cyan' },
+    { id: 'drill:spike_vrev',        key: 'spike_vrev',        label: '急拉急砸插针',       tone: 'amber' },
+    { id: 'drill:whipsaw_chop',      key: 'whipsaw_chop',      label: '宽幅拉锯绞肉',       tone: 'rose' },
+    { id: 'drill:weekend_grind',     key: 'weekend_grind',     label: '周末磨盘弱流',       tone: 'slate' },
   ]);
 
   const FALLBACK_DRILL_FOCUS = Object.freeze([
-    { id: 'drill:focus_entry',   key: 'focus_entry',   label: '练入场识别', tone: 'blue' },
-    { id: 'drill:focus_fakeout', key: 'focus_fakeout', label: '练防假突破', tone: 'violet' },
-    { id: 'drill:focus_hold',    key: 'focus_hold',    label: '练持仓拿住', tone: 'emerald' },
-    { id: 'drill:focus_pyramid', key: 'focus_pyramid', label: '练浮盈加仓', tone: 'teal' },
-    { id: 'drill:focus_exit',    key: 'focus_exit',    label: '练逃顶止盈', tone: 'amber' },
-    { id: 'drill:focus_sit',     key: 'focus_sit',     label: '练空仓忍手', tone: 'slate' },
+    { id: 'drill:focus_select',  key: 'focus_select',  label: '连续机会择优',   tone: 'blue' },
+    { id: 'drill:focus_entry',   key: 'focus_entry',   label: '入场信号识别',   tone: 'blue' },
+    { id: 'drill:focus_fakeout', key: 'focus_fakeout', label: '防假突破陷阱',   tone: 'violet' },
+    { id: 'drill:focus_mtf',     key: 'focus_mtf',     label: '大周期共振过滤', tone: 'cyan' },
+    { id: 'drill:focus_stop',    key: 'focus_stop',    label: '止损定位与试错', tone: 'amber' },
+    { id: 'drill:focus_hold',    key: 'focus_hold',    label: '拿住利润抗洗盘', tone: 'emerald' },
+    { id: 'drill:focus_pyramid', key: 'focus_pyramid', label: '浮盈加仓滚仓',   tone: 'teal' },
+    { id: 'drill:focus_exit',    key: 'focus_exit',    label: '见顶止盈防回吐', tone: 'amber' },
+    { id: 'drill:focus_sit',     key: 'focus_sit',     label: '空仓忍手控回撤', tone: 'slate' },
   ]);
 
   // ==================== 2. 通用工具 ====================
@@ -195,6 +228,89 @@
   function valueTierInfo(raw) {
     const id = normalizeValueTier(raw);
     return id ? VALUE_TIER_BY_ID[id] : null;
+  }
+
+  function normalizeRepracticeTier(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (REPRACTICE_TIER_BY_ID[s]) return s;
+    if (s === 'core' || s === 'starred') return 'repeat';
+    return '';
+  }
+
+  function repracticeTierInfo(raw) {
+    const id = normalizeRepracticeTier(raw);
+    return id ? REPRACTICE_TIER_BY_ID[id] : null;
+  }
+
+  function repracticeTierOf(session) {
+    if (!session || typeof session !== 'object') return '';
+    const ev = session.drillEval;
+    if (!ev || typeof ev !== 'object') return '';
+    if (Object.prototype.hasOwnProperty.call(ev, 'repracticeTier')) {
+      return normalizeRepracticeTier(ev.repracticeTier);
+    }
+    if (ev.starred === true) return 'repeat';
+    const vt = normalizeValueTier(ev.valueTier);
+    if (vt === 'core') return 'repeat';
+    if (vt === 'noise') return 'noise';
+    return '';
+  }
+
+  function normalizeDifficulty(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    return DRILL_DIFFICULTY_BY_ID[s] ? s : '';
+  }
+
+  function difficultyInfo(raw) {
+    const id = normalizeDifficulty(raw);
+    return id ? DRILL_DIFFICULTY_BY_ID[id] : null;
+  }
+
+  function tradeClassInfo(idOrLabel) {
+    const s = String(idOrLabel || '').trim();
+    if (!s) return null;
+    if (TRADE_CLASS_BY_ID[s]) return TRADE_CLASS_BY_ID[s];
+    return TRADE_CLASS_DEFS.find(x => x.label === s || x.short === s) || null;
+  }
+
+  function resolveTradeClassId(audit, timeline) {
+    const a = (audit && typeof audit === 'object') ? audit : {};
+    const scenes = Array.isArray(a.sceneTags) ? a.sceneTags : [];
+    for (const token of scenes) {
+      if (TRADE_CLASS_IDS.has(token)) return token;
+      const byLbl = TRADE_CLASS_DEFS.find(x => x.label === token || x.short === token);
+      if (byLbl) return byLbl.id;
+    }
+    // 兼容旧存档：仅有四象限但无 sceneTags 时平滑映射
+    const q = String(a.quadrant || '').trim();
+    if (q === 'rr') return ((Number(timeline?.maeR) || 0) >= 0.65) ? 'scene:std_washout' : 'scene:std_smooth';
+    if (q === 'rl') return 'scene:std_failed';
+    if (q === 'wr') return 'scene:nonstd_lucky';
+    if (q === 'wl') return (a.entry?.verdict === 'buy') ? 'scene:exec_flaw' : 'scene:nonstd_loss';
+    return '';
+  }
+
+  function applyTradeClassToAudit(audit, classId, opts = {}) {
+    if (!audit || typeof audit !== 'object') return '';
+    const keepCustom = (Array.isArray(audit.sceneTags) ? audit.sceneTags : [])
+      .filter(t => !TRADE_CLASS_IDS.has(t) && t !== 'scene:missed_std');
+    const info = tradeClassInfo(classId);
+    if (!info) {
+      audit.quadrant = '';
+      if (opts.manual !== false) {
+        audit._quadManual = false;
+        audit._classManual = false;
+      }
+      audit.sceneTags = keepCustom;
+      return '';
+    }
+    audit.quadrant = info.quadrant;
+    if (opts.manual !== false) {
+      audit._quadManual = true;
+      audit._classManual = true;
+    }
+    audit.sceneTags = [info.id, ...keepCustom];
+    return info.id;
   }
 
   function verdictInfo(stageKind, verdictId) {
@@ -372,29 +488,55 @@
       }
     }
 
-    // 关键位反复测试：统计触及全局顶部 12% 或底部 12% 区域的独立波峰/波谷次数
+    // 关键位反复测试与连续机会聚合：统计触及顶部/底部 12% 区域及连续围绕关键位触发的独立波峰/波谷次数
     const hiZone = hiAll - (hiAll - loAll) * 0.12;
     const loZone = loAll + (hiAll - loAll) * 0.12;
     let hiTests = 0, loTests = 0, lastHiT = -15, lastLoT = -15;
+    let clusterTouches = 0, lastClusterT = -10;
     for (let i = 3; i < n - 3; i++) {
-      if (bars[i].high >= hiZone && i - lastHiT >= 12) { hiTests++; lastHiT = i; }
-      if (bars[i].low <= loZone && i - lastLoT >= 12) { loTests++; lastLoT = i; }
+      const hitHi = bars[i].high >= hiZone;
+      const hitLo = bars[i].low <= loZone;
+      if (hitHi && i - lastHiT >= 12) { hiTests++; lastHiT = i; }
+      if (hitLo && i - lastLoT >= 12) { loTests++; lastLoT = i; }
+      // 围绕同一关键边界在 8~28 根内多次测试形成连续介入窗口
+      if ((hitHi || hitLo) && i - lastClusterT >= 6 && i - lastClusterT <= 32) {
+        clusterTouches++;
+        lastClusterT = i;
+      } else if ((hitHi || hitLo) && lastClusterT < 0) {
+        lastClusterT = i;
+      }
     }
+    const keyLevelCluster = (hiTests >= 3 || loTests >= 3 || (hiTests >= 2 && loTests >= 2) || (clusterTouches >= 2 && (hiTests >= 2 || loTests >= 2))) && rangePct >= 2.0;
 
     // 自动推荐结构特征标签（对应 TagCore 中的 drill:* key）
     const suggestedStructTags = [];
+    if (keyLevelCluster) suggestedStructTags.push('key_level_cluster');
     if (efficiency >= 0.24 && Math.abs(netPct) >= 2.2) suggestedStructTags.push('smooth_trend');
     if (fakeouts >= 2) suggestedStructTags.push('fakeout_sweep');
     if (squeezeRatio >= 1.38 && rangePct >= 2.5) suggestedStructTags.push('squeeze_break');
+    if ((hiTests === 2 || loTests === 2) && rangePct >= 2.2) suggestedStructTags.push('double_retest');
     if (efficiency < 0.12 && rangePct >= 3.2 && fakeouts >= 2) suggestedStructTags.push('whipsaw_chop');
     if (spikeBars >= 3) suggestedStructTags.push('spike_vrev');
     if (pullbackTouches >= 2 && efficiency >= 0.18) suggestedStructTags.push('step_pullback');
     if (hiTests >= 3 || loTests >= 3) suggestedStructTags.push('key_level');
     if ((weekendPct >= 45 && rangePct < 4.5) || rangePct < 1.6) suggestedStructTags.push('weekend_grind');
 
+    // 自动推荐训练焦点标签（对应 drill:focus_* key）
+    const suggestedFocusTags = [];
+    if (keyLevelCluster || pullbackTouches >= 3) suggestedFocusTags.push('focus_select');
+    if (fakeouts >= 2) suggestedFocusTags.push('focus_fakeout');
+    if (pullbackTouches >= 2 && efficiency >= 0.18) suggestedFocusTags.push('focus_pyramid');
+    if (efficiency >= 0.24 && Math.abs(netPct) >= 2.2) suggestedFocusTags.push('focus_hold');
+    if (spikeBars >= 3) suggestedFocusTags.push('focus_stop');
+    if (suggestedStructTags.includes('whipsaw_chop') || suggestedStructTags.includes('weekend_grind')) suggestedFocusTags.push('focus_sit');
+
     // 计算高价值综合评分（0–100）与透明推荐理由
     let score = 30;
     const reasons = [];
+    if (keyLevelCluster) {
+      score += 18;
+      reasons.push(`关键位反复测试（顶${hiTests}/底${loTests}次，连续给机会）`);
+    }
     if (efficiency >= 0.24 && rangePct >= 2.5) {
       score += 24;
       reasons.push(`流畅趋势（效率 ${Math.round(efficiency * 100)}%）`);
@@ -459,6 +601,15 @@
     else if (score >= 66) suggestedTier = 'core';
     else if (score <= 22 || isDeadChop) suggestedTier = 'noise';
 
+    let suggestedRepracticeTier = '';
+    if (score <= 22 || isDeadChop) suggestedRepracticeTier = 'noise';
+    else if (hasMistakeSignal || score >= 66 || keyLevelCluster) suggestedRepracticeTier = 'repeat';
+    else if (score >= 48) suggestedRepracticeTier = 'ref';
+
+    let suggestedDifficulty = 'medium';
+    if (fakeouts >= 3 || spikeBars >= 4 || suggestedStructTags.includes('whipsaw_chop')) suggestedDifficulty = 'hard';
+    else if (suggestedStructTags.includes('smooth_trend') && fakeouts <= 1 && spikeBars <= 1) suggestedDifficulty = 'easy';
+
     return {
       barCount: n,
       rangePct,
@@ -469,11 +620,15 @@
       fakeouts,
       spikeBars,
       pullbackTouches,
+      keyLevelCluster,
       squeezeRatio,
       weekendPct,
       autoValueScore: score,
       suggestedTier,
+      suggestedRepracticeTier,
+      suggestedDifficulty,
       suggestedStructTags: [...new Set(suggestedStructTags)].slice(0, 4),
+      suggestedFocusTags: [...new Set(suggestedFocusTags)].slice(0, 3),
       reasons: reasons.slice(0, 4),
     };
   }
@@ -902,12 +1057,14 @@
 
     // 2) 加仓重审
     const addAudits = Array.isArray(a.adds) ? a.adds : [];
+    let hasExecFlaw = false;
     for (let i = 0; i < addAudits.length; i++) {
       const ad = addAudits[i];
       const info = ad?.verdict ? verdictInfo('add', ad.verdict) : null;
       if (!info) continue;
       badges.push({ stage: `加${i + 1}`, text: info.short, status: info.status, reasons: ad.reasons || [] });
       if (info.status !== 'ok') {
+        hasExecFlaw = true;
         mismatches.push(`第${i + 1}次加仓：${info.label}${(ad.reasons || []).length ? `（${ad.reasons.join('、')}）` : ''}`);
         qbankKinds.add('hold');
       }
@@ -925,6 +1082,7 @@
       const stg = i < exitAudits.length - 1 ? `减${i + 1}` : '卖点';
       badges.push({ stage: stg, text: info.short, status: info.status, reasons: ex.reasons || [] });
       if (info.status !== 'ok') {
+        hasExecFlaw = true;
         mismatches.push(`${stg}：${info.label}${(ex.reasons || []).length ? `（${ex.reasons.join('、')}）` : ''}`);
         if (ex.verdict === 'hold' || ex.verdict === 'trim') qbankKinds.add('hold');
         if (isMissedTpVerdict(ex.verdict) && (Number(timeline?.mfeR) || 0) >= 0.8) qbankKinds.add('hold');
@@ -934,17 +1092,27 @@
 
     if (!qbankKinds.size) qbankKinds.add('entry');
 
-    // 自动推荐四象限（基于 买点态度 × 盈亏；若买点对但因「该卖没卖」拖回亏损，纠偏为错单 wl 而非正常损耗 rl）
+    // 自动推荐四象限与统一 6 选 1 归类（买点态度 × 盈亏 × 执行偏差）
     const isWin = (timeline?.pnlU || 0) > 0;
     const isLoss = (timeline?.pnlU || 0) < 0;
     let recommendedQuadrant = '';
+    let recommendedClassId = '';
     if (entV === 'buy') {
-      if (isWin) recommendedQuadrant = 'rr';
-      else recommendedQuadrant = hasMissedTp ? 'wl' : 'rl';
+      if (isWin) {
+        recommendedQuadrant = 'rr';
+        if (hasExecFlaw) recommendedClassId = 'scene:exec_flaw';
+        else if ((Number(timeline?.maeR) || 0) >= 0.65) recommendedClassId = 'scene:std_washout';
+        else recommendedClassId = 'scene:std_smooth';
+      } else {
+        recommendedQuadrant = hasMissedTp ? 'wl' : 'rl';
+        recommendedClassId = (hasMissedTp || hasExecFlaw) ? 'scene:exec_flaw' : 'scene:std_failed';
+      }
     } else if (entV === 'skip' || entV === 'reverse' || entV === 'wait') {
       recommendedQuadrant = isWin ? 'wr' : 'wl';
+      recommendedClassId = isWin ? 'scene:nonstd_lucky' : 'scene:nonstd_loss';
     } else if (hasMissedTp && isLoss) {
       recommendedQuadrant = 'wl';
+      recommendedClassId = 'scene:exec_flaw';
     }
 
     const isPoison = (a.quadrant || recommendedQuadrant) === 'wr';
@@ -966,6 +1134,7 @@
       okSteps,
       consistencyPct,
       recommendedQuadrant,
+      recommendedClassId,
       isPoison,
       hasMissedTp,
       isWinToLossMissedTp,
@@ -990,6 +1159,8 @@
     const byRegime = new Map();
     const byStruct = new Map();
     const valueCounts = { core: 0, mistake: 0, normal: 0, noise: 0 };
+    const repracticeCounts = { repeat: 0, ref: 0, noise: 0 };
+    const difficultyCounts = { easy: 0, medium: 0, hard: 0 };
     let auditedPositions = 0;
     let auditedSessions = 0;
     let poisonCount = 0;
@@ -1025,6 +1196,10 @@
 
       const tier = normalizeValueTier(s.drillEval?.valueTier);
       if (tier) valueCounts[tier]++;
+      const repTier = repracticeTierOf(s);
+      if (repTier && repracticeCounts[repTier] != null) repracticeCounts[repTier]++;
+      const diff = normalizeDifficulty(s.drillEval?.difficulty);
+      if (diff && difficultyCounts[diff] != null) difficultyCounts[diff]++;
 
       for (const sp of (s.missedSpots || [])) {
         if (symFilter !== 'ALL' && normalizeSym(sp?.sym) !== symFilter) continue;
@@ -1143,6 +1318,8 @@
       missedSpotCount,
       goodSkipCount,
       valueCounts,
+      repracticeCounts,
+      difficultyCounts,
       stages: {
         entry: { ...stages.entry, okPct: pct(stages.entry.ok, stages.entry.total) },
         add:   { ...stages.add,   okPct: pct(stages.add.ok, stages.add.total) },
@@ -1154,21 +1331,22 @@
     };
   }
 
-  // ==================== 7. 高价值/错题二刷队列与前后对照 ====================
+  // ==================== 7. 高价值/值得反复练二刷队列与前后对照 ====================
 
   function isSessionStarred(s) {
-    if (!s || typeof s !== 'object') return false;
-    const ev = s.drillEval;
-    if (ev && typeof ev.starred === 'boolean') return ev.starred;
-    return normalizeValueTier(ev?.valueTier) === 'core';
+    return repracticeTierOf(s) === 'repeat';
   }
 
   function listRepracticeCandidates(sessions = [], opts = {}) {
-    const tierFilter = opts.tier || 'repractice'; // 'starred' | 'repractice' (core + mistake) | 'core' | 'mistake' | 'all'
+    const tierFilter = opts.tier || 'repractice'; // 'repeat' | 'ref' | 'noise' | 'starred' | 'repractice' | 'core' | 'mistake' | 'all'
     const modeFilter = opts.mode || 'all';        // 'all' | 'crypto' | 'trainer'
     const symFilter = String(opts.sym || 'ALL').trim().toUpperCase() || 'ALL';
     const tfFilter = String(opts.tf || 'ALL').trim() || 'ALL';
-    const structFilter = String(opts.structTag || '').trim();
+    const rawStruct = String(opts.structTag || '').trim();
+    const structFilter = (!rawStruct || rawStruct.toUpperCase() === 'ALL') ? '' : rawStruct.replace(/^drill:/, '');
+    const rawFocus = String(opts.focusTag || '').trim();
+    const focusFilter = (!rawFocus || rawFocus.toUpperCase() === 'ALL') ? '' : rawFocus.replace(/^drill:/, '');
+    const diffFilter = normalizeDifficulty(opts.difficulty || '');
     const pg = _pg();
 
     // 统计每道原题已被二刷的次数与最近一次二刷时间
@@ -1198,22 +1376,32 @@
         if (!syms.includes(symFilter)) continue;
       }
 
-      const starred = isSessionStarred(s);
+      const repTier = repracticeTierOf(s);
+      const starred = repTier === 'repeat';
       const tier = normalizeValueTier(s.drillEval?.valueTier) || (s.flag ? 'mistake' : '');
-      if (tierFilter === 'starred' && !starred) continue;
-      if (tierFilter === 'repractice' && tier !== 'core' && tier !== 'mistake' && !starred) continue;
-      if (tierFilter === 'core' && tier !== 'core') continue;
+      const diff = normalizeDifficulty(s.drillEval?.difficulty);
+
+      if ((tierFilter === 'starred' || tierFilter === 'repeat') && repTier !== 'repeat') continue;
+      if (tierFilter === 'ref' && repTier !== 'ref') continue;
+      if (tierFilter === 'noise' && repTier !== 'noise') continue;
+      if (tierFilter === 'repractice' && (repTier === 'noise' || (tier !== 'core' && tier !== 'mistake' && !starred))) continue;
+      if (tierFilter === 'core' && tier !== 'core' && repTier !== 'repeat') continue;
       if (tierFilter === 'mistake' && tier !== 'mistake') continue;
 
       const sTags = Array.isArray(s.drillEval?.structTags) ? s.drillEval.structTags : [];
-      if (structFilter && !sTags.includes(structFilter)) continue;
+      const fTags = Array.isArray(s.drillEval?.focusTags) ? s.drillEval.focusTags : [];
+      if (structFilter && !sTags.some(x => String(x || '').replace(/^drill:/, '') === structFilter)) continue;
+      if (focusFilter && !fTags.some(x => String(x || '').replace(/^drill:/, '') === focusFilter)) continue;
+      if (diffFilter && diff !== diffFilter) continue;
 
       const rep = repeatMap.get(String(s.id)) || { count: 0, lastTs: 0 };
       // 优先推荐：二刷次数少优先、距上次练习越久越靠前
-      const priority = (tier === 'mistake' ? 20 : 10) - rep.count * 6;
+      const priority = (tier === 'mistake' ? 20 : (repTier === 'repeat' ? 12 : 10)) - rep.count * 6;
       out.push({
         session: s,
         tier,
+        repracticeTier: repTier,
+        difficulty: diff,
         starred,
         repeatCount: rep.count,
         lastRepeatTs: rep.lastTs,
@@ -1259,9 +1447,12 @@
       scoreDelta: (prevSc?.score != null && curSc?.score != null) ? (curSc.score - prevSc.score) : null,
       prevRegime: prevSession.regimeTag || '',
       prevTier: normalizeValueTier(prevSession.drillEval?.valueTier),
+      prevRepracticeTier: repracticeTierOf(prevSession),
+      prevDifficulty: normalizeDifficulty(prevSession.drillEval?.difficulty),
       prevStarred: isSessionStarred(prevSession),
       prevNote: String(prevSession.drillEval?.note || '').trim(),
       prevStructTags: Array.isArray(prevSession.drillEval?.structTags) ? prevSession.drillEval.structTags : [],
+      prevFocusTags: Array.isArray(prevSession.drillEval?.focusTags) ? prevSession.drillEval.focusTags : [],
       improved: (curPnl > prevPnl) || ((curSc?.score ?? -1) > (prevSc?.score ?? 999)),
     };
   }
@@ -1269,8 +1460,15 @@
   return {
     VALUE_TIERS,
     VALUE_TIER_BY_ID,
+    REPRACTICE_TIERS,
+    REPRACTICE_TIER_BY_ID,
+    DRILL_DIFFICULTIES,
+    DRILL_DIFFICULTY_BY_ID,
     QUADRANT_DEFS,
     QUADRANT_BY_ID,
+    TRADE_CLASS_DEFS,
+    TRADE_CLASS_BY_ID,
+    TRADE_CLASS_IDS,
     VERDICT_DEFS,
     REASONS_BY_VERDICT,
     REASONS_BY_STAGE,
@@ -1278,6 +1476,14 @@
     FALLBACK_DRILL_FOCUS,
     normalizeSym,
     normalizeValueTier,
+    normalizeRepracticeTier,
+    repracticeTierOf,
+    repracticeTierInfo,
+    normalizeDifficulty,
+    difficultyInfo,
+    tradeClassInfo,
+    resolveTradeClassId,
+    applyTradeClassToAudit,
     isSessionStarred,
     valueTierInfo,
     verdictInfo,

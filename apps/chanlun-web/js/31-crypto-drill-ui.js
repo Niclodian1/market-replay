@@ -223,6 +223,8 @@
     historySymFilter: 'ALL',
     historyValFilter: 'ALL',
     historyStructFilter: 'ALL',
+    historyFocusFilter: 'ALL',
+    historyDiffFilter: 'ALL',
     loading: false,
     loadMsg: '',
     loadError: '',
@@ -5415,21 +5417,41 @@
         </div>`;
     } else {
       const allHist = getCryptoHistory();
-      const drillCat = root.TagStore?.getDrillCatalog?.() || { struct: root.ReviewAuditCore?.FALLBACK_DRILL_STRUCT || [] };
-      const starredPool = root.ReviewAuditCore?.listRepracticeCandidates
-        ? root.ReviewAuditCore.listRepracticeCandidates(allHist, { tier: 'starred', mode: 'crypto', sym: ST.historySymFilter, tf: ST.historyTfFilter })
-        : allHist.filter(s => s.drillEval?.starred || s.drillEval?.valueTier === 'core').map(session => ({ session }));
+      const drillCat = root.TagStore?.getDrillCatalog?.() || {
+        struct: root.ReviewAuditCore?.FALLBACK_DRILL_STRUCT || [],
+        focus: root.ReviewAuditCore?.FALLBACK_DRILL_FOCUS || [],
+      };
+      const diffDefs = root.ReviewAuditCore?.DRILL_DIFFICULTIES || [];
+      const tierOf = s => (root.ReviewAuditCore?.repracticeTierOf ? root.ReviewAuditCore.repracticeTierOf(s) : ((s.drillEval?.starred || s.drillEval?.valueTier === 'core') ? 'repeat' : ''));
+      const diffOf = s => (root.ReviewAuditCore?.normalizeDifficulty ? root.ReviewAuditCore.normalizeDifficulty(s.drillEval?.difficulty) : String(s.drillEval?.difficulty || ''));
+      const matchTagToken = (arr, target) => {
+        if (!Array.isArray(arr) || !arr.length) return false;
+        const clean = String(target || '').replace(/^drill:/, '');
+        return arr.some(x => x === target || x === clean || String(x).replace(/^drill:/, '') === clean);
+      };
+      const repeatPool = root.ReviewAuditCore?.listRepracticeCandidates
+        ? root.ReviewAuditCore.listRepracticeCandidates(allHist, {
+            tier: 'repeat',
+            mode: 'crypto',
+            sym: ST.historySymFilter,
+            tf: ST.historyTfFilter,
+            structTag: ST.historyStructFilter,
+            focusTag: ST.historyFocusFilter,
+            difficulty: ST.historyDiffFilter,
+          })
+        : allHist.filter(s => tierOf(s) === 'repeat').map(session => ({ session }));
       const filtered = allHist.filter(s => {
         if (ST.historyTfFilter !== 'ALL' && s.tf !== ST.historyTfFilter) return false;
         if (ST.historySymFilter !== 'ALL' && !(s.symbols || String(s.sym).split('+')).includes(ST.historySymFilter)) return false;
-        const starred = root.ReviewAuditCore?.isSessionStarred ? root.ReviewAuditCore.isSessionStarred(s) : !!(s.drillEval?.starred || s.drillEval?.valueTier === 'core');
-        if (ST.historyValFilter === 'starred' && !starred) return false;
+        const t = tierOf(s);
+        if ((ST.historyValFilter === 'repeat' || ST.historyValFilter === 'starred') && t !== 'repeat') return false;
+        if (ST.historyValFilter === 'ref' && t !== 'ref') return false;
+        if (ST.historyValFilter === 'noise' && t !== 'noise') return false;
         if (ST.historyValFilter === 'loss' && !((Number(s.pnl) || 0) < 0 || s.cond === '爆仓')) return false;
         if (ST.historyValFilter === 'win' && !((Number(s.pnl) || 0) > 0)) return false;
-        if (ST.historyStructFilter !== 'ALL') {
-          const stags = Array.isArray(s.drillEval?.structTags) ? s.drillEval.structTags : [];
-          if (!stags.includes(ST.historyStructFilter)) return false;
-        }
+        if (ST.historyStructFilter !== 'ALL' && !matchTagToken(s.drillEval?.structTags, ST.historyStructFilter)) return false;
+        if (ST.historyFocusFilter !== 'ALL' && !matchTagToken(s.drillEval?.focusTags, ST.historyFocusFilter)) return false;
+        if (ST.historyDiffFilter !== 'ALL' && diffOf(s) !== ST.historyDiffFilter) return false;
         return true;
       });
       const finished = filtered.filter(s => s.cond === '完成' || s.cond === '爆仓');
@@ -5487,6 +5509,7 @@
             const dt = new Date(s.ts).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
             const symsStr = (s.symbols || String(s.sym || '').split('+')).join('+');
             const condCls = s.cond === '爆仓' ? 'is-bad' : (s.cond === '放弃' || s.cond === '中断') ? 'is-muted' : 'is-ok';
+            const isNoise = tierOf(s) === 'noise';
             const hasCurve = Array.isArray(s.curve) && s.curve.length >= 2;
             const hasTrades = (Array.isArray(s.trades) && s.trades.length > 0) || (Array.isArray(s.missedSpots) && s.missedSpots.length > 0);
             const regimeTagHtml = root.PracticeGoals?.renderRegimeBadgeHtml
@@ -5496,12 +5519,12 @@
               ? root.ReviewAuditUI.renderValueBadgeHtml(s, { compact: true })
               : '';
             const structTagsHtml = root.ReviewAuditUI?.renderDrillTagsHtml
-              ? root.ReviewAuditUI.renderDrillTagsHtml(s, { max: 3 })
+              ? root.ReviewAuditUI.renderDrillTagsHtml(s, { max: 5, includeFocus: true, includeDifficulty: true })
               : '';
             const auditProgHtml = root.ReviewAuditUI?.renderAuditProgressBadgeHtml
               ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(s)
               : '';
-            return `<div class="cd-hist-item">
+            return `<div class="cd-hist-item${isNoise ? ' is-noise' : ''}">
               <div class="cd-hi-top">
                 <span><b>${esc(symsStr)}</b> · <span class="cd-tag">${esc(s.tf)}</span> <span class="cd-cond ${condCls}">${esc(s.cond)}</span> ${valBadgeHtml} ${regimeTagHtml} ${auditProgHtml}</span>
                 <b class="tnum ${(s.pnl || 0) >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(s.pnl || 0)}</b>
@@ -5523,27 +5546,39 @@
       bodyHtml = `
         <div class="cd-dr-sec">
           <div class="cd-hist-filters">
-            <select id="cdHistTf" class="cd-sel">
+            <select id="cdHistTf" class="cd-sel" aria-label="按周期筛选">
               <option value="ALL"${ST.historyTfFilter === 'ALL' ? ' selected' : ''}>全部周期</option>
               ${C().TF_LIST.map(t => `<option value="${t}"${ST.historyTfFilter === t ? ' selected' : ''}>${t}</option>`).join('')}
             </select>
-            <select id="cdHistSym" class="cd-sel">
+            <select id="cdHistSym" class="cd-sel" aria-label="按品种筛选">
               <option value="ALL"${ST.historySymFilter === 'ALL' ? ' selected' : ''}>全部品种</option>
               ${C().SYMBOL_ORDER.map(s => `<option value="${s}"${ST.historySymFilter === s ? ' selected' : ''}>${s}</option>`).join('')}
             </select>
-            <select id="cdHistVal" class="cd-sel">
-              <option value="ALL"${ST.historyValFilter === 'ALL' ? ' selected' : ''}>全部行情</option>
-              <option value="starred"${ST.historyValFilter === 'starred' ? ' selected' : ''}>⭐ 收藏行情</option>
+            <select id="cdHistVal" class="cd-sel" aria-label="按二刷价值筛选">
+              <option value="ALL"${ST.historyValFilter === 'ALL' ? ' selected' : ''}>二刷价值</option>
+              <option value="repeat"${(ST.historyValFilter === 'repeat' || ST.historyValFilter === 'starred') ? ' selected' : ''}>🔁 值得反复练</option>
+              <option value="ref"${ST.historyValFilter === 'ref' ? ' selected' : ''}>📌 典型参考</option>
+              <option value="noise"${ST.historyValFilter === 'noise' ? ' selected' : ''}>⊘ 噪音跳过</option>
               <option value="loss"${ST.historyValFilter === 'loss' ? ' selected' : ''}>📉 上次亏损</option>
               <option value="win"${ST.historyValFilter === 'win' ? ' selected' : ''}>📈 上次盈利</option>
             </select>
-            <select id="cdHistStruct" class="cd-sel">
+            <select id="cdHistStruct" class="cd-sel" aria-label="按行情结构筛选">
               <option value="ALL"${ST.historyStructFilter === 'ALL' ? ' selected' : ''}>全部结构</option>
               ${(drillCat.struct || []).map(it => `<option value="${esc(it.key || it.id)}"${ST.historyStructFilter === (it.key || it.id) ? ' selected' : ''}>${esc(it.label)}</option>`).join('')}
             </select>
+            <select id="cdHistFocus" class="cd-sel" aria-label="按训练焦点筛选">
+              <option value="ALL"${ST.historyFocusFilter === 'ALL' ? ' selected' : ''}>全部焦点</option>
+              ${(drillCat.focus || []).map(it => `<option value="${esc(it.key || it.id)}"${ST.historyFocusFilter === (it.key || it.id) ? ' selected' : ''}>${esc(it.label)}</option>`).join('')}
+            </select>
+            <select id="cdHistDiff" class="cd-sel" aria-label="按难度筛选">
+              <option value="ALL"${ST.historyDiffFilter === 'ALL' ? ' selected' : ''}>全部难度</option>
+              ${diffDefs.map(d => `<option value="${esc(d.id)}"${ST.historyDiffFilter === d.id ? ' selected' : ''}>${d.icon} ${esc(d.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="cd-hist-cta-row">
+            ${repeatPool.length ? `<button type="button" class="cd-btn is-repractice-cta" id="cdStartRepracticeBtn" title="随机抽取标记为「值得反复练」的历史区间盲测二刷，揭示时自动对照上次战绩">🔁 二刷「值得反复练」(${repeatPool.length}局)</button>` : ''}
             <button type="button" class="cd-btn" id="cdHistCalBtn" title="打开复盘日历按月查看每日复盘次数、平均盈亏与胜率">📅 日历</button>
           </div>
-          ${starredPool.length ? `<button type="button" class="cd-btn is-repractice-cta" id="cdStartRepracticeBtn" style="width:100%;margin-bottom:8px">⭐ 二刷收藏行情（已藏 ${starredPool.length} 局 · 揭示自动对照上次战绩）</button>` : ''}
           <div class="cd-stat-grid">
             <div class="cd-stat-box"><span>完赛局数</span><b>${finished.length}</b></div>
             <div class="cd-stat-box"><span>总盈亏</span><b class="${totPnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(totPnl)}</b></div>
@@ -5608,10 +5643,18 @@
     document.getElementById('cdHistSym')?.addEventListener('change', e => { ST.historySymFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdHistVal')?.addEventListener('change', e => { ST.historyValFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdHistStruct')?.addEventListener('change', e => { ST.historyStructFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistFocus')?.addEventListener('change', e => { ST.historyFocusFilter = e.target.value; renderDrawer(); });
+    document.getElementById('cdHistDiff')?.addEventListener('change', e => { ST.historyDiffFilter = e.target.value; renderDrawer(); });
     document.getElementById('cdStartRepracticeBtn')?.addEventListener('click', () => {
       ST.drawerOpen = false;
       renderDrawer();
-      launchRepracticeDrill({ sym: ST.historySymFilter, tf: ST.historyTfFilter });
+      launchRepracticeDrill({
+        sym: ST.historySymFilter,
+        tf: ST.historyTfFilter,
+        structTag: ST.historyStructFilter,
+        focusTag: ST.historyFocusFilter,
+        difficulty: ST.historyDiffFilter,
+      });
     });
     document.getElementById('cdHistCalBtn')?.addEventListener('click', async () => {
       const opts = { sym: ST.historySymFilter || 'ALL', mode: 'crypto' };
@@ -6077,8 +6120,11 @@
       .cd-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
       .cd-tbl th, .cd-tbl td { padding: 4px 4px; border-bottom: 1px solid rgba(148,163,184,.12); text-align: left; }
       .cd-tbl .num { text-align: right; }
-      .cd-hist-filters { display: flex; gap: 5px; margin-bottom: 8px; flex-wrap: wrap; }
-      .cd-hist-filters .cd-sel { flex: 1 1 70px; min-width: 0; }
+      .cd-hist-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 6px; }
+      .cd-hist-filters .cd-sel { width: 100%; min-width: 0; }
+      .cd-hist-cta-row { display: flex; gap: 6px; margin-bottom: 8px; }
+      .cd-hist-cta-row .is-repractice-cta { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
+      .cd-hist-cta-row #cdHistCalBtn { flex: 0 0 auto; }
       .cd-stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
       .cd-stat-box { padding: 6px 8px; border-radius: 6px; background: rgba(148,163,184,.08); display: flex; flex-direction: column; gap: 2px; }
       .cd-stat-box span { font-size: 10.5px; opacity: .7; }
@@ -6086,6 +6132,7 @@
       .cd-sym-stats { display: flex; gap: 6px; flex-wrap: wrap; }
       .cd-ss-pill { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(148,163,184,.1); display: inline-flex; align-items: center; gap: 4px; }
       .cd-hist-item { border: 1px solid var(--border, #283246); border-radius: 7px; padding: 7px 8px; margin-bottom: 7px; display: flex; flex-direction: column; gap: 4px; }
+      .cd-hist-item.is-noise { opacity: .62; }
       .cd-hi-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; flex-wrap: wrap; }
       .cd-hi-meta { font-size: 11px; opacity: .72; }
       .cd-hi-tags { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -7024,11 +7071,19 @@
     const core = root.ReviewAuditCore;
     const all = getCryptoHistory();
     const rawList = core?.listRepracticeCandidates
-      ? core.listRepracticeCandidates(all, { tier: 'starred', mode: 'crypto', sym: opts.sym || 'ALL', tf: opts.tf || 'ALL' }).map(x => x.session)
-      : all.filter(s => s.drillEval?.starred || s.drillEval?.valueTier === 'core');
+      ? core.listRepracticeCandidates(all, {
+          tier: 'repeat',
+          mode: 'crypto',
+          sym: opts.sym || 'ALL',
+          tf: opts.tf || 'ALL',
+          structTag: opts.structTag || 'ALL',
+          focusTag: opts.focusTag || 'ALL',
+          difficulty: opts.difficulty || 'ALL',
+        }).map(x => x.session)
+      : all.filter(s => s.drillEval?.repracticeTier === 'repeat' || s.drillEval?.starred || s.drillEval?.valueTier === 'core');
     const valid = rawList.filter(s => s && Number.isFinite(Number(s.startTs)));
     if (!valid.length) {
-      root.showToast?.('暂无「⭐ 收藏行情」记录，可在揭晓后点击「☆ 收藏行情」', 'info', 2800);
+      root.showToast?.('暂无「🔁 值得反复练」记录，可在揭晓后点击「🔁 值得反复练」标记重点题', 'info', 2800);
       return false;
     }
     const target = opts.sessionId != null
@@ -7045,8 +7100,8 @@
         startRevealed: false,
         repeatOfSessionId: target.id,
       });
-      const regLbl = target.regimeTag || '收藏行情';
-      root.showToast?.(`⭐ 已抽取「${regLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
+      const regLbl = target.regimeTag || '值得反复练';
+      root.showToast?.(`🔁 已抽取「${regLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
     }
     return true;
   }
@@ -7119,8 +7174,8 @@
         startRevealed: false,
         repeatOfSessionId: t.id,
       });
-      const tierLbl = root.ReviewAuditCore?.isSessionStarred?.(t) ? '收藏行情' : '历史行情';
-      root.showToast?.(`🔄 已抽取「${tierLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
+      const tierLbl = root.ReviewAuditCore?.repracticeTierOf?.(t) === 'repeat' ? '值得反复练' : '历史行情';
+      root.showToast?.(`🔁 已抽取「${tierLbl}」盲测二刷（揭晓后自动对照上次战绩）`, 'ok', 2600);
       return;
     }
     if (opts.repractice) {

@@ -297,11 +297,16 @@ test('aggregateAuditStats & listRepracticeCandidates & compareRepeatSessions: �
   assert.equal(cmp.prevNote, '假突破追高被反杀');
 });
 
-test('TagCore: 200根行情标签支持默认 8+6 项、标签管理内删除不复活、新增与恢复默认', () => {
+test('TagCore: 200根练习题标签支持默认 10+9 项、标签管理内删除不复活、新增与恢复默认', () => {
   const cat0 = TagCore.createDefaultCatalog(100);
   const drill0 = TagCore.getDrillCatalog(cat0);
-  assert.equal(drill0.struct.length, 8);
-  assert.equal(drill0.focus.length, 6);
+  assert.equal(drill0.struct.length, 10);
+  assert.equal(drill0.focus.length, 9);
+  assert.ok(drill0.struct.some(x => x.id === 'drill:key_level_cluster' && x.label === '围绕关键位连续给机会'));
+  assert.ok(drill0.struct.some(x => x.id === 'drill:double_retest' && x.label === '二次测试确认'));
+  assert.ok(drill0.focus.some(x => x.id === 'drill:focus_select' && x.label === '连续机会择优'));
+  assert.ok(drill0.focus.some(x => x.id === 'drill:focus_mtf' && x.label === '大周期共振过滤'));
+  assert.ok(drill0.focus.some(x => x.id === 'drill:focus_stop' && x.label === '止损定位与试错'));
 
   const target = drill0.struct.find(x => x.label === '假突破洗盘');
   assert.ok(target);
@@ -310,7 +315,7 @@ test('TagCore: 200根行情标签支持默认 8+6 项、标签管理内删除不
   assert.ok(del.catalog.removedBuiltins.includes(target.id));
 
   const norm = TagCore.normalizeCatalog(del.catalog, 300);
-  assert.equal(TagCore.getDrillCatalog(norm).struct.length, 7);
+  assert.equal(TagCore.getDrillCatalog(norm).struct.length, 9);
   assert.ok(!TagCore.getDrillCatalog(norm).struct.some(x => x.label === '假突破洗盘'));
 
   const added = TagCore.createTag(norm, { phase: 'drill', group: '行情结构', label: '双顶诱多杀跌', tone: 'rose' }, 400);
@@ -319,7 +324,7 @@ test('TagCore: 200根行情标签支持默认 8+6 项、标签管理内删除不
 
   const restored = TagCore.restoreDefaultTags(added.catalog, 'drill', 500);
   const finalStruct = TagCore.getDrillCatalog(restored.catalog).struct;
-  assert.equal(finalStruct.length, 9);
+  assert.equal(finalStruct.length, 11);
   assert.ok(finalStruct.some(x => x.label === '假突破洗盘'));
   assert.ok(finalStruct.some(x => x.label === '双顶诱多杀跌'));
 });
@@ -532,5 +537,124 @@ test('diagnoseAudit & aggregateAuditStats: 买点对但「该卖没卖」拖回�
   assert.equal(agg.topReasons[0].reason, '贪心想吃更多');
   assert.equal(agg.topReasons[0].count, 2);
 });
+
+test('TRADE_CLASS_DEFS & applyTradeClassToAudit: 统一 6 选 1 归类单次点击双写 quadrant 与 sceneTags，兼容旧四象限存档', () => {
+  assert.equal(ReviewAuditCore.TRADE_CLASS_DEFS.length, 6);
+  const audit = { posKey: 'p1', entry: { verdict: 'buy' }, sceneTags: ['custom:my_scene'] };
+
+  // 单击「复利 · 洗盘兑现」同时写入 quadrant='rr' 和 sceneTags=['scene:std_washout', 'custom:my_scene']
+  const applied = ReviewAuditCore.applyTradeClassToAudit(audit, 'scene:std_washout', { manual: true });
+  assert.equal(applied, 'scene:std_washout');
+  assert.equal(audit.quadrant, 'rr');
+  assert.equal(audit._quadManual, true);
+  assert.equal(audit._classManual, true);
+  assert.deepEqual(audit.sceneTags, ['scene:std_washout', 'custom:my_scene']);
+  assert.equal(ReviewAuditCore.resolveTradeClassId(audit, {}), 'scene:std_washout');
+
+  // 切换到「错单 · 买对做差」自动替换原有内置归类 scene，仍保留自定义场景
+  ReviewAuditCore.applyTradeClassToAudit(audit, 'scene:exec_flaw', { manual: true });
+  assert.equal(audit.quadrant, 'wl');
+  assert.deepEqual(audit.sceneTags, ['scene:exec_flaw', 'custom:my_scene']);
+
+  // 再次点击取消选中
+  ReviewAuditCore.applyTradeClassToAudit(audit, '', { manual: true });
+  assert.equal(audit.quadrant, '');
+  assert.deepEqual(audit.sceneTags, ['custom:my_scene']);
+
+  // 旧存档兼容：仅有 quadrant 无 sceneTags 时平滑映射
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'rr' }, { maeR: 0.2 }), 'scene:std_smooth');
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'rr' }, { maeR: 0.9 }), 'scene:std_washout');
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'rl' }, {}), 'scene:std_failed');
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'wr' }, {}), 'scene:nonstd_lucky');
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'wl', entry: { verdict: 'buy' } }, {}), 'scene:exec_flaw');
+  assert.equal(ReviewAuditCore.resolveTradeClassId({ quadrant: 'wl', entry: { verdict: 'skip' } }, {}), 'scene:nonstd_loss');
+
+  // diagnoseAudit 同步输出 recommendedClassId
+  const diagPoison = ReviewAuditCore.diagnoseAudit({ pnlU: 150, maeR: 0.3 }, { entry: { verdict: 'skip', reasons: [] }, adds: [], exits: [] });
+  assert.equal(diagPoison.recommendedQuadrant, 'wr');
+  assert.equal(diagPoison.recommendedClassId, 'scene:nonstd_lucky');
+
+  const diagWash = ReviewAuditCore.diagnoseAudit({ pnlU: 300, maeR: 0.8 }, { entry: { verdict: 'buy', reasons: [] }, adds: [], exits: [{ legIdx: 0, verdict: 'sell', reasons: [] }] });
+  assert.equal(diagWash.recommendedQuadrant, 'rr');
+  assert.equal(diagWash.recommendedClassId, 'scene:std_washout');
+});
+
+test('4维练习题描述: 二刷价值 3 档、难度 3 档、围绕关键位连续给机会自动识别与多维筛选', () => {
+  assert.deepEqual(ReviewAuditCore.REPRACTICE_TIERS.map(t => t.id), ['repeat', 'ref', 'noise']);
+  assert.deepEqual(ReviewAuditCore.DRILL_DIFFICULTIES.map(d => d.id), ['easy', 'medium', 'hard']);
+
+  // 兼容旧字段：starred=true / valueTier='core' -> repeat；valueTier='noise' -> noise
+  assert.equal(ReviewAuditCore.repracticeTierOf({ drillEval: { starred: true } }), 'repeat');
+  assert.equal(ReviewAuditCore.repracticeTierOf({ drillEval: { valueTier: 'core' } }), 'repeat');
+  assert.equal(ReviewAuditCore.repracticeTierOf({ drillEval: { valueTier: 'noise' } }), 'noise');
+  assert.equal(ReviewAuditCore.repracticeTierOf({ drillEval: { repracticeTier: 'ref' } }), 'ref');
+  assert.equal(ReviewAuditCore.isSessionStarred({ drillEval: { repracticeTier: 'repeat' } }), true);
+  assert.equal(ReviewAuditCore.isSessionStarred({ drillEval: { repracticeTier: 'ref' } }), false);
+
+  // 构造围绕关键支撑/阻力位多次来回测试并给出连续机会的 120 根 K 线
+  const clusterBars = [];
+  for (let i = 0; i < 120; i++) {
+    const phase = i % 20;
+    const base = phase < 5 ? 100.1 : (phase < 10 ? 104.5 : (phase < 15 ? 100.2 : 103.8));
+    clusterBars.push({
+      time: 1700000000 + i * 3600,
+      open: base,
+      high: base + 0.9,
+      low: phase < 5 || (phase >= 10 && phase < 15) ? 99.9 : base - 0.6,
+      close: base + (phase % 2 === 0 ? 0.3 : -0.2),
+    });
+  }
+  const st = ReviewAuditCore.analyzeDrillWindow(clusterBars);
+  assert.ok(st.keyLevelCluster || st.suggestedTags.includes('key_level_cluster') || st.suggestedTags.includes('key_level'), 'oscillating near key level should detect key-level cluster or contention');
+  assert.ok(['easy', 'medium', 'hard'].includes(st.suggestedDifficulty));
+  assert.ok(Array.isArray(st.suggestedFocusTags));
+
+  // listRepracticeCandidates 支持 tier='repeat'、'ALL' 哨兵值与 drill: 前缀归一化
+  const sRepeat = {
+    id: 901, ts: 1700000000000, startTs: 1700000000, cond: '完成', mode: 'crypto_intraday', sym: 'BTC', tf: '1H', pnl: -120,
+    drillEval: { repracticeTier: 'repeat', difficulty: 'hard', structTags: ['drill:key_level_cluster'], focusTags: ['drill:focus_select'] },
+  };
+  const sRef = {
+    id: 902, ts: 1700010000000, startTs: 1700010000, cond: '完成', mode: 'crypto_intraday', sym: 'BTC', tf: '1H', pnl: 260,
+    drillEval: { repracticeTier: 'ref', difficulty: 'easy', structTags: ['smooth_trend'], focusTags: ['focus_hold'] },
+  };
+  const sNoise = {
+    id: 903, ts: 1700020000000, startTs: 1700020000, cond: '完成', mode: 'crypto_intraday', sym: 'BTC', tf: '1H', pnl: -10,
+    drillEval: { repracticeTier: 'noise', difficulty: 'medium', structTags: ['weekend_grind'], focusTags: ['focus_sit'] },
+  };
+
+  const allRep = ReviewAuditCore.listRepracticeCandidates([sRepeat, sRef, sNoise], {
+    tier: 'repeat', mode: 'crypto', sym: 'BTC', tf: '1H', structTag: 'ALL', focusTag: 'ALL', difficulty: 'ALL',
+  });
+  assert.equal(allRep.length, 1);
+  assert.equal(allRep[0].session.id, 901);
+
+  const byFocus = ReviewAuditCore.listRepracticeCandidates([sRepeat, sRef, sNoise], {
+    tier: 'repeat', mode: 'crypto', structTag: 'key_level_cluster', focusTag: 'focus_select', difficulty: 'hard',
+  });
+  assert.equal(byFocus.length, 1);
+  assert.equal(byFocus[0].session.id, 901);
+
+  const missFocus = ReviewAuditCore.listRepracticeCandidates([sRepeat, sRef, sNoise], {
+    tier: 'repeat', mode: 'crypto', focusTag: 'focus_hold',
+  });
+  assert.equal(missFocus.length, 0);
+
+  // PracticeSyncCore 保留 repracticeTier / difficulty / focusTags
+  const localS = { id: 910, ts: 1700000000000, savedAt: 1700000050000, sym: 'BTC', tf: '1H', cond: '完成', pnl: 100, trades: [] };
+  const remoteS = {
+    ...localS,
+    drillEval: { repracticeTier: 'repeat', difficulty: 'hard', structTags: ['key_level_cluster'], focusTags: ['focus_select'], note: '围绕前高连续三次机会' },
+  };
+  const merged = PracticeSyncCore.merge(
+    { sessions: [localS], tombstones: {}, deletedJournal: {} },
+    { sessions: [remoteS], tombstones: {}, deletedJournal: {} },
+  );
+  assert.equal(merged.toWriteLocal.length, 1);
+  assert.equal(merged.toWriteLocal[0].drillEval?.repracticeTier, 'repeat');
+  assert.equal(merged.toWriteLocal[0].drillEval?.difficulty, 'hard');
+  assert.deepEqual(merged.toWriteLocal[0].drillEval?.focusTags, ['focus_select']);
+});
+
 
 

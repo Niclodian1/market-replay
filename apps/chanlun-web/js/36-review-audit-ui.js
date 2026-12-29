@@ -159,29 +159,50 @@
   function renderValueBadgeHtml(sessionOrTier, opts = {}) {
     const c = Core();
     if (!c) return '';
+    const compact = !!opts.compact;
     if (typeof sessionOrTier === 'string') {
+      const repInfo = c.repracticeTierInfo?.(sessionOrTier);
+      if (repInfo) {
+        const lbl = compact ? `${repInfo.icon}${repInfo.short}` : `${repInfo.icon} ${repInfo.label}`;
+        return `<span class="ra-val-badge tone-${esc(repInfo.tone)}${compact ? ' is-compact' : ''}" title="${esc(repInfo.desc)}">${esc(lbl)}</span>`;
+      }
       const info = c.valueTierInfo(sessionOrTier);
       if (!info) return '';
-      const compact = !!opts.compact;
       const lbl = compact ? `${info.icon}${info.short}` : `${info.icon} ${info.label}`;
       return `<span class="ra-val-badge tone-${esc(info.tone)}${compact ? ' is-compact' : ''}">${esc(lbl)}</span>`;
     }
-    if (!c.isSessionStarred?.(sessionOrTier)) return '';
-    const compact = !!opts.compact;
-    return `<span class="ra-val-badge tone-blue${compact ? ' is-compact' : ''}" title="已收藏经典行情，可在历史战绩中筛选二刷">${compact ? '⭐收藏' : '⭐ 收藏行情'}</span>`;
+    const repId = c.repracticeTierOf ? c.repracticeTierOf(sessionOrTier) : (c.isSessionStarred?.(sessionOrTier) ? 'repeat' : '');
+    const repInfo = repId ? c.repracticeTierInfo?.(repId) : null;
+    if (!repInfo) return '';
+    const lbl = compact ? `${repInfo.icon}${repInfo.short}` : `${repInfo.icon} ${repInfo.label}`;
+    return `<span class="ra-val-badge tone-${esc(repInfo.tone)}${compact ? ' is-compact' : ''}" title="${esc(repInfo.desc)}">${esc(lbl)}</span>`;
   }
 
   function renderDrillTagsHtml(session, opts = {}) {
     const ev = session?.drillEval;
     if (!ev) return '';
+    const c = Core();
     const max = opts.max ?? 4;
+    const includeFocus = opts.includeFocus !== false;
+    const includeDiff = opts.includeDifficulty !== false;
+    const pills = [];
+    if (includeDiff && ev.difficulty) {
+      const di = c?.difficultyInfo?.(ev.difficulty);
+      if (di) {
+        pills.push(`<span class="ra-dtag is-diff tone-${esc(di.tone)}" title="难度：${esc(di.label)} · ${esc(di.desc)}">${esc(di.icon)} ${esc(di.short)}</span>`);
+      }
+    }
     const structs = Array.isArray(ev.structTags) ? ev.structTags : [];
-    const focuses = opts.includeFocus && Array.isArray(ev.focusTags) ? ev.focusTags : [];
+    const focuses = includeFocus && Array.isArray(ev.focusTags) ? ev.focusTags : [];
     const all = [...structs, ...focuses];
-    if (!all.length) return '';
-    const shown = all.slice(0, max);
-    const extra = all.length - shown.length;
-    return `<span class="ra-dtag-row">${shown.map(k => `<span class="ra-dtag tone-${esc(resolveDrillTagTone(k))}">${esc(resolveDrillTagLabel(k))}</span>`).join('')}${extra > 0 ? `<span class="ra-dtag is-more">+${extra}</span>` : ''}</span>`;
+    const slotsLeft = Math.max(0, max - pills.length);
+    const shown = all.slice(0, slotsLeft);
+    const extra = Math.max(0, all.length - shown.length);
+    for (const k of shown) {
+      pills.push(`<span class="ra-dtag tone-${esc(resolveDrillTagTone(k))}">${esc(resolveDrillTagLabel(k))}</span>`);
+    }
+    if (!pills.length) return '';
+    return `<span class="ra-dtag-row">${pills.join('')}${extra > 0 ? `<span class="ra-dtag is-more">+${extra}</span>` : ''}</span>`;
   }
 
   function renderAuditProgressBadgeHtml(session) {
@@ -221,8 +242,9 @@
     const c = Core();
     if (!c) return '';
     const stats = c.aggregateAuditStats(sessions, opts);
-    const starredCnt = (sessions || []).filter(s => c.isSessionStarred?.(s)).length;
-    if (stats.auditedPositions === 0 && stats.missedSpotCount === 0 && stats.goodSkipCount === 0 && starredCnt === 0) {
+    const repeatCnt = stats.repracticeCounts?.repeat || 0;
+    const refCnt = stats.repracticeCounts?.ref || 0;
+    if (stats.auditedPositions === 0 && stats.missedSpotCount === 0 && stats.goodSkipCount === 0 && repeatCnt === 0 && refCnt === 0) {
       return '';
     }
     const title = opts.title || '决策一致性与失误画像';
@@ -257,15 +279,16 @@
           </div>` : ''}
         ${reasonsHtml}
         ${weakHtml}
-        ${starredCnt ? `
+        ${(repeatCnt || refCnt) ? `
           <div class="ra-prof-pool">
-            <span>客观行情收藏：</span>
-            <span class="ra-val-badge tone-blue is-compact">⭐ 收藏行情 ${starredCnt} 局</span>
+            <span>整局题库：</span>
+            ${repeatCnt ? `<span class="ra-val-badge tone-blue is-compact">🔁 值得反复练 ${repeatCnt} 局</span>` : ''}
+            ${refCnt ? `<span class="ra-val-badge tone-teal is-compact">📌 典型参考 ${refCnt} 局</span>` : ''}
           </div>` : ''}
       </div>`;
   }
 
-  // ==================== 2. Track 1：200 根客观行情定性条（趋势方向 + 结构特征 + 中性收藏） ====================
+  // ==================== 2. Track 1：200 根练习题 4 维定性条（二刷价值 + 趋势演变 + 结构形态 + 训练焦点与难度） ====================
 
   function mountDrillEvalBar(hostEl, sessionRow, opts = {}) {
     const c = Core();
@@ -273,6 +296,7 @@
     if (!c || !pg || !hostEl) return null;
 
     const sid = opts.sessionId ?? sessionRow?.id ?? null;
+    const initRepTier = c.repracticeTierOf ? c.repracticeTierOf(sessionRow) : (sessionRow?.drillEval?.starred ? 'repeat' : '');
     const state = {
       hostEl,
       sid,
@@ -280,8 +304,10 @@
       opts,
       curRegime: pg.normalizeRegimeTag(sessionRow?.regimeTag),
       evalData: {
-        starred: c.isSessionStarred ? c.isSessionStarred(sessionRow) : !!(sessionRow?.drillEval?.starred || sessionRow?.drillEval?.valueTier === 'core'),
-        valueTier: c.normalizeValueTier(sessionRow?.drillEval?.valueTier) || '',
+        repracticeTier: initRepTier,
+        starred: initRepTier === 'repeat',
+        valueTier: c.normalizeValueTier(sessionRow?.drillEval?.valueTier) || (initRepTier === 'repeat' ? 'core' : (initRepTier === 'noise' ? 'noise' : (initRepTier === 'ref' ? 'normal' : ''))),
+        difficulty: c.normalizeDifficulty ? c.normalizeDifficulty(sessionRow?.drillEval?.difficulty) : '',
         structTags: Array.isArray(sessionRow?.drillEval?.structTags) ? [...sessionRow.drillEval.structTags] : [],
         focusTags: Array.isArray(sessionRow?.drillEval?.focusTags) ? [...sessionRow.drillEval.focusTags] : [],
         note: String(sessionRow?.drillEval?.note || ''),
@@ -311,9 +337,12 @@
       if (live) {
         if (!state.curRegime && live.regimeTag) state.curRegime = pg.normalizeRegimeTag(live.regimeTag);
         if (live.drillEval) {
+          const liveRep = c.repracticeTierOf ? c.repracticeTierOf(live) : state.evalData.repracticeTier;
           state.evalData = {
-            starred: c.isSessionStarred ? c.isSessionStarred(live) : !!(live.drillEval.starred || live.drillEval.valueTier === 'core'),
+            repracticeTier: liveRep,
+            starred: liveRep === 'repeat',
             valueTier: c.normalizeValueTier(live.drillEval.valueTier) || state.evalData.valueTier,
+            difficulty: c.normalizeDifficulty ? (c.normalizeDifficulty(live.drillEval.difficulty) || state.evalData.difficulty) : state.evalData.difficulty,
             structTags: Array.isArray(live.drillEval.structTags) ? [...live.drillEval.structTags] : state.evalData.structTags,
             focusTags: Array.isArray(live.drillEval.focusTags) ? [...live.drillEval.focusTags] : state.evalData.focusTags,
             note: live.drillEval.note ?? state.evalData.note,
@@ -330,9 +359,13 @@
     ];
 
     async function saveAll(toastMsg = '') {
+      const rep = c.normalizeRepracticeTier ? c.normalizeRepracticeTier(state.evalData.repracticeTier) : (state.evalData.repracticeTier || '');
+      const mappedValTier = rep === 'repeat' ? 'core' : (rep === 'noise' ? 'noise' : (rep === 'ref' ? 'normal' : ''));
       const payload = {
-        starred: !!state.evalData.starred,
-        valueTier: state.evalData.valueTier || '',
+        repracticeTier: rep,
+        starred: rep === 'repeat',
+        valueTier: mappedValTier,
+        difficulty: c.normalizeDifficulty ? c.normalizeDifficulty(state.evalData.difficulty) : (state.evalData.difficulty || ''),
         structTags: [...state.evalData.structTags],
         focusTags: [...state.evalData.focusTags],
         note: String(state.evalData.note || '').trim(),
@@ -365,18 +398,23 @@
       const cat = getDrillCatalogSafe();
       const auto = state.evalData.autoStats;
       const sugStructSet = new Set(auto?.suggestedStructTags || []);
+      const sugFocusSet = new Set(auto?.suggestedFocusTags || []);
+      const sugRepTier = auto?.suggestedRepracticeTier || '';
+      const sugDiff = auto?.suggestedDifficulty || '';
       const regInfo = pg.regimeInfo(state.curRegime);
       const ico = name => (MS()?.ico ? MS().ico(name) : '');
 
       const autoTip = auto
-        ? `客观 200 根行情指纹：\n• 区间振幅 ${auto.rangePct}% · 净涨跌 ${auto.netPct >= 0 ? '+' : ''}${auto.netPct}%\n• 趋势效率 ${Math.round(auto.efficiency * 100)}% · 最大单向波段 ${auto.maxSwingPct}%\n• 假突破/扫损 ${auto.fakeouts} 次 · 脉冲棒 ${auto.spikeBars} 根 · 周末占 ${auto.weekendPct}%`
+        ? `客观 200 根行情指纹：\n• 区间振幅 ${auto.rangePct}% · 净涨跌 ${auto.netPct >= 0 ? '+' : ''}${auto.netPct}%\n• 趋势效率 ${Math.round(auto.efficiency * 100)}% · 最大单向波段 ${auto.maxSwingPct}%\n• 假突破/扫损 ${auto.fakeouts} 次 · 脉冲棒 ${auto.spikeBars} 根 · 周末占 ${auto.weekendPct}%${auto.keyLevelCluster ? '\n• 检测到围绕关键位连续测试给机会' : ''}`
         : '';
 
       const autoPillHtml = auto
-        ? `<span class="ra-auto-fp tnum" title="${esc(autoTip)}">振幅 ${auto.rangePct.toFixed(1)}% · 效率 ${Math.round(auto.efficiency * 100)}%${auto.fakeouts ? ` · ${auto.fakeouts}假破` : ''}</span>`
+        ? `<span class="ra-auto-fp tnum" title="${esc(autoTip)}">振幅 ${auto.rangePct.toFixed(1)}% · 效率 ${Math.round(auto.efficiency * 100)}%${auto.keyLevelCluster ? ' · 关键位密集' : (auto.fakeouts ? ` · ${auto.fakeouts}假破` : '')}</span>`
         : '';
 
-      const tagCnt = state.evalData.structTags.length;
+      const repTiers = c.REPRACTICE_TIERS || [];
+      const diffDefs = c.DRILL_DIFFICULTIES || [];
+      const descCnt = state.evalData.structTags.length + state.evalData.focusTags.length + (state.evalData.difficulty ? 1 : 0);
 
       hostEl.innerHTML = `
         <div class="ra-eval-wrap${regInfo ? ' is-complete' : ''}">
@@ -393,13 +431,20 @@
           </div>
 
           <div class="ra-eval-row1">
-            <button type="button" class="ra-val-btn tone-blue${state.evalData.starred ? ' is-active' : ''}" data-ra-act="toggle-star" title="收藏这段经典行情，方便在历史战绩中筛选二刷" aria-pressed="${!!state.evalData.starred}">${state.evalData.starred ? '★ 已收藏' : '☆ 收藏'}</button>
+            <div class="ra-eval-val" role="group" aria-label="二刷价值分级">
+              <span class="ra-sec-k">二刷</span>
+              ${repTiers.map(t => {
+                const active = state.evalData.repracticeTier === t.id;
+                const sug = !state.evalData.repracticeTier && sugRepTier === t.id;
+                return `<button type="button" class="ra-val-btn tone-${esc(t.tone)}${active ? ' is-active' : ''}${sug ? ' is-sug' : ''}" data-ra-reptier="${esc(t.id)}" title="${esc(t.desc)}${sug ? '（系统推荐）' : ''}" aria-pressed="${active}">${esc(t.icon)} ${esc(t.label)}</button>`;
+              }).join('')}
+            </div>
             ${autoPillHtml}
             <div class="ra-eval-tools">
-              <button type="button" class="ra-toggle-det${state.detailOpen ? ' is-open' : ''}" data-ra-act="toggle-det" aria-expanded="${state.detailOpen}">
-                ${ico('layers')} 结构${tagCnt ? ` (${tagCnt})` : ''} ${state.detailOpen ? '▴' : '▾'}
+              <button type="button" class="ra-toggle-det${state.detailOpen ? ' is-open' : ''}" data-ra-act="toggle-det" aria-expanded="${state.detailOpen}" title="展开或收起行情结构、训练焦点、难度与看点">
+                ${ico('layers')} 题目描述${descCnt ? ` (${descCnt})` : ''} ${state.detailOpen ? '▴' : '▾'}
               </button>
-              <button type="button" class="ra-manage-btn" data-ra-act="manage-drill-tags" title="管理行情结构标签">${ico('tag')} 管理</button>
+              <button type="button" class="ra-manage-btn" data-ra-act="manage-drill-tags" title="管理 200 根练习题的结构与焦点标签">${ico('tag')} 管理</button>
             </div>
           </div>
 
@@ -417,9 +462,30 @@
                   ${!cat.struct.length ? '<span class="ra-empty-hint">暂无标签，点「管理」新增</span>' : ''}
                 </div>
               </div>
+              <div class="ra-tag-line">
+                <span class="ra-sec-k">焦点</span>
+                <div class="ra-chip-pool">
+                  ${(cat.focus || []).map(it => {
+                    const key = it.key || it.id;
+                    const on = state.evalData.focusTags.includes(key) || state.evalData.focusTags.includes(it.label);
+                    const sug = !on && sugFocusSet.has(key);
+                    return `<button type="button" class="ra-chip tone-${esc(it.tone)}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-focus="${esc(key)}" title="${esc(it.desc || it.label)}${sug ? '（系统推荐焦点）' : ''}" aria-pressed="${on}">${esc(it.label)}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+              <div class="ra-tag-line">
+                <span class="ra-sec-k">难度</span>
+                <div class="ra-chip-pool">
+                  ${diffDefs.map(d => {
+                    const on = state.evalData.difficulty === d.id;
+                    const sug = !state.evalData.difficulty && sugDiff === d.id;
+                    return `<button type="button" class="ra-chip tone-${esc(d.tone)}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-diff="${esc(d.id)}" title="${esc(d.desc)}${sug ? '（系统预估）' : ''}" aria-pressed="${on}">${esc(d.icon)} ${esc(d.label)}</button>`;
+                  }).join('')}
+                </div>
+              </div>
               <div class="ra-note-line">
                 <span class="ra-sec-k">看点</span>
-                <input type="text" class="ra-note-inp" maxlength="200" value="${esc(state.evalData.note)}" placeholder="行情看点（可选，二刷揭示时对照）">
+                <input type="text" class="ra-note-inp" maxlength="200" value="${esc(state.evalData.note)}" placeholder="这道题的核心看点或二刷要验证的方案（可选，二刷揭示时对照）">
               </div>
             </div>` : ''}
         </div>`;
@@ -435,6 +501,17 @@
         await saveAll(state.curRegime ? `✓ ${state.curRegime}` : '已取消趋势');
         return;
       }
+      const repBtn = e.target.closest('[data-ra-reptier]');
+      if (repBtn) {
+        const picked = repBtn.dataset.raReptier || '';
+        const next = state.evalData.repracticeTier === picked ? '' : picked;
+        state.evalData.repracticeTier = next;
+        state.evalData.starred = next === 'repeat';
+        const info = next ? c.repracticeTierInfo?.(next) : null;
+        render();
+        await saveAll(info ? `${info.icon} 已标为「${info.label}」` : '已取消二刷分级');
+        return;
+      }
       const stBtn = e.target.closest('[data-ra-struct]');
       if (stBtn) {
         const key = stBtn.dataset.raStruct;
@@ -445,14 +522,28 @@
         await saveAll();
         return;
       }
+      const fcBtn = e.target.closest('[data-ra-focus]');
+      if (fcBtn) {
+        const key = fcBtn.dataset.raFocus;
+        const i = state.evalData.focusTags.indexOf(key);
+        if (i >= 0) state.evalData.focusTags.splice(i, 1);
+        else state.evalData.focusTags.push(key);
+        render();
+        await saveAll();
+        return;
+      }
+      const dfBtn = e.target.closest('[data-ra-diff]');
+      if (dfBtn) {
+        const key = dfBtn.dataset.raDiff || '';
+        state.evalData.difficulty = state.evalData.difficulty === key ? '' : key;
+        render();
+        await saveAll();
+        return;
+      }
       const actBtn = e.target.closest('[data-ra-act]');
       if (actBtn) {
         const act = actBtn.dataset.raAct;
-        if (act === 'toggle-star') {
-          state.evalData.starred = !state.evalData.starred;
-          render();
-          await saveAll(state.evalData.starred ? '★ 已收藏行情' : '已取消收藏');
-        } else if (act === 'toggle-det') {
+        if (act === 'toggle-det') {
           state.detailOpen = !state.detailOpen;
           render();
         } else if (act === 'manage-drill-tags') {
@@ -892,11 +983,32 @@
     return all.find(x => x.id === token || x.label === token) || { id: token, icon: '🏷', label: String(token || '').replace(/^scene:/, ''), tone: 'blue' };
   }
 
-  function renderDecisionTagPickerHtml(priority, sceneTags, scopePrefix) {
+  function renderDecisionTagPickerHtml(priority, sceneTags, scopePrefix, opts = {}) {
     const pri = (priority === 'core' || priority === 'mistake') ? priority : '';
     const picked = new Set(Array.isArray(sceneTags) ? sceneTags : []);
+    const mode = opts.mode || (scopePrefix === 'spot' ? 'spot' : 'trade');
+    const spotKind = opts.spotKind || 'missed';
     const cat = getDecisionSceneCatalogSafe();
     const allScenes = (cat.groups || []).flatMap(g => g.items || []);
+    const coreTradeIds = Core()?.TRADE_CLASS_IDS || new Set([
+      'scene:std_smooth', 'scene:std_washout', 'scene:std_failed',
+      'scene:exec_flaw', 'scene:nonstd_loss', 'scene:nonstd_lucky',
+    ]);
+    let visibleScenes = [];
+    if (mode === 'trade') {
+      // 已成交单据的主归类已合并进上方「6 选 1 统一归类卡片」，这里仅在用户自建额外场景标签时展示「补充场景」
+      visibleScenes = allScenes.filter(sc => !coreTradeIds.has(sc.id) && sc.id !== 'scene:missed_std');
+    } else if (mode === 'spot') {
+      // 补标漏单/忍手：过滤掉已成交单据专属标签，避免无关干扰
+      visibleScenes = allScenes.filter(sc => {
+        if (coreTradeIds.has(sc.id)) return false;
+        if (sc.id === 'scene:missed_std') return spotKind !== 'good_skip';
+        return true;
+      });
+    } else {
+      visibleScenes = allScenes;
+    }
+    const sceneRowTitle = mode === 'trade' ? '补充场景<small>自定义</small>' : '漏单场景<small>可叠选</small>';
     return `
       <div class="ra-qb-tags-box">
         <div class="ra-qb-row">
@@ -906,15 +1018,16 @@
             <button type="button" class="ra-chip tone-rose${pri === 'mistake' ? ' is-on' : ''}" data-ra-${scopePrefix}-pri="mistake" title="手动标为错题警示（再次点击取消）">⚑ 错题警示</button>
           </div>
         </div>
-        <div class="ra-qb-row">
-          <span class="ra-rr-k">决策场景<small>可叠选</small></span>
-          <div class="ra-chip-pool">
-            ${allScenes.map(sc => {
-              const on = picked.has(sc.id) || picked.has(sc.label);
-              return `<button type="button" class="ra-chip tone-${esc(sc.tone || 'blue')}${on ? ' is-on' : ''}" data-ra-${scopePrefix}-scene="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)}</button>`;
-            }).join('')}
-          </div>
-        </div>
+        ${visibleScenes.length ? `
+          <div class="ra-qb-row">
+            <span class="ra-rr-k">${sceneRowTitle}</span>
+            <div class="ra-chip-pool">
+              ${visibleScenes.map(sc => {
+                const on = picked.has(sc.id) || picked.has(sc.label);
+                return `<button type="button" class="ra-chip tone-${esc(sc.tone || 'blue')}${on ? ' is-on' : ''}" data-ra-${scopePrefix}-scene="${esc(sc.id)}" title="${esc(sc.desc || sc.label)}">${esc(sc.icon || '🏷')} ${esc(sc.label)}</button>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
       </div>`;
   }
 
@@ -935,7 +1048,7 @@
             <span class="ra-mt-num">1</span><span>类型</span><em class="ra-mt-cnt">${isMiss ? '漏' : '忍'}</em>
           </button>
           <button type="button" role="tab" aria-selected="${tab === 1}" class="ra-mob-tab${tab === 1 ? ' is-active' : ''}${sceneCnt > 0 ? ' has-val' : ''}" data-ra-spottab="1">
-            <span class="ra-mt-num">2</span><span>场景</span>${sceneCnt > 0 ? `<em class="ra-mt-cnt tnum">${sceneCnt}</em>` : ''}
+            <span class="ra-mt-num">2</span><span>分级</span>${sceneCnt > 0 ? `<em class="ra-mt-cnt tnum">${sceneCnt}</em>` : ''}
           </button>
           <button type="button" role="tab" aria-selected="${tab === 2}" class="ra-mob-tab${tab === 2 ? ' is-active' : ''}${hasNote ? ' has-val' : ''}" data-ra-spottab="2">
             <span class="ra-mt-num">3</span><span>备注</span>${hasNote ? '<em class="ra-mt-cnt">✓</em>' : ''}
@@ -946,7 +1059,7 @@
             ${tab === 0
               ? `<button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-cancel">取消</button>`
               : `<button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-prev">← 上一页</button>`}
-            <button type="button" class="ra-foot-btn is-next ra-mob-pri-btn" data-ra-dock="spot-next">${tab === 0 ? '下一页 · 场景 →' : '下一页 · 备注 →'}</button>
+            <button type="button" class="ra-foot-btn is-next ra-mob-pri-btn" data-ra-dock="spot-next">${tab === 0 ? '下一页 · 分级 →' : '下一页 · 备注 →'}</button>
           </div>`
         : `<div class="ra-sc-acts is-mob-foot">
             <button type="button" class="ra-mini-btn ra-mob-sec-btn" data-ra-dock="spot-prev">← 上一页</button>
@@ -981,7 +1094,7 @@
             </div>
           </div>
           <div class="ra-mob-pane" data-ra-spotpane="1"${tab === 1 ? '' : ' hidden'}>
-            ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot')}
+            ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot', { mode: 'spot', spotKind: d.kind })}
           </div>
           <div class="ra-mob-pane" data-ra-spotpane="2"${tab === 2 ? '' : ' hidden'}>
             <span class="ra-rr-k">复盘备注（可选）</span>
@@ -1007,7 +1120,7 @@
             <button type="button" class="${d.side === '空' ? 'active' : ''}" data-ra-dock="spot-side" data-val="空">看空</button>
           </div>
         </div>
-        ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot')}
+        ${renderDecisionTagPickerHtml(d.qbPriority || '', d.sceneTags || [], 'spot', { mode: 'spot', spotKind: d.kind })}
         <input type="text" class="ra-inp ra-spot-note" maxlength="160" value="${esc(d.note)}" placeholder="${isMiss ? '为什么当时没敢下手？（例：二买缩量回踩犹豫了）' : '为什么成功忍住了？（例：前高长上影假突破，等待未追）'}">
         <div class="ra-sc-acts">
           <button type="button" class="ra-mini-btn" data-ra-dock="spot-cancel">取消</button>
@@ -1248,7 +1361,7 @@
     let mainBodyHtml = '';
     let mobSumTabsHtml = '';
     const isMobSummary = isMob && step.kind === 'summary' && !ST.spotDraft;
-    const sumTab = isMobSummary ? Math.max(0, Math.min(2, Number(ST.mobSumTab) || 0)) : 0;
+    const sumTab = isMobSummary ? Math.max(0, Math.min(1, Number(ST.mobSumTab) || 0)) : 0;
 
     if (ST.spotDraft) {
       mainBodyHtml = renderSpotFormHtml();
@@ -1343,21 +1456,22 @@
           <input type="text" class="ra-inp ra-step-note" maxlength="160" value="${esc(rec.note || '')}" placeholder="随记（可选）">
         </div>`;
     } else {
-      // 全貌体检与定性阶段
-      const activeQ = audit.quadrant || '';
-      const recQ = diag.recommendedQuadrant;
+      // 全貌体检与定性阶段：统一 6 选 1 机会归类（一次点击同时写入四象限 + 决策场景）
+      const activeClassId = typeof c.resolveTradeClassId === 'function' ? c.resolveTradeClassId(audit, tl) : '';
+      const recClassId = diag.recommendedClassId || '';
       const entryTags = tl.entryTags || [];
       const exitTags = tl.exitTags || [];
-      const quadHtml = `
+      const classDefs = Array.isArray(c.TRADE_CLASS_DEFS) ? c.TRADE_CLASS_DEFS : [];
+      const classGridHtml = `
         <div class="ra-quad-row">
-          <span class="ra-rr-k">四象限</span>
-          <div class="ra-quad-grid">
-            ${c.QUADRANT_DEFS.map(q => {
-              const on = activeQ === q.id;
-              const sug = !activeQ && recQ === q.id;
-              return `<button type="button" class="ra-q-btn tone-${q.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-quad="${q.id}" title="${q.sub}${sug ? '（系统推荐）' : ''}">
-                <div class="ra-q-head"><b>${q.icon} ${q.label}</b>${on ? '<span class="ra-v-picked">✓</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
-                <span class="ra-q-sub">${q.sub}</span>
+          <span class="ra-rr-k">机会归类（选 1 项 · 自动同步题库场景）</span>
+          <div class="ra-quad-grid is-3col">
+            ${classDefs.map(tc => {
+              const on = activeClassId === tc.id;
+              const sug = !activeClassId && recClassId === tc.id;
+              return `<button type="button" class="ra-q-btn tone-${tc.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-tclass="${tc.id}" title="${esc(tc.desc)}${sug ? '（系统推荐）' : ''}">
+                <div class="ra-q-head"><b>${tc.icon} ${esc(tc.label)}</b>${on ? '<span class="ra-v-picked">✓</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
+                <span class="ra-q-sub">${esc(tc.desc)}</span>
               </button>`;
             }).join('')}
           </div>
@@ -1377,7 +1491,8 @@
             ? diag.badges.map(b => `<span class="ra-df-pill st-${b.status}"><em>${esc(b.stage)}</em> ${esc(b.text)}</span>`).join('<span class="ra-df-arr">→</span>')
             : '<span class="ra-df-empty">尚未逐点打分（点上方「1买点」进入盲视重审）</span>'}
         </div>`;
-      const qbPickerHtml = renderDecisionTagPickerHtml(audit.qbPriority || '', audit.sceneTags || [], 'qb');
+      // mode:'trade' 仅渲染人工「题库分级（必刷精选/错题警示）」及用户额外自定义场景，彻底消除与上方 6 选 1 卡片的重复归类
+      const qbPickerHtml = renderDecisionTagPickerHtml(audit.qbPriority || '', audit.sceneTags || [], 'qb', { mode: 'trade' });
       const tagsInlineHtml = `
         <div class="ra-tags-inline">
           <div class="ra-ti-list">
@@ -1389,36 +1504,31 @@
           <button type="button" class="ra-mini-btn" data-ra-dock="retag-trade">${ico('tag')} 修改标签</button>
         </div>`;
       const missedTpWarnHtml = diag.isWinToLossMissedTp
-        ? `<div class="ra-missedtp-warn"><b>浮盈转亏（该卖没卖）</b>：曾有浮盈却拖回亏损离场，已建议归为「错单」并生成卖点题</div>`
+        ? `<div class="ra-missedtp-warn"><b>浮盈转亏（该卖没卖）</b>：曾有浮盈却拖回亏损离场，已建议归为「错单 · 买对做差」并生成卖点题</div>`
         : '';
 
       if (isMobSummary) {
-        const qbCnt = (audit.qbPriority ? 1 : 0) + (Array.isArray(audit.sceneTags) ? audit.sceneTags.length : 0);
+        const clsCnt = (activeClassId ? 1 : 0) + (audit.qbPriority ? 1 : 0);
         const lessonCnt = (entryTags.length + exitTags.length) + (String(audit.lesson || '').trim() ? 1 : 0);
         mobSumTabsHtml = `
-          <div class="ra-mob-tabs is-pinned" role="tablist" aria-label="全貌体检步骤">
-            <button type="button" role="tab" aria-selected="${sumTab === 0}" class="ra-mob-tab${sumTab === 0 ? ' is-active' : ''}${activeQ ? ' has-val' : ''}" data-ra-sumtab="0">
-              <span class="ra-mt-num">1</span><span>定性</span>${activeQ ? '<em class="ra-mt-cnt">✓</em>' : ''}
+          <div class="ra-mob-tabs is-2col is-pinned" role="tablist" aria-label="全貌体检步骤">
+            <button type="button" role="tab" aria-selected="${sumTab === 0}" class="ra-mob-tab${sumTab === 0 ? ' is-active' : ''}${clsCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="0">
+              <span class="ra-mt-num">1</span><span>归类与题库</span>${clsCnt > 0 ? `<em class="ra-mt-cnt tnum">${clsCnt}</em>` : ''}
             </button>
-            <button type="button" role="tab" aria-selected="${sumTab === 1}" class="ra-mob-tab${sumTab === 1 ? ' is-active' : ''}${qbCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="1">
-              <span class="ra-mt-num">2</span><span>题库</span>${qbCnt > 0 ? `<em class="ra-mt-cnt tnum">${qbCnt}</em>` : ''}
-            </button>
-            <button type="button" role="tab" aria-selected="${sumTab === 2}" class="ra-mob-tab${sumTab === 2 ? ' is-active' : ''}${lessonCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="2">
-              <span class="ra-mt-num">3</span><span>教训</span>${lessonCnt > 0 ? `<em class="ra-mt-cnt tnum">${lessonCnt}</em>` : ''}
+            <button type="button" role="tab" aria-selected="${sumTab === 1}" class="ra-mob-tab${sumTab === 1 ? ' is-active' : ''}${lessonCnt > 0 ? ' has-val' : ''}" data-ra-sumtab="1">
+              <span class="ra-mt-num">2</span><span>教训与入库</span>${lessonCnt > 0 ? `<em class="ra-mt-cnt tnum">${lessonCnt}</em>` : ''}
             </button>
           </div>`;
         mainBodyHtml = `
           <div class="ra-mob-pane" data-ra-sumpane="0"${sumTab === 0 ? '' : ' hidden'}>
             ${diag.isPoison ? `<div class="ra-poison-warn"><b>高危毒药单</b>：入场不成立但侥幸盈利，警惕强化坏习惯</div>` : ''}
             ${missedTpWarnHtml}
-            ${quadHtml}
+            ${classGridHtml}
+            ${qbPickerHtml}
             ${kpiHtml}
             ${diffHtml}
           </div>
           <div class="ra-mob-pane" data-ra-sumpane="1"${sumTab === 1 ? '' : ' hidden'}>
-            ${qbPickerHtml}
-          </div>
-          <div class="ra-mob-pane" data-ra-sumpane="2"${sumTab === 2 ? '' : ' hidden'}>
             ${tagsInlineHtml}
             <div class="ra-step-note-row is-col">
               <span class="ra-rr-k">教训总结（入库即作参考答案）</span>
@@ -1431,7 +1541,7 @@
           ${missedTpWarnHtml}
           ${diffHtml}
           ${kpiHtml}
-          ${quadHtml}
+          ${classGridHtml}
           ${qbPickerHtml}
           ${tagsInlineHtml}
           <div class="ra-step-note-row">
@@ -1457,11 +1567,7 @@
       if (sumTab === 0) {
         footBtnsHtml = `
           <button type="button" class="ra-foot-btn" data-ra-dock="prev" ${ST.stepIdx === 0 && ST.posIdx === 0 ? 'disabled' : ''}>← 上一步</button>
-          <button type="button" class="ra-foot-btn is-next" data-ra-dock="sum-next">下一页 · 题库 →</button>`;
-      } else if (sumTab === 1) {
-        footBtnsHtml = `
-          <button type="button" class="ra-foot-btn" data-ra-dock="sum-prev">← 上一页</button>
-          <button type="button" class="ra-foot-btn is-next" data-ra-dock="sum-next">下一页 · 教训 →</button>`;
+          <button type="button" class="ra-foot-btn is-next" data-ra-dock="sum-next">下一页 · 教训与入库 →</button>`;
       } else {
         footBtnsHtml = `
           <button type="button" class="ra-foot-btn" data-ra-dock="sum-prev">← 上一页</button>
@@ -1527,9 +1633,13 @@
     if (!tl || !audit) return;
     if (audit.importedToQBank) audit._qbankDirty = true;
     audit.updatedAt = Date.now();
-    if (!audit._quadManual && (opts.forceAutoQuad || audit.completed || !audit.quadrant)) {
+    if (!audit._quadManual && !audit._classManual && (opts.forceAutoQuad || audit.completed || !audit.quadrant)) {
       const diag = Core()?.diagnoseAudit?.(tl, audit);
-      if (diag?.recommendedQuadrant) audit.quadrant = diag.recommendedQuadrant;
+      if (diag?.recommendedClassId && typeof Core()?.applyTradeClassToAudit === 'function') {
+        Core().applyTradeClassToAudit(audit, diag.recommendedClassId, { manual: false });
+      } else if (diag?.recommendedQuadrant) {
+        audit.quadrant = diag.recommendedQuadrant;
+      }
     }
   }
 
@@ -1547,9 +1657,13 @@
         if (tl.steps[ST.stepIdx]?.kind === 'summary') {
           const audit = ensureAuditFor(tl.posKey);
           audit.completed = true;
-          if (!audit.quadrant || !audit._quadManual) {
+          if ((!audit.quadrant && !Core()?.resolveTradeClassId?.(audit, tl)) || (!audit._quadManual && !audit._classManual)) {
             const diag = Core().diagnoseAudit(tl, audit);
-            if (diag.recommendedQuadrant) audit.quadrant = diag.recommendedQuadrant;
+            if (diag.recommendedClassId && typeof Core().applyTradeClassToAudit === 'function') {
+              Core().applyTradeClassToAudit(audit, diag.recommendedClassId, { manual: false });
+            } else if (diag.recommendedQuadrant) {
+              audit.quadrant = diag.recommendedQuadrant;
+            }
           }
           schedulePersistAudit();
         }
@@ -1823,7 +1937,7 @@
     const sumTabBtn = e.target.closest('[data-ra-sumtab]');
     if (sumTabBtn) {
       const idx = Number(sumTabBtn.dataset.raSumtab);
-      if (Number.isInteger(idx) && idx >= 0 && idx <= 2) {
+      if (Number.isInteger(idx) && idx >= 0 && idx <= 1) {
         ST.mobSumTab = idx;
         renderDock();
         ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
@@ -1933,6 +2047,25 @@
       return;
     }
 
+    const tcBtn = e.target.closest('[data-ra-tclass]');
+    if (tcBtn) {
+      const tl = curTimeline();
+      if (!tl) return;
+      const audit = ensureAuditFor(tl.posKey);
+      const picked = tcBtn.dataset.raTclass || '';
+      const curCls = typeof Core()?.resolveTradeClassId === 'function' ? Core().resolveTradeClassId(audit, tl) : '';
+      const nextCls = curCls === picked ? '' : picked;
+      if (typeof Core()?.applyTradeClassToAudit === 'function') {
+        Core().applyTradeClassToAudit(audit, nextCls, { manual: true });
+      }
+      audit.completed = true;
+      if (audit.importedToQBank) audit._qbankDirty = true;
+      audit.updatedAt = Date.now();
+      schedulePersistAudit();
+      renderDock();
+      return;
+    }
+
     const qBtn = e.target.closest('[data-ra-quad]');
     if (qBtn) {
       const tl = curTimeline();
@@ -2014,7 +2147,7 @@
       renderDock();
       ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
     } else if (act === 'sum-next') {
-      ST.mobSumTab = Math.min(2, (Number(ST.mobSumTab) || 0) + 1);
+      ST.mobSumTab = Math.min(1, (Number(ST.mobSumTab) || 0) + 1);
       renderDock();
       ST.rootEl?.querySelector('.ra-dock-body')?.scrollTo?.(0, 0);
     } else if (act === 'spot-prev') {

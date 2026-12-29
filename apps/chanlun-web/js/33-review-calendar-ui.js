@@ -585,7 +585,7 @@
         ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(it.raw)
         : '';
       const drillTagsHtml = (it.raw && it.mode !== 'manual' && root.ReviewAuditUI?.renderDrillTagsHtml)
-        ? root.ReviewAuditUI.renderDrillTagsHtml(it.raw, { max: 3 })
+        ? root.ReviewAuditUI.renderDrillTagsHtml(it.raw, { max: 5, includeFocus: true, includeDifficulty: true })
         : '';
       const evalNoteHtml = it.raw?.drillEval?.note
         ? `<div class="rc-s-note">📝 ${esc(it.raw.drillEval.note)}</div>`

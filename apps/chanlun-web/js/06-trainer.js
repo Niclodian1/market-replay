@@ -1854,7 +1854,15 @@ function renderTrainerSessions(){
   if (trHistCondFilter === 'done') arr = arr.filter(s => s.cond === '完成' || s.cond === '爆仓');
   else if (trHistCondFilter === 'interrupted') arr = arr.filter(s => s.cond === '中断');
   else if (trHistCondFilter === 'abandoned') arr = arr.filter(s => s.cond === '放弃');
-  if (q) arr = arr.filter(s => String(s.sym || '').toLowerCase().includes(q) || String(s.tf || '').toLowerCase().includes(q) || String(s.drill || '').toLowerCase().includes(q));
+  if (q) arr = arr.filter(s => {
+    const de = s.drillEval || {};
+    const hay = [
+      s.sym, s.tf, s.drill, s.regimeTag, de.note, de.difficulty, de.repracticeTier,
+      ...(Array.isArray(de.structTags) ? de.structTags : []),
+      ...(Array.isArray(de.focusTags) ? de.focusTags : []),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
   if (!arr.length){
     const hasFilter = only || trHistCondFilter !== 'all' || !!q;
     box.innerHTML = hasFilter && allArr.length
@@ -1924,7 +1932,7 @@ function renderTrainerSessions(){
       ? window.ReviewAuditUI.renderAuditProgressBadgeHtml(s)
       : '';
     const dTagsHtml = window.ReviewAuditUI?.renderDrillTagsHtml
-      ? window.ReviewAuditUI.renderDrillTagsHtml(s, { max: 3, includeFocus: false })
+      ? window.ReviewAuditUI.renderDrillTagsHtml(s, { max: 5, includeFocus: true, includeDifficulty: true })
       : '';
     const evalNoteHtml = s.drillEval?.note
       ? `<div class="ts-eval-note">📝 ${prEscape(s.drillEval.note)}</div>`

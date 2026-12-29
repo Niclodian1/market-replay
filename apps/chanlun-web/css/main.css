@@ -2225,6 +2225,7 @@ button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipul
 .ptag-pill.is-info { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
 .ptag-x { position: absolute; top: 10px; right: 10px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 6px; }
 .ptag-mob-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 7px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+.ptag-mob-tabs.is-2col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ptag-mob-tab { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px; padding: 6px 6px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background 140ms, color 140ms, border-color 140ms, box-shadow 140ms; }
 .ptag-mob-tab.is-active { background: var(--surface); color: var(--ink); border-color: var(--border-strong); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16); }
 :root[data-theme="light"] .ptag-mob-tab.is-active { box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
@@ -5657,10 +5658,14 @@ html[data-theme="light"] .hh-repractice-btn {
 }
 .ra-val-badge.is-compact { padding: 0 6px; font-size: 10.5px; }
 .ra-val-badge.tone-blue { background: rgba(59, 130, 246, 0.18); border-color: rgba(59, 130, 246, 0.5); color: #60a5fa; }
+.ra-val-badge.tone-teal { background: rgba(20, 184, 166, 0.18); border-color: rgba(20, 184, 166, 0.5); color: #2dd4bf; }
+.ra-val-badge.tone-amber { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.5); color: #fbbf24; }
 .ra-val-badge.tone-rose { background: rgba(244, 63, 94, 0.18); border-color: rgba(244, 63, 94, 0.5); color: #fb7185; }
 .ra-val-badge.tone-emerald { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
 .ra-val-badge.tone-slate { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.4); color: var(--muted); }
 html[data-theme="light"] .ra-val-badge.tone-blue { background: #dbeafe; color: #1d4ed8; }
+html[data-theme="light"] .ra-val-badge.tone-teal { background: #ccfbf1; color: #0f766e; }
+html[data-theme="light"] .ra-val-badge.tone-amber { background: #fef3c7; color: #b45309; }
 html[data-theme="light"] .ra-val-badge.tone-rose { background: #ffe4e6; color: #be123c; }
 html[data-theme="light"] .ra-val-badge.tone-emerald { background: #d1fae5; color: #047857; }
 html[data-theme="light"] .ra-val-badge.tone-slate { background: #f1f5f9; color: #475569; }
@@ -5696,15 +5701,20 @@ html[data-theme="light"] .ra-prog-badge.is-done { background: #d1fae5; color: #0
   color: var(--ink-2);
   white-space: nowrap;
 }
+.ra-dtag.is-diff { font-weight: 700; }
 .ra-dtag.tone-emerald { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
 .ra-dtag.tone-amber { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.38); color: #fbbf24; }
 .ra-dtag.tone-purple { background: rgba(168, 85, 247, 0.15); border-color: rgba(168, 85, 247, 0.4); color: #c084fc; }
+.ra-dtag.tone-violet { background: rgba(139, 92, 246, 0.15); border-color: rgba(139, 92, 246, 0.42); color: #a78bfa; }
+.ra-dtag.tone-cyan { background: rgba(6, 182, 212, 0.14); border-color: rgba(6, 182, 212, 0.4); color: #22d3ee; }
 .ra-dtag.tone-rose { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.4); color: #fb7185; }
 .ra-dtag.tone-blue { background: rgba(59, 130, 246, 0.15); border-color: rgba(59, 130, 246, 0.4); color: #60a5fa; }
 .ra-dtag.tone-teal { background: rgba(20, 184, 166, 0.14); border-color: rgba(20, 184, 166, 0.4); color: #2dd4bf; }
 html[data-theme="light"] .ra-dtag.tone-emerald { background: #d1fae5; color: #047857; }
 html[data-theme="light"] .ra-dtag.tone-amber { background: #fef3c7; color: #b45309; }
 html[data-theme="light"] .ra-dtag.tone-purple { background: #f3e8ff; color: #7e22ce; }
+html[data-theme="light"] .ra-dtag.tone-violet { background: #ede9fe; color: #6d28d9; }
+html[data-theme="light"] .ra-dtag.tone-cyan { background: #cffafe; color: #0e7490; }
 html[data-theme="light"] .ra-dtag.tone-rose { background: #ffe4e6; color: #be123c; }
 html[data-theme="light"] .ra-dtag.tone-blue { background: #dbeafe; color: #1d4ed8; }
 html[data-theme="light"] .ra-dtag.tone-teal { background: #ccfbf1; color: #0f766e; }
@@ -5795,6 +5805,8 @@ html[data-theme="light"] .ra-eval-wrap {
 .ra-val-btn:hover { border-color: var(--accent-border); color: var(--ink); }
 .ra-val-btn.is-sug { border-style: dashed; border-color: rgba(59, 130, 246, 0.6); }
 .ra-val-btn.is-active.tone-blue, .ra-val-btn.is-on.tone-blue { background: #2563eb; border-color: #2563eb; color: #fff; }
+.ra-val-btn.is-active.tone-teal, .ra-val-btn.is-on.tone-teal { background: #0d9488; border-color: #0d9488; color: #fff; }
+.ra-val-btn.is-active.tone-amber, .ra-val-btn.is-on.tone-amber { background: #d97706; border-color: #d97706; color: #fff; }
 .ra-val-btn.is-active.tone-rose, .ra-val-btn.is-on.tone-rose { background: #e11d48; border-color: #e11d48; color: #fff; }
 .ra-val-btn.is-active.tone-emerald, .ra-val-btn.is-on.tone-emerald { background: #059669; border-color: #059669; color: #fff; }
 .ra-val-btn.is-active.tone-slate, .ra-val-btn.is-on.tone-slate { background: #475569; border-color: #475569; color: #fff; }
@@ -6545,6 +6557,10 @@ html[data-theme="light"] .ra-missedtp-warn { background: #ffe4e6; border-color: 
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.ra-quad-grid.is-3col {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
 .ra-q-btn {
   display: flex;
   flex-direction: column;
@@ -6577,7 +6593,9 @@ html[data-theme="light"] .ra-missedtp-warn { background: #ffe4e6; border-color: 
 html[data-theme="light"] .ra-q-sug-tag { background: #fef3c7; color: #b45309; }
 .ra-q-btn.is-sug { border-style: dashed; border-color: rgba(245, 158, 11, 0.65); }
 .ra-q-btn.is-on.tone-emerald { border-color: #10b981; background: rgba(16, 185, 129, 0.2); }
+.ra-q-btn.is-on.tone-cyan { border-color: #06b6d4; background: rgba(6, 182, 212, 0.2); }
 .ra-q-btn.is-on.tone-blue { border-color: #3b82f6; background: rgba(59, 130, 246, 0.2); }
+.ra-q-btn.is-on.tone-violet { border-color: #8b5cf6; background: rgba(139, 92, 246, 0.2); }
 .ra-q-btn.is-on.tone-amber { border-color: #f59e0b; background: rgba(245, 158, 11, 0.22); }
 .ra-q-btn.is-on.tone-rose { border-color: #f43f5e; background: rgba(244, 63, 94, 0.2); }
 
@@ -6948,6 +6966,7 @@ html[data-theme="light"] .ra-mini-btn.is-done { background: #d1fae5; color: #047
   #reviewAuditRoot.is-mobile .ra-v-desc { font-size: 11.5px; line-height: 1.3; }
   #reviewAuditRoot.is-mobile .ra-r-chip { font-size: 14px; min-height: 38px; padding: 6px 12px; }
   #reviewAuditRoot.is-mobile .ra-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #reviewAuditRoot.is-mobile .ra-quad-grid.is-3col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #reviewAuditRoot.is-mobile .ra-q-btn { padding: 11px 12px; min-height: 54px; }
   #reviewAuditRoot.is-mobile .ra-q-head { font-size: 14.5px; }
   #reviewAuditRoot.is-mobile .ra-q-sub { font-size: 12.5px; }
@@ -7123,6 +7142,9 @@ html[data-theme="light"] .ra-foot-btn.is-qbank.is-done {
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   flex: 0 0 auto;
+}
+.ra-mob-tabs.is-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .ra-spot-card .ra-mob-tabs {
   border-radius: 10px;
