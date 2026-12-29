@@ -548,12 +548,36 @@
   }
   window.updateLegendFgi = updateLegendFgi;
 
-  // ---- 3. 品种分组模糊搜索切换器 (Cmd/Ctrl + K · 支持核心主池/全部过滤) ----
+  // ---- 3. 全局 Spotlight 命令与品种切换面板 (Cmd/Ctrl + K · 全场景可用 · 盲测零剧透) ----
+  const SPOTLIGHT_RECENT_KEY = 'chanlun.spotlight.recent.v1';
   let paletteEl = null;
   let paletteOpen = false;
   let paletteItems = [];
   let paletteIdx = 0;
-  let paletteScope = 'core';   // 'core' (S+A 30个) | 'all' (46个)
+  let paletteScope = 'all';   // 'all' | 'cmd' | 'core' | 'sym'
+  let _pfTimer = 0;
+
+  function isSpotlightBlind() {
+    if (typeof trLocked === 'function' && trLocked()) return true;
+    const cd = window.CryptoDrillUI?.state;
+    if (window.isCryptoDrillOpen?.() && cd?.mode === 'blind' && !cd?.revealed) return true;
+    return false;
+  }
+
+  function loadSpotlightRecent() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SPOTLIGHT_RECENT_KEY) || '[]');
+      return Array.isArray(raw) ? raw.slice(0, 6) : [];
+    } catch { return []; }
+  }
+
+  function recordSpotlightRecent(key) {
+    try {
+      const prev = loadSpotlightRecent().filter(k => k !== key);
+      prev.unshift(key);
+      localStorage.setItem(SPOTLIGHT_RECENT_KEY, JSON.stringify(prev.slice(0, 6)));
+    } catch {}
+  }
 
   function readSymbolCatalog() {
     const sel = document.getElementById('symSelect');
@@ -566,16 +590,164 @@
           if (opt.tagName === 'OPTION') {
             const tier = window.MarketContext?.tierOf(opt.value) || 'B';
             const isCore = window.MarketContext ? window.MarketContext.isCore(opt.value) : true;
-            list.push({ value: opt.value, text: opt.textContent.trim(), group, tier, isCore });
+            list.push({ kind: 'sym', key: `sym:${opt.value}`, value: opt.value, text: opt.textContent.trim(), group, tier, isCore });
           }
         }
       } else if (child.tagName === 'OPTION') {
         const tier = window.MarketContext?.tierOf(child.value) || 'B';
         const isCore = window.MarketContext ? window.MarketContext.isCore(child.value) : true;
-        list.push({ value: child.value, text: child.textContent.trim(), group: '全部', tier, isCore });
+        list.push({ kind: 'sym', key: `sym:${child.value}`, value: child.value, text: child.textContent.trim(), group: '全部', tier, isCore });
       }
     }
     return list;
+  }
+
+  function buildCommandCatalog(inBlind) {
+    const isHome = document.body.classList.contains('is-home');
+    const inCrypto = !!window.isCryptoDrillOpen?.();
+    const isLight = document.documentElement.dataset.theme === 'light';
+    const cmds = [
+      {
+        id: 'today-goal', ico: '⚡', title: '今日一局 · 空白区盲测', sub: '直开目标品种高价值未覆盖盲测',
+        keys: 'today goal jinri 盲测 今日一局', kbd: 'J', blindSafe: false,
+        run: () => {
+          const runGo = () => window.PracticeGoals?.startTodaySession?.();
+          if (window.PracticeGoals?.startTodaySession) runGo();
+          else window.LazyFeatures?.ensure('goals').then(runGo);
+        },
+      },
+      {
+        id: 'crypto-drill', ico: '₿', title: '加密复盘（4H / 1H / 15m）', sub: '多周期 / 多币联动盲测训练',
+        keys: 'crypto btc eth sol 加密 复盘 盲测 15m 1h 4h', kbd: '1', blindSafe: false,
+        run: () => {
+          if (window.CryptoDrillUI?.open) window.CryptoDrillUI.open();
+          else window.LazyFeatures?.ensure('cryptoDrill').then(() => window.CryptoDrillUI?.open?.());
+        },
+      },
+      {
+        id: 'daily-practice', ico: '🎯', title: '日线盲测练习', sub: '全市场随机 200 根隐藏未来练习',
+        keys: 'daily practice trainer 日线 练习 盲测', kbd: '2', blindSafe: false,
+        run: () => {
+          if (isHome) window.HomeHub?.enterWorkspace?.({ action: 'trainer-quick' });
+          else document.getElementById('trainerBtn')?.click();
+        },
+      },
+      {
+        id: 'manual-replay', ico: '▶', title: '手动历史复盘', sub: '自由选日逐根步进与模拟交易',
+        keys: 'manual replay 手动 回放 复盘', kbd: '3', blindSafe: false,
+        run: () => {
+          if (isHome) window.HomeHub?.enterWorkspace?.({ action: 'replay' });
+          else document.getElementById('replayBtn')?.click();
+        },
+      },
+      {
+        id: 'qbank', ico: '📚', title: '决策题库中心', sub: '间隔重复刷题 · 错题警示 · 实盘档案',
+        keys: 'qbank question 题库 决策 错题 刷题', kbd: '', blindSafe: false,
+        run: () => {
+          if (window.QBankUI?.openStudio) window.QBankUI.openStudio();
+          else window.LazyFeatures?.ensure('qbank').then(() => window.QBankUI?.openStudio?.());
+        },
+      },
+      {
+        id: 'calendar', ico: '📅', title: '复盘日历（月度总览）', sub: '按月查看每日复盘次数、盈亏与胜率',
+        keys: 'calendar cal 日历 月度', kbd: 'C', blindSafe: false,
+        run: () => {
+          if (window.openReviewCalendar) window.openReviewCalendar();
+          else window.LazyFeatures?.ensure('calendar').then(() => window.openReviewCalendar?.());
+        },
+      },
+      {
+        id: 'month-profile', ico: '🩺', title: '本月决策一致性与失误画像', sub: '直达复盘日历月度毒药单与贪婪未止盈分析',
+        keys: 'profile audit 画像 失误 毒药 贪了 一致性', kbd: '', blindSafe: false,
+        run: () => {
+          if (window.openReviewCalendar) window.openReviewCalendar({ focusSummary: true });
+          else window.LazyFeatures?.ensure('calendar').then(() => window.openReviewCalendar?.({ focusSummary: true }));
+        },
+      },
+      {
+        id: 'atlas', ico: '🗺', title: '历史复盘覆盖图谱', sub: '查看各品种历史盲测覆盖度与未刷空白区',
+        keys: 'atlas coverage 覆盖 图谱 空白区', kbd: '', blindSafe: false,
+        run: () => {
+          if (window.CoverageAtlas?.open) window.CoverageAtlas.open();
+          else window.LazyFeatures?.ensure('coverage').then(() => window.CoverageAtlas?.open?.());
+        },
+      },
+      {
+        id: 'tags', ico: '🏷', title: '标签管理与历史统计', sub: '多标签胜率统计、增删改标签与补标',
+        keys: 'tag studio 标签 统计 补标', kbd: 'T', blindSafe: false,
+        run: () => {
+          if (window.openTagStudio) window.openTagStudio();
+          else window.LazyFeatures?.ensure('tags').then(() => window.openTagStudio?.());
+        },
+      },
+      {
+        id: 'logic', ico: '🧭', title: '开单与复盘逻辑台', sub: '三层共振检查与个人交易系统',
+        keys: 'logic studio 逻辑台 规则 检查', kbd: 'G', blindSafe: true,
+        run: () => {
+          if (window.toggleLogicStudio) window.toggleLogicStudio();
+          else window.LazyFeatures?.ensure('logic').then(() => window.toggleLogicStudio?.());
+        },
+      },
+      {
+        id: 'mirror', ico: '🪞', title: '历史镜像（相似 K 线）', sub: '同屏检索历史相似形态与标签案例',
+        keys: 'mirror rag similar 镜像 相似', kbd: '', blindSafe: true,
+        run: () => {
+          if (inCrypto) document.getElementById('cdMirrorBtn')?.click();
+          else if (window.MirrorDrawer?.open) window.MirrorDrawer.open();
+          else window.LazyFeatures?.ensure('qbank').then(() => window.MirrorDrawer?.open?.());
+        },
+      },
+      {
+        id: 'trader-replay', ico: '🎬', title: '交易员三周期回放', sub: '4H / 1H / 15m 实盘拆解工坊',
+        keys: 'trader replay 交易员 三周期 回放', kbd: '', blindSafe: false,
+        run: () => {
+          if (window.openTraderReplay) window.openTraderReplay();
+          else window.LazyFeatures?.ensure('trader').then(() => window.openTraderReplay?.());
+        },
+      },
+      {
+        id: 'pos-toggle', ico: '💼', title: '展开 / 收起悬浮仓位窗', sub: '快速查看与管理当前持仓',
+        keys: 'pos position 仓位 持仓 浮窗', kbd: 'V', blindSafe: true,
+        run: () => window.PosManager?.toggle?.(),
+      },
+      {
+        id: 'push-be', ico: '🛡', title: '浮盈持仓一键推保本', sub: '将当前浮盈持仓止损推至开仓均价',
+        keys: 'breakeven be 保本 推保本', kbd: 'E', blindSafe: true,
+        run: () => {
+          if (inCrypto) window.CryptoDrillUI?.pushBreakeven?.();
+          else document.getElementById('trainerBeBtn')?.click() || document.getElementById('replayBeBtn')?.click();
+        },
+      },
+      {
+        id: 'focus-chart', ico: '▣', title: _focusChartOn ? '退出纯图专注模式' : '专注纯图模式', sub: '收起副图与侧栏最大化 K 线视野',
+        keys: 'focus zen 纯图 专注 全屏', kbd: 'F', blindSafe: true,
+        run: () => {
+          if (isHome) window.HomeHub?.enterWorkspace?.({ action: 'chart' });
+          else toggleFocusChart();
+        },
+      },
+      {
+        id: 'toggle-theme', ico: isLight ? '☾' : '☀', title: isLight ? '切换深色主题' : '切换浅色主题', sub: '全站与图表实时切换深浅色外观',
+        keys: 'theme dark light 主题 深色 浅色 夜间 亮色', kbd: '', blindSafe: true,
+        run: () => document.getElementById('themeBtn')?.click(),
+      },
+      {
+        id: 'kbd-help', ico: '?', title: '键盘快捷键速查表', sub: '按当前所在工作台高亮常用快捷键',
+        keys: 'shortcut kbd help 快捷键 帮助', kbd: '?', blindSafe: true,
+        run: () => openKbdModal(),
+      },
+      {
+        id: 'go-home', ico: '⌂', title: isHome ? '进入完整图表工作台' : '返回复盘首页', sub: isHome ? '打开主图、均线与复盘工具栏' : '回到复盘总览、目标与月历主页',
+        keys: 'home chart 首页 主页 图表 返回', kbd: '', blindSafe: false,
+        run: () => {
+          if (isHome) window.HomeHub?.enterWorkspace?.({ action: 'chart' });
+          else window.HomeHub?.showHome?.();
+        },
+      },
+    ];
+    return cmds
+      .filter(c => !inBlind || c.blindSafe)
+      .map(c => ({ ...c, kind: 'cmd', key: `cmd:${c.id}`, group: '快捷命令与工作台' }));
   }
 
   function syncSymTrigger() {
@@ -588,7 +760,7 @@
     const parts = txt.split('·').map(s => s.trim());
     const code = parts[0] || txt;
     const name = parts[1] || '';
-    btn.title = `搜索并切换品种 (${MOD_KBD})`;
+    btn.title = `Spotlight 命令与品种切换 (${MOD_KBD})`;
     btn.innerHTML =
       (group ? `<span class="sym-mkt">${esc(group)}</span>` : '') +
       `<b class="sym-code">${esc(code)}</b>` +
@@ -597,46 +769,103 @@
   }
   window.syncSymTrigger = syncSymTrigger;
 
+  function highlightPaletteIdx(nextIdx) {
+    if (!paletteEl || !paletteItems.length) return;
+    paletteIdx = (nextIdx + paletteItems.length) % paletteItems.length;
+    const listEl = paletteEl.querySelector('.sp-list');
+    if (!listEl) return;
+    listEl.querySelector('.sp-item.active')?.classList.remove('active');
+    const target = listEl.querySelector(`.sp-item[data-sp-idx="${paletteIdx}"]`);
+    if (target) {
+      target.classList.add('active');
+      target.scrollIntoView({ block: 'nearest' });
+      const it = paletteItems[paletteIdx];
+      if (it?.kind === 'sym' && typeof KbinStore !== 'undefined') {
+        clearTimeout(_pfTimer);
+        _pfTimer = setTimeout(() => KbinStore.prefetchSymbol(it.value), 60);
+      }
+    }
+  }
+
   function renderPaletteList(query) {
     if (!paletteEl) return;
     const q = (query || '').trim().toLowerCase();
-    const all = readSymbolCatalog();
-    const coreCount = all.filter(it => it.isCore).length;
-    paletteEl.querySelectorAll('[data-sp-scope]').forEach(b => {
-      b.classList.toggle('active', b.dataset.spScope === paletteScope);
-      if (b.dataset.spScope === 'core') b.textContent = `核心主池 (${coreCount})`;
-      else b.textContent = `全部 (${all.length})`;
-    });
-    // 有输入关键字时全库搜索，不挡任何品种；空关键字时按「核心主池 / 全部」过滤
-    const base = q ? all : (paletteScope === 'core' ? all.filter(it => it.isCore) : all);
-    paletteItems = q
-      ? base.filter(it =>
-          it.value.toLowerCase().includes(q) ||
-          it.text.toLowerCase().includes(q) ||
-          it.group.toLowerCase().includes(q))
-      : base;
+    const inBlind = isSpotlightBlind();
+    const allSyms = inBlind ? [] : readSymbolCatalog();
+    const coreCount = allSyms.filter(it => it.isCore).length;
+    const allCmds = buildCommandCatalog(inBlind);
+    const effectiveScope = inBlind ? 'cmd' : paletteScope;
+
+    const bar = paletteEl.querySelector('.sp-tier-bar');
+    if (bar) {
+      if (inBlind) {
+        bar.innerHTML = `<span class="sp-blind-note">盲测保护中 · 仅展示快捷命令（隐藏品种防剧透）</span>`;
+      } else {
+        bar.innerHTML = `
+          <button type="button" class="sp-scope-btn${effectiveScope === 'all' ? ' active' : ''}" data-sp-scope="all">全部</button>
+          <button type="button" class="sp-scope-btn${effectiveScope === 'cmd' ? ' active' : ''}" data-sp-scope="cmd">命令 (${allCmds.length})</button>
+          <button type="button" class="sp-scope-btn${effectiveScope === 'core' ? ' active' : ''}" data-sp-scope="core">核心品种 (${coreCount})</button>
+          <button type="button" class="sp-scope-btn${effectiveScope === 'sym' ? ' active' : ''}" data-sp-scope="sym">全部品种 (${allSyms.length})</button>`;
+      }
+    }
+
+    const matchCmd = c => !q || c.title.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q) || c.keys.toLowerCase().includes(q);
+    const matchSym = s => !q || s.value.toLowerCase().includes(q) || s.text.toLowerCase().includes(q) || s.group.toLowerCase().includes(q);
+
+    const out = [];
+    const recentKeys = !q && effectiveScope === 'all' ? loadSpotlightRecent() : [];
+    if (recentKeys.length) {
+      const cmdMap = new Map(allCmds.map(c => [c.key, c]));
+      const symMap = new Map(allSyms.map(s => [s.key, s]));
+      for (const rk of recentKeys) {
+        const hit = cmdMap.get(rk) || symMap.get(rk);
+        if (hit) out.push({ ...hit, displayGroup: '最近使用' });
+      }
+    }
+
+    if (effectiveScope === 'all' || effectiveScope === 'cmd' || (q && !inBlind)) {
+      const cmds = allCmds.filter(matchCmd);
+      const shown = (!q && effectiveScope === 'all') ? cmds.slice(0, 8) : cmds;
+      shown.forEach(c => out.push({ ...c, displayGroup: '快捷命令与工作台' }));
+    }
+
+    if (!inBlind && (effectiveScope === 'all' || effectiveScope === 'core' || effectiveScope === 'sym' || q)) {
+      const symBase = q ? allSyms : (effectiveScope === 'sym' ? allSyms : allSyms.filter(s => s.isCore));
+      const syms = symBase.filter(matchSym);
+      syms.forEach(s => out.push({ ...s, displayGroup: s.group }));
+    }
+
+    paletteItems = out;
     if (paletteIdx >= paletteItems.length) paletteIdx = 0;
 
     const listEl = paletteEl.querySelector('.sp-list');
     if (!paletteItems.length) {
-      listEl.innerHTML = '<div class="sp-empty">未找到匹配品种，试试输入 BTC、NVDA、黄金、茅台</div>';
+      listEl.innerHTML = `<div class="sp-empty">${inBlind ? '未找到匹配的快捷命令' : '未找到匹配命令或品种，试试输入 日历、题库、BTC、NVDA、黄金'}</div>`;
       return;
     }
     let html = '';
     let lastGroup = null;
     const cur = typeof currentSym !== 'undefined' ? currentSym : '';
     paletteItems.forEach((it, idx) => {
-      if (it.group !== lastGroup) {
-        lastGroup = it.group;
-        html += `<div class="sp-group">${esc(it.group)}</div>`;
+      const grp = it.displayGroup || it.group;
+      if (grp !== lastGroup) {
+        lastGroup = grp;
+        html += `<div class="sp-group">${esc(grp)}</div>`;
       }
-      const isCur = it.value === cur;
       const isActive = idx === paletteIdx;
-      const [code, name] = it.text.split('·').map(s => s.trim());
-      html += `<button type="button" class="sp-item${isActive ? ' active' : ''}${isCur ? ' current' : ''}" data-sp-idx="${idx}" data-sp-val="${esc(it.value)}">
-        <span class="sp-item-main"><span class="sp-tier-pill tier-${it.tier}">${it.tier}</span><b class="tnum">${esc(code || it.value)}</b><span class="sp-item-name">${esc(name || '')}</span></span>
-        <span class="sp-item-tag">${isCur ? '当前' : esc(it.group)}</span>
-      </button>`;
+      if (it.kind === 'cmd') {
+        html += `<button type="button" class="sp-item${isActive ? ' active' : ''}" data-sp-idx="${idx}" data-sp-cmd="${esc(it.id)}">
+          <span class="sp-item-main"><span class="sp-cmd-ico" aria-hidden="true">${esc(it.ico)}</span><b>${esc(it.title)}</b><span class="sp-item-name">${esc(it.sub)}</span></span>
+          <span class="sp-item-right">${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : '<span class="sp-item-tag">执行</span>'}</span>
+        </button>`;
+      } else {
+        const isCur = it.value === cur;
+        const [code, name] = it.text.split('·').map(s => s.trim());
+        html += `<button type="button" class="sp-item${isActive ? ' active' : ''}${isCur ? ' current' : ''}" data-sp-idx="${idx}" data-sp-val="${esc(it.value)}">
+          <span class="sp-item-main"><span class="sp-tier-pill tier-${it.tier}">${it.tier}</span><b class="tnum">${esc(code || it.value)}</b><span class="sp-item-name">${esc(name || '')}</span></span>
+          <span class="sp-item-tag">${isCur ? '当前' : esc(it.group)}</span>
+        </button>`;
+      }
     });
     listEl.innerHTML = html;
     listEl.querySelector('.sp-item.active')?.scrollIntoView({ block: 'nearest' });
@@ -647,32 +876,36 @@
     if (paletteEl) closeOverlay(paletteEl, { duration: 140 });
   }
 
-  function openSymPalette() {
-    if (typeof trLocked === 'function' && trLocked()) {
-      showToast('盲测练习中已锁定品种，揭示答案后可切换', 'warn');
-      return;
+  function runPaletteItem(it) {
+    if (!it) return;
+    recordSpotlightRecent(it.key);
+    if (it.kind === 'cmd') {
+      closeSymPalette();
+      try { it.run?.(); } catch {}
+    } else {
+      selectSymFromPalette(it.value);
     }
+  }
+
+  function openSymPalette(opts = {}) {
+    if (opts && opts.scope) paletteScope = opts.scope;
     if (!paletteEl) {
       paletteEl = document.createElement('div');
       paletteEl.id = 'symPalette';
       paletteEl.className = 'ui-modal-backdrop';
       paletteEl.hidden = true;
       paletteEl.innerHTML = `
-        <div class="sym-palette ui-dialog" role="dialog" aria-modal="true" aria-label="快速切换品种">
+        <div class="sym-palette ui-dialog" role="dialog" aria-modal="true" aria-label="Spotlight 命令与品种搜索">
           <div class="sp-search-row">
             <span class="sp-icon" aria-hidden="true">⌕</span>
-            <input type="text" class="sp-input" placeholder="输入品种代码、中文名或市场（如 NVDA / 黄金 / 茅台 / 加密）…" autocomplete="off" spellcheck="false">
+            <input type="text" class="sp-input" placeholder="搜索命令、工作台或品种（如 日历 / 题库 / 画像 / BTC / NVDA / 黄金）…" autocomplete="off" spellcheck="false">
             <kbd>Esc</kbd>
           </div>
-          <div class="sp-tier-bar">
-            <button type="button" class="sp-scope-btn active" data-sp-scope="core">核心主池 (42)</button>
-            <button type="button" class="sp-scope-btn" data-sp-scope="all">全部 (58)</button>
-            <span class="sp-tier-hint">S/A 高流动主池 · 输入关键词全库搜索</span>
-          </div>
+          <div class="sp-tier-bar"></div>
           <div class="sp-list"></div>
           <div class="sp-foot">
             <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
-            <span><kbd>Enter</kbd> 切换</span>
+            <span><kbd>Enter</kbd> 执行 / 切换</span>
             <span><kbd>Esc</kbd> 关闭</span>
           </div>
         </div>`;
@@ -686,17 +919,16 @@
         renderPaletteList(inp.value);
       });
       inp.addEventListener('keydown', e => {
-        if (e.key === 'Escape') { e.preventDefault(); closeSymPalette(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeSymPalette(); return; }
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          if (paletteItems.length) { paletteIdx = (paletteIdx + 1) % paletteItems.length; renderPaletteList(inp.value); }
+          highlightPaletteIdx(paletteIdx + 1);
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
-          if (paletteItems.length) { paletteIdx = (paletteIdx - 1 + paletteItems.length) % paletteItems.length; renderPaletteList(inp.value); }
-        } else if (e.key === 'Enter') {
+          highlightPaletteIdx(paletteIdx - 1);
+        } else if (e.key === 'Enter' && !e.isComposing) {
           e.preventDefault();
-          const chosen = paletteItems[paletteIdx];
-          if (chosen) selectSymFromPalette(chosen.value);
+          runPaletteItem(paletteItems[paletteIdx]);
         }
       });
       paletteEl.querySelector('.sp-tier-bar')?.addEventListener('click', e => {
@@ -708,11 +940,12 @@
         inp.focus();
       });
       paletteEl.querySelector('.sp-list').addEventListener('click', e => {
-        const btn = e.target.closest('[data-sp-val]');
-        if (btn) selectSymFromPalette(btn.dataset.spVal);
+        const btn = e.target.closest('.sp-item[data-sp-idx]');
+        if (!btn) return;
+        const idx = Number(btn.dataset.spIdx);
+        if (Number.isInteger(idx) && paletteItems[idx]) runPaletteItem(paletteItems[idx]);
       });
       // 悬停/预瞄品种时静默预取 40~180KB KBIN 到内存与 CacheStorage, 回车/点击切换 < 15ms 无闪烁
-      let _pfTimer = 0;
       paletteEl.querySelector('.sp-list').addEventListener('pointerover', e => {
         const btn = e.target.closest('[data-sp-val]');
         if (!btn || typeof KbinStore === 'undefined') return;
@@ -724,16 +957,23 @@
     paletteIdx = 0;
     const inp = paletteEl.querySelector('.sp-input');
     inp.value = '';
+    inp.placeholder = isSpotlightBlind()
+      ? '盲测保护中 · 搜索快捷命令（逻辑台 / 镜像 / 保本 / 主题 / 快捷键）…'
+      : '搜索命令、工作台或品种（如 日历 / 题库 / 画像 / BTC / NVDA / 黄金）…';
     paletteOpen = true;
     renderPaletteList('');
     openOverlay(paletteEl, () => inp.focus());
   }
   window.openSymPalette = openSymPalette;
   window.closeSymPalette = closeSymPalette;
-  window.toggleSymPalette = () => (paletteOpen ? closeSymPalette() : openSymPalette());
+  window.toggleSymPalette = opts => (paletteOpen ? closeSymPalette() : openSymPalette(opts));
 
   function selectSymFromPalette(sym) {
     closeSymPalette();
+    if (document.body.classList.contains('is-home')) {
+      window.HomeHub?.enterWorkspace?.({ action: 'chart', sym });
+      return;
+    }
     const sel = document.getElementById('symSelect');
     if (sel) sel.value = sym;
     if (typeof switchSymbol === 'function') {
@@ -1031,35 +1271,32 @@
             <button type="button" class="btn km-close" aria-label="关闭">✕</button>
           </div>
           <div class="km-grid">
-            <div class="km-sec">
-              <h4>主页、导航与工作台</h4>
+            <div class="km-sec" data-km-sec="nav">
+              <h4><span>主页、导航与工作台</span><span class="km-cur-pill" hidden>当前</span></h4>
+              <div class="km-row"><span>全局 Spotlight 命令与品种搜索</span><span>${modKeyHtml}</span></div>
               <div class="km-row"><span>主页快捷入口：加密 / 日线 / 手动</span><span><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></span></div>
               <div class="km-row"><span>一键开启「今日一局」空白区盲测</span><span><kbd>J</kbd></span></div>
               <div class="km-row"><span>打开 / 关闭月度复盘日历</span><span><kbd>C</kbd></span></div>
-              <div class="km-row"><span>全局搜索切换品种</span><span>${modKeyHtml}</span></div>
-              <div class="km-row"><span>打开 / 关闭逻辑复盘台</span><span><kbd>G</kbd></span></div>
-              <div class="km-row"><span>打开 / 关闭标签管理与统计</span><span><kbd>T</kbd></span></div>
-              <div class="km-row"><span>1D/1W 复盘/练习下钻找买点</span><span><kbd>D</kbd></span></div>
-              <div class="km-row"><span>手动复盘当前 K 线收入题库</span><span><kbd>M</kbd></span></div>
+              <div class="km-row"><span>打开 / 关闭逻辑复盘台 / 标签统计</span><span><kbd>G</kbd> / <kbd>T</kbd></span></div>
+              <div class="km-row"><span>1D/1W 下钻找买点 / 手动入题库</span><span><kbd>D</kbd> / <kbd>M</kbd></span></div>
               <div class="km-row"><span>专注纯图模式 / 快捷键帮助</span><span><kbd>F</kbd> / <kbd>?</kbd></span></div>
               <div class="km-row"><span>题库切题 / 打开 / 聚焦搜索</span><span><kbd>↑</kbd><kbd>↓</kbd> <kbd>J</kbd><kbd>K</kbd> · <kbd>Enter</kbd> · <kbd>/</kbd></span></div>
               <div class="km-row"><span>逐层关闭弹层 / 取消画线</span><span><kbd>Esc</kbd></span></div>
             </div>
-            <div class="km-sec">
-              <h4>快速下单与持仓管理（复盘 / 练习）</h4>
+            <div class="km-sec" data-km-sec="trade">
+              <h4><span>快速下单与持仓管理（复盘 / 练习）</span><span class="km-cur-pill" hidden>当前</span></h4>
               <div class="km-row"><span>快速做多 / 做空（再按收回）</span><span><kbd>B</kbd> / <kbd>S</kbd></span></div>
-              <div class="km-row"><span>以损定杠杆（2%–25% / 自定义止损%，不限倍数）</span><span>下单条点击预设</span></div>
+              <div class="km-row"><span>以损定杠杆（不限倍数 / 预设%）</span><span>下单条点击预设</span></div>
               <div class="km-row"><span>展开 / 收起悬浮仓位管理窗</span><span><kbd>V</kbd></span></div>
-              <div class="km-row"><span>快捷平仓（高亮当前焦点持仓操作栏）</span><span><kbd>X</kbd></span></div>
+              <div class="km-row"><span>快捷平仓焦点：1/3 · 半仓 · 全平 · 保本</span><span><kbd>X</kbd> → <kbd>1</kbd>/<kbd>2</kbd>/<kbd>X</kbd>/<kbd>E</kbd></span></div>
               <div class="km-row"><span>一键将浮盈持仓推至保本</span><span><kbd>E</kbd></span></div>
               <div class="km-row"><span>切换止损：本根 / 波段 / ATR</span><span><kbd>L</kbd> / <kbd>P</kbd> / <kbd>A</kbd></span></div>
-              <div class="km-row"><span>图上直接拖拽止损线调价（自动反算杠杆）</span><span>按住止损线拖动</span></div>
+              <div class="km-row"><span>图上拖拽止损/止盈线调价</span><span>按住线拖动 · <kbd>Esc</kbd> 取消</span></div>
               <div class="km-row"><span>确认开仓 / 展开更多设置</span><span><kbd>Enter</kbd> / <kbd>H</kbd></span></div>
               <div class="km-row"><span>开仓条内练习记录：等待 / 放弃</span><span><kbd>W</kbd> / <kbd>X</kbd></span></div>
-              <div class="km-row"><span>套用下单信号模板（仅单币模式）</span><span><kbd>1</kbd> – <kbd>9</kbd></span></div>
             </div>
-            <div class="km-sec">
-              <h4>加密复盘与步进测距</h4>
+            <div class="km-sec" data-km-sec="crypto">
+              <h4><span>加密复盘与步进测距</span><span class="km-cur-pill" hidden>当前</span></h4>
               <div class="km-row"><span>步进 / 盲测下一根 / 快进 5 根</span><span><kbd>→</kbd> <kbd>Space</kbd> · <kbd>Shift</kbd>+<kbd>→</kbd></span></div>
               <div class="km-row"><span>多币切换焦点 / 放大单币 / 还原</span><span><kbd>1</kbd>–<kbd>3</kbd> · <kbd>F</kbd> · <kbd>0</kbd></span></div>
               <div class="km-row"><span>自动播放 / 提前揭示 / 下一题</span><span><kbd>P</kbd> · <kbd>R</kbd> · <kbd>N</kbd></span></div>
@@ -1068,13 +1305,13 @@
               <div class="km-row"><span>两点测距 / 资金曲线缩放</span><span><kbd>Shift</kbd>+单击 · <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></span></div>
               <div class="km-row"><span>重置副图或侧栏尺寸</span><span>双击分隔条</span></div>
             </div>
-            <div class="km-sec">
-              <h4>盲视重审（复盘审计）</h4>
-              <div class="km-row"><span>当前动作评分（含 5 该卖没卖）</span><span><kbd>1</kbd> – <kbd>5</kbd></span></div>
+            <div class="km-sec" data-km-sec="audit">
+              <h4><span>盲视重审 & 决策题库</span><span class="km-cur-pill" hidden>当前</span></h4>
+              <div class="km-row"><span>盲视重审评分（含 5 该卖没卖）</span><span><kbd>1</kbd> – <kbd>5</kbd></span></div>
               <div class="km-row"><span>上一步 / 下一步 / 切换持仓</span><span><kbd>←</kbd> / <kbd>→</kbd> <kbd>Space</kbd> · <kbd>Tab</kbd></span></div>
-              <div class="km-row"><span>切换偷看全图 / 恢复盲视</span><span><kbd>E</kbd></span></div>
-              <div class="km-row"><span>进入 / 退出「补标漏单」拾取</span><span><kbd>M</kbd></span></div>
-              <div class="km-row"><span>桌面宽屏 / 常规卡片切换</span><span><kbd>W</kbd></span></div>
+              <div class="km-row"><span>切换偷看全图 / 补标漏单 / 宽屏</span><span><kbd>E</kbd> / <kbd>M</kbd> / <kbd>W</kbd></span></div>
+              <div class="km-row"><span>题库揭示自评：答对 / 部分 / 答错</span><span><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> · <kbd>V</kbd> 违规</span></div>
+              <div class="km-row"><span>历史镜像对照：步进 / 回退 / 幕布</span><span><kbd>→</kbd> / <kbd>←</kbd> / <kbd>Space</kbd></span></div>
             </div>
           </div>
         </div>`;
@@ -1083,6 +1320,17 @@
         if (e.target === kbdModalEl || e.target.closest('.km-close')) closeKbdModal();
       });
     }
+    const activeSec = (window.isReviewAuditExpanded?.() || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden))
+      ? 'audit'
+      : (window.isCryptoDrillOpen?.()
+        ? 'crypto'
+        : ((typeof trLocked === 'function' && trLocked()) || (typeof inReplay === 'function' && inReplay()) ? 'trade' : 'nav'));
+    kbdModalEl.querySelectorAll('.km-sec').forEach(sec => {
+      const hit = sec.dataset.kmSec === activeSec;
+      sec.classList.toggle('is-active-sec', hit);
+      const pill = sec.querySelector('.km-cur-pill');
+      if (pill) pill.hidden = !hit;
+    });
     kbdOpen = true;
     openOverlay(kbdModalEl);
   }
@@ -1927,16 +2175,33 @@
       }).observe(sideTabs);
     }
 
-    // 全局热键: Cmd/Ctrl+K 搜品种 · G 开关逻辑台 · T 标签 · C 复盘日历 · ? 快捷键帮助 · 逐层 Esc
+    // 顶层 Spotlight (Cmd/Ctrl+K) 与 ? 快捷键速查（捕获阶段：穿透所有工作台，盲测自动脱敏，Esc 最优先关闭）
     window.addEventListener('keydown', e => {
+      if (window.uiDialog?.isOpen?.()) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        if (eqmOpen || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
-          || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
-          || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())) return;
+        if (eqmOpen) return;
         e.preventDefault();
+        e.stopImmediatePropagation();
         window.toggleSymPalette();
         return;
       }
+      if (e.key === 'Escape') {
+        if (paletteOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeSymPalette(); return; }
+        if (kbdOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeKbdModal(); return; }
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === '?') {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+        if (paletteOpen || eqmOpen) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.toggleKbdModal();
+      }
+    }, true);
+
+    // 全局热键: G 开关逻辑台 · T 标签 · C 复盘日历 · 逐层 Esc
+    window.addEventListener('keydown', e => {
+      if (window.uiDialog?.isOpen?.()) return;
       if (e.key === 'Escape') {
         if (eqmOpen) { e.preventDefault(); e.stopImmediatePropagation(); closeEquityCurveModal(); return; }
         const tagOpen = typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen();
@@ -1946,7 +2211,10 @@
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
         }
         if (ptagOpen) {
-          e.preventDefault(); e.stopImmediatePropagation(); window.PostTradeTagCard?.close?.(false); return;
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (typeof window.PostTradeTagCard?.handleEscape === 'function') window.PostTradeTagCard.handleEscape();
+          else window.PostTradeTagCard?.close?.(false);
+          return;
         }
         if (tagOpen) {
           e.preventDefault(); e.stopImmediatePropagation(); window.closeTagStudio?.(); return;
@@ -2016,11 +2284,7 @@
       const anyOverlayOpen = topModalOpen || paletteOpen || kbdOpen
         || (typeof window.isLogicStudioOpen === 'function' && window.isLogicStudioOpen())
         || (typeof window.isTrainerConfigOpen === 'function' && window.isTrainerConfigOpen());
-      if (e.key === '?') {
-        if (topModalOpen) return;
-        e.preventDefault();
-        window.toggleKbdModal();
-      } else if (e.key.toLowerCase() === 'f') {
+      if (e.key.toLowerCase() === 'f') {
         if (anyOverlayOpen || isHomeView) return;
         e.preventDefault();
         toggleFocusChart();

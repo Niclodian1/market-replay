@@ -841,6 +841,9 @@
             <span class="hh-brand-name">复盘工坊</span>
           </div>
           <div class="hh-topbar-acts">
+            <button type="button" class="hh-spot-btn hh-desk-only" data-hh="open-spotlight" title="Spotlight 全局命令与品种搜索 (${esc(root.uiMotion?.MOD_KBD || '⌘K')})">
+              <span aria-hidden="true">⌕</span><span>搜索</span><kbd>${esc(root.uiMotion?.MOD_KBD || '⌘K')}</kbd>
+            </button>
             <button type="button" class="hh-top-btn is-qbank hh-desk-only" data-hh="open-qbank" title="决策题库与实盘档案">
               ${ico('book')}<span>题库</span>${qb.due > 0 ? `<span class="hh-top-qb-badge tnum">${qb.due > 99 ? '99+' : qb.due}</span>` : ''}
             </button>
@@ -1067,6 +1070,11 @@
     }
     if (act === 'qb-drill') {
       await launchQBank({ startTraining: true });
+      return;
+    }
+    if (act === 'open-spotlight') {
+      closePopover();
+      root.openSymPalette?.();
       return;
     }
     if (act === 'enter-chart') { await enterWorkspace({ action: 'chart' }); return; }
