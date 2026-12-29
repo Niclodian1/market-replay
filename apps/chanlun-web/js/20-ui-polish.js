@@ -240,8 +240,11 @@
     kind = 'confirm',
     title = '',
     body = '',
-    confirmLabel = '确定',
-    cancelLabel = '取消',
+    message = '',
+    confirmLabel = '',
+    okText = '',
+    cancelLabel = '',
+    cancelText = '',
     tone = 'primary',
     label = '',
     placeholder = '',
@@ -257,15 +260,23 @@
     const cancelVal = kind === 'confirm' ? false : null;
     el.dataset.cancelVal = kind === 'confirm' ? 'false' : 'null';
 
-    const bodyHtml = body
-      ? `<div class="uid-body">${esc(body).replace(/\n/g, '<br>')}</div>`
+    const bodyText = body || message || '';
+    const okLabel = confirmLabel || okText || '';
+    const noLabel = cancelLabel || cancelText || '';
+    const bodyHtml = bodyText
+      ? `<div class="uid-body">${esc(bodyText).replace(/\n/g, '<br>')}</div>`
       : '';
 
     let fieldHtml = '';
     if (kind === 'prompt') {
-      const presetsHtml = Array.isArray(presets) && presets.length
-        ? `<div class="uid-presets">${presets.map(p =>
-            `<button type="button" class="uid-preset" data-uid-preset="${esc(String(p.value))}">${esc(p.label)}</button>`
+      const normPresets = Array.isArray(presets) ? presets.map(p => (
+        p && typeof p === 'object'
+          ? { label: String(p.label ?? p.value ?? ''), value: String(p.value ?? p.label ?? '') }
+          : { label: String(p), value: String(p) }
+      )).filter(p => p.label.length > 0) : [];
+      const presetsHtml = normPresets.length
+        ? `<div class="uid-presets">${normPresets.map(p =>
+            `<button type="button" class="uid-preset" data-uid-preset="${esc(p.value)}">${esc(p.label)}</button>`
           ).join('')}</div>`
         : '';
       fieldHtml = `
@@ -286,12 +297,12 @@
 
     const okCls = tone === 'danger' ? 'is-danger' : (tone === 'warn' ? 'is-warn' : 'is-primary');
     const actsHtml = kind === 'alert'
-      ? `<button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(confirmLabel || '知道了')}</button>`
+      ? `<button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(okLabel || '知道了')}</button>`
       : kind === 'copyBox'
-        ? `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(cancelLabel || '关闭')}</button>
-           <button type="button" class="uid-btn is-primary" data-uid-act="copy">${esc(confirmLabel || '一键复制')}</button>`
-        : `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(cancelLabel || '取消')}</button>
-           <button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(confirmLabel || '确定')}</button>`;
+        ? `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(noLabel || '关闭')}</button>
+           <button type="button" class="uid-btn is-primary" data-uid-act="copy">${esc(okLabel || '一键复制')}</button>`
+        : `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(noLabel || '取消')}</button>
+           <button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(okLabel || '确定')}</button>`;
 
     el.innerHTML = `
       <div class="uid-card ui-dialog${multiline ? ' is-wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title || '确认操作')}">

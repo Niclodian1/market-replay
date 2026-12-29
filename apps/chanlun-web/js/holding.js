@@ -34,19 +34,21 @@ let current = null, drill = null, chart = null, chartSeries = null, resolution =
 const THEME_KEY = 'chanlun.theme.v1';
 const isLight = () => document.documentElement.dataset.theme === 'light';
 const holdingChartTheme = () => isLight()
-  ? {bg: '#ffffff', ink: '#475569', grid: '#edf1f7', border: '#cbd5e1', up: '#089981', down: '#e11d48'}
-  : {bg: '#121923', ink: '#92a5be', grid: '#1b2531', border: '#293747', up: '#37cfa0', down: '#f07989'};
+  ? {bg: '#ffffff', ink: '#475569', grid: '#edf1f7', border: '#d2d6de', up: '#047857', down: '#be123c'}
+  : {bg: '#11141b', ink: '#8b97ad', grid: 'rgba(255,255,255,0.05)', border: 'rgba(255,255,255,0.12)', up: '#10b981', down: '#f43f5e'};
+const HOLDING_SVG_MOON = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a6.8 6.8 0 1 0 8.7 8.7Z"/></svg>';
+const HOLDING_SVG_SUN = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.4v1.8M10 15.8v1.8M2.4 10h1.8M15.8 10h1.8M4.6 4.6l1.3 1.3M14.1 14.1l1.3 1.3M15.4 4.6l-1.3 1.3M5.9 14.1l-1.3 1.3"/></svg>';
 function applyHoldingTheme(theme, persist = false) {
   const next = theme === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
   if (persist) { try { localStorage.setItem(THEME_KEY, next); } catch {} }
   const btn = $('themeBtn');
   if (btn) {
-    btn.textContent = next === 'light' ? '☾ 暗色' : '☀ 亮色';
+    btn.innerHTML = next === 'light' ? HOLDING_SVG_MOON : HOLDING_SVG_SUN;
     btn.title = next === 'light' ? '切换深色主题' : '切换浅色主题';
   }
   const tc = $('themeColorMeta');
-  if (tc) tc.setAttribute('content', next === 'light' ? '#f8fafc' : '#0c1016');
+  if (tc) tc.setAttribute('content', next === 'light' ? '#f5f5f7' : '#090b0f');
   const ct = holdingChartTheme();
   if (chart) {
     chart.applyOptions({
@@ -61,6 +63,17 @@ function applyHoldingTheme(theme, persist = false) {
   }
 }
 if ($('themeBtn')) $('themeBtn').onclick = () => applyHoldingTheme(isLight() ? 'dark' : 'light', true);
+function setMobListOpen(open) {
+  document.body.classList.toggle('mob-list-open', !!open);
+  const btn = $('mobListToggle');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(!!open));
+    btn.textContent = open ? '📋 收起案例列表 ▴' : '📋 展开案例列表 ▾';
+  }
+}
+if ($('mobListToggle')) {
+  $('mobListToggle').onclick = () => setMobListOpen(!document.body.classList.contains('mob-list-open'));
+}
 window.addEventListener('storage', e => {
   if (e.key === THEME_KEY && (e.newValue === 'light' || e.newValue === 'dark')) applyHoldingTheme(e.newValue, false);
 });
@@ -344,7 +357,10 @@ function renderSidebar() {
     </button>`;
   }).join('') || `<p class="dim">${tab === 'inbox' ? '没有待核对练习。完成新练习或导入练习 JSON 后会出现在这里。' : '没有匹配案例。可清空筛选、录入实盘或导入 JSON。'}</p>`;
 
-  $('list').querySelectorAll('button.item').forEach(b => b.onclick = () => review(subset[b.dataset.index]));
+  $('list').querySelectorAll('button.item').forEach(b => b.onclick = () => {
+    setMobListOpen(false);
+    review(subset[b.dataset.index]);
+  });
 }
 
 function switchTab(nextTab, targetCase = null) {
@@ -375,6 +391,7 @@ function resetChart() {
 
 function plot(bars, c, marks, levels, blind = false, focus = null) {
   resetChart();
+  if (!Array.isArray(bars) || !bars.length) return;
   const L = window.LightweightCharts, daily = c.tf === '1D', ct = holdingChartTheme();
   const stamp = t => blind ? '第 ' + (t / 86400 - 10000) + ' 根' : dt(t, daily).slice(0, 16);
   const at = i => blind ? (10000 + i - drill.path.past.length + 1) * 86400 : bars[i][0];
@@ -1035,9 +1052,33 @@ function start(c) {
     const path = H.exercise(c);
     drill = {path, c, impulse: null, started: Date.now()};
     document.body.classList.remove('stats-view');
+    setMobListOpen(false);
     document.body.classList.add('blind');
     $('headline').innerHTML = `<div class="row between"><h2>持仓盲练 <span class="pill">${escape(c.tf)}</span> <span class="${color(c.dir)}">${side(c)}单</span></h2>${button('quit', '中止并返回')}</div>`;
-    $('quit').onclick = () => { if (!drill.s || confirm('中止本次训练？未完成的练习不计入成绩。')) review(c); };
+    let quitArmTimer = null;
+    $('quit').onclick = () => {
+      const qBtn = $('quit');
+      if (!drill?.s || !qBtn) {
+        if (quitArmTimer) { clearTimeout(quitArmTimer); quitArmTimer = null; }
+        review(c);
+        return;
+      }
+      if (qBtn.classList.contains('is-armed')) {
+        if (quitArmTimer) { clearTimeout(quitArmTimer); quitArmTimer = null; }
+        review(c);
+        return;
+      }
+      qBtn.classList.add('is-armed');
+      qBtn.textContent = '确认中止？再点一次';
+      if (quitArmTimer) clearTimeout(quitArmTimer);
+      quitArmTimer = setTimeout(() => {
+        quitArmTimer = null;
+        if (qBtn.isConnected) {
+          qBtn.classList.remove('is-armed');
+          qBtn.textContent = '中止并返回';
+        }
+      }, 3500);
+    };
     $('controls').innerHTML = '<b>模拟入场 ' + px(path.entry) + '</b><small>隐藏品种、日期、原始结果与后续走势</small>';
     $('caption').textContent = c.source === 'live' ? '按成交后下一完整分钟的开盘价重新入场，首根可能不足 15 分钟。观察 96 根。' : '按原判断 K 线收盘重新入场，最多观察 60 根。';
     plot(path.past, c, [], [[path.entry, '入场', '#8dbbfd']], true);

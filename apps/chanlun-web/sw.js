@@ -1,5 +1,5 @@
 // sw.js — chanlun-web 离线秒开 Service Worker (Cache-First 静态与不可变 KBIN + 超时回退缓存的 Network-First HTML/manifest)
-const CACHE_V = '20261229r1';
+const CACHE_V = '20261229r2';
 const SHELL_CACHE = `chanlun-shell-${CACHE_V}`;
 const DATA_CACHE = 'chanlun-kbin-v1';
 const NET_FIRST_TIMEOUT_MS = 3500;
