@@ -786,12 +786,14 @@
       ? `<span>本月 <b>${cal.monthReviews}</b> 次 · 活跃 <b>${cal.monthActiveDays}</b> 天</span><span class="tnum"><b class="${pnlCls}">${fmtSignedU(cal.monthPnl)}</b>${wrTxt}</span>`
       : `<span class="hh-dim">本月暂无复盘记录，点上方入口开始第一局</span>`;
 
+    const chevL = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>';
+    const chevR = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
     return `<section class="hh-card hh-card-cal">
       <div class="hh-card-head">
         <div class="hh-cal-nav">
-          <button type="button" class="hh-icon-btn" data-hh="cal-prev" aria-label="上一月">◀</button>
+          <button type="button" class="hh-icon-btn" data-hh="cal-prev" aria-label="上一月">${chevL}</button>
           <b class="hh-cal-ym tnum">${esc(monthLabel)}</b>
-          <button type="button" class="hh-icon-btn" data-hh="cal-next" aria-label="下一月">▶</button>
+          <button type="button" class="hh-icon-btn" data-hh="cal-next" aria-label="下一月">${chevR}</button>
         </div>
         <div class="hh-cal-right">
           <div class="hh-seg" role="group" aria-label="日历品种筛选">
@@ -831,6 +833,10 @@
     const btcH4 = b.byTf?.['4H'] || 0;
     const btcH1 = b.byTf?.['1H'] || 0;
     const qb = readQBankSummaryFast();
+    const auditStripHtml = renderAuditLoopStrip(ov);
+    const themeIco = light
+      ? (root.UI_ICONS?.themeDark || '<svg class="ui-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.2A6.8 6.8 0 0 1 7.8 3.5a6.8 6.8 0 1 0 8.7 8.7Z"/></svg>')
+      : (root.UI_ICONS?.themeLight || '<svg class="ui-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.4v1.8M10 15.8v1.8M2.4 10h1.8M15.8 10h1.8M4.6 4.6l1.3 1.3M14.1 14.1l1.3 1.3M15.4 4.6l-1.3 1.3M5.9 14.1l-1.3 1.3"/></svg>');
 
     const ico = name => (MS()?.ico ? MS().ico(name) : '');
     host.innerHTML = `
@@ -858,7 +864,7 @@
               <span class="hh-desk-only">${esc(dot.text)}</span>
             </button>
             <button type="button" class="hh-top-btn hh-desk-only${ST.openPop === 'workshop' ? ' active' : ''}" data-hh="toggle-pop" data-pop="workshop">工坊 ▾</button>
-            <button type="button" class="hh-icon-btn" data-hh="toggle-theme" title="${light ? '深色主题' : '浅色主题'}" aria-label="切换主题">${light ? '☾' : '☀'}</button>
+            <button type="button" class="hh-icon-btn" data-hh="toggle-theme" title="${light ? '深色主题' : '浅色主题'}" aria-label="切换主题">${themeIco}</button>
             <button type="button" class="hh-top-btn is-chart hh-desk-only" data-hh="enter-chart">图表 ↗</button>
             <button type="button" class="hh-icon-btn hh-mob-only${ST.openPop === 'mobileMenu' ? ' active' : ''}" data-hh="toggle-pop" data-pop="mobileMenu" aria-label="更多菜单">⋯</button>
           </div>
@@ -881,7 +887,7 @@
               <span class="hh-btc-badge tnum">BTC 本周 ${b.weekTotal}</span>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint"></span>
+              <span class="hh-act-hint tnum">主攻 ${esc(goal.focusSym || 'BTC')} · 本周 ${goal.validSessions}/${goal.sessionsTarget} 局</span>
               <span class="hh-act-btns">
                 <button type="button" class="hh-today-btn" data-hh="launch-today" title="按主攻品种自动抽取空白区一局 (J)">${ico('play')}<span>今日一局</span> <kbd class="hh-desk-only">J</kbd></button>
               </span>
@@ -900,7 +906,7 @@
               <button type="button" class="hh-cfg-btn" data-hh="launch-daily-cfg" title="调整日线复盘配置" aria-label="调整日线复盘配置">${ico('gear')}</button>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint"></span>
+              <span class="hh-act-hint tnum">${w.daily > 0 ? `本周已完成 ${w.daily} 局` : `历史累计 ${h.daily} 局`}</span>
               <span class="hh-act-arrow">→</span>
             </div>
           </div>
@@ -916,28 +922,29 @@
               </div>
             </div>
             <div class="hh-act-foot">
-              <span class="hh-act-hint"></span>
+              <span class="hh-act-hint">自由选日 · 多周期同步推演</span>
               <span class="hh-act-arrow">→</span>
             </div>
           </button>
         </section>
 
-        <section class="hh-qb-strip" aria-label="决策题库快捷概览">
-          <div class="hh-qb-left">
-            <button type="button" class="hh-qb-title" data-hh="open-qbank" title="打开决策题库">${ico('book')}<span>决策题库</span></button>
-            <div class="hh-qb-pills tnum">
-              <button type="button" class="hh-qb-pill${qb.due > 0 ? ' is-due' : ''}" data-hh="open-qbank" data-filter="due">待练 <b>${qb.due}</b></button>
-              <button type="button" class="hh-qb-pill${qb.mistake > 0 ? ' is-mistake' : ''}" data-hh="open-qbank" data-filter="mistake">⚑ 错题 <b>${qb.mistake}</b></button>
-              <button type="button" class="hh-qb-pill${qb.core > 0 ? ' is-core' : ''}" data-hh="open-qbank" data-filter="core">★ 精选 <b>${qb.core}</b></button>
+        <div class="hh-loop-grid${auditStripHtml ? '' : ' is-single'}">
+          <section class="hh-qb-strip" aria-label="决策题库快捷概览">
+            <div class="hh-qb-left">
+              <button type="button" class="hh-qb-title" data-hh="open-qbank" title="打开决策题库">${ico('book')}<span>决策题库</span></button>
+              <div class="hh-qb-pills tnum">
+                <button type="button" class="hh-qb-pill${qb.due > 0 ? ' is-due' : ''}" data-hh="open-qbank" data-filter="due">待练 <b>${qb.due}</b></button>
+                <button type="button" class="hh-qb-pill${qb.mistake > 0 ? ' is-mistake' : ''}" data-hh="open-qbank" data-filter="mistake">⚑ 错题 <b>${qb.mistake}</b></button>
+                <button type="button" class="hh-qb-pill${qb.core > 0 ? ' is-core' : ''}" data-hh="open-qbank" data-filter="core">★ 精选 <b>${qb.core}</b></button>
+              </div>
             </div>
-          </div>
-          <div class="hh-qb-acts">
-            <button type="button" class="hh-qb-drill-btn" data-hh="qb-drill" title="${qb.due > 0 ? '开始今日待练' : '打开决策题库'}">${ico('play')}<span>${qb.due > 0 ? `今日刷题 (${qb.due})` : '打开题库'}</span></button>
-            <button type="button" class="hh-link-btn" data-hh="ws" data-target="trader" title="交易员三周期回放">交易员回放 ↗</button>
-          </div>
-        </section>
-
-        ${renderAuditLoopStrip(ov)}
+            <div class="hh-qb-acts">
+              <button type="button" class="hh-qb-drill-btn" data-hh="qb-drill" title="${qb.due > 0 ? '开始今日待练' : '打开决策题库'}">${ico('play')}<span>${qb.due > 0 ? `今日刷题 (${qb.due})` : '打开题库'}</span></button>
+              <button type="button" class="hh-link-btn" data-hh="ws" data-target="trader" title="交易员三周期回放">交易员回放 ↗</button>
+            </div>
+          </section>
+          ${auditStripHtml}
+        </div>
 
         <section class="hh-overview" aria-label="复盘总览">
           <div class="hh-col-left">

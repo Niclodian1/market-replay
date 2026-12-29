@@ -190,22 +190,22 @@
       .rc-sym-sel:focus { outline: none; border-color: var(--accent); }
       .rc-filter-right { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 
-      /* 月度汇总 KPI 栏 */
-      .rc-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+      /* 月度汇总 KPI 栏（4 格紧凑等宽，释放月历 6 周首屏呼吸空间） */
+      .rc-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
       .rc-kpi { display: flex; flex-direction: column; gap: 3px; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border); background: var(--plane); min-width: 0; }
-      .rc-kpi-k { font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 4px; white-space: nowrap; }
-      .rc-kpi-v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 800; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .rc-kpi-k { font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; white-space: nowrap; }
+      .rc-kpi-v { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 15.5px; font-weight: 800; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .rc-kpi-v.is-up, .rc-up { color: var(--up); }
       .rc-kpi-v.is-dn, .rc-dn { color: var(--down); }
       .rc-kpi-v.is-flat { color: var(--ink); }
-      .rc-kpi-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .rc-ratio-bar { display: flex; height: 5px; border-radius: 99px; overflow: hidden; background: var(--surface-2); margin-top: 2px; gap: 1px; }
+      .rc-kpi-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+      .rc-ratio-bar { display: flex; height: 4px; border-radius: 99px; overflow: hidden; background: var(--surface-2); margin-top: 2px; gap: 1px; }
       .rc-ratio-up { background: var(--up); }
       .rc-ratio-dn { background: var(--down); }
       .rc-ratio-fl { background: var(--border-strong); }
-      .rc-ext-btns { display: flex; flex-direction: column; gap: 3px; margin-top: 1px; }
-      .rc-ext-btn { border: 0; background: transparent; padding: 1px 4px; margin: 0 -4px; border-radius: 5px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 6px; font: inherit; font-size: 11.5px; color: var(--ink-2); text-align: left; }
-      .rc-ext-btn:hover { background: var(--hover); color: var(--ink); }
+      .rc-ext-inline { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+      .rc-ext-btn { border: 1px solid var(--border); background: var(--surface-2); padding: 1px 5px; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; font: inherit; font-size: 10.5px; color: var(--ink-2); }
+      .rc-ext-btn:hover { background: var(--hover); border-color: var(--accent-border); color: var(--ink); }
       .rc-ext-btn b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
       /* 主体双栏：左月历 + 右日详情 */
@@ -216,27 +216,27 @@
       .rc-wd { text-align: center; font-size: 11.5px; font-weight: 700; color: var(--muted); padding: 2px 0; }
       .rc-wd.is-wk { color: var(--ink-2); opacity: .82; }
       .rc-grid { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; }
-      .rc-week-row { flex: 1 1 0; min-height: 82px; }
+      .rc-week-row { flex: 1 1 0; min-height: 80px; }
 
       /* 日历单元格 */
-      .rc-cell { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 3px; padding: 6px 7px; border-radius: 9px; border: 1px solid var(--border); background: var(--plane); color: var(--ink); cursor: pointer; text-align: left; font: inherit; min-width: 0; min-height: 82px; transition: border-color .12s, background-color .12s, box-shadow .12s, transform .08s; }
+      .rc-cell { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 3px; padding: 6px 7px; border-radius: 9px; border: 1px solid var(--border); background: var(--plane); color: var(--ink); cursor: pointer; text-align: left; font: inherit; min-width: 0; min-height: 80px; transition: border-color .12s, background-color .12s, box-shadow .12s, transform .08s; }
       .rc-cell:hover { border-color: var(--border-strong); background: var(--surface-2); }
       .rc-cell:active { transform: scale(0.985); }
-      .rc-cell.is-out { opacity: .34; background: transparent; border-style: dashed; }
-      .rc-cell.is-out:hover { opacity: .65; }
+      .rc-cell.is-out { opacity: .32; background: transparent; border-color: transparent; }
+      .rc-cell.is-out:hover { opacity: .68; border-color: var(--border); }
       .rc-cell.is-today { border-color: var(--accent-border); }
       .rc-cell.is-selected { border-color: var(--accent) !important; box-shadow: 0 0 0 2px var(--accent-soft); }
 
-      /* 盈亏热力底色 */
-      .rc-cell.is-up.h1 { background: color-mix(in srgb, var(--up) 7%, var(--plane)); border-color: color-mix(in srgb, var(--up) 22%, var(--border)); }
-      .rc-cell.is-up.h2 { background: color-mix(in srgb, var(--up) 12%, var(--plane)); border-color: color-mix(in srgb, var(--up) 32%, var(--border)); }
-      .rc-cell.is-up.h3 { background: color-mix(in srgb, var(--up) 18%, var(--plane)); border-color: color-mix(in srgb, var(--up) 44%, var(--border)); }
-      .rc-cell.is-up.h4 { background: color-mix(in srgb, var(--up) 25%, var(--plane)); border-color: color-mix(in srgb, var(--up) 58%, var(--border)); }
-      .rc-cell.is-down.h1 { background: color-mix(in srgb, var(--down) 7%, var(--plane)); border-color: color-mix(in srgb, var(--down) 22%, var(--border)); }
-      .rc-cell.is-down.h2 { background: color-mix(in srgb, var(--down) 12%, var(--plane)); border-color: color-mix(in srgb, var(--down) 32%, var(--border)); }
-      .rc-cell.is-down.h3 { background: color-mix(in srgb, var(--down) 18%, var(--plane)); border-color: color-mix(in srgb, var(--down) 44%, var(--border)); }
-      .rc-cell.is-down.h4 { background: color-mix(in srgb, var(--down) 25%, var(--plane)); border-color: color-mix(in srgb, var(--down) 58%, var(--border)); }
-      .rc-cell.is-flat { background: color-mix(in srgb, var(--accent) 8%, var(--plane)); border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); }
+      /* 柔和盈亏热力底色 */
+      .rc-cell.is-up.h1 { background: color-mix(in srgb, var(--up) 5%, var(--plane)); border-color: color-mix(in srgb, var(--up) 18%, var(--border)); }
+      .rc-cell.is-up.h2 { background: color-mix(in srgb, var(--up) 9%, var(--plane)); border-color: color-mix(in srgb, var(--up) 26%, var(--border)); }
+      .rc-cell.is-up.h3 { background: color-mix(in srgb, var(--up) 14%, var(--plane)); border-color: color-mix(in srgb, var(--up) 36%, var(--border)); }
+      .rc-cell.is-up.h4 { background: color-mix(in srgb, var(--up) 20%, var(--plane)); border-color: color-mix(in srgb, var(--up) 48%, var(--border)); }
+      .rc-cell.is-down.h1 { background: color-mix(in srgb, var(--down) 5%, var(--plane)); border-color: color-mix(in srgb, var(--down) 18%, var(--border)); }
+      .rc-cell.is-down.h2 { background: color-mix(in srgb, var(--down) 9%, var(--plane)); border-color: color-mix(in srgb, var(--down) 26%, var(--border)); }
+      .rc-cell.is-down.h3 { background: color-mix(in srgb, var(--down) 14%, var(--plane)); border-color: color-mix(in srgb, var(--down) 36%, var(--border)); }
+      .rc-cell.is-down.h4 { background: color-mix(in srgb, var(--down) 20%, var(--plane)); border-color: color-mix(in srgb, var(--down) 48%, var(--border)); }
+      .rc-cell.is-flat { background: color-mix(in srgb, var(--accent) 6%, var(--plane)); border-color: color-mix(in srgb, var(--accent) 22%, var(--border)); }
 
       .rc-c-top { display: flex; align-items: center; justify-content: space-between; gap: 3px; min-width: 0; }
       .rc-c-day-wrap { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
@@ -244,8 +244,6 @@
       .rc-cell.has-rev .rc-c-day { color: var(--ink); }
       .rc-c-today { font-size: 9.5px; font-weight: 800; padding: 0 4px; border-radius: 4px; background: var(--accent); color: #fff; line-height: 1.45; }
       .rc-c-cnt { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; line-height: 1.25; }
-      .rc-cell.is-up .rc-c-cnt { background: color-mix(in srgb, var(--up) 16%, var(--surface)); border-color: color-mix(in srgb, var(--up) 35%, transparent); color: var(--up); }
-      .rc-cell.is-down .rc-c-cnt { background: color-mix(in srgb, var(--down) 16%, var(--surface)); border-color: color-mix(in srgb, var(--down) 35%, transparent); color: var(--down); }
       .rc-c-abort-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); opacity: .75; }
       .rc-c-pnl { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 800; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .rc-c-pnl.is-up { color: var(--up); }
@@ -257,7 +255,7 @@
       .rc-c-wr.is-mid { color: var(--ink-2); }
 
       /* 周汇总列 */
-      .rc-week-sum { display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 8px; border-radius: 9px; border: 1px dashed var(--border); background: var(--surface-2); font-variant-numeric: tabular-nums; min-width: 0; }
+      .rc-week-sum { display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); font-variant-numeric: tabular-nums; min-width: 0; }
       .rc-week-sum.is-empty { opacity: .42; align-items: center; }
       .rc-ws-top { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--muted); }
       .rc-ws-top b { font-family: var(--font-mono); color: var(--ink-2); }
@@ -269,12 +267,13 @@
       .rc-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 4px; font-size: 11px; color: var(--muted); }
       .rc-legend { display: inline-flex; align-items: center; gap: 5px; }
       .rc-lg-sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; border: 1px solid var(--border); }
-      .rc-jump-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 9px; border: 1px dashed var(--accent-border); background: var(--accent-soft); color: var(--ink); font-size: 12px; }
+      .rc-jump-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--ink); font-size: 12px; }
       .rc-jump-btn { padding: 3px 9px; border-radius: 99px; border: 1px solid var(--accent-border); background: var(--surface); color: var(--accent); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
       .rc-jump-btn:hover { background: var(--accent); color: #fff; }
 
       /* 右侧日详情 / 月度品种分布面板 */
       .rc-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; padding: 12px 14px; gap: 10px; background: var(--surface); }
+      .rc-detail .ra-prof-bars { grid-template-columns: 1fr; gap: 8px; }
       .rc-det-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
       .rc-det-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
       .rc-det-title b { font-size: 14px; font-weight: 800; font-family: var(--font-mono); }
@@ -300,6 +299,8 @@
       .rc-sess summary::-webkit-details-marker { display: none; }
       .rc-sess summary:hover { background: var(--hover); }
       .rc-s-r1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+      .rc-s-r1::before { content: '▸'; font-size: 10px; color: var(--muted); flex-shrink: 0; transition: transform 140ms var(--ease-out); }
+      .rc-sess[open] .rc-s-r1::before { transform: rotate(90deg); color: var(--accent); }
       .rc-s-sym { font-weight: 800; font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .rc-s-tf { font-family: var(--font-mono); font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--border); color: var(--ink-2); }
       .rc-s-pnl { margin-left: auto; font-family: var(--font-mono); font-weight: 800; font-size: 12.5px; white-space: nowrap; }
@@ -311,7 +312,7 @@
       :root[data-theme="light"] .rc-mb.is-crypto { background: rgba(217, 119, 6, .12); color: #b45309; }
       :root[data-theme="light"] .rc-mb.is-manual { background: rgba(147, 51, 234, .11); color: #7e22ce; }
       .rc-sess-body { padding: 0 10px 8px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; padding-top: 7px; }
-      .rc-tr-row { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 3px 0; border-bottom: 1px dashed var(--border); font-variant-numeric: tabular-nums; }
+      .rc-tr-row { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 4px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
       .rc-tr-row:last-of-type { border-bottom: 0; }
       .rc-side { font-weight: 800; padding: 0 4px; border-radius: 4px; font-size: 10.5px; }
       .rc-side.is-long { background: var(--up-soft); color: var(--up); }
@@ -330,7 +331,7 @@
       .rc-sr-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
       .rc-sr-wr { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
       .rc-sr-pnl { font-family: var(--font-mono); font-size: 12px; font-weight: 800; white-space: nowrap; }
-      .rc-empty { padding: 20px 12px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; background: var(--plane); line-height: 1.7; font-size: 12px; }
+      .rc-empty { padding: 20px 12px; text-align: center; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; background: var(--plane); line-height: 1.7; font-size: 12px; }
       .rc-pnl-mob { display: none; }
 
       /* 单日明细聚焦视图（从首页日历点选具体某天进入，不展示月度总览） */
@@ -356,7 +357,7 @@
         .rc-weekdays, .rc-week-row { grid-template-columns: repeat(7, minmax(0, 1fr)); }
         .rc-wd-wk, .rc-week-sum { display: none !important; }
         .rc-body { grid-template-columns: minmax(0, 1fr) 300px; }
-        .rc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .rc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       }
 
       /* 移动端 (<=768px)：全屏铺开，上月历 + 下日详情，0 横向溢出 */
@@ -376,7 +377,6 @@
         .rc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 8px 10px; }
         .rc-kpi { padding: 6px 8px; }
         .rc-kpi-v { font-size: 14px; }
-        .rc-kpi:last-child { grid-column: 1 / -1; }
         .rc-body { display: flex; flex-direction: column; overflow-y: auto; -webkit-overflow-scrolling: touch; }
         .rc-cal-pane { overflow: visible; flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px 8px 10px; }
         .rc-weekdays, .rc-week-row { gap: 3px; }
@@ -988,10 +988,12 @@
     const monthScoreGrade = monthAvgScore != null ? (root.PracticeGoalsCore?.gradeFor?.(monthAvgScore) || '') : '';
     const monthScoreCls = monthAvgScore == null ? '' : (monthAvgScore >= 70 ? 'rc-up' : (monthAvgScore < 50 ? 'rc-dn' : ''));
 
+    const calIco = root.MarketShared?.ico?.('calendar') || '📅';
+    const hasManySyms = (ST.dataset.availableSymbols || []).length > 6;
     el.innerHTML = `
       <section class="rc-modal">
         <header class="rc-head">
-          <div class="rc-title">📅 复盘日历</div>
+          <div class="rc-title">${calIco} <span>复盘日历</span></div>
           <div class="rc-month-nav" role="group" aria-label="月份切换">
             <button type="button" class="rc-nav-btn" data-rc-act="prev-month" title="上个月" aria-label="上个月">◀</button>
             <label class="rc-month-pick" title="点击快速选择年份与月份">
@@ -1018,9 +1020,7 @@
             ${topSyms.map(s => `<button type="button" class="rc-sym-pill${ST.symFilter === s.sym ? ' is-on' : ''}" data-rc-sym="${esc(s.sym)}">${esc(s.sym)} <em>${s.reviews}</em></button>`).join('')}
           </div>
           <div class="rc-filter-right">
-            <select id="rcSymSel" class="rc-sym-sel" aria-label="按品种筛选复盘日历">
-              ${renderSymbolOptionsHtml(catalogMap)}
-            </select>
+            ${hasManySyms ? `<select id="rcSymSel" class="rc-sym-sel" aria-label="按品种筛选复盘日历">${renderSymbolOptionsHtml(catalogMap)}</select>` : ''}
             <div class="seg" role="group" aria-label="按复盘模式筛选">
               ${['all', 'trainer', 'crypto', 'manual'].map(m => `<button type="button" data-rc-mode="${m}" class="${ST.modeFilter === m ? 'active' : ''}">${MODE_LABELS[m]}</button>`).join('')}
             </div>
@@ -1029,12 +1029,19 @@
 
         <div class="rc-kpis">
           <div class="rc-kpi">
-            <span class="rc-kpi-k">本月复盘</span>
+            <span class="rc-kpi-k"><span>本月复盘</span>${totalDaysDist ? `<span class="tnum"><span class="rc-up">${sum.profitDays}盈</span>/<span class="rc-dn">${sum.lossDays}亏</span></span>` : ''}</span>
             <span class="rc-kpi-v">${sum.reviewCount} 次</span>
-            <span class="rc-kpi-sub">活跃 ${sum.activeDays} 天${sum.currentStreak >= 2 ? ` · 🔥 连刷 ${sum.currentStreak} 天` : (sum.maxStreak >= 2 ? ` · 最长连刷 ${sum.maxStreak} 天` : '')}</span>
+            <span class="rc-kpi-sub">活跃 ${sum.activeDays} 天${sum.currentStreak >= 2 ? ` · 连刷 ${sum.currentStreak} 天` : (sum.maxStreak >= 2 ? ` · 最长 ${sum.maxStreak} 天` : '')}</span>
+            ${totalDaysDist ? `<div class="rc-ratio-bar" title="盈利日 ${sum.profitDays} · 亏损日 ${sum.lossDays} · 持平/空仓日 ${sum.flatDays}">${sum.profitDays ? `<span class="rc-ratio-up" style="width:${upPct}%"></span>` : ''}${sum.flatDays ? `<span class="rc-ratio-fl" style="width:${flPct}%"></span>` : ''}${sum.lossDays ? `<span class="rc-ratio-dn" style="width:${dnPct}%"></span>` : ''}</div>` : ''}
           </div>
           <div class="rc-kpi">
-            <span class="rc-kpi-k">${basisTitle}</span>
+            <span class="rc-kpi-k">
+              <span>${basisTitle}</span>
+              ${(sum.bestDay || sum.worstDay) ? `<span class="rc-ext-inline">
+                ${sum.bestDay ? `<button type="button" class="rc-ext-btn" data-rc-ymd="${esc(sum.bestDay.ymd)}" title="查看最佳日 ${esc(sum.bestDay.ymd)} 明细"><span>佳</span><b class="${pnlCls(sum.bestDay.totalPnl)}">${fmtCompactU(sum.bestDay.totalPnl)}</b></button>` : ''}
+                ${sum.worstDay && (!sum.bestDay || sum.worstDay.ymd !== sum.bestDay.ymd) ? `<button type="button" class="rc-ext-btn" data-rc-ymd="${esc(sum.worstDay.ymd)}" title="查看最差日 ${esc(sum.worstDay.ymd)} 明细"><span>差</span><b class="${pnlCls(sum.worstDay.totalPnl)}">${fmtCompactU(sum.worstDay.totalPnl)}</b></button>` : ''}
+              </span>` : ''}
+            </span>
             <span class="rc-kpi-v ${pnlCls(sum.displayPnl)}">${fmtExactU(sum.displayPnl)}</span>
             <span class="rc-kpi-sub">${esc(basisSub)}</span>
           </div>
@@ -1047,23 +1054,6 @@
             <span class="rc-kpi-k">平均过程分</span>
             <span class="rc-kpi-v ${monthScoreCls}">${monthAvgScore != null ? `${monthAvgScore} 分${monthScoreGrade ? ` · ${monthScoreGrade}` : ''}` : '—'}</span>
             <span class="rc-kpi-sub">${monthScoreCnt ? `统计 ${monthScoreCnt} 局有成交练习` : '本月暂无评分局'}</span>
-          </div>
-          <div class="rc-kpi">
-            <span class="rc-kpi-k">盈亏日分布</span>
-            <span class="rc-kpi-v"><span class="rc-up">${sum.profitDays}盈</span> · <span class="rc-dn">${sum.lossDays}亏</span></span>
-            <div class="rc-ratio-bar" title="盈利日 ${sum.profitDays} · 亏损日 ${sum.lossDays} · 持平/空仓日 ${sum.flatDays}">
-              ${sum.profitDays ? `<span class="rc-ratio-up" style="width:${upPct}%"></span>` : ''}
-              ${sum.flatDays ? `<span class="rc-ratio-fl" style="width:${flPct}%"></span>` : ''}
-              ${sum.lossDays ? `<span class="rc-ratio-dn" style="width:${dnPct}%"></span>` : ''}
-            </div>
-          </div>
-          <div class="rc-kpi">
-            <span class="rc-kpi-k">最佳 / 最差日</span>
-            ${(sum.bestDay || sum.worstDay) ? `
-              <div class="rc-ext-btns">
-                ${sum.bestDay ? `<button type="button" class="rc-ext-btn" data-rc-ymd="${esc(sum.bestDay.ymd)}" title="点击查看 ${esc(sum.bestDay.ymd)} 明细"><span>佳 ${mv.month}/${sum.bestDay.dayNum}</span><b class="${pnlCls(sum.bestDay.totalPnl)}">${fmtCompactU(sum.bestDay.totalPnl)}</b></button>` : ''}
-                ${sum.worstDay && (!sum.bestDay || sum.worstDay.ymd !== sum.bestDay.ymd) ? `<button type="button" class="rc-ext-btn" data-rc-ymd="${esc(sum.worstDay.ymd)}" title="点击查看 ${esc(sum.worstDay.ymd)} 明细"><span>差 ${mv.month}/${sum.worstDay.dayNum}</span><b class="${pnlCls(sum.worstDay.totalPnl)}">${fmtCompactU(sum.worstDay.totalPnl)}</b></button>` : ''}
-              </div>` : '<span class="rc-kpi-v">—</span><span class="rc-kpi-sub">暂无数据</span>'}
           </div>
         </div>
 
@@ -1079,11 +1069,11 @@
               <span>单元格展示：复盘次数 · ${BASIS_LABELS[ST.pnlBasis]}盈亏 · 平均胜率（点击任意日期查看当日明细）</span>
               <span class="rc-legend">
                 <span>亏</span>
-                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--down) 26%, var(--plane))"></i>
-                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--down) 10%, var(--plane))"></i>
+                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--down) 20%, var(--plane))"></i>
+                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--down) 9%, var(--plane))"></i>
                 <i class="rc-lg-sw" style="background:var(--plane)"></i>
-                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--up) 10%, var(--plane))"></i>
-                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--up) 26%, var(--plane))"></i>
+                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--up) 9%, var(--plane))"></i>
+                <i class="rc-lg-sw" style="background:color-mix(in srgb, var(--up) 20%, var(--plane))"></i>
                 <span>盈</span>
               </span>
             </div>
@@ -1093,6 +1083,23 @@
           </aside>
         </div>
       </section>`;
+  }
+
+  function updateSelectedDayInPlace(ymd) {
+    ST.selectedYmd = ymd;
+    const rootEl = ST.rootEl;
+    if (!rootEl || ST.viewMode === 'day') { render(); return; }
+    rootEl.querySelectorAll('.rc-cell.is-selected').forEach(c => c.classList.remove('is-selected'));
+    if (ymd) {
+      rootEl.querySelector(`.rc-cell[data-rc-ymd="${CSS.escape(ymd)}"][data-rc-in="1"]`)?.classList.add('is-selected');
+    }
+    const detailEl = rootEl.querySelector('.rc-detail');
+    if (detailEl) {
+      detailEl.innerHTML = renderDetailHtml(readCatalogSymbols());
+      detailEl.scrollTop = 0;
+    } else {
+      render();
+    }
   }
 
   function onClick(e) {
@@ -1120,8 +1127,7 @@
         recompute({ autoSelectDay: true });
         render();
       } else if (act === 'clear-day') {
-        ST.selectedYmd = null;
-        render();
+        updateSelectedDayInPlace(null);
       }
       return;
     }
@@ -1180,8 +1186,7 @@
           return;
         }
       }
-      ST.selectedYmd = ymd;
-      render();
+      updateSelectedDayInPlace(ymd);
       return;
     }
 

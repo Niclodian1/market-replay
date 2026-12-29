@@ -1108,15 +1108,17 @@
     }
   }
 
-  function scheduleAutoNext() {
+  function scheduleAutoNext(verdictStatus = 'ok') {
     clearAutoNextTimer();
     if (!ST.autoNext) return;
+    // 仅在「认可/ok」判定时自动顺滑切步；选错/犹豫/贪了等需停留供用户点选归因标签
+    if (verdictStatus && verdictStatus !== 'ok') return;
     ST.autoNextTimer = setTimeout(() => {
       ST.autoNextTimer = 0;
       if (ST.open && !ST.collapsed && ST.viewMode === 'trade' && !ST.spotDraft) {
         advanceStep(1);
       }
-    }, 220);
+    }, 260);
   }
 
   function syncBodyAuditClass() {
@@ -1906,7 +1908,8 @@
       syncAuditAutoQuadAndDirty(tl, audit);
       schedulePersistAudit();
       renderDock();
-      if (ST.autoNext && step.kind !== 'summary') scheduleAutoNext();
+      const vInfo = Core()?.verdictInfo?.(step.verdictKind, nextV);
+      if (ST.autoNext && step.kind !== 'summary') scheduleAutoNext(vInfo?.status || 'ok');
       return;
     }
 
@@ -2296,7 +2299,7 @@
         syncAuditAutoQuadAndDirty(tl, audit);
         schedulePersistAudit();
         renderDock();
-        if (ST.autoNext) scheduleAutoNext();
+        if (ST.autoNext) scheduleAutoNext(hit.status || 'ok');
       }
     }
   }
