@@ -888,6 +888,8 @@
       .qbs-picker-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--qb-line);border-radius:8px;background:var(--qb-well);flex-wrap:wrap}
       .qbs-picker-row.sel{border-color:#3b82f6;background:rgba(59,130,246,.12)}
       tr.qbs-kbd-sel{outline:2px solid var(--qb-accent,#0a84ff);outline-offset:-2px;background:rgba(10,132,255,.10)!important}
+      .qbs-tbl tr.is-suspended{opacity:.52}
+      .qbs-tbl tr.is-suspended:hover{opacity:.82}
       :root[data-theme="light"] .qbs-pri-btn.active{color:#1d4ed8;background:#dbeafe;border-color:#3b82f6}
       :root[data-theme="light"] .qbs-pri-btn.on-core,:root[data-theme="light"] .qbs-pri-btn.is-core{color:#b45309;background:#fef3c7;border-color:#f59e0b}
       :root[data-theme="light"] .qbs-pri-btn.on-mistake,:root[data-theme="light"] .qbs-pri-btn.is-mistake{color:#be123c;background:#ffe4e6;border-color:#f43f5e}
@@ -1068,7 +1070,7 @@
     open: false, tab: 'train', ledgerView: 'overview', period: 'all', dim: 'bySignal', ledgerFilter: null, tradeId: null,
     tradeSearch: '', tradeFilter: 'all', tradeLimit: 80, overviewLimit: 60, timelineLimit: 15,
     inboxMode: 'recommended', inboxCursor: null, inboxSession: null, inboxKinds: {},
-    trainFilter: 'due', trainSource: 'all', trainKind: 'all', trainScene: '', trainSym: '', trainQuad: 'all', trainTf: '', trainLapsed: false, trainQuery: '', trainCursor: -1,
+    trainFilter: 'due', trainSource: 'all', trainKind: 'all', trainScene: '', trainSym: '', trainQuad: 'all', trainTf: '', trainLapsed: false, trainDueOnly: false, trainQuery: '', trainCursor: -1,
     mobFilterOpen: false, mobActOpen: false,
     ruleId: null,
   };
@@ -1105,6 +1107,8 @@
     }
     if (opts.trainScene != null) S.trainScene = opts.trainScene;
     if (opts.trainSym != null) S.trainSym = opts.trainSym;
+    if (opts.trainQuery != null) S.trainQuery = String(opts.trainQuery);
+    if (opts.trainDueOnly != null) S.trainDueOnly = !!opts.trainDueOnly;
     if (opts.caseId && cases.has(opts.caseId)) {
       const c = cases.get(opts.caseId);
       if (c.source === 'live' && opts.tab !== 'train') { S.tab = 'ledger'; S.ledgerView = 'trade'; S.tradeId = c.id; }
@@ -2471,9 +2475,21 @@
     const all = [...questions.values()].filter(q => cases.has(q.caseId));
     const now = Date.now();
     const priOf = q => priorityOfCase(cases.get(q.caseId));
+    const sortByLapsesDue = (a, b) => {
+      const sa = a.suspended ? 1 : 0, sb = b.suspended ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+      const la = a.lapses || 0, lb = b.lapses || 0;
+      if (la !== lb) return lb - la;
+      return (a.due || 0) - (b.due || 0);
+    };
+    const sortByDueActiveFirst = (a, b) => {
+      const sa = a.suspended ? 1 : 0, sb = b.suspended ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+      return (a.due || 0) - (b.due || 0);
+    };
     const due = Q.dueQuestions(all, now, { priorityRuleIds: recentViolatedRules(), priorityOf: priOf });
-    const mistakeAll = all.filter(q => priOf(q) === 'mistake').sort((a, b) => (a.due || 0) - (b.due || 0));
-    const coreAll = all.filter(q => priOf(q) === 'core').sort((a, b) => (a.due || 0) - (b.due || 0));
+    const mistakeAll = all.filter(q => priOf(q) === 'mistake').sort(sortByLapsesDue);
+    const coreAll = all.filter(q => priOf(q) === 'core').sort(sortByLapsesDue);
     const mastered = all.filter(q => (Q.masteryOf(q) ?? 0) >= 0.8 && (q.reps || 0) >= 2);
     const sceneCat = Q.getDecisionSceneCatalog();
 
@@ -2482,7 +2498,7 @@
     const viewBase = S.trainFilter === 'due' ? due
       : S.trainFilter === 'mistake' ? mistakeAll
       : S.trainFilter === 'core' ? coreAll
-      : all.slice().sort((a, b) => (a.due || 0) - (b.due || 0));
+      : all.slice().sort(sortByDueActiveFirst);
 
     const _normBaseSym = s => String(s || '').trim().toUpperCase().split('/')[0].replace(/(?:USDT|USDC|BUSD|USD|PERP)$/i, '');
     const _tfOrder = ['15m', '1H', '4H', '1D', '1W'];
@@ -2495,6 +2511,7 @@
       return String(a).localeCompare(String(b));
     });
     const lapsedCnt = viewBase.filter(q => (q.lapses || 0) > 0).length;
+    const dueInViewCnt = viewBase.filter(q => !q.suspended && (q.due || 0) <= now).length;
 
     const computeFiltered = () => {
       const qText = (S.trainQuery || '').trim().toLowerCase();
@@ -2505,11 +2522,12 @@
         if (S.trainKind && S.trainKind !== 'all' && q.kind !== S.trainKind) return false;
         if (S.trainSym && c.sym !== S.trainSym && _normBaseSym(c.sym) !== _normBaseSym(S.trainSym)) return false;
         if (S.trainQuad && S.trainQuad !== 'all') {
-          const metaQ = noteOf(c).quadrant || '';
+          const metaQ = Q.quadrantOf ? Q.quadrantOf(noteOf(c)) : (noteOf(c).quadrant || '');
           if (metaQ !== S.trainQuad) return false;
         }
         if (S.trainTf && (c.tf || '') !== S.trainTf) return false;
         if (S.trainLapsed && !((q.lapses || 0) > 0)) return false;
+        if (S.trainFilter !== 'due' && S.trainDueOnly && (q.suspended || (q.due || 0) > now)) return false;
         if (qText) {
           const meta = noteOf(c);
           const scLabels = sceneTagsOfCase(c).map(id => Q.resolveSceneTagMeta(id).label).join(' ');
@@ -2522,15 +2540,25 @@
       const sceneCounts = new Map();
       for (const q of preScene) {
         const c = cases.get(q.caseId);
+        const seenSc = new Set();
         for (const scId of sceneTagsOfCase(c)) {
-          sceneCounts.set(scId, (sceneCounts.get(scId) || 0) + 1);
+          const sm = Q.resolveSceneTagMeta(scId);
+          const key = sm?.id || scId;
+          if (seenSc.has(key)) continue;
+          seenSc.add(key);
+          sceneCounts.set(key, (sceneCounts.get(key) || 0) + 1);
         }
       }
       const list = S.trainScene
         ? preScene.filter(q => {
             const tags = sceneTagsOfCase(cases.get(q.caseId));
             const resolved = Q.resolveSceneTagMeta(S.trainScene);
-            return tags.includes(S.trainScene) || tags.includes(resolved.id) || tags.includes(resolved.label);
+            const targetId = resolved?.id || S.trainScene;
+            return tags.some(t => {
+              if (t === S.trainScene || t === targetId || (resolved && t === resolved.label)) return true;
+              const tm = Q.resolveSceneTagMeta(t);
+              return tm?.id === targetId;
+            });
           })
         : preScene;
       const subFilterCnt = (S.trainScene ? 1 : 0)
@@ -2540,8 +2568,18 @@
         + (S.trainQuad && S.trainQuad !== 'all' ? 1 : 0)
         + (S.trainTf ? 1 : 0)
         + (S.trainLapsed ? 1 : 0)
+        + (S.trainFilter !== 'due' && S.trainDueOnly ? 1 : 0)
         + (qText ? 1 : 0);
       return { preScene, sceneCounts, list, subFilterCnt, hasSubFilter: subFilterCnt > 0 };
+    };
+
+    const _quadBadgeHtml = meta => {
+      const qid = Q.quadrantOf ? Q.quadrantOf(meta) : (meta?.quadrant || '');
+      if (qid === 'wr') return '<span class="qb-pill down" title="毒药单：逻辑/入场不成立但侥幸盈利">☠ 毒药</span>';
+      if (qid === 'wl') return '<span class="qb-pill down" title="错单：逻辑/执行违规导致亏损">✕ 错单</span>';
+      if (qid === 'rl') return '<span class="qb-pill accent" title="好单亏钱：逻辑合格的正常止损损耗">🛡 损耗</span>';
+      if (qid === 'rr') return '<span class="qb-pill up" title="复利单：逻辑与执行均正确的盈利样本">✓ 复利</span>';
+      return '';
     };
 
     const renderRowsHtml = (list, hasSubFilter) => list.map((q, idx) => {
@@ -2553,9 +2591,11 @@
       const lapsed = (q.lapses || 0) > 0 && (q.history || []).slice(-1)[0]?.grade !== 'right';
       const meta = noteOf(c);
       const lessonPreview = String(meta.reflection?.nextAction || meta.text || '').trim();
-      const quadBadge = meta.quadrant === 'wr' ? '<span class="qb-pill down" title="毒药单：入场不成立但侥幸盈利">☠ 毒药</span>' : '';
+      const quadBadge = _quadBadgeHtml(meta);
+      const suspBadge = q.suspended ? '<span class="qb-pill dim" title="已暂缓排期，不计入今日待练">已暂停</span>' : '';
       const canAudit = c.source === 'practice' && c.sessionId != null;
-      return `<tr data-qidx="${idx}" class="${idx === S.trainCursor ? 'qbs-kbd-sel' : ''}">
+      const rowCls = [idx === S.trainCursor ? 'qbs-kbd-sel' : '', q.suspended ? 'is-suspended' : ''].filter(Boolean).join(' ');
+      return `<tr data-qidx="${idx}" class="${rowCls}">
         <td class="qbs-td-pri">
           <div class="qbs-pri-pair">
             <button type="button" class="qbs-pri-btn qbs-pri-ico ${pri === 'core' ? 'on-core' : ''}" data-tpri="core" data-tcid="${esc(c.id)}" title="${pri === 'core' ? '已标必刷精选（再次点击取消）' : '手动标为必刷精选'}">${pri === 'core' ? '★' : '☆'}</button>
@@ -2565,7 +2605,7 @@
         <td style="white-space:normal;min-width:250px;max-width:440px">
           <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
             <span style="white-space:nowrap;font-weight:600">${kd.label}</span>
-            ${quadBadge}
+            ${quadBadge}${suspBadge}
             ${lessonPreview
               ? `<span>${esc(lessonPreview.slice(0, 72))}${lessonPreview.length > 72 ? '…' : ''}</span>`
               : `<span class="qbs-prompt-sub">${esc(q.prompt)}</span>`}
@@ -2586,13 +2626,14 @@
           ${m == null ? '<span class="qb-dim">未练</span>' : `<b class="${m >= 0.8 ? 'qb-up' : m < 0.5 ? 'qb-down' : 'qb-warn'}">${pct(m)}</b>`}
           ${lapsed ? `<span class="qb-down" style="font-size:10.5px" title="累计答错 ${q.lapses} 次">错${q.lapses > 1 ? q.lapses : ''}</span>` : ''}
         </td>
-        <td class="qb-dim qbs-td-stat">${(q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true)}</td>
+        <td class="qb-dim qbs-td-stat">${q.suspended ? '<span class="qb-dim" title="已暂停排期">暂停</span>' : ((q.due || 0) <= now ? '<b class="qb-accent">今天</b>' : dt(Math.floor(q.due / 1000), true))}</td>
         <td class="qbs-td-acts">
           <div class="qb-row" style="gap:4px;flex-wrap:nowrap">
             <button type="button" class="qb-btn sm primary" data-tq="${esc(q.id)}">练这题</button>
             <button type="button" class="qb-btn sm" data-tview="${esc(c.id)}" title="在主图打开完整历史复盘">看图</button>
             ${canAudit ? `<button type="button" class="qb-btn sm" data-taudit="${esc(c.id)}" title="回到原局开启该笔交易的盲视重审">重审</button>` : ''}
             ${c.source === 'trader' && c.traderRef ? `<button type="button" class="qb-btn sm" data-ttrader="${esc(c.id)}" title="跳回交易员三周期原单">原单</button>` : ''}
+            <button type="button" class="qb-btn sm" data-tsusp="${esc(q.id)}" title="${q.suspended ? '恢复进入间隔重复排期' : '暂缓该题（保留历史但移出今日待练）'}">${q.suspended ? '▶' : '⏸'}</button>
             <button type="button" class="qb-btn sm" data-tdel="${esc(q.id)}" title="从题库移除">×</button>
           </div>
         </td>
@@ -2656,6 +2697,16 @@
         } catch (err) {
           root.showToast?.(`⚠ 无法打开交易员回放：${err?.message || err}`, 'warn', 2600);
         }
+      });
+      scope.querySelectorAll('[data-tsusp]').forEach(b => b.onclick = () => {
+        const q = questions.get(b.dataset.tsusp);
+        if (!q) return;
+        q.suspended = !q.suspended;
+        q.updatedAt = Date.now();
+        saveQuestions();
+        updateGlobalBadges();
+        renderStudio();
+        root.showToast?.(q.suspended ? '⏸ 已暂缓该题（保留作答记录，移出今日待练）' : '▶ 已恢复进入间隔重复排期', 'info', 1800);
       });
       scope.querySelectorAll('[data-tdel]').forEach(b => b.onclick = () => {
         if (!confirm('从题库移除这道题？作答记录也会一并清除（并同步到其他设备）。')) return;
@@ -2749,13 +2800,14 @@
               <option value="">全部周期</option>
               ${allTfs.map(tf => `<option value="${esc(tf)}" ${S.trainTf === tf ? 'selected' : ''}>${esc(tf)}</option>`).join('')}
             </select>
-            <select class="qb-input" id="trQuadSel" title="按四象限定性筛选（快速定位毒药单）">
+            <select class="qb-input" id="trQuadSel" title="按四象限定性筛选（快速定位毒药单与错单）">
               <option value="all" ${(S.trainQuad || 'all') === 'all' ? 'selected' : ''}>全部象限</option>
               <option value="wr" ${S.trainQuad === 'wr' ? 'selected' : ''}>☠ 毒药单（错但赚）</option>
-              <option value="ww" ${S.trainQuad === 'ww' ? 'selected' : ''}>✕ 错的亏损</option>
-              <option value="rw" ${S.trainQuad === 'rw' ? 'selected' : ''}>🛡 好单亏钱</option>
+              <option value="wl" ${S.trainQuad === 'wl' ? 'selected' : ''}>✕ 错的亏损</option>
+              <option value="rl" ${S.trainQuad === 'rl' ? 'selected' : ''}>🛡 好单亏钱</option>
               <option value="rr" ${S.trainQuad === 'rr' ? 'selected' : ''}>✓ 对的盈利</option>
             </select>
+            ${S.trainFilter !== 'due' ? `<button type="button" class="qb-chip ${S.trainDueOnly ? 'on' : ''}" id="trDueOnlyBtn" title="仅看当前分组里今天到期的未暂停题">⏰ 仅待练 (${dueInViewCnt})</button>` : ''}
             <button type="button" class="qb-chip ${S.trainLapsed ? 'bad on' : ''}" id="trLapsedBtn" title="仅显示曾答错过的高遗忘易错题">🔁 曾答错 (${lapsedCnt})</button>
             <input class="qb-input" id="trQueryInp" style="flex:1;min-width:150px;max-width:300px" value="${esc(S.trainQuery || '')}" placeholder="搜品种 / 教训 / 备注… (/)">
             <button type="button" class="qb-btn sm" id="trResetF" ${init.hasSubFilter ? '' : 'hidden'}>✕ 重置</button>
@@ -2801,7 +2853,8 @@
     document.getElementById('trStart').onclick = () => startTraining();
     document.getElementById('trStartFiltered').onclick = () => {
       if (!_curTrainList.length) return;
-      startTraining(_curTrainList.slice(0, 30));
+      const activePool = _curTrainList.filter(q => !q.suspended);
+      startTraining((activePool.length ? activePool : _curTrainList).slice(0, 30));
     };
     document.getElementById('trMobFilterTog')?.addEventListener('click', () => {
       S.mobFilterOpen = !S.mobFilterOpen;
@@ -2814,6 +2867,7 @@
     document.getElementById('trSymSel')?.addEventListener('change', e => { S.trainSym = e.target.value; S.trainCursor = -1; renderTrain(); });
     document.getElementById('trTfSel')?.addEventListener('change', e => { S.trainTf = e.target.value; S.trainCursor = -1; renderTrain(); });
     document.getElementById('trQuadSel')?.addEventListener('change', e => { S.trainQuad = e.target.value; S.trainCursor = -1; renderTrain(); });
+    document.getElementById('trDueOnlyBtn')?.addEventListener('click', () => { S.trainDueOnly = !S.trainDueOnly; S.trainCursor = -1; renderTrain(); });
     document.getElementById('trLapsedBtn')?.addEventListener('click', () => { S.trainLapsed = !S.trainLapsed; S.trainCursor = -1; renderTrain(); });
     const qInp = document.getElementById('trQueryInp');
     if (qInp) {
@@ -2833,7 +2887,7 @@
       });
     }
     document.getElementById('trResetF')?.addEventListener('click', () => {
-      S.trainScene = ''; S.trainSource = 'all'; S.trainKind = 'all'; S.trainSym = ''; S.trainQuad = 'all'; S.trainTf = ''; S.trainLapsed = false; S.trainQuery = ''; S.trainCursor = -1;
+      S.trainScene = ''; S.trainSource = 'all'; S.trainKind = 'all'; S.trainSym = ''; S.trainQuad = 'all'; S.trainTf = ''; S.trainLapsed = false; S.trainDueOnly = false; S.trainQuery = ''; S.trainCursor = -1;
       renderTrain();
     });
     const initTb = document.getElementById('trTrainTbody');

@@ -1476,10 +1476,22 @@
                 }).join('')}</div>` : ''}
               </div>`;
           })()}
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
-            <button type="button" class="trp-btn xs primary" data-act="saveToQbank" title="将本笔拆解直接收入「🎯 决策题库」（含手动分级与场景标签，可从题库一键跳回三周期原单）">⭐ 收入决策题库</button>
-            <button type="button" class="trp-btn xs" data-act="copyTradeMd">📋 复制本笔 MD</button>
-          </div>
+          ${(() => {
+            const qbSt = getTraderQBankStatus(tr, ann);
+            if (qbSt.imported) {
+              const syncLbl = qbSt.dirty ? '↻ 同步修改' : '↻ 刷新题库';
+              const syncCls = qbSt.dirty ? 'primary' : '';
+              return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+                <button type="button" class="trp-btn xs ${qbSt.dirty ? '' : 'primary'}" data-act="openInQbank" title="已在「🎯 决策题库」（共 ${qbSt.qCount} 题），点击直接跳转查看">✓ 已入题库 ↗</button>
+                <button type="button" class="trp-btn xs ${syncCls}" data-act="saveToQbank" title="将最新笔记、分级与场景标签覆盖同步到决策题库">${syncLbl}</button>
+                <button type="button" class="trp-btn xs" data-act="copyTradeMd">📋 复制本笔 MD</button>
+              </div>`;
+            }
+            return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="trp-btn xs primary" data-act="saveToQbank" title="将本笔拆解直接收入「🎯 决策题库」（含手动分级与场景标签，可从题库一键跳回三周期原单）">⭐ 收入决策题库</button>
+              <button type="button" class="trp-btn xs" data-act="copyTradeMd">📋 复制本笔 MD</button>
+            </div>`;
+          })()}
         </div>
       `;
       return;
@@ -1753,6 +1765,65 @@
   }
   const downloadFile = (content, filename, mime = 'text/plain;charset=utf-8') => MS.downloadText(filename, content, mime);
 
+  function traderCaseIdOf(tr) {
+    if (!tr || tr.id == null) return '';
+    return `tr-${String(tr.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  }
+
+  function getTraderQBankStatus(tr, ann) {
+    const cid = traderCaseIdOf(tr);
+    if (!cid) return { imported: false, dirty: false, qCount: 0, cid: '' };
+    let qCount = 0;
+    let noteTs = 0;
+    let tombstoned = false;
+    try {
+      const pRaw = localStorage.getItem('chan.holding.progress.v1');
+      if (pRaw) {
+        const p = JSON.parse(pRaw);
+        if (p?.tombstones?.cases?.[cid]) tombstoned = true;
+        noteTs = Number(p?.notes?.[cid]?.updatedAt) || 0;
+      }
+      if (!tombstoned) {
+        const qRaw = localStorage.getItem('chan.qbank.questions.v1');
+        if (qRaw) {
+          const arr = JSON.parse(qRaw);
+          if (Array.isArray(arr)) {
+            for (const q of arr) {
+              if (q && q.caseId === cid) qCount++;
+            }
+          }
+        }
+      }
+    } catch {}
+    const imported = !tombstoned && qCount > 0;
+    const annTs = Number(ann?.updatedAt) || 0;
+    const dirty = imported && annTs > 0 && noteTs > 0 && annTs > noteTs + 1200;
+    return { imported, dirty, qCount, cid };
+  }
+
+  async function handleOpenInQbank() {
+    const tr = ST.tradeMap.get(ST.selectedId);
+    if (!tr) return;
+    const cid = traderCaseIdOf(tr);
+    try {
+      await root.LazyFeatures?.ensure?.('qbank');
+      if (typeof root.QBankUI?.openStudio !== 'function') {
+        root.showToast?.('⚠ 当前题库模块暂未就绪', 'warn', 2200);
+        return;
+      }
+      closeTraderReplay();
+      await root.QBankUI.openStudio({
+        tab: 'train',
+        trainFilter: 'all',
+        trainSource: 'trader',
+        trainSym: tr.sym.replace(/-USDT-SWAP$/i, 'USDT'),
+        caseId: cid,
+      });
+    } catch (e) {
+      root.showToast?.(`⚠ 打开决策题库失败：${e?.message || e}`, 'warn', 2400);
+    }
+  }
+
   async function handleSaveToQbank() {
     const tr = ST.tradeMap.get(ST.selectedId);
     if (!tr || !ST.bundle?.bars15m?.length) {
@@ -1767,6 +1838,7 @@
         return;
       }
       const ann = getAnn(tr.id);
+      const wasImported = getTraderQBankStatus(tr, ann).imported;
       const barsArr = ST.bundle.bars15m.map(b => [b.time, b.open, b.high, b.low, b.close, b.volume || 0]);
       const tagSummary = [
         `[${tr.trader}]`,
@@ -1778,7 +1850,7 @@
       ].filter(Boolean).join(' · ');
 
       const payload = {
-        id: `tr-${tr.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+        id: traderCaseIdOf(tr),
         source: 'trader',
         sym: tr.sym.replace(/-USDT-SWAP$/i, 'USDT'),
         dir: tr.side,
@@ -1807,7 +1879,10 @@
       const manualPri = (ann.qbPriority === 'core' || ann.qbPriority === 'mistake') ? ann.qbPriority : '';
       const manualScenes = Array.isArray(ann.sceneTags) ? ann.sceneTags.slice() : [];
       await importer(payload, { valueTier: manualPri, sceneTags: manualScenes });
-      root.showToast?.(`✓ 已收入「🎯 决策题库」· ${tr.sym}（来源：交易员 ${tr.trader}）`, 'ok', 2400);
+      renderRightDrawer();
+      root.showToast?.(wasImported
+        ? `✓ 已同步最新修改至「🎯 决策题库」· ${tr.sym}`
+        : `✓ 已收入「🎯 决策题库」· ${tr.sym}（来源：交易员 ${tr.trader}）`, 'ok', 2400);
     } catch (e) {
       root.showToast?.(`⚠ 收入题库失败：${e?.message || e}`, 'warn', 2800);
     }
@@ -2127,6 +2202,8 @@
       renderRightDrawer();
       renderTradeList();
       renderTopBar();
+    } else if (act === 'openInQbank') {
+      handleOpenInQbank();
     } else if (act === 'saveToQbank') {
       handleSaveToQbank();
     } else if (act === 'copyTradeMd' && ST.selectedId) {
@@ -2167,8 +2244,16 @@
       const note = t.value;
       if (ST.noteSaveTimer) clearTimeout(ST.noteSaveTimer);
       ST.noteSaveTimer = setTimeout(() => {
-        saveAnn(id, { note });
+        const nextAnn = saveAnn(id, { note });
         renderTopBar();
+        const tr = ST.tradeMap.get(id);
+        const qbSt = tr ? getTraderQBankStatus(tr, nextAnn) : null;
+        if (qbSt?.imported && qbSt.dirty) {
+          const syncBtn = document.querySelector('#trpRight [data-act="saveToQbank"]');
+          if (syncBtn) { syncBtn.textContent = '↻ 同步修改'; syncBtn.classList.add('primary'); }
+          const openBtn = document.querySelector('#trpRight [data-act="openInQbank"]');
+          if (openBtn) openBtn.classList.remove('primary');
+        }
       }, 280);
     }
   }
