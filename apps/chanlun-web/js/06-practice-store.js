@@ -1,12 +1,24 @@
 // Sessions live in IndexedDB; the old localStorage archive remains readable.
 const PracticeStore = (() => {
-  const oldKey='chan_trainer_sessions_v1', fallbackKey='chan_practice_fallback_v2';
+  const oldKey='chan_trainer_sessions_v1', fallbackKey='chan_practice_fallback_v2', v1MigratedKey='chan_practice_v1_migrated';
   const parse=k=>{try{const v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)?v:[];}catch{return [];}};
-  const cache=new Map([...parse(oldKey),...parse(fallbackKey)].filter(s=>s&&s.id!=null).map(s=>[s.id,s]));
+  const v1Done=(()=>{try{return localStorage.getItem(v1MigratedKey)==='1';}catch{return false;}})();
+  const seedRows=[...(v1Done?[]:parse(oldKey)),...parse(fallbackKey)];
+  const cache=new Map(seedRows.filter(s=>s&&s.id!=null).map(s=>[s.id,s]));
   const touched=new Set();
   const listeners=new Set();
   const emit=ev=>{ for(const fn of listeners){ try{ fn(ev); }catch(e){ console.warn('[PracticeStore]',e); } } };
   let db, serial=Promise.resolve(), ownActive=null, cleared=false;
+  const tabId = `ps-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+  let bc = null;
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      bc = new BroadcastChannel('chanlun-practice-store');
+    }
+  } catch { bc = null; }
+  const postCrossTab = msg => {
+    try { bc?.postMessage({ ...msg, from: tabId, ts: Date.now() }); } catch {}
+  };
   const notify=msg=>{
     const el=document.getElementById('practiceStorageStatus');
     if(el)el.textContent=msg;
@@ -38,6 +50,31 @@ const PracticeStore = (() => {
       market: { symbol: market.symbol, tf: market.tf, count: market.candles.length, _deferred: true },
     };
   };
+  async function reloadCacheFromDb(){
+    if (!db || cleared) return;
+    try {
+      const rows = await transact('readonly', store => store.getAll());
+      if (!Array.isArray(rows)) return;
+      const keepActive = ownActive != null ? cache.get(ownActive) : null;
+      cache.clear();
+      for (const s of rows) if (s && s.id != null) cache.set(s.id, slimForMem(s));
+      if (keepActive && keepActive.cond === '进行中' && !cache.has(ownActive)) {
+        cache.set(ownActive, keepActive);
+      }
+      emit({ type: 'sync', silent: true });
+      try {
+        window.refreshPracticeUI?.();
+        window.HomeHub?.refresh?.();
+      } catch {}
+    } catch {}
+  }
+  if (bc) {
+    bc.onmessage = ev => {
+      const d = ev?.data;
+      if (!d || d.from === tabId) return;
+      ready.then(() => reloadCacheFromDb());
+    };
+  }
   const ready=(async()=>{
     try{
       db=await new Promise((resolve,reject)=>{
@@ -53,6 +90,11 @@ const PracticeStore = (() => {
       const missing=[...cache.values()].filter(s=>!touched.has(s.id)&&(!byId.has(s.id)||(s.savedAt||0)>(byId.get(s.id).savedAt||0)));
       for(const s of rows)if(!touched.has(s.id)&&(s.savedAt||0)>=(cache.get(s.id)?.savedAt||0))cache.set(s.id,slimForMem(s));
       if(missing.length)await transact('readwrite',store=>missing.forEach(s=>store.put(s)));
+      // 一旦安全落入 IndexedDB，标记 v1 已迁移并清理临时 fallback 键，杜绝已删局重启复活
+      try{
+        if(!v1Done)localStorage.setItem(v1MigratedKey,'1');
+        localStorage.removeItem(fallbackKey);
+      }catch{}
     }catch(error){ db=null; fallback(error); }
   })();
   function run(fn){
@@ -67,14 +109,26 @@ const PracticeStore = (() => {
     const keepTs=!!(opts&&opts.preserveSavedAt&&Number.isFinite(s?.savedAt));
     const row=structuredClone({...s,savedAt:keepTs?s.savedAt:Date.now()});
     cache.set(row.id,slimForMem(row));touched.add(row.id);
-    const p=run(store=>store.put(row));
+    const p=run(store=>store.put(row)).then(()=>{ postCrossTab({type:'put',id:row.id}); });
     emit({type:'put',id:row.id,session:row,silent:!!(opts&&opts.silent)});
     return p;
   }
   function remove(id, opts){
     const had=cache.has(id);
     cache.delete(id);touched.add(id);
-    const p=run(store=>store.delete(id));
+    // 若存在 fallback 备用存档，同步移除该 id 防复活
+    try{
+      const raw=localStorage.getItem(fallbackKey);
+      if(raw){
+        const arr=JSON.parse(raw);
+        if(Array.isArray(arr)){
+          const next=arr.filter(x=>x&&String(x.id)!==String(id));
+          if(next.length)localStorage.setItem(fallbackKey,JSON.stringify(next));
+          else localStorage.removeItem(fallbackKey);
+        }
+      }
+    }catch{}
+    const p=run(store=>store.delete(id)).then(()=>{ postCrossTab({type:'remove',id}); });
     if(had)emit({type:'remove',id,silent:!!(opts&&opts.silent)});
     return p;
   }
@@ -101,8 +155,8 @@ const PracticeStore = (() => {
     cleared=true;
     const ids=[...cache.keys()];
     cache.forEach((_,id)=>touched.add(id));cache.clear();
-    try{localStorage.removeItem(oldKey);localStorage.removeItem(fallbackKey);}catch{}
-    const p=run(store=>store.clear());
+    try{localStorage.removeItem(oldKey);localStorage.removeItem(fallbackKey);localStorage.setItem(v1MigratedKey,'1');}catch{}
+    const p=run(store=>store.clear()).then(()=>{ postCrossTab({type:'clear'}); });
     if(ids.length)emit({type:'clear',ids,silent:!!(opts&&opts.silent)});
     return p;
   }
@@ -110,5 +164,5 @@ const PracticeStore = (() => {
     if(typeof fn==='function')listeners.add(fn);
     return ()=>listeners.delete(fn);
   }
-  return {ready,put,remove,getFull,getAllFull,list,clear,onChange,active:id=>{ownActive=id;}};
+  return {ready,put,remove,getFull,getAllFull,list,clear,onChange,reloadFromDb:reloadCacheFromDb,active:id=>{ownActive=id;}};
 })();

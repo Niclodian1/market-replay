@@ -61,9 +61,69 @@
   let syncPending = false;
   let debounceTimer = null;
   let initialized = false;
+  let mutationSeq = 0;
+  const LOCK_KEY = 'chanlun.gist.sync.lock.v1';
 
-  function saveCfg() {
-    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {}
+  function mergeCfgMaps(dst, src) {
+    const out = { ...(dst || {}) };
+    if (src && typeof src === 'object') {
+      for (const [k, v] of Object.entries(src)) {
+        const ts = Number(v) || 0;
+        if (ts > (Number(out[k]) || 0)) out[k] = ts;
+      }
+    }
+    return out;
+  }
+
+  function saveCfg(opts = {}) {
+    try {
+      if (!opts.replaceAuth) {
+        const diskRaw = localStorage.getItem(CFG_KEY);
+        if (diskRaw) {
+          const disk = JSON.parse(diskRaw);
+          if (disk && typeof disk === 'object' && disk.token === cfg.token && disk.gistId === cfg.gistId) {
+            cfg.prefsUpdatedAt = mergeCfgMaps(cfg.prefsUpdatedAt, disk.prefsUpdatedAt);
+            if (!opts.clearedTombstoneKey) {
+              cfg.tombstones = mergeCfgMaps(cfg.tombstones, disk.tombstones);
+            } else {
+              const mergedTb = mergeCfgMaps(cfg.tombstones, disk.tombstones);
+              delete mergedTb[opts.clearedTombstoneKey];
+              cfg.tombstones = mergedTb;
+            }
+          }
+        }
+      }
+      localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    } catch {}
+  }
+
+  async function withCrossTabSyncLock(fn) {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      let ran = false;
+      const out = await navigator.locks.request('chanlun-practice-sync', { ifAvailable: true }, async lock => {
+        if (!lock) return { locked: true };
+        ran = true;
+        return await fn();
+      });
+      return ran ? out : { locked: true };
+    }
+    const now = Date.now();
+    const myLease = `${cfg.deviceId}:${now}:${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const existing = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+      if (existing && existing.exp > now && existing.owner !== myLease) {
+        return { locked: true };
+      }
+      localStorage.setItem(LOCK_KEY, JSON.stringify({ owner: myLease, exp: now + 45_000 }));
+    } catch {}
+    try {
+      return await fn();
+    } finally {
+      try {
+        const cur = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+        if (cur && cur.owner === myLease) localStorage.removeItem(LOCK_KEY);
+      } catch {}
+    }
   }
 
   function isConnected() {
@@ -333,13 +393,31 @@
     }
   }
 
+  function parseRemoteJsonStrict(text, fname, expectType) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error(`云端分片 ${fname} 损坏或下载不完整，已中止同步以保护远端数据`);
+    }
+    const okType = expectType === 'array'
+      ? Array.isArray(parsed)
+      : (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed));
+    if (!okType) {
+      throw new Error(`云端分片 ${fname} 结构异常，已中止同步以保护远端数据`);
+    }
+    return parsed;
+  }
+
   async function parseRemoteGist(gist, token) {
     const c = Core();
     const files = gist?.files || {};
     let manifest = null;
     if (files[c.MANIFEST_FILE]) {
       const mText = await readGistFileText(files[c.MANIFEST_FILE], token, c.MANIFEST_FILE);
-      try { manifest = JSON.parse(mText); } catch {}
+      manifest = parseRemoteJsonStrict(mText, c.MANIFEST_FILE, 'object');
     }
     const bucketNames = new Set(Object.keys(manifest?.buckets || {}));
     for (const fname of Object.keys(files)) {
@@ -354,27 +432,25 @@
       if (!f) continue;
       const text = await readGistFileText(f, token, fname);
       bucketContents[b] = text;
-      try {
-        const arr = JSON.parse(text);
-        if (Array.isArray(arr)) sessions.push(...arr);
-      } catch {}
+      const arr = parseRemoteJsonStrict(text, fname, 'array');
+      if (arr) sessions.push(...arr);
     }
     const extraContents = {};
     let qbankCases = null, qbankState = null, traderAnnotations = null;
     if (files[c.QBANK_CASES_FILE]) {
       const txt = await readGistFileText(files[c.QBANK_CASES_FILE], token, c.QBANK_CASES_FILE);
       extraContents[c.QBANK_CASES_FILE] = txt;
-      try { const arr = JSON.parse(txt); if (Array.isArray(arr)) qbankCases = arr; } catch {}
+      qbankCases = parseRemoteJsonStrict(txt, c.QBANK_CASES_FILE, 'array');
     }
     if (files[c.QBANK_STATE_FILE]) {
       const txt = await readGistFileText(files[c.QBANK_STATE_FILE], token, c.QBANK_STATE_FILE);
       extraContents[c.QBANK_STATE_FILE] = txt;
-      try { const obj = JSON.parse(txt); if (obj && typeof obj === 'object') qbankState = obj; } catch {}
+      qbankState = parseRemoteJsonStrict(txt, c.QBANK_STATE_FILE, 'object');
     }
     if (files[c.TRADER_ANN_FILE]) {
       const txt = await readGistFileText(files[c.TRADER_ANN_FILE], token, c.TRADER_ANN_FILE);
       extraContents[c.TRADER_ANN_FILE] = txt;
-      try { const obj = JSON.parse(txt); if (obj && typeof obj === 'object') traderAnnotations = obj; } catch {}
+      traderAnnotations = parseRemoteJsonStrict(txt, c.TRADER_ANN_FILE, 'object');
     }
     return {
       manifest,
@@ -528,7 +604,15 @@
         await _applyTraderDirect(res.traderMerged);
       }
     }
-    cfg.tombstones = res.tombstones || {};
+    // 合并并保留同步期间新增的本机删除墓碑，防止被旧快照覆盖
+    const mergedTb = { ...(res.tombstones || {}) };
+    if (cfg.tombstones && typeof cfg.tombstones === 'object') {
+      for (const [k, v] of Object.entries(cfg.tombstones)) {
+        const ts = Number(v) || 0;
+        if (ts > (Number(mergedTb[k]) || 0)) mergedTb[k] = ts;
+      }
+    }
+    cfg.tombstones = mergedTb;
     if (changedSessions || upd.coverage || upd.goals || res.qbankMerged?.changedLocal) {
       window.refreshPracticeUI?.();
       window.TagStore?.refreshTagBadges?.();
@@ -550,72 +634,100 @@
     const c = Core();
     if (!c) return { skipped: true };
 
-    status = 'syncing';
-    statusMsg = '同步中…';
-    render();
+    const lockRes = await withCrossTabSyncLock(async () => {
+      status = 'syncing';
+      statusMsg = '同步中…';
+      render();
 
-    const useEtag = !force && !cfg.dirty && cfg.lastEtag ? cfg.lastEtag : '';
-    try {
-      const got = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, { token: cfg.token, etag: useEtag, stage: '读取云端 Gist' });
-      if (got.notModified) {
+      const seqBefore = mutationSeq;
+      const useEtag = !force && !cfg.dirty && cfg.lastEtag ? cfg.lastEtag : '';
+      try {
+        const got = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, { token: cfg.token, etag: useEtag, stage: '读取云端 Gist' });
+        if (got.notModified) {
+          cfg.lastSyncAt = Date.now();
+          const mutatedDuring = mutationSeq !== seqBefore;
+          if (!mutatedDuring) {
+            cfg.dirty = false;
+            saveCfg();
+            status = 'ok';
+            statusMsg = `已同步 · ${fmtRelTime(cfg.lastSyncAt)}`;
+            render();
+            if (!silent) window.showToast?.('✓ 云端已是最新，无需更新', 'ok', 1800);
+            return { unchanged: true };
+          }
+          // 同步请求期间发生了新写入：保留 dirty 并触发无 ETag 的新一轮同步
+          cfg.dirty = true;
+          saveCfg();
+          status = 'dirty';
+          statusMsg = '待同步…';
+          render();
+          syncPending = true;
+          return { deferred: true };
+        }
+
+        const gist = got.data;
+        if (gist?.html_url) cfg.htmlUrl = gist.html_url;
+        const remote = await parseRemoteGist(gist, cfg.token);
+        const seqSnap = mutationSeq;
+        const local = await collectLocalSnapshot();
+        const localById = new Map(local.allFull.map(s => [s.id, s]));
+        const merged = c.merge(local, remote, Date.now());
+
+        await applyLocalUpdates(merged, localById);
+
+        let nextEtag = got.etag || '';
+        if (merged.needsPush) {
+          const patched = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, {
+            method: 'PATCH',
+            token: cfg.token,
+            stage: '上传云端分片',
+            body: { description: c.GIST_DESC, files: merged.patchFiles },
+          });
+          nextEtag = patched.etag || '';
+          if (patched.data?.html_url) cfg.htmlUrl = patched.data.html_url;
+        }
+
         cfg.lastSyncAt = Date.now();
-        cfg.dirty = false;
+        cfg.lastEtag = nextEtag;
+        const mutatedAfterSnap = mutationSeq !== seqSnap;
+        cfg.dirty = mutatedAfterSnap;
         saveCfg();
-        status = 'ok';
-        statusMsg = `已同步 · ${fmtRelTime(cfg.lastSyncAt)}`;
+
+        lastStats = merged.stats;
+        if (mutatedAfterSnap) {
+          status = 'dirty';
+          statusMsg = '待同步…';
+          syncPending = true;
+        } else {
+          status = 'ok';
+          statusMsg = `已同步 ${merged.stats.total} 局 · ${fmtRelTime(cfg.lastSyncAt)}`;
+        }
         render();
-        if (!silent) window.showToast?.('✓ 云端已是最新，无需更新', 'ok', 1800);
-        return { unchanged: true };
+
+        if (!silent) {
+          const parts = [];
+          if (merged.stats.pulled) parts.push(`拉取 ${merged.stats.pulled} 局`);
+          if (merged.stats.pushed) parts.push(`上传 ${merged.stats.pushed} 局`);
+          if (merged.stats.deletedLocal) parts.push(`同步删除 ${merged.stats.deletedLocal} 局`);
+          window.showToast?.(`✓ 云同步完成${parts.length ? '（' + parts.join('，') + '）' : '（已是最新）'}`, 'ok', 2400);
+        } else if (!suppressPullToast && merged.stats.pulled > 0) {
+          window.showToast?.(`☁ 已从云端同步 ${merged.stats.pulled} 局练习记录`, 'ok', 2600);
+        }
+        return { ok: true, stats: merged.stats };
+      } catch (err) {
+        status = 'error';
+        statusMsg = err?.message || '同步失败';
+        render();
+        if (!silent) window.showToast?.(`⚠ 云同步失败：${statusMsg}`, 'err', 3600);
+        return { error: err };
       }
+    });
 
-      const gist = got.data;
-      if (gist?.html_url) cfg.htmlUrl = gist.html_url;
-      const remote = await parseRemoteGist(gist, cfg.token);
-      const local = await collectLocalSnapshot();
-      const localById = new Map(local.allFull.map(s => [s.id, s]));
-      const merged = c.merge(local, remote, Date.now());
-
-      await applyLocalUpdates(merged, localById);
-
-      let nextEtag = got.etag || '';
-      if (merged.needsPush) {
-        const patched = await ghFetch(`/gists/${encodeURIComponent(cfg.gistId)}`, {
-          method: 'PATCH',
-          token: cfg.token,
-          stage: '上传云端分片',
-          body: { description: c.GIST_DESC, files: merged.patchFiles },
-        });
-        nextEtag = patched.etag || '';
-        if (patched.data?.html_url) cfg.htmlUrl = patched.data.html_url;
-      }
-
-      cfg.lastSyncAt = Date.now();
-      cfg.lastEtag = nextEtag;
-      cfg.dirty = false;
-      saveCfg();
-
-      lastStats = merged.stats;
-      status = 'ok';
-      statusMsg = `已同步 ${merged.stats.total} 局 · ${fmtRelTime(cfg.lastSyncAt)}`;
-      render();
-
-      if (!silent) {
-        const parts = [];
-        if (merged.stats.pulled) parts.push(`拉取 ${merged.stats.pulled} 局`);
-        if (merged.stats.pushed) parts.push(`上传 ${merged.stats.pushed} 局`);
-        if (merged.stats.deletedLocal) parts.push(`同步删除 ${merged.stats.deletedLocal} 局`);
-        window.showToast?.(`✓ 云同步完成${parts.length ? '（' + parts.join('，') + '）' : '（已是最新）'}`, 'ok', 2400);
-      } else if (!suppressPullToast && merged.stats.pulled > 0) {
-        window.showToast?.(`☁ 已从云端同步 ${merged.stats.pulled} 局练习记录`, 'ok', 2600);
-      }
-      return { ok: true, stats: merged.stats };
-    } catch (err) {
-      status = 'error';
-      statusMsg = err?.message || '同步失败';
-      render();
-      if (!silent) window.showToast?.(`⚠ 云同步失败：${statusMsg}`, 'err', 3600);
-      return { error: err };
+    if (lockRes?.locked) {
+      if (cfg.dirty) scheduleSync(1800);
+      return { locked: true };
     }
+    return lockRes;
   }
 
   function syncNow(opts = {}) {
@@ -705,7 +817,8 @@
       cfg.htmlUrl = htmlUrl;
       cfg.lastEtag = '';
       cfg.dirty = true;
-      saveCfg();
+      mutationSeq++;
+      saveCfg({ replaceAuth: true });
       panelOpen = false;
       const res = await syncNow({ force: true, silent: true, suppressPullToast: true });
       if (res?.ok || res?.unchanged) {
@@ -731,7 +844,8 @@
     cfg.lastEtag = '';
     cfg.dirty = false;
     cfg.tombstones = {};
-    saveCfg();
+    mutationSeq++;
+    saveCfg({ replaceAuth: true });
     status = 'idle';
     statusMsg = '';
     lastStats = null;
@@ -756,6 +870,7 @@
     if (!kind || !(kind in cfg.prefsUpdatedAt)) return;
     cfg.prefsUpdatedAt[kind] = Date.now();
     cfg.dirty = true;
+    mutationSeq++;
     saveCfg();
     if (isConnected()) {
       if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
@@ -768,6 +883,7 @@
       cfg.prefsUpdatedAt[kind] = Date.now();
     }
     cfg.dirty = true;
+    mutationSeq++;
     saveCfg();
     if (isConnected()) {
       if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
@@ -781,9 +897,11 @@
     if (ev.type === 'put') {
       if (ev.session?.cond === '进行中') return;
       const key = String(ev.id);
-      if (cfg.tombstones[key]) delete cfg.tombstones[key];
+      const hadTb = !!cfg.tombstones[key];
+      if (hadTb) delete cfg.tombstones[key];
       cfg.dirty = true;
-      saveCfg();
+      mutationSeq++;
+      saveCfg(hadTb ? { clearedTombstoneKey: key } : {});
       if (isConnected()) {
         if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
         scheduleSync(1500);
@@ -791,6 +909,7 @@
     } else if (ev.type === 'remove') {
       cfg.tombstones[String(ev.id)] = now;
       cfg.dirty = true;
+      mutationSeq++;
       saveCfg();
       if (isConnected()) {
         if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
@@ -799,6 +918,7 @@
     } else if (ev.type === 'clear') {
       for (const id of (ev.ids || [])) cfg.tombstones[String(id)] = now;
       cfg.dirty = true;
+      mutationSeq++;
       saveCfg();
       if (isConnected()) {
         if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步（稍后上传清零）'; render(); }
@@ -931,6 +1051,42 @@
     if (typeof PracticeStore !== 'undefined' && typeof PracticeStore.onChange === 'function') {
       PracticeStore.onChange(handleStoreChange);
     }
+    window.addEventListener('storage', e => {
+      if (!e || !e.key) return;
+      if (e.key === CFG_KEY) {
+        const next = loadCfg();
+        const sameTarget = next.token === cfg.token && next.gistId === cfg.gistId;
+        if (!sameTarget) {
+          cfg = next;
+          status = isConnected() ? (cfg.dirty ? 'dirty' : 'ok') : 'idle';
+          statusMsg = isConnected() ? (cfg.dirty ? '待同步…' : `已同步 · ${fmtRelTime(cfg.lastSyncAt)}`) : '';
+          render();
+          return;
+        }
+        cfg.tombstones = mergeCfgMaps(cfg.tombstones, next.tombstones);
+        cfg.prefsUpdatedAt = mergeCfgMaps(cfg.prefsUpdatedAt, next.prefsUpdatedAt);
+        if ((next.lastSyncAt || 0) > (cfg.lastSyncAt || 0)) {
+          cfg.lastSyncAt = next.lastSyncAt;
+          if (next.lastEtag) cfg.lastEtag = next.lastEtag;
+        }
+        if (next.dirty) {
+          cfg.dirty = true;
+          mutationSeq++;
+          if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; }
+        } else if ((next.lastSyncAt || 0) >= (cfg.lastSyncAt || 0) && status !== 'syncing') {
+          cfg.dirty = false;
+          status = 'ok';
+          statusMsg = `已同步 · ${fmtRelTime(cfg.lastSyncAt)}`;
+        }
+        render();
+      } else if (e.key === 'chan.holding.progress.v1' && isConnected()) {
+        cfg.prefsUpdatedAt.qbank = Math.max(cfg.prefsUpdatedAt.qbank || 0, Date.now());
+        cfg.dirty = true;
+        mutationSeq++;
+        if (status !== 'syncing') { status = 'dirty'; statusMsg = '待同步…'; render(); }
+        scheduleSync(2000);
+      }
+    });
     window.addEventListener('online', () => {
       if (isConnected()) scheduleSync(800);
     });

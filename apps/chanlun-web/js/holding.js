@@ -72,13 +72,33 @@ try {
 try {
   const saved = JSON.parse(localStorage.getItem(key));
   if (saved && typeof saved === 'object') {
-    progress = { ...saved, notes: saved.notes || {}, runs: saved.runs || [], curation: saved.curation || {} };
+    progress = {
+      ...saved,
+      notes: saved.notes || {},
+      runs: saved.runs || [],
+      curation: saved.curation || {},
+      curationUpdatedAt: saved.curationUpdatedAt || {},
+    };
   }
 } catch {}
+
+function touchQBankSyncDirty() {
+  try {
+    const raw = localStorage.getItem('chanlun.gist.sync.v1');
+    if (!raw) return;
+    const cfg = JSON.parse(raw);
+    if (!cfg || !cfg.token || !cfg.gistId) return;
+    const now = Date.now();
+    cfg.dirty = true;
+    cfg.prefsUpdatedAt = { ...(cfg.prefsUpdatedAt || {}), qbank: Math.max(Number(cfg.prefsUpdatedAt?.qbank) || 0, now) };
+    localStorage.setItem('chanlun.gist.sync.v1', JSON.stringify(cfg));
+  } catch {}
+}
 
 function save() {
   try {
     localStorage.setItem(key, JSON.stringify(progress));
+    touchQBankSyncDirty();
     return true;
   } catch {
     $('status').textContent = '浏览器无法保存记录，请在离开前备份。';
@@ -99,8 +119,15 @@ const featOf = c => {
   return featCache.get(c.id) || null;
 };
 
+function setCuration(id, status) {
+  progress.curation = progress.curation || {};
+  progress.curationUpdatedAt = progress.curationUpdatedAt || {};
+  progress.curation[id] = status;
+  progress.curationUpdatedAt[id] = Date.now();
+}
+
 function setNote(id, patch) {
-  progress.notes[id] = {...(progress.notes[id] || {}), ...patch};
+  progress.notes[id] = {...(progress.notes[id] || {}), ...patch, updatedAt: Date.now()};
   save();
 }
 
@@ -455,14 +482,14 @@ function renderCurationBar(c) {
   };
 
   $('curApprove').onclick = () => {
-    progress.curation[c.id] = 'approved';
+    setCuration(c.id, 'approved');
     setNote(c.id, {tag: $('curTag').value, quadrant: $('curQuality').value, quality: $('curQuality').value, text: $('curNote').value.trim()});
     $('status').textContent = `已将 ${c.sym} (${dt(c.opened, c.tf === '1D').slice(0, 10)}) 收入精选题库。`;
     advanceNext(c.id);
   };
   if ($('curSkip')) {
     $('curSkip').onclick = () => {
-      progress.curation[c.id] = 'skipped';
+      setCuration(c.id, 'skipped');
       if ($('curNote').value.trim()) setNote(c.id, {text: $('curNote').value.trim()});
       else save();
       $('status').textContent = `已跳过 ${c.sym}，随时可在「已跳过」中恢复。`;
@@ -471,7 +498,7 @@ function renderCurationBar(c) {
   }
   if ($('curRestore')) {
     $('curRestore').onclick = () => {
-      progress.curation[c.id] = 'pending';
+      setCuration(c.id, 'pending');
       save();
       advanceNext(c.id);
     };
@@ -522,7 +549,7 @@ function review(c, summary = '') {
   if ($('copyMdBtn')) $('copyMdBtn').onclick = () => copyText(Q.buildLiveMarkdown(c, note(c), featOf(c)), '已复制 Markdown 复盘卡到剪贴板');
   if ($('copyAiBtn')) $('copyAiBtn').onclick = () => copyText(Q.buildAiReviewPrompt(c, note(c), featOf(c)), '已复制 AI 深度复盘指令到剪贴板');
   if ($('demoteBtn')) $('demoteBtn').onclick = () => {
-    progress.curation[c.id] = 'pending';
+    setCuration(c.id, 'pending');
     save();
     $('status').textContent = `已将 ${c.sym} 移回待核对队列。`;
     renderSidebar();
@@ -1195,7 +1222,7 @@ $('liveForm').onsubmit = async e => {
     await store([item]);
     cases.set(item.id, item);
     featCache.delete(item.id);
-    progress.curation[item.id] = 'approved';
+    setCuration(item.id, 'approved');
     save();
     $('liveModal').close();
     $('status').textContent = `已录入实盘真题：${item.sym} ${side(item)}单，并同步进入题库。`;
