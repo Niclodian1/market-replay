@@ -246,9 +246,13 @@
     const hasInMem = !!(cdSt && cdSt.drill && !cdSt.revealed && cdSt.mode === 'blind' && !cdSt.replayReviewSession);
     const savedDraft = !hasInMem ? root.CryptoDrillUI.getPendingDraft?.() : null;
     if (hasInMem || savedDraft) {
-      const startFresh = confirm(
-        '检测到未完成的加密盲测局。\n\n• 确定：将旧局归档为「中断」并开启新的「今日一局」\n• 取消：直接打开并继续上一局'
-      );
+      const startFresh = await root.uiDialog?.confirm({
+        title: '检测到未完成的加密盲测局',
+        body: '• 开启新局：将旧局归档为「中断」并开始新的「今日一局」\n• 继续上一局：直接打开并接着当前进度练习',
+        confirmLabel: '归档并开新局',
+        cancelLabel: '继续上一局',
+        tone: 'warn',
+      });
       if (!startFresh) {
         root.CryptoDrillUI.open();
         return;

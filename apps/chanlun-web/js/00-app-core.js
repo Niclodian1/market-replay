@@ -227,7 +227,7 @@ async function switchSymbol(sym, force, opts = {}){
     const sel = document.getElementById('symSelect');
     if (sel && sel.value !== currentSym) sel.value = currentSym;
     if (typeof window.showToast === 'function') window.showToast('✗ ' + e.message, 'err', 3600);
-    else alert(e.message);
+    else window.uiDialog?.alert({ title: '切换品种失败', body: e.message, tone: 'danger' });
   } finally {
     if (reqId === _switchSymSeq) document.body.classList.remove('sym-loading');
   }

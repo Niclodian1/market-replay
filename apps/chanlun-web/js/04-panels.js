@@ -1068,9 +1068,10 @@ function setupSnapshot(){
   document.getElementById('snapshotBtn').addEventListener('click', async () => {
     // 有未读错误时优先展示完整堆栈(诊断用), 无错误才走截图
     if (globalThis.__ERRS && __ERRS.length){
-      alert('最近捕获的错误:\n\n' + __ERRS.map((s, i) => `[${i + 1}] ${s}`).join('\n\n'));
+      const errText = __ERRS.map((s, i) => `[${i + 1}] ${s}`).join('\n\n');
       __ERRS.length = 0;
       const sb = document.getElementById('snapshotBtn');
+      window.uiDialog?.copyBox({ title: '最近捕获的运行异常', value: errText, multiline: true, confirmLabel: '复制日志', cancelLabel: '关闭' });
       if (sb) {
         const ico = sb.querySelector('.vm-ico');
         const lbl = sb.querySelector('.vm-lbl');

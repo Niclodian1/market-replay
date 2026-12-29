@@ -798,20 +798,21 @@ function updateStopLossEstimate(){
 // 加仓执行(「确认加仓」与「一键加满」共用): fillMax=true 时忽略本金输入, 用全部可加浮盈。
 // 练习模式(盲测中)加仓理由留空默认「浮盈加仓」; 复盘模式仍必填, 保持规则沉淀。
 function addPosFromCard(pos, card, fillMax){
-  if (!inReplay()){ alert('仅复盘模式可加仓'); return false; }
-  if (!posLayoutOk(pos)){ alert(`该持仓绑定 ${pos.sym} ${pos.tf}, 请切回原品种与周期再加仓`); return false; }
+  const jWarn = msg => (window.showToast ? window.showToast('⚠ ' + msg, 'warn', 2800) : window.uiDialog?.alert({ title: '无法操作', body: msg, tone: 'warn' }));
+  if (!inReplay()){ jWarn('仅复盘模式可加仓'); return false; }
+  if (!posLayoutOk(pos)){ jWarn(`该持仓绑定 ${pos.sym} ${pos.tf}, 请切回原品种与周期再加仓`); return false; }
   const q = sel => card.querySelector(sel);
   const logic = q('.inp-add-logic').value.trim() || (trLocked() ? '浮盈加仓' : '');
-  if (!logic){ alert('请点选或填写加仓理由（必填）'); return false; }
+  if (!logic){ jWarn('请点选或填写加仓理由（必填）'); window.uiMotion?.shake?.(q('.inp-add-logic')); return false; }
   const bar = curBar(); if (!bar) return false;
   const bd = addBudget(pos);
   let wantCap = fillMax ? bd.avail : (+q('.inp-add-cap').value || 0);
   if (wantCap <= 0){
-    alert(fillMax ? '本笔订单暂无可加浮盈(浮亏状态, 或浮盈已全部投用于加仓)' : '请填写加仓本金');
+    jWarn(fillMax ? '本笔订单暂无可加浮盈（浮亏状态或浮盈已全部投用于加仓）' : '请填写加仓本金');
     return false;
   }
   if (wantCap > bd.avail + 0.01){
-    alert(`只能用本笔订单浮盈加仓: 浮盈 ${bd.u.toFixed(2)}U − 已加 ${bd.used.toFixed(2)}U = 还可加 ${bd.avail.toFixed(2)}U`);
+    jWarn(`只能用本笔订单浮盈加仓：浮盈 ${bd.u.toFixed(2)}U − 已加 ${bd.used.toFixed(2)}U = 还可加 ${bd.avail.toFixed(2)}U`);
     return false;
   }
   if (wantCap > bd.avail) wantCap = +bd.avail.toFixed(6);
@@ -841,14 +842,15 @@ function addPosFromCard(pos, card, fillMax){
 // 平掉指定比例(r∈[0.01,1]): 释放对应保证金并结算盈亏; r=1 整笔移除, 否则剩余仓位等比缩水
 // force=true 用于练习揭示/爆仓等程序性强平(此时必为同布局)
 function closePosObj(pos, r, exitLogic, reason = '手动平仓', force = false){
+  const jWarn = msg => (window.showToast ? window.showToast('⚠ ' + msg, 'warn', 2800) : window.uiDialog?.alert({ title: '无法操作', body: msg, tone: 'warn' }));
   if (!force && !posLayoutOk(pos)){
-    alert(`该持仓绑定在 ${pos.sym} ${pos.tf}，请先切回原品种与周期再结算（防止跨品种价格混源）。`);
+    jWarn(`该持仓绑定在 ${pos.sym} ${pos.tf}，请先切回原品种与周期再结算（防止跨品种价格混源）`);
     return false;
   }
   const bar = curBar();
   if (!bar) return false;
   if (!force && bar.time < pos.entries[0].t){
-    alert('当前K线早于该持仓的开仓时间（复盘已回退），请前进到开仓之后再平仓。');
+    jWarn('当前 K 线早于该持仓的开仓时间（复盘已回退），请前进到开仓之后再平仓');
     return false;
   }
   const wasTrainer = !!(TR.active && !TR.revealed);
@@ -1090,11 +1092,17 @@ function combineEntryLogic(tags, text){
   return [tags, (text || '').trim()].filter(Boolean).join(' · ');
 }
 // 一键全平: 平掉当前布局全部持仓(异布局持仓需切回后处理, 防跨品种价格混源)
-function closeAllPositions(){
+async function closeAllPositions(){
   const mine = positions.filter(p => posLayoutOk(p));
   const others = positions.length - mine.length;
   if (!mine.length){ window.showToast?.('⚠ 当前品种/周期下没有可平持仓' + (others ? `（另有 ${others} 笔绑定其他布局）` : ''), 'warn', 2600); return; }
-  if (!confirm(`确认一键平掉全部 ${mine.length} 笔持仓?\n离场依据将统一记录为「一键全部平仓」。`)) return;
+  const ok = await window.uiDialog?.confirm({
+    title: `一键全平 ${mine.length} 笔持仓？`,
+    body: '离场依据将统一记录为「一键全部平仓」。',
+    confirmLabel: '确认全平',
+    tone: 'danger',
+  });
+  if (!ok) return;
   for (const pos of [...mine]) closePosObj(pos, 1, '一键全部平仓', '一键全部平仓');
   if (others) flashBtn('snapshotBtn', `⚠ 另有 ${others} 笔异布局持仓未平`);
 }
@@ -1515,11 +1523,17 @@ function setupJournal(){
       return;
     }
     if (e.target.id === 'jResetAcct'){
-      if (positions.length){ alert('有未平仓位, 请先平仓再重置本金'); return; }
+      if (positions.length){ window.showToast?.('⚠ 有未平仓位，请先平仓再重置本金', 'warn', 2600); return; }
       const m = curModeKey() === 'trainer' ? '练习' : '复盘';
-      if (confirm(`确认把${m}本金重置为 ${INIT_CAPITAL.toLocaleString()}U? (清零该模式累计盈亏)`)){
+      window.uiDialog?.confirm({
+        title: `重置${m}本金？`,
+        body: `将把${m}本金重置为 ${INIT_CAPITAL.toLocaleString()}U（清零该模式累计盈亏）。`,
+        confirmLabel: '确认重置',
+        tone: 'danger',
+      }).then(ok => {
+        if (!ok) return;
         acctReset(); renderJournal(); flashBtn('snapshotBtn', '✓ 本金已重置');
-      }
+      });
       return;
     }
 
@@ -1590,13 +1604,23 @@ function setupJournal(){
         if (!posLayoutOk(pos)) return;
         const v = parseFloat(q('.inp-stop-quick')?.value);
         const nowBar = curBar();
-        if (!isNaN(v) && v > 0 && nowBar && (pos.side === '多' ? v >= nowBar.close : v <= nowBar.close)
-            && !confirm(`止损 ${v} 已在当前收盘价 ${nowBar.close} 不利侧，下根开盘将触发离场，确定保存？`)) return;
-        updatePositionStop(pos, (isNaN(v) || v <= 0) ? null : v, '卡片调损');
-        ensureRisk(pos);
-        prCheckpoint();
-        renderJournal();
-        window.showToast?.(isNaN(v) || v <= 0 ? `#${pos.id} 已取消止损` : `✓ #${pos.id} 止损更新为 ${v}`, 'ok', 1600);
+        const applyStop = () => {
+          updatePositionStop(pos, (isNaN(v) || v <= 0) ? null : v, '卡片调损');
+          ensureRisk(pos);
+          prCheckpoint();
+          renderJournal();
+          window.showToast?.(isNaN(v) || v <= 0 ? `#${pos.id} 已取消止损` : `✓ #${pos.id} 止损更新为 ${v}`, 'ok', 1600);
+        };
+        if (!isNaN(v) && v > 0 && nowBar && (pos.side === '多' ? v >= nowBar.close : v <= nowBar.close)) {
+          window.uiDialog?.confirm({
+            title: '止损位于不利侧',
+            body: `止损 ${v} 已在当前收盘价 ${nowBar.close} 不利侧，下根开盘将立即触发离场，确定保存？`,
+            confirmLabel: '仍要保存',
+            tone: 'warn',
+          }).then(ok => { if (ok) applyStop(); });
+          return;
+        }
+        applyStop();
         break;
       }
       case 'add-toggle': {
@@ -1670,7 +1694,7 @@ function setupJournal(){
         let ratio = rawRatio === '' ? 1 : +rawRatio / 100;
         if (!Number.isFinite(ratio) || ratio <= 0){
           window.uiMotion?.shake?.(q('.inp-exit-ratio') || card);
-          alert('平仓比例须在 1%~100% 之间');
+          window.showToast?.('⚠ 平仓比例须在 1%~100% 之间', 'warn', 2400);
           return;
         }
         ratio = Math.min(1, Math.max(0.01, ratio));
@@ -1722,27 +1746,32 @@ function setupJournal(){
     a.click();
     window.showToast?.(`✓ 已导出 ${arr.length} 笔交易 CSV`, 'ok', 2000);
   });
-  document.getElementById('jClear').addEventListener('click', () => {
+  document.getElementById('jClear').addEventListener('click', async () => {
     const prev = jLoad();
     if (!prev.length) return;
-    if (confirm(`确认清空全部 ${prev.length} 笔交易历史？`)){
-      jSave([]); renderJournal();
-      const recKey = r => `${r.symbol}|${r.pid}|${r.entry_ts}|${r.exit_ts}|${r.ratio}|${r.pnl_u}`;
-      window.showToast?.(`已清空 ${prev.length} 笔交易记录`, 'info', {
-        ms: 5500,
-        action: {
-          label: '撤销',
-          onClick: () => {
-            const newer = jLoad();
-            const seen = new Set(newer.map(recKey));
-            const merged = [...prev.filter(r => !seen.has(recKey(r))), ...newer];
-            jSave(merged);
-            renderJournal();
-            window.showToast?.(`✓ 已恢复 ${prev.length} 笔交易记录`, 'ok', 1800);
-          },
+    const ok = await window.uiDialog?.confirm({
+      title: `清空全部 ${prev.length} 笔交易历史？`,
+      body: '清空后 5.5 秒内仍可通过底部提示一键撤销。',
+      confirmLabel: '清空历史',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    jSave([]); renderJournal();
+    const recKey = r => `${r.symbol}|${r.pid}|${r.entry_ts}|${r.exit_ts}|${r.ratio}|${r.pnl_u}`;
+    window.showToast?.(`已清空 ${prev.length} 笔交易记录`, 'info', {
+      ms: 5500,
+      action: {
+        label: '撤销',
+        onClick: () => {
+          const newer = jLoad();
+          const seen = new Set(newer.map(recKey));
+          const merged = [...prev.filter(r => !seen.has(recKey(r))), ...newer];
+          jSave(merged);
+          renderJournal();
+          window.showToast?.(`✓ 已恢复 ${prev.length} 笔交易记录`, 'ok', 1800);
         },
-      });
-    }
+      },
+    });
   });
 }
 
@@ -2054,15 +2083,25 @@ posPopupEl.addEventListener('click', e => {
     case 'stop-save': {
       const v = parseFloat(posPopupEl.querySelector('.pp-stop-inp').value);
       const reason = posPopupEl.querySelector('.pp-stop-reason')?.value.trim()||'';
-      if(trLocked()&&TR.research?.mode==='research'&&!reason){alert('请填写调整止损的理由。');return;}
+      if(trLocked()&&TR.research?.mode==='research'&&!reason){window.showToast?.('⚠ 请填写调整止损的理由', 'warn', 2400);return;}
       const nowBar = curBar();
-      if (!isNaN(v) && v > 0 && nowBar && (pos.side === '多' ? v >= nowBar.close : v <= nowBar.close)
-          && !confirm(`止损 ${v} 已在当前收盘价 ${nowBar.close} 的${pos.side === '多' ? '上方' : '下方'}，下一根K线开盘就会触发离场。确定保存?`)) return;
-      updatePositionStop(pos,(isNaN(v) || v <= 0) ? null : v,reason);
-      prCheckpoint();
-      ensureRisk(pos);   // 首次设置止损时锁定 R 基准
-      renderJournal();   // 同步卡片显示 + 重画持仓线
-      closePosPopup();
+      const applyPopStop = () => {
+        updatePositionStop(pos,(isNaN(v) || v <= 0) ? null : v,reason);
+        prCheckpoint();
+        ensureRisk(pos);   // 首次设置止损时锁定 R 基准
+        renderJournal();   // 同步卡片显示 + 重画持仓线
+        closePosPopup();
+      };
+      if (!isNaN(v) && v > 0 && nowBar && (pos.side === '多' ? v >= nowBar.close : v <= nowBar.close)) {
+        window.uiDialog?.confirm({
+          title: '止损位于不利侧',
+          body: `止损 ${v} 已在当前收盘价 ${nowBar.close} 的${pos.side === '多' ? '上方' : '下方'}，下一根 K 线开盘就会触发离场，确定保存？`,
+          confirmLabel: '仍要保存',
+          tone: 'warn',
+        }).then(ok => { if (ok) applyPopStop(); });
+        return;
+      }
+      applyPopStop();
       break;
     }
     case 'close-pop': closePosPopup(); break;

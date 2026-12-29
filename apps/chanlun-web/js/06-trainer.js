@@ -654,7 +654,7 @@ async function enterTrainer(opts = {}){
   const capInput = +document.getElementById('trCapitalInput')?.value || INIT_CAPITAL;
   const cap0 = rep ? (+rep.capital0 || INIT_CAPITAL) : Math.min(1e9, Math.max(1000, capInput));
   if (rep && rep.steps) TR.maxStep = Math.min(500, Math.max(20, +rep.steps || TR.maxStep));
-  const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : alert(msg));
+  const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : window.uiDialog?.alert({ title: '提示', body: msg, tone: 'warn' }));
   if (positions.length){ notifyErr('当前有未平仓持仓，请先平仓再开始练习'); return; }
   let deferredRender = false;
   if (inReplay()){ exitReplay({ deferRender: true }); deferredRender = true; }
@@ -1173,11 +1173,17 @@ function qbFastForwardToCheckpoint(){
   lockViewport();
 }
 
-function quitTrainer(){
+async function quitTrainer(){
   if (!TR.active) return;
   window.closeDrillEntry?.({ force: true });
   if (TR.revealed){ endTrainer(); return; }
-  if (!confirm('放弃本次练习? 未平仓仓位退还保证金; 本局将标记为「放弃」存档')) return;
+  const ok = await window.uiDialog?.confirm({
+    title: '放弃本次练习？',
+    body: '未平仓仓位将退还保证金，本局将标记为「放弃」存档。',
+    confirmLabel: '确认放弃',
+    tone: 'danger',
+  });
+  if (!ok || !TR.active || TR.revealed) return;
   for (const p of positions) acctAdj(posMargin(p));   // 弃局退还未平仓保证金(不计盈亏; 浮盈加仓部分本就不是余额划出)
   positions = [];
   TR.endCapital = acctBal();   // 已平仓单盈亏已结算进余额
@@ -1583,7 +1589,7 @@ function renderTrainerResumeBanner(){
 
 async function resumeInterruptedTrainer(sessionId){
   window._ensureTrainerDeferredSetup?.();
-  const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : alert(msg));
+  const notifyErr = msg => (typeof window.showToast === 'function' ? window.showToast('⚠ ' + msg, 'warn', 3200) : window.uiDialog?.alert({ title: '提示', body: msg, tone: 'warn' }));
   if (TR.active){ notifyErr('当前有进行中的练习，请先结束或放弃后再恢复'); return false; }
   if (positions.length){ notifyErr('当前有未平仓持仓，请先平仓再恢复中断练习'); return false; }
   await PracticeStore.ready;

@@ -161,7 +161,14 @@
         await navigator.clipboard.writeText(code);
         root.showToast?.('✓ 已复制配对码（含 Token，请仅发给自己）', 'ok', 3000);
       } catch {
-        window.prompt('复制下方配对码并在另一台设备粘贴（含 Token，请勿公开）：', code);
+        root.uiDialog?.copyBox({
+          title: '复制多端同步配对码',
+          body: '含 GitHub Token，请仅发给自己并在另一台设备粘贴，切勿公开分享。',
+          value: code,
+          masked: true,
+          confirmLabel: '复制配对码',
+          cancelLabel: '关闭',
+        });
       }
     } catch {
       root.showToast?.('复制配对码失败', 'warn', 2200);
@@ -451,8 +458,13 @@
 
   function showHome(opts = {}) {
     if (!opts.force && typeof trLocked === 'function' && trLocked()) {
-      const ok = window.confirm('当前盲测练习仍在进行中，确定先返回复盘首页吗？（本局进度将保留，可随时返回图表继续）');
-      if (!ok) return false;
+      root.uiDialog?.confirm({
+        title: '先返回复盘首页？',
+        body: '当前盲测练习仍在进行中，本局进度将保留，可随时返回图表继续。',
+        confirmLabel: '返回首页',
+        cancelLabel: '继续练习',
+      }).then(ok => { if (ok) showHome({ ...opts, force: true }); });
+      return false;
     }
     closePopover();
     document.body.classList.add('is-home');

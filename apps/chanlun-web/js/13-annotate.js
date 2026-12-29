@@ -2680,7 +2680,7 @@ function annExportData() {
 
 function annExport() {
   const out = annExportData();
-  if (!out.count) { alert('当前品种/周期还没有任何标注'); return; }
+  if (!out.count) { window.showToast?.('⚠ 当前品种/周期还没有任何标注', 'warn', 2400); return; }
   const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

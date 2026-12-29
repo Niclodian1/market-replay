@@ -862,7 +862,14 @@
       await navigator.clipboard.writeText(code);
       window.showToast?.('✓ 已复制配对码（含 Token，请仅发给自己并勿公开）', 'ok', 3400);
     } catch {
-      window.prompt('复制下方配对码并在另一台设备粘贴（含 Token，请勿公开）：', code);
+      window.uiDialog?.copyBox({
+        title: '复制多端同步配对码',
+        body: '含 GitHub Token，请仅发给自己并在另一台设备粘贴，切勿公开分享。',
+        value: code,
+        masked: true,
+        confirmLabel: '复制配对码',
+        cancelLabel: '关闭',
+      });
     }
   }
 
@@ -1028,7 +1035,12 @@
     } else if (act === 'pair') {
       copyPairingCode();
     } else if (act === 'disconnect') {
-      if (window.confirm('确定断开云同步吗？本机与 GitHub Gist 上的已有记录都不会被删除。')) disconnect();
+      window.uiDialog?.confirm({
+        title: '断开多端云同步？',
+        body: '本机与 GitHub Gist 上的已有记录都不会被删除，随时可重新连接。',
+        confirmLabel: '断开连接',
+        tone: 'danger',
+      }).then(ok => { if (ok) disconnect(); });
     } else if (act === 'connect') {
       const val = document.querySelector('#practiceSyncCard [data-ps-input]')?.value || '';
       connect(val);

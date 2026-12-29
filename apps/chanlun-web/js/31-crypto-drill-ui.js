@@ -1273,9 +1273,15 @@
     }
   }
 
-  function quitDrill() {
+  async function quitDrill() {
     if (!ST.drill || ST.revealed) return;
-    if (!confirm('放弃当前盲测局并直接换新题？（本局将标记为「放弃」存档）')) return;
+    const ok = await root.uiDialog?.confirm({
+      title: '放弃当前加密盲测局？',
+      body: '本局将标记为「放弃」存档，并直接换新题。',
+      confirmLabel: '放弃并换题',
+      tone: 'danger',
+    });
+    if (!ok || !ST.drill || ST.revealed) return;
     stopPlay();
     stopTimer();
     cancelActiveDrawingState();
@@ -4303,15 +4309,21 @@
     qoRender();
   }
 
-  function qoSaveTemplate() {
+  async function qoSaveTemplate() {
     if (!ST.qo.selEntry.size && !ST.qo.cryptoTags.size) {
       ST.qo.err = '先选至少 1 个入场信号再存模板';
       qoRender();
       return;
     }
     const def = qoSignalSummary();
-    const name = prompt('模板名称', def.slice(0, 16));
-    if (!name) return;
+    const name = await root.uiDialog?.prompt({
+      title: '保存开单模板',
+      label: '模板名称',
+      defaultValue: def.slice(0, 16),
+      placeholder: '如：突破回踩 · MA20',
+      confirmLabel: '保存模板',
+    });
+    if (!name || !name.trim()) return;
     const arr = qoTemplates();
     const item = {
       id: 'tpl-' + Date.now().toString(36),
@@ -5156,7 +5168,21 @@
     }
   }
 
-  function quickAddProfit(posId) {
+  async function confirmRevealDrill() {
+    if (!ST.drill || ST.revealed) return;
+    const hasOpen = !!(ST.portfolio?.positions?.length);
+    const ok = await root.uiDialog?.confirm({
+      title: '提前揭示答案？',
+      body: hasOpen
+        ? `当前仍有 ${ST.portfolio.positions.length} 笔未平仓位，揭示时将按当前收盘价结算并展示真实日期。`
+        : '将立即揭晓本局真实品种与日期，并进入复盘与盲视重审。',
+      confirmLabel: '揭示答案',
+      tone: 'warn',
+    });
+    if (ok && ST.drill && !ST.revealed) revealDrill(false);
+  }
+
+  async function quickAddProfit(posId) {
     if (!ST.portfolio || !ST.lastFrame) return;
     const p = ST.portfolio.positions.find(x => x.id === posId);
     if (!p) return;
@@ -5167,9 +5193,25 @@
       root.showToast?.('当前浮盈不足，暂无法使用浮盈加仓', 'warn', 2000);
       return;
     }
-    const raw = prompt(`使用本笔浮盈加仓 ${displaySymLabel(p.sym)}（可用浮盈预算 ${b.avail.toFixed(1)}U，默认加满 50%）：`, String(Math.floor(b.avail * 0.5)));
-    if (raw == null) return;
+    const p25 = Math.max(10, Math.floor(b.avail * 0.25));
+    const p50 = Math.max(10, Math.floor(b.avail * 0.5));
+    const p100 = Math.floor(b.avail);
+    const raw = await root.uiDialog?.prompt({
+      title: `浮盈加仓 · ${displaySymLabel(p.sym)}`,
+      body: `可用浮盈预算 ${b.avail.toFixed(1)}U（本笔浮盈再投入，不占用可用余额）`,
+      label: '加仓本金 (U)',
+      defaultValue: String(p50),
+      inputMode: 'decimal',
+      confirmLabel: '确认加仓',
+      presets: [
+        { label: `25% (${p25}U)`, value: p25 },
+        { label: `50% (${p50}U)`, value: p50 },
+        { label: `加满 100% (${p100}U)`, value: p100 },
+      ],
+    });
+    if (raw == null || raw === '') return;
     const cap = Number(raw);
+    if (!ST.portfolio || !ST.lastFrame) return;
     const step = getBaseStep(ST.drill, ST.cursorEndSec);
     const res = ST.portfolio.addPosition(posId, {
       price: fs.curBar.close, t: fs.curBar.time, clockEndSec: ST.cursorEndSec, step, capital: cap, leverage: p.entries[0].leverage,
@@ -5735,7 +5777,7 @@
     else if (k === 'r' && ST.mode === 'blind' && ST.drill && !ST.revealed) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (confirm('提前揭示本局真实日期与答案？未平仓仓位将按当前收盘结算。')) revealDrill(false);
+      confirmRevealDrill();
     }
     else if (k === 'n' && ST.mode === 'blind' && ST.revealed) {
       e.preventDefault();
@@ -6484,8 +6526,7 @@
     document.getElementById('cdClearDrawBtn')?.addEventListener('click', () => { clearAllDrawings(); closeDeskPops(); });
 
     document.getElementById('cdRevealBtn')?.addEventListener('click', () => {
-      if (!ST.drill || ST.revealed) return;
-      if (confirm('提前揭示答案？未平仓仓位将按当前收盘结算。')) revealDrill(false);
+      confirmRevealDrill();
     });
     document.getElementById('cdQuitBtn')?.addEventListener('click', quitDrill);
     document.getElementById('cdAgainBtn')?.addEventListener('click', () => startNewDrill());
@@ -6588,7 +6629,7 @@
         clearAllDrawings();
       } else if (act === 'extend') extendFreeReplay();
       else if (act === 'reveal') {
-        if (ST.drill && !ST.revealed && confirm('提前揭示答案？未平仓仓位将按当前收盘结算。')) revealDrill(false);
+        confirmRevealDrill();
       } else if (act === 'quit') quitDrill();
       else if (act === 'again') startNewDrill();
     });

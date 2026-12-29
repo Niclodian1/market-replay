@@ -566,11 +566,17 @@ function qoApplyTemplate(i){
   QO.presetId = t.id; QO.keys++;
   qoRender();
 }
-function qoSaveTemplate(){
+async function qoSaveTemplate(){
   if (!QO.sel.entry.size){ qoError('先选至少 1 个入场信号再存模板'); return; }
   const def = qoSignalSummary();
-  const name = prompt('模板名称', def.slice(0, 16));
-  if (!name) return;
+  const name = await window.uiDialog?.prompt({
+    title: '保存开单模板',
+    label: '模板名称',
+    defaultValue: def.slice(0, 16),
+    placeholder: '如：突破回踩 · MA20',
+    confirmLabel: '保存模板',
+  });
+  if (!name || !name.trim()) return;
   const arr = qoTemplates();
   arr.push({ id: 'tpl-' + Date.now().toString(36), name: name.slice(0, 20), entry: [...QO.sel.entry].map(qoFmtEntry), pattern: [] });
   qoSaveTemplates(arr);

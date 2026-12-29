@@ -2715,8 +2715,10 @@
         root.showToast?.(q.suspended ? '⏸ 已暂缓该题（保留作答记录，移出今日待练）' : '▶ 已恢复进入间隔重复排期', 'info', 1800);
       });
       scope.querySelectorAll('[data-tdel]').forEach(b => b.onclick = () => {
-        if (!confirm('从题库移除这道题？作答记录也会一并清除（并同步到其他设备）。')) return;
         const qid = b.dataset.tdel;
+        const backup = questions.get(qid);
+        if (!backup) return;
+        const prevTomb = progress.tombstones?.questions?.[qid];
         questions.delete(qid);
         progress.tombstones = progress.tombstones || { cases: {}, questions: {} };
         progress.tombstones.questions = progress.tombstones.questions || {};
@@ -2725,6 +2727,24 @@
         saveQuestions();
         renderStudio();
         updateGlobalBadges();
+        root.showToast?.('已从题库移除该题', 'warn', {
+          ms: 6000,
+          action: {
+            label: '撤销',
+            onClick: () => {
+              questions.set(qid, backup);
+              if (progress.tombstones?.questions) {
+                if (prevTomb) progress.tombstones.questions[qid] = prevTomb;
+                else delete progress.tombstones.questions[qid];
+              }
+              saveProgress({ silent: true });
+              saveQuestions();
+              renderStudio();
+              updateGlobalBadges();
+              root.showToast?.('✓ 已恢复该题目', 'ok', 1800);
+            },
+          },
+        });
       });
     };
 

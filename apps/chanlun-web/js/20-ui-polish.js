@@ -204,6 +204,201 @@
     flipFrom, positionPopover, animateIconSwap,
   };
 
+  // ---- 0c. 统一 Apple 毛玻璃异步对话框 (window.uiDialog: 桌面居中毛玻璃 / 手机 iOS Action Sheet) ----
+  const _dlgState = { open: false, el: null, resolver: null, keyHandler: null };
+
+  function closeUiDialog(result = null) {
+    if (!_dlgState.open) return;
+    _dlgState.open = false;
+    const resolve = _dlgState.resolver;
+    _dlgState.resolver = null;
+    if (_dlgState.keyHandler) {
+      window.removeEventListener('keydown', _dlgState.keyHandler, true);
+      _dlgState.keyHandler = null;
+    }
+    if (_dlgState.el) {
+      closeOverlay(_dlgState.el, { duration: 150 });
+    }
+    if (typeof resolve === 'function') resolve(result);
+  }
+
+  function ensureUiDialogEl() {
+    if (_dlgState.el && document.body.contains(_dlgState.el)) return _dlgState.el;
+    const el = document.createElement('div');
+    el.id = 'uiDialogBackdrop';
+    el.className = 'ui-modal-backdrop uid-backdrop';
+    el.hidden = true;
+    document.body.appendChild(el);
+    el.addEventListener('pointerdown', e => {
+      if (e.target === el) closeUiDialog(el.dataset.cancelVal === 'false' ? false : null);
+    });
+    _dlgState.el = el;
+    return el;
+  }
+
+  function openUiDialog({
+    kind = 'confirm',
+    title = '',
+    body = '',
+    confirmLabel = '确定',
+    cancelLabel = '取消',
+    tone = 'primary',
+    label = '',
+    placeholder = '',
+    defaultValue = '',
+    inputMode = '',
+    presets = null,
+    copyValue = '',
+    masked = false,
+    multiline = false,
+  } = {}) {
+    if (_dlgState.open) closeUiDialog(kind === 'confirm' ? false : null);
+    const el = ensureUiDialogEl();
+    const cancelVal = kind === 'confirm' ? false : null;
+    el.dataset.cancelVal = kind === 'confirm' ? 'false' : 'null';
+
+    const bodyHtml = body
+      ? `<div class="uid-body">${esc(body).replace(/\n/g, '<br>')}</div>`
+      : '';
+
+    let fieldHtml = '';
+    if (kind === 'prompt') {
+      const presetsHtml = Array.isArray(presets) && presets.length
+        ? `<div class="uid-presets">${presets.map(p =>
+            `<button type="button" class="uid-preset" data-uid-preset="${esc(String(p.value))}">${esc(p.label)}</button>`
+          ).join('')}</div>`
+        : '';
+      fieldHtml = `
+        <div class="uid-field">
+          ${label ? `<label class="uid-label" for="uidInput">${esc(label)}</label>` : ''}
+          ${presetsHtml}
+          <input id="uidInput" class="uid-input" type="text" ${inputMode ? `inputmode="${esc(inputMode)}"` : ''} value="${esc(String(defaultValue ?? ''))}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
+        </div>`;
+    } else if (kind === 'copyBox') {
+      fieldHtml = `
+        <div class="uid-field">
+          ${multiline
+            ? `<pre class="uid-code-pre tnum">${esc(copyValue)}</pre>`
+            : `<input id="uidCopyInput" class="uid-input uid-copy-inp tnum" type="${masked ? 'password' : 'text'}" readonly value="${esc(copyValue)}">`}
+          ${masked ? `<button type="button" class="uid-reveal-btn" data-uid-act="toggle-mask">👁 显示完整内容</button>` : ''}
+        </div>`;
+    }
+
+    const okCls = tone === 'danger' ? 'is-danger' : (tone === 'warn' ? 'is-warn' : 'is-primary');
+    const actsHtml = kind === 'alert'
+      ? `<button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(confirmLabel || '知道了')}</button>`
+      : kind === 'copyBox'
+        ? `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(cancelLabel || '关闭')}</button>
+           <button type="button" class="uid-btn is-primary" data-uid-act="copy">${esc(confirmLabel || '一键复制')}</button>`
+        : `<button type="button" class="uid-btn" data-uid-act="cancel">${esc(cancelLabel || '取消')}</button>
+           <button type="button" class="uid-btn ${okCls}" data-uid-act="ok">${esc(confirmLabel || '确定')}</button>`;
+
+    el.innerHTML = `
+      <div class="uid-card ui-dialog${multiline ? ' is-wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title || '确认操作')}">
+        <div class="uid-sheet-grab" aria-hidden="true"><span></span></div>
+        ${title ? `<div class="uid-title">${esc(title)}</div>` : ''}
+        ${bodyHtml}
+        ${fieldHtml}
+        <div class="uid-actions">${actsHtml}</div>
+      </div>`;
+
+    return new Promise(resolve => {
+      _dlgState.open = true;
+      _dlgState.resolver = resolve;
+
+      const submit = () => {
+        if (kind === 'prompt') {
+          const inp = el.querySelector('#uidInput');
+          closeUiDialog(inp ? inp.value : '');
+        } else if (kind === 'confirm') {
+          closeUiDialog(true);
+        } else {
+          closeUiDialog(true);
+        }
+      };
+
+      el.onclick = e => {
+        const presetBtn = e.target.closest('[data-uid-preset]');
+        if (presetBtn) {
+          const inp = el.querySelector('#uidInput');
+          if (inp) {
+            inp.value = presetBtn.dataset.uidPreset || '';
+            inp.focus();
+            inp.select?.();
+          }
+          el.querySelectorAll('.uid-preset').forEach(b => b.classList.toggle('is-on', b === presetBtn));
+          return;
+        }
+        const actBtn = e.target.closest('[data-uid-act]');
+        if (!actBtn) return;
+        const act = actBtn.dataset.uidAct;
+        if (act === 'cancel') closeUiDialog(cancelVal);
+        else if (act === 'ok') submit();
+        else if (act === 'toggle-mask') {
+          const inp = el.querySelector('#uidCopyInput');
+          if (inp) {
+            const nextShow = inp.type === 'password';
+            inp.type = nextShow ? 'text' : 'password';
+            actBtn.textContent = nextShow ? '🙈 隐藏内容' : '👁 显示完整内容';
+            if (nextShow) { inp.focus(); inp.select?.(); }
+          }
+        } else if (act === 'copy') {
+          const done = () => {
+            showToast('✓ 已复制到剪贴板', 'ok', 2000);
+            closeUiDialog(true);
+          };
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(copyValue).then(done).catch(() => {
+              const inp = el.querySelector('#uidCopyInput');
+              if (inp) { inp.type = 'text'; inp.select(); try { document.execCommand('copy'); } catch {} }
+              done();
+            });
+          } else {
+            const inp = el.querySelector('#uidCopyInput');
+            if (inp) { inp.type = 'text'; inp.select(); try { document.execCommand('copy'); } catch {} }
+            done();
+          }
+        }
+      };
+
+      _dlgState.keyHandler = e => {
+        if (!_dlgState.open) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          closeUiDialog(cancelVal);
+        } else if (e.key === 'Enter' && !e.isComposing && kind !== 'copyBox') {
+          const active = document.activeElement;
+          if (active && active.dataset?.uidAct === 'cancel') return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          submit();
+        }
+      };
+      window.addEventListener('keydown', _dlgState.keyHandler, true);
+
+      openOverlay(el, () => {
+        const inp = el.querySelector('#uidInput');
+        if (inp) {
+          inp.focus();
+          inp.select?.();
+        } else {
+          const okBtn = el.querySelector('[data-uid-act="ok"], [data-uid-act="copy"]');
+          okBtn?.focus?.({ preventScroll: true });
+        }
+      });
+    });
+  }
+
+  window.uiDialog = {
+    confirm: opts => openUiDialog({ kind: 'confirm', ...(typeof opts === 'string' ? { body: opts } : opts) }),
+    prompt: opts => openUiDialog({ kind: 'prompt', ...(typeof opts === 'string' ? { title: opts } : opts) }),
+    copyBox: opts => openUiDialog({ kind: 'copyBox', ...(opts || {}) }),
+    alert: opts => openUiDialog({ kind: 'alert', ...(typeof opts === 'string' ? { body: opts } : opts) }),
+    isOpen: () => _dlgState.open,
+    close: () => closeUiDialog(false),
+  };
+
   // ---- 1. 苹果风单例动态岛 Toast（普通提示原地平滑替换绝不叠层，Undo 操作优先保留） ----
   function showToast(msg, tone = 'info', msOrOpts = 1600) {
     const host = document.getElementById('toastHost');
