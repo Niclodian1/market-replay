@@ -1141,20 +1141,24 @@
 
   function normalizeTickerSym(rawSym, rawSymbol) {
     const a = String(rawSym || '').trim();
-    if (a && !a.includes('+')) return a.toUpperCase();
-    const b = String(rawSymbol || '').trim();
-    if (!b) return '';
-    if (b.includes('/')) return b.split('/')[0].trim().toUpperCase();
-    return b.toUpperCase();
+    let base = '';
+    if (a && !a.includes('+')) base = a.toUpperCase();
+    else {
+      const b = String(rawSymbol || '').trim();
+      if (!b) return '';
+      base = (b.includes('/') ? b.split('/')[0] : b).trim().toUpperCase();
+    }
+    if (!base) return '';
+    return base.replace(/(?:\/)?(?:USDT|USDC|BUSD|PERP)$/i, m => (base.length > m.length ? '' : m));
   }
 
   function sessionSymbolsOf(s) {
     if (!s || typeof s !== 'object') return [];
     if (s.mode === 'crypto_intraday') {
       if (Array.isArray(s.symbols) && s.symbols.length) {
-        return [...new Set(s.symbols.map(x => String(x || '').trim().toUpperCase()).filter(Boolean))];
+        return [...new Set(s.symbols.map(x => normalizeTickerSym(x)).filter(Boolean))];
       }
-      return [...new Set(String(s.sym || '').split('+').map(x => x.trim().toUpperCase()).filter(Boolean))];
+      return [...new Set(String(s.sym || '').split('+').map(x => normalizeTickerSym(x)).filter(Boolean))];
     }
     const sym = normalizeTickerSym(s.sym, s.symbol);
     return sym ? [sym] : [];

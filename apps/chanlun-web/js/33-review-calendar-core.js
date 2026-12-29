@@ -11,20 +11,24 @@
 
   function normalizeTickerSym(rawSym, rawSymbol) {
     const a = String(rawSym || '').trim();
-    if (a && !a.includes('+')) return a.toUpperCase();
-    const b = String(rawSymbol || '').trim();
-    if (!b) return '';
-    if (b.includes('/')) return b.split('/')[0].trim().toUpperCase();
-    return b.toUpperCase();
+    let base = '';
+    if (a && !a.includes('+')) base = a.toUpperCase();
+    else {
+      const b = String(rawSymbol || '').trim();
+      if (!b) return '';
+      base = (b.includes('/') ? b.split('/')[0] : b).trim().toUpperCase();
+    }
+    if (!base) return '';
+    return base.replace(/(?:\/)?(?:USDT|USDC|BUSD|PERP)$/i, m => (base.length > m.length ? '' : m));
   }
 
   function sessionSymbolsOf(s) {
     if (!s || typeof s !== 'object') return [];
     if (s.mode === 'crypto_intraday') {
       if (Array.isArray(s.symbols) && s.symbols.length) {
-        return [...new Set(s.symbols.map(x => String(x || '').trim().toUpperCase()).filter(Boolean))];
+        return [...new Set(s.symbols.map(x => normalizeTickerSym(x)).filter(Boolean))];
       }
-      return [...new Set(String(s.sym || '').split('+').map(x => x.trim().toUpperCase()).filter(Boolean))];
+      return [...new Set(String(s.sym || '').split('+').map(x => normalizeTickerSym(x)).filter(Boolean))];
     }
     const sym = normalizeTickerSym(s.sym, s.symbol);
     return sym ? [sym] : [];
@@ -344,10 +348,17 @@
     }
 
     // 2) 手动复盘成交日志（chan_journal_v1 中未在 PracticeStore 出现的 mode === 'replay' 完整持仓）
+    const classifyTfBucketLocal = rawTf => {
+      const s = String(rawTf || '1D').trim().toUpperCase();
+      if (s === '1W' || s === 'W' || s === '1D' || s === 'D' || s === 'DAILY') return 'daily';
+      if (s === '4H' || s === '2H' || s === '1H' || s === '60M' || s === 'H') return 'hourly';
+      if (s === '30M' || s === '15M' || s === '5M' || s === '1M') return 'minute';
+      return 'daily';
+    };
     const manualGroups = new Map();
     for (const r of (journal || [])) {
       if (!r || typeof r !== 'object') continue;
-      if (r.mode && r.mode !== 'replay') continue;
+      if (r.mode !== 'replay') continue;
       const rSym = normalizeTickerSym(r.sym, r.symbol);
       if (!rSym) continue;
       if (isSeen(r, rSym)) continue;
@@ -357,16 +368,17 @@
       manualGroups.get(pk).legs.push(r);
     }
 
-    // 按 (自然日, 品种) 聚合手动复盘为独立复盘场次
+    // 按 (自然日, 品种, 周期层级) 聚合手动复盘为独立复盘场次（与 HomeHubCore 完全同口径）
     const manualDayBuckets = new Map();
     for (const { sym: mSym, tf: mTf, legs } of manualGroups.values()) {
       const pos = mergePositionLegs(legs, mSym, mTf);
       if (!pos || !pos.closed || pos.wallMs == null) continue;
       const ymd = toLocalYmd(pos.wallMs, tzOffsetMin);
       if (!ymd) continue;
-      const bk = `${ymd}|${mSym}`;
+      const bucket = classifyTfBucketLocal(mTf);
+      const bk = `${ymd}|${mSym}|${bucket}`;
       if (!manualDayBuckets.has(bk)) {
-        manualDayBuckets.set(bk, { ymd, sym: mSym, tf: mTf, wallMs: pos.wallMs, trades: [] });
+        manualDayBuckets.set(bk, { ymd, sym: mSym, tf: mTf, bucket, wallMs: pos.wallMs, trades: [] });
       }
       const b = manualDayBuckets.get(bk);
       if (pos.wallMs > b.wallMs) b.wallMs = pos.wallMs;
@@ -379,7 +391,7 @@
       const grossWin = +b.trades.filter(p => p.pnlU > 0).reduce((a, p) => a + p.pnlU, 0).toFixed(2);
       const grossLoss = +b.trades.filter(p => p.pnlU < 0).reduce((a, p) => a + p.pnlU, 0).toFixed(2);
       allEvents.push({
-        id: `manual-${b.ymd}-${b.sym}`,
+        id: `manual-${b.ymd}-${b.sym}-${b.bucket}`,
         sessionId: null,
         wallMs: b.wallMs,
         ymd: b.ymd,

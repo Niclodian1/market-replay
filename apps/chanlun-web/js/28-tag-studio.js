@@ -704,13 +704,15 @@
       }
     }
 
-    // 统计决策场景标签在决策题库中的使用题数
+    // 统计决策场景标签在决策题库中的使用题数（过滤已删除墓碑案例）
     const sceneUsageById = Object.create(null);
     if (phase === 'scene') {
       try {
         const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || 'null');
         const notes = prog?.notes || {};
-        for (const meta of Object.values(notes)) {
+        const caseTb = prog?.tombstones?.cases || {};
+        for (const [cid, meta] of Object.entries(notes)) {
+          if (caseTb[cid]) continue;
           for (const token of (meta?.sceneTags || [])) {
             const hit = catalog.items.find(it => it.phase === 'scene' && (it.id === token || it.label === token || (Array.isArray(it.aliases) && it.aliases.includes(token))));
             if (hit) sceneUsageById[hit.id] = (sceneUsageById[hit.id] || 0) + 1;

@@ -87,7 +87,7 @@
       base = (b.includes('/') ? b.split('/')[0] : b).trim().toUpperCase();
     }
     if (!base) return '';
-    return base.replace(/\/USDT$|USDT$/i, m => (base.length > m.length ? '' : m));
+    return base.replace(/(?:\/)?(?:USDT|USDC|BUSD|PERP)$/i, m => (base.length > m.length ? '' : m));
   }
 
   function sessionSymbolsOf(s) {
@@ -633,6 +633,9 @@
         daysTarget: wp.goals.days,
         activeDays: wp.activeDays,
         minScore: wp.goals.minScore,
+        avgScore: wp.avgScore ?? null,
+        avgGrade: wp.avgGrade ?? null,
+        scoreMet: wp.met ? !!wp.met.score : true,
         validSessions: wp.validSessions,
         pctSessions: wp.pct.sessions,
         pctDays: wp.pct.days,
@@ -665,6 +668,9 @@
         daysTarget: goalsCfg.days,
         activeDays: goalDays.size,
         minScore: goalsCfg.minScore ?? 70,
+        avgScore: null,
+        avgGrade: null,
+        scoreMet: true,
         validSessions,
         pctSessions,
         pctDays,
@@ -815,26 +821,50 @@
       fbReasons.set(key, cur);
     };
 
+    const isAuditDone = au => !!(au && (
+      au.completed
+      || au.entry?.verdict
+      || au.quadrant
+      || (Array.isArray(au.adds) && au.adds.some(x => x?.verdict))
+      || (Array.isArray(au.exits) && au.exits.some(x => x?.verdict))
+    ));
+
     for (const s of valid) {
       const trades = Array.isArray(s.trades) ? s.trades : [];
       const audits = (s.tradeAudits && typeof s.tradeAudits === 'object') ? s.tradeAudits : {};
 
-      // 计算本局唯一持仓数与未重审持仓数
+      // 计算本局唯一持仓数与未重审持仓数（与 ReviewAuditCore.buildPositionTimelines 同口径）
       if (trades.length > 0 && s.id != null && Number.isFinite(Number(s.startTs))) {
         const posKeys = new Set();
-        for (let i = 0; i < trades.length; i++) {
-          const t = trades[i];
-          if (!t || typeof t !== 'object') continue;
-          const k = t.pos_key
-            ? String(t.pos_key)
-            : `${t.pid ?? i}|${t.symbol || s.sym || ''}|${t.tf || s.tf || ''}|${t.entry_ts ?? t.entry_time ?? i}|${t.side || ''}`;
-          posKeys.add(k);
+        if (rac && typeof rac.buildPositionTimelines === 'function') {
+          for (const tl of rac.buildPositionTimelines(s)) {
+            if (tl?.posKey) posKeys.add(tl.posKey);
+          }
+        } else {
+          for (let i = 0; i < trades.length; i++) {
+            const t = trades[i];
+            if (!t || typeof t !== 'object') continue;
+            const k = (rac && typeof rac.posKeyOfTrade === 'function')
+              ? rac.posKeyOfTrade(t, s)
+              : (t.pos_key
+                  ? String(t.pos_key)
+                  : `${t.pid ?? i}|${normalizeTickerSym(t.sym, t.symbol || s.sym) || ''}|${t.tf || s.tf || ''}|${t.entry_ts ?? t.entry_time ?? i}|${t.side || ''}`);
+            posKeys.add(k);
+          }
         }
         const totalPos = posKeys.size;
         if (totalPos > 0) {
           let donePos = 0;
-          for (const au of Object.values(audits)) {
-            if (au && (au.completed || au.entry?.verdict || au.quadrant)) donePos++;
+          let matchedByKey = 0;
+          for (const pk of posKeys) {
+            if (audits[pk] && isAuditDone(audits[pk])) matchedByKey++;
+          }
+          if (matchedByKey > 0) {
+            donePos = matchedByKey;
+          } else {
+            for (const au of Object.values(audits)) {
+              if (isAuditDone(au)) donePos++;
+            }
           }
           const rem = Math.max(0, totalPos - donePos);
           if (rem > 0) {

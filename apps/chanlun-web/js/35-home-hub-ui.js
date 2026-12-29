@@ -305,11 +305,12 @@
       const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || '{}') || {};
       const notes = prog.notes && typeof prog.notes === 'object' ? prog.notes : {};
       const qTb = prog.tombstones?.questions && typeof prog.tombstones.questions === 'object' ? prog.tombstones.questions : {};
-      const arr = Array.isArray(qs) ? qs.filter(q => q && q.id && !qTb[q.id]) : [];
+      const caseTb = prog.tombstones?.cases && typeof prog.tombstones.cases === 'object' ? prog.tombstones.cases : {};
+      const arr = Array.isArray(qs) ? qs.filter(q => q && q.id && !qTb[q.id] && (!q.caseId || !caseTb[q.caseId])) : [];
       const now = Date.now();
       let due = 0, mistake = 0, core = 0;
       for (const q of arr) {
-        if ((Number(q.due) || 0) <= now) due++;
+        if (!q.suspended && (Number(q.due) || 0) <= now) due++;
         const tier = notes[q.caseId]?.valueTier;
         if (tier === 'mistake') mistake++;
         else if (tier === 'core') core++;
@@ -956,7 +957,7 @@
 
               <div class="hh-goal-bar" role="button" tabindex="0" data-hh="toggle-pop" data-pop="goals" title="调整周目标">
                 <div class="hh-gb-top tnum">
-                  <span>${esc(goal.focusSym)} 周目标 <b>${goal.validSessions}/${goal.sessionsTarget}</b> · <b>${goal.activeDays ?? w.activeDays}/${goal.daysTarget}</b>天</span>
+                  <span>${esc(goal.focusSym)} 周目标 <b>${goal.validSessions}/${goal.sessionsTarget}</b> · <b>${goal.activeDays ?? w.activeDays}/${goal.daysTarget}</b>天${goal.avgScore != null ? ` · 均分 <b class="${goal.scoreMet === false ? 'is-dn' : ''}">${goal.avgScore}${goal.avgGrade ? ` ${esc(goal.avgGrade)}` : ''}</b>` : ''}</span>
                   <span class="hh-gb-right">${w.streak > 0 ? `连刷 <b>${w.streak}</b> 天` : (w.todayDone ? '今日已完成' : '今日待开局')}</span>
                 </div>
                 <div class="hh-gb-track"><i style="width:${goalPct.toFixed(1)}%"></i></div>
