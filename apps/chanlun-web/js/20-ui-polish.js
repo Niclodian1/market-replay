@@ -1534,14 +1534,27 @@
       if (eqmOpen) eqmResetZoom();
     });
 
+    const touchPts = new Map();
+    let pinchLastDist = 0;
+
     stage.addEventListener('pointerdown', e => {
       if (!eqmOpen || !eqm.geom || !eqm.data || eqm.data.n < 3) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       const rc = stage.getBoundingClientRect();
       const x = Math.max(eqm.geom.padL, Math.min(eqm.geom.padL + eqm.geom.plotW, e.clientX - rc.left));
       if (e.pointerType === 'touch') {
-        eqm.hoverIdx = getIdxFromClientX(e.clientX);
-        eqmUpdateHover();
+        try { stage.setPointerCapture(e.pointerId); } catch {}
+        touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchPts.size === 2) {
+          const [a, b] = [...touchPts.values()];
+          pinchLastDist = Math.hypot(b.x - a.x, b.y - a.y);
+          eqm.drag = null;
+          eqmDrawBrush();
+        } else if (touchPts.size === 1) {
+          pinchLastDist = 0;
+          eqm.hoverIdx = getIdxFromClientX(e.clientX);
+          eqmUpdateHover();
+        }
         return;
       }
       eqm.drag = { id: e.pointerId, startX: x, curX: x };
@@ -1550,6 +1563,32 @@
 
     stage.addEventListener('pointermove', e => {
       if (!eqmOpen || !eqm.geom) return;
+      if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) {
+        touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touchPts.size === 2) {
+          const [a, b] = [...touchPts.values()];
+          const dist = Math.hypot(b.x - a.x, b.y - a.y);
+          if (pinchLastDist > 12 && dist > 12) {
+            const ratio = pinchLastDist / dist;
+            if (Math.abs(ratio - 1) > 0.04) {
+              const midX = (a.x + b.x) / 2;
+              eqmZoomBy(ratio, getIdxFromClientX(midX));
+              pinchLastDist = dist;
+            }
+          } else {
+            pinchLastDist = dist;
+          }
+          return;
+        }
+        if (touchPts.size === 1) {
+          const idx = getIdxFromClientX(e.clientX);
+          if (idx != null && idx !== eqm.hoverIdx) {
+            eqm.hoverIdx = idx;
+            eqmUpdateHover();
+          }
+          return;
+        }
+      }
       const rc = stage.getBoundingClientRect();
       if (eqm.drag && e.pointerId === eqm.drag.id) {
         eqm.drag.curX = Math.max(eqm.geom.padL, Math.min(eqm.geom.padL + eqm.geom.plotW, e.clientX - rc.left));
@@ -1563,6 +1602,11 @@
     });
 
     const endDrag = e => {
+      if (e.pointerType === 'touch' && touchPts.has(e.pointerId)) {
+        touchPts.delete(e.pointerId);
+        if (touchPts.size < 2) pinchLastDist = 0;
+        return;
+      }
       if (!eqm.drag || (e.pointerId != null && e.pointerId !== eqm.drag.id)) return;
       const d = eqm.drag;
       eqm.drag = null;
@@ -1590,7 +1634,7 @@
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
     stage.addEventListener('pointerleave', () => {
-      if (!eqm.drag) {
+      if (!eqm.drag && touchPts.size === 0) {
         eqm.hoverIdx = null;
         eqmUpdateHover();
       }

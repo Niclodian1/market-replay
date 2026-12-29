@@ -1885,7 +1885,7 @@ function renderTrainerSessions(){
     const colSpan = 5 + (s.hadAdds ? 1 : 0) + (hasR ? 1 : 0);
     const seenPosTag = new Set();
     const table = s.trades.length
-      ? '<table class="j-table"><thead><tr><th>时间</th><th>方向</th><th>入场→出场</th><th>比例</th><th class="num">盈亏U</th>' + (s.hadAdds ? '<th class="num">加仓</th>' : '') + (hasR ? '<th class="num">R/最大收盘</th>' : '') + '</tr></thead><tbody>' +
+      ? '<div class="ts-table-wrap"><table class="j-table"><thead><tr><th>时间</th><th>方向</th><th>入场→出场</th><th>比例</th><th class="num">盈亏U</th>' + (s.hadAdds ? '<th class="num">加仓</th>' : '') + (hasR ? '<th class="num">R/最大收盘</th>' : '') + '</tr></thead><tbody>' +
         s.trades.map(t => {
           const isFinal = t.partial !== true && !(Number(t.ratio) > 0 && Number(t.ratio) < 1);
           const pk = window.TagCore?.posKeyOf ? window.TagCore.posKeyOf(t) : '';
@@ -1904,7 +1904,7 @@ function renderTrainerSessions(){
           return `<tr><td>${prEscape(t.exit_time)}</td><td>${prEscape(t.side)}${t.adds > 0 ? '+'+t.adds : ''}</td><td class="tnum">${t.entry}→${t.exit_price}</td><td class="tnum">${t.partial ? (t.ratio*100)+'%' : '100%'}</td><td class="num tnum" style="color:${t.pnl_u >= 0 ? 'var(--up)' : 'var(--down)'}">${t.pnl_u >= 0 ? '+' : ''}${(+t.pnl_u).toFixed(1)}</td>` +
             (s.hadAdds ? `<td class="num tnum" style="color:${(t.add_pnl || 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${(t.add_pnl || 0) >= 0 ? '+' : ''}${(+t.add_pnl || 0).toFixed(1)}</td>` : '') +
             (hasR ? `<td class="num tnum" style="color:${(t.r_final ?? 0) >= 0 ? 'var(--up)' : 'var(--down)'}">${t.r_final != null ? (t.r_final >= 0 ? '+' : '') + t.r_final.toFixed(1) : '—'} / ${t.max_r != null ? (t.max_r >= 0 ? '+' : '') + t.max_r.toFixed(1) : '—'}</td>` : '') + '</tr>' + tagRow;
-        }).join('') + '</tbody></table>'
+        }).join('') + '</tbody></table></div>'
       : '<div class="ts-muted">本局未开单。</div>';
     const descRow = `<div class="ts-meta-line">题目: <b>${prEscape(s.desc || '—')}</b>${s.transition ? ` · 趋势转换: <b>${prEscape(s.transition)}</b>` : (s.desc ? ' · 无趋势转换' : '')} · 用时 <b>${fmtDur(s.durSec)}</b></div>`;
     const im = markImpact(s);
@@ -2257,7 +2257,15 @@ function setupTrainer(){
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLiveCurve(); }
   });
   // 历史练习明细: 点击行展开/收起; 行内按钮=放大曲线 / 标记错题 / 同区间重练(委托挂在静态父容器上)
-  document.getElementById('trHistory')?.addEventListener('click', async e => {
+  const trHistoryHost = document.getElementById('trHistory');
+  trHistoryHost?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const zoomBtn = e.target.closest?.('[data-act="zoom-curve"]');
+    if (!zoomBtn) return;
+    e.preventDefault();
+    zoomBtn.click();
+  });
+  trHistoryHost?.addEventListener('click', async e => {
     if (e.target.closest('[data-start-trainer]')){ openTrainerConfig(); return; }
     if(e.target.closest('[data-history-more]')){prHistoryLimit+=40;renderTrainerSessions();return;}
     if(e.target.closest('[data-hist-reset-filter]')){filterTrainerHistoryBySym('');return;}
@@ -2285,6 +2293,21 @@ function setupTrainer(){
       }
       if (act.dataset.act === 'delete'){
         e.stopPropagation();
+        if (act.dataset.armed !== '1'){
+          act.dataset.armed = '1';
+          act.dataset.origTxt = act.textContent;
+          act.textContent = '确认删除?';
+          act.classList.add('ts-del-armed');
+          clearTimeout(act._armTimer);
+          act._armTimer = setTimeout(() => {
+            if (!act.isConnected) return;
+            act.dataset.armed = '0';
+            act.textContent = act.dataset.origTxt || '🗑 删除';
+            act.classList.remove('ts-del-armed');
+          }, 3500);
+          return;
+        }
+        clearTimeout(act._armTimer);
         const full = typeof PracticeStore.getFull === 'function' ? ((await PracticeStore.getFull(s.id)) || s) : s;
         await PracticeStore.remove(s.id);
         renderTrainerStats();

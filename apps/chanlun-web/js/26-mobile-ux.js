@@ -154,36 +154,84 @@
     });
   }
 
-  // ---- 2. 底部抽屉下滑关闭手势 ----
-  function setupSheetSwipe() {
-    const handle = document.getElementById('mobSheetHandle');
-    const side = document.getElementById('sidePanel');
-    if (!handle || !side) return;
+  // ---- 2. 通用底部抽屉下滑关闭手势（支持抓手与标题区，随滑动动态淡出遮罩） ----
+  function attachSheetDismissDrag(sheetEl, handleTargets, onClose, opts = {}) {
+    if (!sheetEl || sheetEl._mobSwipeBound) return;
+    sheetEl._mobSwipeBound = true;
+    const isEnabled = opts.isEnabled || (() => isMobile());
+    const getBackdrop = opts.getBackdrop || (() => document.getElementById('mobBackdrop'));
+    const resolveHandles = () => {
+      if (typeof handleTargets === 'string') return [...sheetEl.querySelectorAll(handleTargets)];
+      if (Array.isArray(handleTargets)) return handleTargets.filter(Boolean);
+      return handleTargets ? [handleTargets] : [];
+    };
     let drag = null;
-    handle.addEventListener('pointerdown', e => {
-      if (!state.sheetOpen || !isMobile()) return;
+    sheetEl.addEventListener('pointerdown', e => {
+      if (!isEnabled()) return;
+      if (e.target.closest('button, input, select, textarea, a, [data-no-sheet-drag]')) return;
+      const handles = resolveHandles();
+      if (!handles.some(h => h && (h === e.target || h.contains(e.target)))) return;
       drag = { id: e.pointerId, startY: e.clientY, startT: performance.now(), dy: 0 };
-      side.classList.add('mob-dragging');
-      try { handle.setPointerCapture(e.pointerId); } catch {}
+      sheetEl.classList.add('mob-dragging');
+      try { sheetEl.setPointerCapture(e.pointerId); } catch {}
     });
-    handle.addEventListener('pointermove', e => {
+    sheetEl.addEventListener('pointermove', e => {
       if (!drag || e.pointerId !== drag.id) return;
       const dy = Math.max(0, e.clientY - drag.startY);
       drag.dy = dy;
-      side.style.transform = `translate3d(0, ${dy}px, 0)`;
+      sheetEl.style.transform = `translate3d(0, ${dy}px, 0)`;
+      const bd = getBackdrop();
+      if (bd) {
+        const ratio = Math.max(0.18, 1 - dy / Math.max(220, sheetEl.offsetHeight || 320));
+        bd.style.opacity = String(ratio);
+      }
     });
     const endDrag = e => {
       if (!drag || (e.pointerId != null && e.pointerId !== drag.id)) return;
       const dt = Math.max(1, performance.now() - drag.startT);
       const vel = drag.dy / dt;
       const shouldClose = drag.dy > 68 || vel > 0.45;
-      side.classList.remove('mob-dragging');
+      sheetEl.classList.remove('mob-dragging');
+      const bd = getBackdrop();
+      if (bd) bd.style.opacity = '';
       drag = null;
-      if (shouldClose) closeSideSheet();
-      else side.style.transform = '';
+      if (shouldClose) {
+        sheetEl.style.transform = '';
+        onClose?.();
+      } else {
+        sheetEl.style.transform = '';
+      }
     };
-    handle.addEventListener('pointerup', endDrag);
-    handle.addEventListener('pointercancel', endDrag);
+    sheetEl.addEventListener('pointerup', endDrag);
+    sheetEl.addEventListener('pointercancel', endDrag);
+  }
+
+  function setupSheetSwipe() {
+    const side = document.getElementById('sidePanel');
+    if (side) {
+      attachSheetDismissDrag(side, '#mobSheetHandle, .side-header', () => closeSideSheet(), {
+        isEnabled: () => state.sheetOpen && isMobile() && !window.matchMedia('(max-height: 500px) and (orientation: landscape) and (max-width: 960px)').matches,
+      });
+    }
+    const more = document.getElementById('mobMoreSheet');
+    if (more) {
+      attachSheetDismissDrag(more, '.mob-sheet-handle, .mms-head', () => closeMoreSheet(), {
+        isEnabled: () => state.moreOpen && isMobile(),
+      });
+    }
+    // 同步 Home Hub 底部弹出面板 (.hh-sheet) 下滑关闭手势
+    document.addEventListener('pointerdown', e => {
+      if (!isMobile()) return;
+      const sheet = e.target.closest?.('.hh-sheet');
+      if (sheet && !sheet._mobSwipeBound) {
+        attachSheetDismissDrag(sheet, '.hh-sheet-handle, .hh-sheet-head', () => {
+          sheet.querySelector('[data-hh="close-pop"]')?.click();
+        }, {
+          isEnabled: () => isMobile() && !!sheet.isConnected,
+          getBackdrop: () => sheet.parentElement?.querySelector('.hh-backdrop') || null,
+        });
+      }
+    }, true);
   }
 
   // ---- 3. 盲测 / 复盘单手拇指操控坞 ----
@@ -508,6 +556,13 @@
         <b>图表与模式工具</b>
         <button type="button" class="btn" data-mms="close">完成</button>
       </div>
+      <div class="mms-sec">面板抽屉</div>
+      <div class="mms-grid mms-grid-4">
+        ${tile('side:trade', '📈', '交易', state.sheetOpen && state.activeTab === 'trade')}
+        ${tile('side:practice', '🏆', '战绩', state.sheetOpen && state.activeTab === 'practice')}
+        ${tile('side:logic', '🧭', '逻辑', state.sheetOpen && state.activeTab === 'logic')}
+        ${tile('side:qbank', '📚', '题库', state.sheetOpen && state.activeTab === 'qbank')}
+      </div>
       <div class="mms-sec">模式与工作台</div>
       <div class="mms-grid">
         ${tile('back-home', '🏠', '返回复盘首页', false)}
@@ -556,7 +611,26 @@
     `;
   }
 
+  function ensureLandscapeSideBtn() {
+    const moreBtn = document.getElementById('mobMoreBtn');
+    if (!moreBtn || document.getElementById('mobLandSideBtn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'mobLandSideBtn';
+    btn.className = 'btn mob-land-side-btn';
+    btn.textContent = '侧栏';
+    btn.title = '打开侧边抽屉（交易 / 战绩 / 逻辑 / 题库）';
+    btn.setAttribute('aria-label', '打开侧边抽屉');
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      if (state.sheetOpen) closeSideSheet();
+      else openSideSheet(state.activeTab && state.activeTab !== 'chart' ? state.activeTab : 'trade');
+    });
+    moreBtn.parentNode?.insertBefore(btn, moreBtn);
+  }
+
   function wireMoreSheet() {
+    ensureLandscapeSideBtn();
     document.getElementById('mobMoreBtn')?.addEventListener('click', e => {
       e.stopPropagation();
       openMoreSheet();
@@ -568,6 +642,12 @@
       if (!btn) return;
       const act = btn.dataset.mms;
       if (act === 'close') { closeMoreSheet(); return; }
+      if (act.startsWith('side:')) {
+        const tab = act.slice(5);
+        closeMoreSheet();
+        setTimeout(() => openSideSheet(tab), 40);
+        return;
+      }
       if (act.startsWith('ov:')) {
         const ov = act.slice(3);
         const real = document.querySelector(`#overlayToggle button[data-ov="${ov}"]`);
@@ -687,12 +767,17 @@
     });
   }
 
+  function syncShellClass() {
+    document.documentElement.classList.toggle('is-mobile-shell', isMobile());
+  }
+
   function setupObservers() {
     const mo = new MutationObserver(scheduleSync);
     const OBS_IDS = ['trainerCtl', 'replayCtl', 'sideTabs', 'ctxStrip', 'jPositions'];
     let moAttached = false;
     const syncMoBinding = () => {
       const want = isMobile();
+      syncShellClass();
       if (want && !moAttached) {
         for (const id of OBS_IDS) {
           const el = document.getElementById(id);
@@ -737,6 +822,7 @@
   }
 
   function init() {
+    syncShellClass();
     renderDock();
     setupSheetSwipe();
     wireThumbBar();
@@ -750,6 +836,7 @@
     openSheet: openSideSheet,
     closeSheets: closeAllSheets,
     openMore: openMoreSheet,
+    attachSheetDismissDrag,
     stopHoldRepeat,
     sync: scheduleSync,
     isMobile,
