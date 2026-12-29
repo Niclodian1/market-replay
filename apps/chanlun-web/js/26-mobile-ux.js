@@ -39,6 +39,7 @@
     holdTimer: null,
     holdInterval: null,
     holdDidRepeat: false,
+    holdEndedAt: 0,
     syncScheduled: false,
   };
 
@@ -189,6 +190,10 @@
   function stopHoldRepeat() {
     if (state.holdTimer) { clearTimeout(state.holdTimer); state.holdTimer = null; }
     if (state.holdInterval) { clearInterval(state.holdInterval); state.holdInterval = null; }
+    if (state.holdDidRepeat) {
+      state.holdEndedAt = Date.now();
+      state.holdDidRepeat = false;
+    }
   }
 
   function isTrainerActiveMode() {
@@ -247,11 +252,12 @@
     if (dock) dock.hidden = inHome;
     if (!bar) return;
     if (!isMobile() || inHome) {
-      document.body.classList.remove('mob-active-mode');
+      const wasActive = document.body.classList.contains('mob-active-mode');
+      if (wasActive) document.body.classList.remove('mob-active-mode');
       bar.hidden = true;
       stopHoldRepeat();
       if (inHome && (state.sheetOpen || state.moreOpen)) closeAllSheets();
-      window.PosManager?.sync?.();
+      if (wasActive) window.PosManager?.sync?.();
       return;
     }
     const trOn = isTrainerActiveMode();
@@ -441,8 +447,9 @@
       const btn = e.target.closest('[data-mtb]');
       if (!btn) return;
       const act = btn.dataset.mtb;
-      if (e.detail > 0 && state.holdDidRepeat) {
+      if (e.detail > 0 && (state.holdDidRepeat || (Date.now() - state.holdEndedAt) < 120)) {
         state.holdDidRepeat = false;
+        state.holdEndedAt = 0;
         return;
       }
       if (act === 'long') { closeAllSheets(); if (typeof qoOpen === 'function') qoOpen('多'); }
@@ -682,10 +689,22 @@
 
   function setupObservers() {
     const mo = new MutationObserver(scheduleSync);
-    ['trainerCtl', 'replayCtl', 'sideTabs', 'ctxStrip', 'jPositions'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) mo.observe(el, { attributes: true, childList: true, subtree: true, characterData: true });
-    });
+    const OBS_IDS = ['trainerCtl', 'replayCtl', 'sideTabs', 'ctxStrip', 'jPositions'];
+    let moAttached = false;
+    const syncMoBinding = () => {
+      const want = isMobile();
+      if (want && !moAttached) {
+        for (const id of OBS_IDS) {
+          const el = document.getElementById(id);
+          if (el) mo.observe(el, { attributes: true, childList: true, subtree: true, characterData: true });
+        }
+        moAttached = true;
+      } else if (!want && moAttached) {
+        mo.disconnect();
+        moAttached = false;
+      }
+    };
+    syncMoBinding();
 
     // 监听桌面侧栏 tab 切换（例如点击「逻辑台」或「查看战绩」时自动同步移动端高亮）
     document.getElementById('sideTabs')?.addEventListener('click', e => {
@@ -707,6 +726,7 @@
 
     // 视口跨断点切换（桌面↔手机/旋转横竖屏）
     const onMq = () => {
+      syncMoBinding();
       if (!isMobile()) closeAllSheets();
       scheduleSync();
       triggerResizeChart();

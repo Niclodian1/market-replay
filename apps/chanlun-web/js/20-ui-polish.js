@@ -103,7 +103,8 @@
     if (!container) return;
     if (container.id === 'sideTabs') {
       if (document.body.classList.contains('side-collapsed')) return;
-      if (window.innerWidth <= 768 && !document.body.classList.contains('mob-sheet-open')) return;
+      const isMob = window.MobileUX?.isMobile ? window.MobileUX.isMobile() : window.innerWidth <= 768;
+      if (isMob && !document.body.classList.contains('mob-sheet-open')) return;
     }
     const ind = container.querySelector(':scope > .tab-indicator');
     const act = container.querySelector(activeSelector);
@@ -912,7 +913,7 @@
     const pill = document.getElementById('focusExitPill');
     if (pill) pill.hidden = !next;
     window.setSubPanePause?.('focus-chart', next);
-    const isMob = window.matchMedia?.('(max-width: 768px)')?.matches;
+    const isMob = window.MobileUX?.isMobile ? window.MobileUX.isMobile() : window.matchMedia?.('(max-width: 768px)')?.matches;
     if (!isMob && typeof setSideCollapsed === 'function' && typeof isSideCollapsed === 'function') {
       if (next) {
         _focusPrevSideCollapsed = isSideCollapsed();

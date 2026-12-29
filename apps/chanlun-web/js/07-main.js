@@ -896,15 +896,29 @@ if (__shouldStartHome) {
 }
 // 全局错误捕获: 保留最近 5 条完整堆栈, 点快照按钮可查看(避免静默失败且信息丢失)
 globalThis.__ERRS = [];
+const __isBenignErr = (msg, errObj) => {
+  const s = String(msg || '').trim();
+  const name = String(errObj?.name || '');
+  if (name === 'AbortError') return true;
+  if (/^ResizeObserver loop/i.test(s)) return true;
+  if (/^Script error\.?$/i.test(s)) return true;
+  if (/AbortError|The user aborted a request|signal is aborted/i.test(s)) return true;
+  return false;
+};
 const __pushErr = msg => {
   __ERRS.unshift(String(msg).slice(0, 600));
   if (__ERRS.length > 5) __ERRS.pop();
   flashBtn('snapshotBtn', `⚠ 错误×${__ERRS.length} 点此查看`);
 };
-window.addEventListener('error', e =>
-  __pushErr((e.message || '脚本错误') + '\n' + ((e.error && e.error.stack) || '').split('\n').slice(1, 4).join('\n')));
-window.addEventListener('unhandledrejection', e =>
-  __pushErr(((e.reason && e.reason.message) || '异步错误') + '\n' + ((e.reason && e.reason.stack) || '').split('\n').slice(0, 3).join('\n')));
+window.addEventListener('error', e => {
+  if (__isBenignErr(e.message, e.error)) return;
+  __pushErr((e.message || '脚本错误') + '\n' + ((e.error && e.error.stack) || '').split('\n').slice(1, 4).join('\n'));
+});
+window.addEventListener('unhandledrejection', e => {
+  const msg = (e.reason && e.reason.message) || (typeof e.reason === 'string' ? e.reason : '');
+  if (__isBenignErr(msg, e.reason)) return;
+  __pushErr((msg || '异步错误') + '\n' + ((e.reason && e.reason.stack) || '').split('\n').slice(0, 3).join('\n'));
+});
 if (QP.get('fast') === '1'){
   layers.fast = true;
   document.querySelectorAll('#layerToggle button').forEach(b => {

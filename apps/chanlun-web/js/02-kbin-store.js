@@ -388,6 +388,7 @@
 
       for (const base of candidates) {
         const url = base + relPath + suffix;
+        let ac = null, timer = null;
         try {
           if (cacheAvailable && sha) {
             const cache = await caches.open(CACHE_NAME);
@@ -397,17 +398,34 @@
               return asType === 'json' ? hit.json() : hit.arrayBuffer();
             }
           }
-          const resp = await fetch(url, { mode: 'cors' });
+          if (typeof AbortController !== 'undefined') {
+            ac = new AbortController();
+            timer = setTimeout(() => ac.abort(), 12000);
+          }
+          const resp = await fetch(url, { mode: 'cors', signal: ac?.signal });
+          if (timer) { clearTimeout(timer); timer = null; }
           if (!resp.ok) continue;
           this._activeBase = base;
           if (cacheAvailable && sha) {
             try {
               const cache = await caches.open(CACHE_NAME);
               await cache.put(url, resp.clone());
+              // 清理同资源旧版 ?sha= 缓存，防止 CacheStorage 膨胀
+              const tail = '/' + relPath;
+              const absUrl = new URL(url, location.href).href;
+              cache.keys().then(keys => {
+                for (const req of keys) {
+                  try {
+                    const u = new URL(req.url);
+                    if (u.pathname.endsWith(tail) && u.href !== absUrl) cache.delete(req).catch(() => {});
+                  } catch {}
+                }
+              }).catch(() => {});
             } catch {}
           }
           return asType === 'json' ? resp.json() : resp.arrayBuffer();
         } catch {
+          if (timer) { clearTimeout(timer); timer = null; }
           // 尝试下一个数据源（如本地同源缺失时自动回退 GitHub Pages CDN）
         }
       }
@@ -431,6 +449,8 @@
     async manifest(force = false) {
       if (!force && this._manifest) return this._manifest;
       if (!force && this._manifestPromise) return this._manifestPromise;
+      const cacheAvailable = typeof caches !== 'undefined' && typeof location !== 'undefined' &&
+        (location.protocol === 'http:' || location.protocol === 'https:');
       this._manifestPromise = (async () => {
         const candidates = this._activeBase
           ? [this._activeBase, ...this.bases().filter(b => b !== this._activeBase)]
@@ -442,18 +462,54 @@
               ac = new AbortController();
               timer = setTimeout(() => ac.abort(), 8000);
             }
-            const resp = await fetch(base + 'manifest.json', { cache: 'no-cache', mode: 'cors', signal: ac?.signal });
+            const url = base + 'manifest.json';
+            const resp = await fetch(url, { cache: 'no-cache', mode: 'cors', signal: ac?.signal });
             if (timer) clearTimeout(timer);
             if (!resp.ok) continue;
+            const clone = cacheAvailable ? resp.clone() : null;
             const json = await resp.json();
             if (json && json.symbols) {
               this._activeBase = base;
               this._manifest = json;
+              if (clone) {
+                caches.open(CACHE_NAME).then(c => c.put(url, clone)).catch(() => {});
+              }
               return json;
             }
           } catch {
             if (timer) clearTimeout(timer);
           }
+        }
+        // 完全离线时回退读取 CacheStorage 中最近一次缓存的 manifest.json
+        if (cacheAvailable) {
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            for (const base of candidates) {
+              const hit = await cache.match(base + 'manifest.json');
+              if (hit && hit.ok) {
+                const json = await hit.json();
+                if (json && json.symbols) {
+                  this._activeBase = base;
+                  this._manifest = json;
+                  return json;
+                }
+              }
+            }
+            const keys = await cache.keys();
+            const mReq = keys.find(k => {
+              try { return new URL(k.url).pathname.endsWith('/manifest.json'); } catch { return false; }
+            });
+            if (mReq) {
+              const hit = await cache.match(mReq);
+              if (hit && hit.ok) {
+                const json = await hit.json();
+                if (json && json.symbols) {
+                  this._manifest = json;
+                  return json;
+                }
+              }
+            }
+          } catch {}
         }
         return null;
       })();
@@ -520,7 +576,11 @@
           return root.MARKET_CONTEXT || null;
         }
       })();
-      return this._ctxPromise;
+      try {
+        return await this._ctxPromise;
+      } finally {
+        this._ctxPromise = null;
+      }
     },
 
     async loadFng() {
@@ -538,7 +598,11 @@
           return root.CRYPTO_FNG || root.FNG_DATA || null;
         }
       })();
-      return this._fngPromise;
+      try {
+        return await this._fngPromise;
+      } finally {
+        this._fngPromise = null;
+      }
     },
 
     async loadMacd3SegSummary() {
@@ -555,7 +619,11 @@
           return root.MACD3SEG_DATA || null;
         }
       })();
-      return this._m3sSummaryPromise;
+      try {
+        return await this._m3sSummaryPromise;
+      } finally {
+        this._m3sSummaryPromise = null;
+      }
     },
 
     // 按需加载缠论笔/线段/中枢/买卖点层（仅 ?layers=... / ?view=merged 时触发）

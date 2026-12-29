@@ -1835,8 +1835,8 @@ body.lwc-v5-multipane #chart { flex: 1 1 0; min-width: 0; height: 100% !importan
 button, .btn, .seg button, .side-tab, .qo-chip, .sp-item { touch-action: manipulation; }
 /* ---- 移动端原生壳元素在桌面端(>768px)彻底隐藏，零影响 ---- */
 .mob-more-btn, .mob-ctx-toggle, .mob-sheet-handle, .mob-backdrop, .mob-dock, .mob-thumb-bar, .mob-more-sheet { display: none; }
-/* ---- 移动端原生 PWA 体验壳 (<= 768px)：锁屏不打架 + 极简顶栏 + 底部 Dock + 单手拇指条 + Bottom Sheet ---- */
-@media (max-width: 768px) {
+/* ---- 移动端原生 PWA 体验壳 (<= 768px 及现代横屏手机)：锁屏不打架 + 极简顶栏 + 底部 Dock + 单手拇指条 + Bottom Sheet ---- */
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) and (max-width: 960px) {
   html, body { height: 100dvh; overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
   #app { height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
   /* 防止 iOS Safari 聚焦输入框时自动缩放页面 */

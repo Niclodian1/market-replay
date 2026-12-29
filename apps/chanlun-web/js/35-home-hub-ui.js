@@ -282,6 +282,7 @@
         ymd: opts.ymd || null,
         symFilter: opts.symFilter ?? ST.calSymFilter,
         dayOnly: !!opts.dayOnly,
+        focusSummary: !!opts.focusSummary,
       });
     }
   }
