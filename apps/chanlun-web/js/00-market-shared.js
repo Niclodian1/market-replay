@@ -2439,6 +2439,25 @@
       try { hostEl.setPointerCapture(e.pointerId); } catch {}
     }, true);
 
+    const cancelDrag = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      hostEl.classList.remove(dragClass);
+      try { chart.applyOptions({ handleScroll: true, handleScale: true }); } catch {}
+      const badge = opts.getBadge?.();
+      if (badge) badge.hidden = true;
+      opts.onCancel?.(d);
+    };
+
+    window.addEventListener('keydown', e => {
+      if (drag && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelDrag();
+      }
+    }, true);
+
     const onMove = e => {
       if (!drag || e.pointerId !== drag.id) return;
       const rc = hostEl.getBoundingClientRect();
@@ -2477,6 +2496,7 @@
         badge.style.top = `${Math.round(Math.max(8, Math.min(rc.height - 32, localY - 14)))}px`;
         badge.hidden = false;
       }
+      opts.onDragMove?.({ price: drag.price, entry: drag.entry, valid, side });
     };
 
     const onEnd = e => {

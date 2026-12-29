@@ -987,11 +987,45 @@ function setupQuickOrder(){
       },
       setSuppressUntil: ts => { _qoDragSuppressClickUntil = ts; },
       onTap: hit => { if (QO_STOP_SPEC[hit]) qoSelectStopMethod(hit); },
+      onDragStart: () => {
+        QO._dragBackup = { stop: QO.stop, stopMethod: QO.stopMethod, stopPicked: QO.stopPicked };
+      },
       onInvalidDrop: ({ entry }) => {
+        if (QO._dragBackup) {
+          QO.stop = QO._dragBackup.stop;
+          QO.stopMethod = QO._dragBackup.stopMethod;
+          QO.stopPicked = QO._dragBackup.stopPicked;
+          QO._dragBackup = null;
+        }
         qoError(`止损须在开仓价不利方向: 多单拖至 ${qoFmtPx(entry)} 下方, 空单拖至上方`);
         qoDrawLines();
+        qoRender(false);
+      },
+      onDragMove: ({ price, valid }) => {
+        if (!valid) return;
+        QO.stop = price; QO.stopMethod = 'chart'; QO.stopPicked = true;
+        const stopInp = QO.el?.querySelector('.qo-stop');
+        if (stopInp) stopInp.value = String(price);
+        const sz = qoApplyLinkedRiskSizing();
+        if (sz?.valid) {
+          const mInp = QO.el?.querySelector('.qo-margin');
+          if (mInp) mInp.value = String(sz.margin);
+          qoSyncAutoLevLiveDom(sz);
+        }
+      },
+      onCancel: () => {
+        if (QO._dragBackup) {
+          QO.stop = QO._dragBackup.stop;
+          QO.stopMethod = QO._dragBackup.stopMethod;
+          QO.stopPicked = QO._dragBackup.stopPicked;
+          QO._dragBackup = null;
+        }
+        qoApplyLinkedRiskSizing();
+        qoDrawLines();
+        qoRender(false);
       },
       onCommit: price => {
+        QO._dragBackup = null;
         QO.stop = price; QO.stopMethod = 'chart'; QO.stopPicked = true; QO.keys++;
         qoApplyLinkedRiskSizing();
         qoRender(false);

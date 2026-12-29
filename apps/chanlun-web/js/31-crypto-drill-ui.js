@@ -1729,7 +1729,10 @@
         hitTest: (localY, tol) => qoHitStopLine(sym, localY, tol),
         getContext: () => ({ side: ST.qo.side, entry: qoEntryPx(), stop: ST.qo.stop, stops: ST.qo.stops }),
         findLiveLine: hit => ST.qo.lines.find(l => l.sym === sym && l.key === hit)?.line || null,
-        onDragStart: () => hidePaneDistTag(inst),
+        onDragStart: () => {
+          hidePaneDistTag(inst);
+          ST.qo._dragBackup = { stop: ST.qo.stop, stopMethod: ST.qo.stopMethod, stopPicked: ST.qo.stopPicked };
+        },
         snapPrice: rawPx => +rawPx.toFixed(prec),
         onCreateLiveLine: (price, line) => {
           ST.qo.lines.push({ sym, key: 'chart', price, line });
@@ -1754,10 +1757,59 @@
         setSuppressUntil: ts => { ST.qo.dragSuppressUntil = ts; },
         onTap: hit => { if (C().STOP_TIER_SPEC[hit]) qoSelectStopMethod(hit); },
         onInvalidDrop: ({ side }) => {
+          if (ST.qo._dragBackup) {
+            ST.qo.stop = ST.qo._dragBackup.stop;
+            ST.qo.stopMethod = ST.qo._dragBackup.stopMethod;
+            ST.qo.stopPicked = ST.qo._dragBackup.stopPicked;
+            ST.qo._dragBackup = null;
+          }
           ST.qo.err = `止损须在开仓价不利方向：${side === '空' ? '空单拖至上方' : '多单拖至下方'}`;
           qoRender();
         },
+        onDragMove: ({ price, entry, valid }) => {
+          if (!valid) return;
+          ST.qo.stop = price; ST.qo.stopMethod = 'chart'; ST.qo.stopPicked = true;
+          if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
+          const dock = document.getElementById('cdQuickOrder');
+          if (!dock) return;
+          const stopInp = dock.querySelector('.qo-stop');
+          if (stopInp) stopInp.value = String(price);
+          const levTxt = MS?.fmtLev ? MS.fmtLev(ST.qo.leverage) : `${(Number(ST.qo.leverage) || 1).toFixed(1)}x`;
+          dock.querySelectorAll('.qo-auto-lev b, .qo-live-lev').forEach(n => { n.textContent = levTxt; });
+          const goBtn = dock.querySelector('.qo-go');
+          if (goBtn) {
+            const kbd = goBtn.querySelector('kbd');
+            goBtn.innerHTML = `确认${ST.qo.side === '空' ? '开空' : '开多'} · ${levTxt}${kbd ? ` ${kbd.outerHTML}` : ''}`;
+          }
+          const pctEl = dock.querySelector('.qo-stop-pct');
+          if (pctEl && entry > 0) {
+            const pctVal = (price / entry - 1) * 100;
+            pctEl.textContent = `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(ST.isCompact ? 1 : 2)}%`;
+          }
+          const mobStop = dock.querySelector('.qo-mob-stop-px');
+          if (mobStop) mobStop.textContent = fmtPx(price, prec);
+          const marginNow = qoCurrentMargin();
+          const mInp = dock.querySelector('.qo-margin');
+          if (mInp) mInp.value = String(marginNow);
+          const riskEl = dock.querySelector('.qo-risk');
+          if (riskEl) {
+            const eq = qoAccountEquity();
+            const rObj = C().riskAt(entry, price, ST.qo.side, marginNow, ST.qo.leverage);
+            riskEl.innerHTML = ST.isCompact ? qoFmtMobRisk(rObj, eq) : MS.QO.fmtRiskHtml(rObj, eq);
+          }
+        },
+        onCancel: () => {
+          if (ST.qo._dragBackup) {
+            ST.qo.stop = ST.qo._dragBackup.stop;
+            ST.qo.stopMethod = ST.qo._dragBackup.stopMethod;
+            ST.qo.stopPicked = ST.qo._dragBackup.stopPicked;
+            ST.qo._dragBackup = null;
+          }
+          if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
+          qoRender();
+        },
         onCommit: price => {
+          ST.qo._dragBackup = null;
           ST.qo.stop = price; ST.qo.stopMethod = 'chart'; ST.qo.stopPicked = true; ST.qo.err = '';
           if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
           qoRender();
@@ -4023,8 +4075,9 @@
   function renderRevealBanner(reason = '') {
     const el = document.getElementById('cdRevealBanner');
     if (!el) return;
-    if (!ST.drill || !ST.revealed || ST.revealBannerHidden) {
+    if (!ST.drill || !ST.revealed) {
       el.hidden = true;
+      el.classList.remove('is-collapsed');
       return;
     }
     const d = ST.drill;
@@ -4045,6 +4098,37 @@
     const ddCf = rev && Number.isFinite(rev.ddCf) ? rev.ddCf : C().maxDrawdownPct(curve, 'cf');
     const hadAdds = rev ? !!rev.hadAdds : pf.hadAdds;
     const addGain = rev ? (Number(rev.addGain) || 0) : pf.addPnlRealized;
+
+    // 折叠态：保留 1 行紧凑摘要条，随时可一键展开，不再永久消失
+    if (ST.revealBannerHidden) {
+      const scoreRow = rev || ST.archivedRow || { cond: pf.liquidated ? '爆仓' : '完成', steps: step, maxSteps: d.forward, symbols: d.symbols, trades: pf.closedTrades };
+      const tlCount = getCachedCryptoTimelines(scoreRow).length;
+      el.hidden = false;
+      el.classList.add('is-collapsed');
+      el.classList.remove('is-mob-eval-open');
+      el.innerHTML = `<div class="cd-rev-collapsed">
+        <span class="cd-rev-title">${MS.ico ? MS.ico('target') : ''}<span>${rev ? '回看' : '揭晓'} · ${esc(d.baseTf)}</span></span>
+        <span class="cd-rev-pnl tnum"><b class="${pnl >= 0 ? 'cd-up' : 'cd-dn'}">${fmtU(pnl)} (${fmtPct(pct)})</b></span>
+        <span class="cd-rev-meta tnum">${esc(startStr)} → ${esc(endStr)}</span>
+        <div class="cd-rev-acts">
+          ${tlCount > 0 ? `<button type="button" class="cd-btn is-audit-cta" id="cdStartAuditBtn">${MS.ico ? MS.ico('eye') : ''}<span>盲视重审</span></button>` : ''}
+          <button type="button" class="cd-btn" id="cdRevExpandBtn" title="展开完整揭晓横幅与打标">展开摘要 ▾</button>
+          <button type="button" class="cd-btn is-primary" id="cdRevNextBtn">下一题 <kbd>N</kbd></button>
+        </div>
+      </div>`;
+      document.getElementById('cdStartAuditBtn')?.addEventListener('click', () => {
+        root.ReviewAuditUI?.openAuditDock?.('crypto', { session: scoreRow });
+      });
+      document.getElementById('cdRevExpandBtn')?.addEventListener('click', () => {
+        ST.revealBannerHidden = false;
+        renderRevealBanner(reason);
+        resizeVisibleCharts();
+      });
+      document.getElementById('cdRevNextBtn')?.addEventListener('click', () => startNewDrill());
+      return;
+    }
+
+    el.classList.remove('is-collapsed');
 
     // 计算各品种在 T0 -> 终点的真实涨跌幅（跨周期切换保持恒定）
     const mktChips = d.symbols.map(s => {
@@ -4099,9 +4183,9 @@
           <button type="button" class="cd-btn" id="cdSpotPickBtn" title="${missedCnt ? '管理本局漏单/忍手' : '图上点选补标漏单/忍手'}">★ ${missedCnt ? `漏单/忍手 (${missedCnt})` : '补标漏单'}</button>
           <button type="button" class="cd-btn cd-rev-eval-tog" id="cdRevEvalTog" aria-expanded="false">趋势 ▾</button>
           <span class="pg-next-soft-hint" id="cdRevRegimeHint" hidden>未标趋势</span>
-          <button type="button" class="cd-btn" id="cdRevRetryBtn" title="同品种同起点立刻盲测二刷（揭晓后自动对比前后战绩）">🔄 二刷</button>
+          <button type="button" class="cd-btn" id="cdRevRetryBtn" title="同品种同起点立刻盲测二刷（揭晓后自动对照本次战绩）">🔄 二刷</button>
           <button type="button" class="cd-btn is-primary" id="cdRevNextBtn">${ico('refresh')}<span>下一题</span> <kbd>N</kbd></button>
-          <button type="button" class="cd-btn" id="cdRevCloseBtn" title="收起横幅">✕</button>
+          <button type="button" class="cd-btn" id="cdRevCloseBtn" title="收起横幅为摘要条（随时可展开）">收起 ▴</button>
         </div>
       </div>
       ${repeatCmpHtml}
@@ -4195,7 +4279,8 @@
     document.getElementById('cdRevNextBtn')?.addEventListener('click', () => startNewDrill());
     document.getElementById('cdRevCloseBtn')?.addEventListener('click', () => {
       ST.revealBannerHidden = true;
-      el.hidden = true;
+      renderRevealBanner(reason);
+      resizeVisibleCharts();
     });
   }
 
@@ -5777,7 +5862,7 @@
 
     if (k === 'p') { e.preventDefault(); e.stopImmediatePropagation(); togglePlay(); }
     else if (k === 'v') { e.preventDefault(); e.stopImmediatePropagation(); root.PosManager?.toggle?.(); }
-    else if (k === 'x') { e.preventDefault(); e.stopImmediatePropagation(); root.PosManager?.openQuickClose?.(); }
+    else if (k === 'x') { e.preventDefault(); e.stopImmediatePropagation(); root.PosManager?.openQuickClose?.({ preferredSym: ST.focusSym }); }
     else if (k === '1' && ST.symbols[0]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[0]); }
     else if (k === '2' && ST.symbols[1]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[1]); }
     else if (k === '3' && ST.symbols[2]) { e.preventDefault(); e.stopImmediatePropagation(); setFocusSym(ST.symbols[2]); }
@@ -5872,7 +5957,7 @@
       .cd-spacer { flex: 1; min-width: 4px; }
       .cd-sep { width: 1px; height: 16px; background: var(--border, rgba(255,255,255,.1)); flex-shrink: 0; }
       .cd-prog { position: relative; overflow: hidden; padding: 3px 8px; border-radius: 7px; border: 1px solid var(--border); font-weight: 600; font-size: 11.5px; white-space: nowrap; background: var(--surface-2); flex-shrink: 0; }
-      .cd-prog::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p, 0) * 100%); background: rgba(59,130,246,.22); pointer-events: none; }
+      .cd-prog::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p, 0) * 100%); background: rgba(59,130,246,.22); pointer-events: none; transition: width 180ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
       .cd-date-badge { font-size: 11px; color: var(--ink-2); padding: 3px 7px; white-space: nowrap; border-radius: 6px; background: var(--surface-2); flex-shrink: 0; }
       .cd-wknd-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: #fbbf24; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); flex-shrink: 0; }
       .cd-wknd-badge.is-enter { animation: cdWkndPop 360ms ease-out; }
@@ -5887,8 +5972,12 @@
       .cd-eq-box { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11.5px; flex-shrink: 0; }
       .cd-pos-drawer-btn.has-pos { border-color: var(--accent); color: var(--accent); }
       .cd-spark { vertical-align: middle; opacity: .95; }
-      /* Reveal Banner: 苹果极简 2 行态，盲审打开时自动收敛为 1 行释放图表视野 */
+      /* Reveal Banner: 苹果极简 2 行态，盲审打开时自动收敛为 1 行释放图表视野，收起后保留 1 行可逆展开摘要条 */
       .cd-reveal-banner { padding: 7px 12px; background: color-mix(in srgb, var(--surface) 94%, var(--accent) 6%); border-bottom: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+      .cd-reveal-banner.is-collapsed { padding: 4px 12px; gap: 0; }
+      .cd-rev-collapsed { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
+      .cd-rev-collapsed .cd-rev-acts { margin-left: auto; }
+      #cryptoDrillModal.is-compact .cd-rev-collapsed .cd-rev-meta { display: none; }
       .cd-rev-main { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: nowrap; min-width: 0; }
       .cd-rev-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
       .cd-rev-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -547,7 +547,11 @@ body.mode-trainer #trainerDecision:not(:disabled) { background: var(--up-soft); 
 #trainerBanner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; display: none; align-items: center; gap: 8px 12px; flex-wrap: wrap; max-width: calc(100% - 24px); background: color-mix(in srgb, var(--surface) 95%, transparent); border: 1px solid var(--border-strong); border-top: 2px solid var(--mode-trainer); border-radius: 10px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 8px 14px; font-size: 12px; color: var(--ink-2); box-shadow: var(--shadow); }
 #trainerBanner.banner-in { animation: bannerSlideIn var(--dur-normal) var(--ease-spring); }
 @keyframes bannerSlideIn { from { opacity: 0; transform: translate3d(-50%, -10px, 0) scale(0.98); } to { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); } }
-.tr-banner-close { margin-left: auto; padding: 2px 6px; font-size: 12px; color: var(--muted); }
+.tr-banner-close { margin-left: auto; padding: 2px 7px; font-size: 11.5px; color: var(--muted); }
+.tr-banner-expand { display: none; padding: 3px 10px; font-size: 12px; font-weight: 600; color: var(--ink); }
+#trainerBanner.is-collapsed { padding: 4px 10px; gap: 6px; border-radius: 999px; }
+#trainerBanner.is-collapsed > :not(.tr-banner-expand) { display: none !important; }
+#trainerBanner.is-collapsed > .tr-banner-expand { display: inline-flex; align-items: center; gap: 5px; }
 #trainerBanner b { color: var(--ink); }
 #trainerBanner .tb-title { font-size: 13px; color: var(--ink); padding-right: 4px; }
 #trainerBanner .tb-item { display: inline-flex; align-items: center; gap: 4px; }
@@ -5244,6 +5248,7 @@ body.is-home {
 }
 .pm-act:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
 .pm-act:disabled { opacity: .44; cursor: not-allowed; }
+.pm-act kbd { margin-left: 4px; font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; line-height: 1.2; padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 12%, transparent); border: 1px solid color-mix(in srgb, currentColor 32%, transparent); opacity: .9; }
 .pm-act.is-be.is-ready { background: var(--up-soft); border-color: var(--up-border); color: var(--up); font-weight: 700; }
 .pm-act.is-be.is-protected { background: var(--up-soft); border-color: var(--up-border); color: var(--up); opacity: .75; }
 .pm-act.is-close { border-color: var(--down-border); color: var(--down); background: color-mix(in srgb, var(--down-soft) 42%, var(--surface)); }

@@ -390,10 +390,10 @@
       </div>
       <div class="pm-c-acts">
         ${p.canCancel ? `<button type="button" class="pm-act is-cancel" data-pm="cancel" data-pid="${esc(pid)}" title="开仓当根撤单，退回保证金">↩ 撤单</button>` : ''}
-        <button type="button" class="pm-act is-be ${beCls}" data-pm="be" data-pid="${esc(pid)}" data-pm-f="be:${esc(pid)}"${p.beProtected || !p.canBe ? ' disabled' : ''}>${beTxt}</button>
-        <button type="button" class="pm-act" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="0.3333333">减1/3</button>
-        <button type="button" class="pm-act" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="0.5">减半</button>
-        <button type="button" class="pm-act is-close" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="1">全平</button>
+        <button type="button" class="pm-act is-be ${beCls}" data-pm="be" data-pid="${esc(pid)}" data-pm-f="be:${esc(pid)}"${p.beProtected || !p.canBe ? ' disabled' : ''}>${beTxt}${isQuick && !p.beProtected && p.canBe ? ' <kbd>E</kbd>' : ''}</button>
+        <button type="button" class="pm-act" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="0.3333333">减1/3${isQuick ? ' <kbd>1</kbd>' : ''}</button>
+        <button type="button" class="pm-act" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="0.5">减半${isQuick ? ' <kbd>2</kbd>' : ''}</button>
+        <button type="button" class="pm-act is-close" data-pm="reduce" data-pid="${esc(pid)}" data-ratio="1">全平${isQuick ? ' <kbd>X</kbd>' : ''}</button>
         <button type="button" class="pm-act is-more${formOpen ? ' active' : ''}" data-pm="toggle-form" data-pid="${esc(pid)}">管理 ${formOpen ? '▴' : '▾'}</button>
       </div>
       ${renderInlineForm(p)}
@@ -469,11 +469,16 @@
     return `${mob}|${overC}|${ST.activeMode}|${ST.expanded ? 1 : 0}|${ST.tab}|${ST.openFormPosId ?? ''}|${ST.openFormTab}|${ST.quickFocusPosId ?? ''}|${closedList.length}|${pSig}`;
   }
 
+  const _prevPnlMap = new Map();
+  let _prevTotalPnl = null;
+
   function patchLiveMetrics(acct, posList) {
     const rootEl = ST.rootEl;
     if (!rootEl) return;
     const totalPnl = posList.reduce((a, p) => a + (Number(p.pnlU) || 0), 0);
     const totalPnlCls = totalPnl >= 0 ? 'is-up' : 'is-down';
+    const totalDelta = _prevTotalPnl != null ? totalPnl - _prevTotalPnl : 0;
+    _prevTotalPnl = posList.length ? totalPnl : null;
 
     // 桌面折叠胶囊或标题栏数字
     const pillSummary = rootEl.querySelector('[data-pm-f="pillSummary"]');
@@ -482,6 +487,7 @@
         const firstR = posList.length === 1 ? fmtR(posList[0].rVal) : '';
         pillSummary.className = `pm-pill-pnl tnum ${totalPnlCls}`;
         pillSummary.textContent = `${fmtSignedU(totalPnl, 0)}${firstR ? ` (${firstR})` : ''}`;
+        if (Math.abs(totalDelta) >= 0.5) root.uiMotion?.pulseNum?.(pillSummary, totalDelta > 0 ? 'up' : 'down');
       } else {
         pillSummary.className = 'pm-pill-pnl tnum';
         pillSummary.textContent = fmtCompactU(acct.equity);
@@ -497,6 +503,7 @@
     if (sumPnlEl) {
       sumPnlEl.className = totalPnlCls;
       sumPnlEl.textContent = fmtSignedU(totalPnl, 1);
+      if (Math.abs(totalDelta) >= 0.5) root.uiMotion?.pulseNum?.(sumPnlEl, totalDelta > 0 ? 'up' : 'down');
     }
 
     // 移动端停靠条实时刷新
@@ -512,12 +519,18 @@
 
     for (const p of posList) {
       const pid = String(p.id);
-      const isUp = Number(p.pnlU) >= 0;
+      const curPnl = Number(p.pnlU) || 0;
+      const prevPnl = _prevPnlMap.get(pid);
+      _prevPnlMap.set(pid, curPnl);
+      const isUp = curPnl >= 0;
       const pnlEl = rootEl.querySelector(`[data-pm-f="pnl:${CSS.escape(pid)}"]`);
       if (pnlEl) {
         const rTxt = fmtR(p.rVal);
         pnlEl.className = `pm-c-pnl tnum ${isUp ? 'is-up' : 'is-down'}`;
-        pnlEl.innerHTML = `<b>${fmtSignedU(p.pnlU, 1)}</b>${rTxt ? `<small>${esc(rTxt)}</small>` : ''}`;
+        pnlEl.innerHTML = `<b>${fmtSignedU(curPnl, 1)}</b>${rTxt ? `<small>${esc(rTxt)}</small>` : ''}`;
+        if (prevPnl != null && Math.abs(curPnl - prevPnl) >= 0.5) {
+          root.uiMotion?.pulseNum?.(pnlEl, curPnl > prevPnl ? 'up' : 'down');
+        }
       }
       const pxEl = rootEl.querySelector(`[data-pm-f="px:${CSS.escape(pid)}"]`);
       if (pxEl) pxEl.textContent = `${fmtPx(p.avgEntry, p.prec)} → ${fmtPx(p.curPrice, p.prec)}`;
@@ -921,7 +934,22 @@
     return ST.expanded;
   }
 
-  function openQuickClose() {
+  function clearQuickFocus(rerender = true) {
+    clearTimeout(ST.quickFocusTimer);
+    if (ST.quickFocusPosId == null) return;
+    ST.quickFocusPosId = null;
+    if (rerender) renderFull();
+    else ST.rootEl?.querySelectorAll('.pm-card.is-quick-focus').forEach(c => c.classList.remove('is-quick-focus'));
+  }
+
+  function armQuickFocusTimer() {
+    clearTimeout(ST.quickFocusTimer);
+    ST.quickFocusTimer = setTimeout(() => {
+      clearQuickFocus(true);
+    }, 4500);
+  }
+
+  function openQuickClose(opts = {}) {
     const adapter = getAdapter();
     if (!isAdapterAllowed(adapter)) return false;
     const posList = adapter.getPositions?.() || [];
@@ -929,19 +957,70 @@
       root.showToast?.('当前无持仓可平', 'info', 1400);
       return false;
     }
+    const preferredSym = opts && typeof opts === 'object' ? opts.preferredSym : null;
+    const target = (preferredSym && posList.find(p => String(p.sym) === String(preferredSym))) || posList[0];
     ST.expanded = true;
     ST.userCollapsed = false;
     ST.tab = 'positions';
-    ST.quickFocusPosId = posList[0].id;
-    clearTimeout(ST.quickFocusTimer);
-    ST.quickFocusTimer = setTimeout(() => {
-      ST.quickFocusPosId = null;
-      ST.rootEl?.querySelectorAll('.pm-card.is-quick-focus').forEach(c => c.classList.remove('is-quick-focus'));
-    }, 2400);
+    ST.quickFocusPosId = target.id;
+    armQuickFocusTimer();
     renderFull();
-    const card = ST.rootEl?.querySelector(`[data-pm-card="${CSS.escape(String(posList[0].id))}"]`);
+    const card = ST.rootEl?.querySelector(`[data-pm-card="${CSS.escape(String(target.id))}"]`);
     card?.scrollIntoView?.({ block: 'nearest' });
     return true;
+  }
+
+  if (typeof document !== 'undefined' && !root.__pmQuickKeyBound) {
+    root.__pmQuickKeyBound = true;
+    document.addEventListener('keydown', e => {
+      if (ST.quickFocusPosId == null || !isOpen()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+      if (root.uiDialog?.isOpen?.() || root.isSymPaletteOpen?.() || root.isKbdModalOpen?.()) return;
+      const adapter = getAdapter();
+      if (!isAdapterAllowed(adapter)) { clearQuickFocus(false); return; }
+      const posList = adapter.getPositions?.() || [];
+      if (!posList.length) { clearQuickFocus(false); return; }
+      const idx = posList.findIndex(p => String(p.id) === String(ST.quickFocusPosId));
+      const cur = idx >= 0 ? posList[idx] : posList[0];
+      const k = String(e.key || '').toLowerCase();
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        clearQuickFocus(true);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (posList.length > 1) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          const nextIdx = (Math.max(0, idx) + (e.key === 'ArrowDown' ? 1 : -1) + posList.length) % posList.length;
+          ST.quickFocusPosId = posList[nextIdx].id;
+          armQuickFocusTimer();
+          renderFull();
+          ST.rootEl?.querySelector(`[data-pm-card="${CSS.escape(String(ST.quickFocusPosId))}"]`)?.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+      if (k === '1' || k === '2' || k === 'x' || e.key === 'Enter' || k === 'e') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const pid = cur.id;
+        if (k === 'e') {
+          if (!cur.beProtected && cur.canBe) adapter.actions?.pushBe?.(pid);
+          armQuickFocusTimer();
+          sync();
+          return;
+        }
+        const ratio = k === '1' ? (1 / 3) : (k === '2' ? 0.5 : 1);
+        adapter.actions?.reduce?.(pid, ratio);
+        if (ratio >= 1) clearQuickFocus(false);
+        else armQuickFocusTimer();
+        sync();
+      }
+    }, true);
   }
 
   function openTab(tab) {

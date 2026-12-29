@@ -1266,7 +1266,8 @@ function showAnswerBanner(extra){
     `<span><button class="btn btn-outline" id="trJumpBtn" title="跳回本局练习的K线区间">${ico('compass')} 起点</button></span>` +
     (Number.isFinite(Number(TR.startTs)) ? `<span><button class="btn btn-outline" id="trRetryBtn" title="用同一品种/级别/起点再盲练一局（揭晓后自动对照战绩）">${ico('refresh')} 二刷</button></span>` : '') +
     (extra ? `<span class="tb-item" style="color:var(--down); font-weight:700;">${extra}</span>` : '') +
-    `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图" aria-label="收起答案横幅">✕</button>` +
+    `<button type="button" class="btn tr-banner-close" id="trBannerClose" title="收起横幅，方便看图（可随时再展开）" aria-label="收起答案横幅">收起 ▴</button>` +
+    `<button type="button" class="btn tr-banner-expand" id="trBannerExpand" title="展开完整揭晓横幅（含盲视重审、趋势打标与二刷）">揭晓摘要 · 展开 ▾</button>` +
     repeatCmpHtml +
     (TR.archiveId ? `<div class="pg-regime-slot" id="trBannerRegimeSlot"></div>` : '');
   const mountTrRegime = () => {
@@ -1300,9 +1301,10 @@ function showAnswerBanner(extra){
     }).catch(() => {});
   }
   el.style.display = 'flex';
-  el.classList.remove('banner-in');
+  el.classList.remove('banner-in', 'is-collapsed');
   requestAnimationFrame(() => el.classList.add('banner-in'));
-  document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
+  document.getElementById('trBannerClose')?.addEventListener('click', () => { el.classList.add('is-collapsed'); });
+  document.getElementById('trBannerExpand')?.addEventListener('click', () => { el.classList.remove('is-collapsed'); });
   document.getElementById('trRetryBtn')?.addEventListener('click', () => {
     if (TR.active && !TR.revealed) { window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
     if (positions.length) { window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
