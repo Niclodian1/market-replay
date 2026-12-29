@@ -927,6 +927,7 @@
       if (info.status !== 'ok') {
         mismatches.push(`${stg}：${info.label}${(ex.reasons || []).length ? `（${ex.reasons.join('、')}）` : ''}`);
         if (ex.verdict === 'hold' || ex.verdict === 'trim') qbankKinds.add('hold');
+        if (isMissedTpVerdict(ex.verdict) && (Number(timeline?.mfeR) || 0) >= 0.8) qbankKinds.add('hold');
         qbankKinds.add('exit');
       }
     }

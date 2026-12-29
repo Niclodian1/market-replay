@@ -479,6 +479,7 @@
           <div class="tagst-pd-acts">
             <button type="button" class="btn btn-outline tagst-mini" data-ts="edit-pos" data-uid="${esc(p.uid)}">🏷 编辑标签与备注</button>
             <button type="button" class="btn btn-outline tagst-mini" data-ts="jump-pos" data-uid="${esc(p.uid)}"${blind ? ' disabled title="盲测进行中暂不支持跳转图表，以免中断练习或泄题"' : ' title="切到该品种并居中显示开仓至平仓区间"'}>📍 图表定位</button>
+            ${((p.source === 'trainer' || p.source === 'crypto') && p.sessionId != null) ? `<button type="button" class="btn btn-outline tagst-mini" data-ts="audit-pos" data-uid="${esc(p.uid)}"${blind ? ' disabled title="盲测进行中暂不支持跳转盲视重审"' : ' title="回到原练习局开启该笔交易的盲视重审"'}>🎯 盲视重审</button>` : ''}
           </div>
         </div>` : '';
 
@@ -1100,6 +1101,33 @@
     if (act === 'jump-pos') {
       const pos = ST._cachedPositions.get(el.dataset.uid);
       if (pos) st.jumpToPosition(pos);
+      return;
+    }
+    if (act === 'audit-pos') {
+      const pos = ST._cachedPositions.get(el.dataset.uid);
+      if (!pos || pos.sessionId == null) return;
+      (async () => {
+        try {
+          const ps = root.PracticeStore;
+          const full = typeof ps?.getFull === 'function'
+            ? ((await ps.getFull(pos.sessionId)) || (ps.list?.(true) || []).find(s => String(s?.id) === String(pos.sessionId)))
+            : (ps?.list?.(true) || []).find(s => String(s?.id) === String(pos.sessionId));
+          if (!full) {
+            root.showToast?.('未找到原练习局记录', 'warn', 2000);
+            return;
+          }
+          closeTagStudio();
+          if (full.mode === 'crypto_intraday') {
+            if (!root.CryptoDrillUI && root.LazyFeatures?.ensure) await root.LazyFeatures.ensure('cryptoDrill');
+            root.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true, auditPosKey: pos.posKey || null });
+          } else {
+            if (root.HomeHub?.isOpen?.()) await root.HomeHub.enterWorkspace?.({ action: 'chart' });
+            await root.openMainReviewSession?.(full, { openAudit: true, auditPosKey: pos.posKey || null });
+          }
+        } catch (err) {
+          root.showToast?.('⚠ 打开盲视重审失败：' + (err?.message || err), 'warn', 2400);
+        }
+      })();
       return;
     }
     if (act === 'zoom-eq') {

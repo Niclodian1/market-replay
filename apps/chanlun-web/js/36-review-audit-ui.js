@@ -1521,6 +1521,16 @@
     requestAnimationFrame(applyDockPosition);
   }
 
+  function syncAuditAutoQuadAndDirty(tl, audit, opts = {}) {
+    if (!tl || !audit) return;
+    if (audit.importedToQBank) audit._qbankDirty = true;
+    audit.updatedAt = Date.now();
+    if (!audit._quadManual && (opts.forceAutoQuad || audit.completed || !audit.quadrant)) {
+      const diag = Core()?.diagnoseAudit?.(tl, audit);
+      if (diag?.recommendedQuadrant) audit.quadrant = diag.recommendedQuadrant;
+    }
+  }
+
   function advanceStep(delta) {
     clearAutoNextTimer();
     const tl = curTimeline();
@@ -1535,7 +1545,7 @@
         if (tl.steps[ST.stepIdx]?.kind === 'summary') {
           const audit = ensureAuditFor(tl.posKey);
           audit.completed = true;
-          if (!audit.quadrant) {
+          if (!audit.quadrant || !audit._quadManual) {
             const diag = Core().diagnoseAudit(tl, audit);
             if (diag.recommendedQuadrant) audit.quadrant = diag.recommendedQuadrant;
           }
@@ -1751,6 +1761,12 @@
         tl.entryTags = Array.isArray(entryTags) ? entryTags.slice() : tl.entryTags;
         tl.exitTags = Array.isArray(exitTags) ? exitTags.slice() : tl.exitTags;
         tl.reviewNote = String(reviewNote || '');
+        const audit = ensureAuditFor(tl.posKey);
+        if (audit.importedToQBank) {
+          audit._qbankDirty = true;
+          audit.updatedAt = Date.now();
+          schedulePersistAudit();
+        }
         if (ST.open) renderDock();
       },
     });
@@ -1887,6 +1903,7 @@
       const nextV = vBtn.dataset.raVerdict;
       const nextReasons = cur?.verdict === nextV ? (cur.reasons || []) : [];
       setStepAuditRecord(audit, step, { verdict: nextV, reasons: nextReasons });
+      syncAuditAutoQuadAndDirty(tl, audit);
       schedulePersistAudit();
       renderDock();
       if (ST.autoNext && step.kind !== 'summary') scheduleAutoNext();
@@ -1907,6 +1924,7 @@
       if (i >= 0) list.splice(i, 1);
       else list.push(val);
       setStepAuditRecord(audit, step, { reasons: list });
+      syncAuditAutoQuadAndDirty(tl, audit);
       schedulePersistAudit();
       renderDock();
       return;
@@ -1919,6 +1937,7 @@
       const audit = ensureAuditFor(tl.posKey);
       const picked = qBtn.dataset.raQuad;
       audit.quadrant = audit.quadrant === picked ? '' : picked;
+      audit._quadManual = !!audit.quadrant;
       audit.completed = true;
       if (audit.importedToQBank) audit._qbankDirty = true;
       audit.updatedAt = Date.now();
@@ -2066,6 +2085,10 @@
       if (!tl || !step) return;
       const audit = ensureAuditFor(tl.posKey);
       setStepAuditRecord(audit, step, { note: t.value });
+      if (audit.importedToQBank && !audit._qbankDirty) {
+        audit._qbankDirty = true;
+        audit.updatedAt = Date.now();
+      }
       schedulePersistAudit();
     } else if (t.classList.contains('ra-lesson-inp')) {
       const tl = curTimeline();
@@ -2258,6 +2281,7 @@
         const cur = getStepAuditRecord(audit, step);
         const nextReasons = cur?.verdict === hit.id ? (cur.reasons || []) : [];
         setStepAuditRecord(audit, step, { verdict: hit.id, reasons: nextReasons });
+        syncAuditAutoQuadAndDirty(tl, audit);
         schedulePersistAudit();
         renderDock();
         if (ST.autoNext) scheduleAutoNext();

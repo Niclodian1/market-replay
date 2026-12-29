@@ -1930,7 +1930,7 @@
     if (!c) return [];
     const pts = [{ kind: 'entry', ts: c.opened }];
     if (flags.some(f => f.id === 'cooldown' || f.id === 'circuit' || f.id === 'giveback_cooldown')) pts.push({ kind: 'reentry', ts: c.opened });
-    if (path && path.mfeR >= 1 && path.mfeTs > c.opened && path.mfeTs < c.closed) pts.push({ kind: 'hold', ts: path.mfeTs });
+    if (path && path.mfeR >= 0.8 && path.mfeTs > c.opened && path.mfeTs < c.closed) pts.push({ kind: 'hold', ts: path.mfeTs });
     pts.push({ kind: 'exit', ts: c.closed });
     return pts;
   }
@@ -1951,7 +1951,13 @@
       return `刚平掉上一笔（${f ? f.label : '时间很近'}）。现在该等还是该进？如果进，独立的入场依据是什么？`;
     }
     if (kind === 'hold') return `持仓浮盈已到约 +${path ? path.mfeR.toFixed(1) : '?'}R。下一段凭什么继续拿？你会持有、减仓还是离场？`;
-    if (kind === 'exit') return '原交易在这附近离场。按你的规则，这里该走还是继续持有？';
+    if (kind === 'exit') {
+      const pId = classifyPath(path).id;
+      if (pId === 'giveback' || (path && path.mfeR >= 1 && path.finalR <= 0.1)) {
+        return `这笔一度浮盈 +${path ? path.mfeR.toFixed(1) : '?'}R 却回吐至此离场。按你的止盈规则，前高该分批兑现还是这里才走？`;
+      }
+      return '原交易在这附近离场。按你的规则，这里该走还是继续持有？';
+    }
     return `${tf} 周期，此刻你会开仓吗？方向、止损放在哪、敢用多少风险？`;
   }
 

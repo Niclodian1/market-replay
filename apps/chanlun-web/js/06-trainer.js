@@ -3104,7 +3104,12 @@ async function openMainReviewSession(row, opts = {}) {
     window.refreshMainTradeVisuals?.();
     registerMainAuditAdapter();
     if (opts.openAudit && window.ReviewAuditUI?.openAuditDock) {
-      requestAnimationFrame(() => window.ReviewAuditUI.openAuditDock('main', { session: row, posKey: opts.auditPosKey || null }));
+      requestAnimationFrame(() => window.ReviewAuditUI.openAuditDock('main', {
+        session: row,
+        posKey: opts.auditPosKey || null,
+        openSpots: !!opts.openSpots,
+        spotId: opts.spotId || null,
+      }));
     }
     return true;
   } catch (err) {

@@ -660,7 +660,7 @@
             <b>${esc(ST.selectedYmd)} · ${esc(wd)}</b>
             <span>${esc(symScopeLabel)}</span>
           </div>
-          <button type="button" class="rc-act-btn" data-rc-act="clear-day" title="查看本月各品种表现汇总">本月分布</button>
+          <button type="button" class="rc-act-btn" data-rc-act="clear-day" title="返回本月品种分布、分行情统计与决策失误画像">← 本月画像</button>
         </div>
         <div class="rc-det-kpis">
           <div class="rc-det-kpi">
@@ -1333,6 +1333,7 @@
         if (symArg == null) ST.symFilter = 'ALL';
       }
     }
+    const focusSummary = !!(opts && typeof opts === 'object' && opts.focusSummary && !explicitYmd);
     const wasOpen = ST.open;
     ST.open = true;
     ST.viewMode = wantsDayOnly ? 'day' : 'month';
@@ -1340,8 +1341,10 @@
     ST.overCd = !!root.isCryptoDrillOpen?.();
     const el = ensureRoot();
     el.classList.toggle('is-over-cd', ST.overCd);
-    recompute({ autoSelectDay: !explicitYmd && ST.viewMode !== 'day' });
+    if (focusSummary) ST.selectedYmd = null;
+    recompute({ autoSelectDay: !explicitYmd && !focusSummary && ST.viewMode !== 'day' });
     if (explicitYmd) ST.selectedYmd = explicitYmd;
+    else if (focusSummary) ST.selectedYmd = null;
     render();
     document.getElementById('reviewCalendarBtn')?.classList.add('open');
 

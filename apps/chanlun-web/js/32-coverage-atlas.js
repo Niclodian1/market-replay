@@ -780,13 +780,20 @@
       s.desc || '',
     ].filter(Boolean);
 
+    const rawSess = (s.id != null && root.ReviewAuditUI?.renderAuditProgressBadgeHtml)
+      ? (getPracticeStore()?.list?.(true) || []).find(x => String(x?.id) === String(s.id))
+      : null;
+    const auditBadgeHtml = rawSess ? root.ReviewAuditUI.renderAuditProgressBadgeHtml(rawSess) : '';
+
     let actHtml = '';
     if (s.mode === 'crypto_intraday') {
       if (s.id != null && Number.isFinite(s.startTs)) {
-        actHtml = `<button type="button" class="cov-gap-btn" data-cov-act="review-crypto-session" data-sid="${esc(s.id)}" title="在加密工坊中回看本局 K 线、标注与成交">📼 回看本局</button>`;
+        actHtml = (s.tradeCount > 0 ? `<button type="button" class="cov-gap-btn" data-cov-act="audit-session" data-sid="${esc(s.id)}" title="回到原局开启逐笔盲视重审">🎯 重审</button>` : '')
+          + `<button type="button" class="cov-gap-btn" data-cov-act="review-crypto-session" data-sid="${esc(s.id)}" title="在加密工坊中回看本局 K 线、标注与成交">📼 回看本局</button>`;
       }
     } else if (s.id != null && Number.isFinite(s.startTs)) {
-      actHtml = `<button type="button" class="cov-gap-btn" data-cov-act="retry-session" data-sid="${esc(s.id)}" title="以相同历史区间重新开一局盲测">🔄 同区间重练</button>`
+      actHtml = (s.tradeCount > 0 ? `<button type="button" class="cov-gap-btn" data-cov-act="audit-session" data-sid="${esc(s.id)}" title="回到原局开启逐笔盲视重审">🎯 重审</button>` : '')
+        + `<button type="button" class="cov-gap-btn" data-cov-act="retry-session" data-sid="${esc(s.id)}" title="以相同历史区间重新开一局盲测">🔄 同区间重练</button>`
         + `<button type="button" class="cov-gap-btn" data-cov-act="jump-replay" data-sym="${esc(sym)}" data-tf="${esc(s.tf)}" data-ts="${s.startTs}" title="在主图从本局起点自由复盘">▶ 复盘</button>`;
     }
 
@@ -798,6 +805,7 @@
               <span aria-hidden="true">${isExp ? '▾' : '▸'}</span>
               <span class="cov-mini-chip">${esc(s.tf)}</span>
               <span class="cov-cond-pill ${condCls}">${esc(s.cond)}</span>
+              ${auditBadgeHtml}
               ${s.isMultiSym ? `<span class="cov-mini-chip">联练 ${esc(s.symLabel)}</span>` : ''}
               <span class="cov-sess-rng">${esc(rngText)}</span>
             </div>
@@ -1832,6 +1840,37 @@
               rule: s.research?.rule,
             },
           });
+        }
+        return;
+      }
+      if (act === 'audit-session') {
+        const sid = actB.dataset.sid;
+        const ps = getPracticeStore();
+        const baseRow = (ps?.list?.(true) || []).find(x => String(x?.id) === String(sid));
+        if (!baseRow) return;
+        let fullRow = baseRow;
+        if (typeof ps?.getFull === 'function') {
+          try { fullRow = (await ps.getFull(baseRow.id)) || baseRow; } catch {}
+        }
+        if (!Number.isFinite(Number(fullRow.startTs))) {
+          root.showToast?.('该记录缺少起始时间，无法回看重审', 'warn', 2200);
+          return;
+        }
+        closeAtlas();
+        try {
+          if (fullRow.mode === 'crypto_intraday') {
+            if (!root.CryptoDrillUI && root.LazyFeatures?.ensure) {
+              await root.LazyFeatures.ensure('cryptoDrill');
+            }
+            if (typeof root.CryptoDrillUI?.openReviewSession === 'function') {
+              root.CryptoDrillUI.openReviewSession(fullRow, { openAudit: true });
+            }
+          } else {
+            await exitHomeIfNeeded();
+            await root.openMainReviewSession?.(fullRow, { openAudit: true });
+          }
+        } catch (err) {
+          root.showToast?.('⚠ 无法打开盲视重审：' + (err?.message || err), 'warn', 2400);
         }
         return;
       }

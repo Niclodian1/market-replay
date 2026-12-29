@@ -627,7 +627,11 @@
       } else if (opts.reviewSession) {
         root.showToast?.(`📼 已载入历史回看：${opts.reviewSession.sym} · ${opts.reviewSession.tf}`, 'info', 2400);
         if (opts.openAudit && root.ReviewAuditUI?.openAuditDock) {
-          requestAnimationFrame(() => root.ReviewAuditUI.openAuditDock('crypto', { posKey: opts.auditPosKey || null }));
+          requestAnimationFrame(() => root.ReviewAuditUI.openAuditDock('crypto', {
+            posKey: opts.auditPosKey || null,
+            openSpots: !!opts.openSpots,
+            spotId: opts.spotId || null,
+          }));
         }
       }
     } catch (err) {
@@ -6909,6 +6913,8 @@
       repeatOfSessionId: opts.repractice ? row.id : null,
       openAudit: !!opts.openAudit && !opts.repractice,
       auditPosKey: opts.auditPosKey || null,
+      openSpots: !!opts.openSpots && !opts.repractice,
+      spotId: opts.spotId || null,
     };
     if (!ST.open) {
       openStudio({ fresh: true, reviewOpts: startOpts });

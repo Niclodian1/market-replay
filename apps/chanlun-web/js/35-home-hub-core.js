@@ -780,7 +780,10 @@
     let addOk = 0, addTot = 0;
     let exitOk = 0, exitTot = 0;
     let poisonCount = 0;
+    let missedTpCount = 0;
     let auditedPositions = 0;
+    let topReason = null;
+    const fbReasons = new Map();
 
     const rac = root.ReviewAuditCore;
     if (rac && typeof rac.aggregateAuditStats === 'function') {
@@ -792,8 +795,25 @@
       exitOk = agg.stages?.exit?.ok || 0;
       exitTot = agg.stages?.exit?.total || 0;
       poisonCount = agg.poisonCount || 0;
+      missedTpCount = agg.missedTpCount || 0;
       auditedPositions = agg.auditedPositions || 0;
+      if (agg.topReasons && agg.topReasons[0]) {
+        topReason = {
+          stage: agg.topReasons[0].stage || '',
+          reason: agg.topReasons[0].reason || '',
+          count: agg.topReasons[0].count || 0,
+        };
+      }
     }
+
+    const bumpFbReason = (stage, reason) => {
+      const r = String(reason || '').trim();
+      if (!r) return;
+      const key = `${stage}|${r}`;
+      const cur = fbReasons.get(key) || { stage, reason: r, count: 0 };
+      cur.count++;
+      fbReasons.set(key, cur);
+    };
 
     for (const s of valid) {
       const trades = Array.isArray(s.trades) ? s.trades : [];
@@ -841,27 +861,37 @@
         for (const au of Object.values(audits)) {
           if (!au || typeof au !== 'object') continue;
           let counted = false;
+          let posMissedTp = false;
           if (au.entry?.verdict) {
             entryTot++;
             if (au.entry.verdict === 'buy') entryOk++;
+            else (au.entry.reasons || []).forEach(r => bumpFbReason('买点', r));
             counted = true;
           }
           for (const ad of (au.adds || [])) {
             if (!ad?.verdict) continue;
             addTot++;
             if (ad.verdict === 'add') addOk++;
+            else (ad.reasons || []).forEach(r => bumpFbReason('加仓', r));
             counted = true;
           }
           for (const ex of (au.exits || [])) {
             if (!ex?.verdict) continue;
             exitTot++;
             if (ex.verdict === 'sell' || ex.verdict === 'ok_stop') exitOk++;
+            else (ex.reasons || []).forEach(r => bumpFbReason('卖点', r));
+            if (ex.verdict === 'missed_tp' || ex.verdict === 'greedy_hold') posMissedTp = true;
             counted = true;
           }
           if (au.quadrant === 'wr') poisonCount++;
+          if (posMissedTp) missedTpCount++;
           if (counted || au.completed || au.quadrant) auditedPositions++;
         }
       }
+    }
+
+    if (!topReason && fbReasons.size) {
+      topReason = [...fbReasons.values()].sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason, 'zh-CN'))[0] || null;
     }
 
     return {
@@ -871,6 +901,8 @@
       auditProfile: {
         auditedPositions,
         poisonCount,
+        missedTpCount,
+        topReason,
         entryOkPct: entryTot > 0 ? Math.round((entryOk / entryTot) * 100) : null,
         addOkPct: addTot > 0 ? Math.round((addOk / addTot) * 100) : null,
         exitOkPct: exitTot > 0 ? Math.round((exitOk / exitTot) * 100) : null,

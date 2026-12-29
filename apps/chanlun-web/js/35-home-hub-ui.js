@@ -700,13 +700,15 @@
     if (ap.entryOkPct != null) statPills.push(`<span class="hh-au-stat" title="买点复核一致率">买点 <b>${ap.entryOkPct}%</b></span>`);
     if (ap.addOkPct != null) statPills.push(`<span class="hh-au-stat" title="加仓复核一致率">加仓 <b>${ap.addOkPct}%</b></span>`);
     if (ap.exitOkPct != null) statPills.push(`<span class="hh-au-stat" title="卖点/止损复核一致率">卖点 <b>${ap.exitOkPct}%</b></span>`);
+    if (ap.missedTpCount > 0) statPills.push(`<span class="hh-au-stat is-warn" title="浮盈转亏或未及时兑现的「该卖没卖」笔数">贪了 <b>${ap.missedTpCount}</b></span>`);
     if (ap.poisonCount > 0) statPills.push(`<span class="hh-au-stat is-poison" title="入场不成立但侥幸盈利的毒药单">☠ 毒药单 <b>${ap.poisonCount}</b></span>`);
+    if (ap.topReason?.reason) statPills.push(`<span class="hh-au-stat" title="最高频失误原因（${esc(ap.topReason.stage || '')} · ${ap.topReason.count} 次）">高频 ${esc(ap.topReason.reason)}<b>×${ap.topReason.count}</b></span>`);
     const rightHtml = `
       <div class="hh-au-right">
         ${statPills.length ? `<div class="hh-au-stats tnum">${statPills.join('')}</div>` : ''}
         ${hasPending
           ? `<button type="button" class="hh-au-cta" data-hh="audit-latest" data-id="${esc(String(latest.id))}" data-mode="${esc(latest.mode)}">${ico('eye')}<span>立即重审 →</span></button>`
-          : `<button type="button" class="hh-link-btn" data-hh="open-cal">查看画像 ↗</button>`}
+          : `<button type="button" class="hh-link-btn" data-hh="open-cal-summary">查看画像 ↗</button>`}
       </div>`;
     return `<section class="hh-audit-strip" aria-label="盲视重审闭环">${leftHtml}${rightHtml}</section>`;
   }
@@ -1075,6 +1077,10 @@
     }
     if (act === 'open-cal') {
       await launchCalendar({});
+      return;
+    }
+    if (act === 'open-cal-summary') {
+      await launchCalendar({ focusSummary: true });
       return;
     }
     if (act === 'cal-prev') {

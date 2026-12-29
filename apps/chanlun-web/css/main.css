@@ -6937,8 +6937,12 @@ html[data-theme="light"] .hh-au-badge.is-ok { background: #d1fae5; color: #04785
 .hh-au-stat b { color: var(--ink); }
 .hh-au-stat.is-poison { border-color: rgba(244, 63, 94, 0.38); background: rgba(244, 63, 94, 0.10); color: #fb7185; }
 .hh-au-stat.is-poison b { color: #fb7185; }
+.hh-au-stat.is-warn { border-color: rgba(245, 158, 11, 0.42); background: rgba(245, 158, 11, 0.12); color: #fbbf24; }
+.hh-au-stat.is-warn b { color: #fbbf24; }
 html[data-theme="light"] .hh-au-stat.is-poison { background: #ffe4e6; border-color: #fda4af; color: #be123c; }
 html[data-theme="light"] .hh-au-stat.is-poison b { color: #be123c; }
+html[data-theme="light"] .hh-au-stat.is-warn { background: #fef3c7; border-color: #fcd34d; color: #b45309; }
+html[data-theme="light"] .hh-au-stat.is-warn b { color: #b45309; }
 .hh-au-cta {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 12px; border-radius: 999px;

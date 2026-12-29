@@ -2677,11 +2677,17 @@
           : ps.list(true).find(s => String(s?.id) === String(c.sessionId));
         if (!full) { root.showToast?.('未找到原练习局记录', 'warn', 2000); return; }
         closeStudio();
+        const auditOpts = {
+          openAudit: true,
+          auditPosKey: c.posKey || null,
+          openSpots: !!c.replaySpot,
+          spotId: c.spotId || null,
+        };
         if (full.mode === 'crypto_intraday') {
-          if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, { openAudit: true, auditPosKey: c.posKey || null });
-          else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null }));
+          if (root.CryptoDrillUI?.openReviewSession) root.CryptoDrillUI.openReviewSession(full, auditOpts);
+          else root.LazyFeatures?.ensure?.('cryptoDrill').then(() => root.CryptoDrillUI?.openReviewSession?.(full, auditOpts));
         } else {
-          root.openMainReviewSession?.(full, { openAudit: true, auditPosKey: c.posKey || null });
+          root.openMainReviewSession?.(full, auditOpts);
         }
       });
       scope.querySelectorAll('[data-ttrader]').forEach(b => b.onclick = async () => {
@@ -3880,6 +3886,9 @@
     }
 
     const stopVal = Number(tl.initialStop ?? tl.finalStop);
+    const planVal = Number(tl.r0);
+    const rFinalVal = Number(tl.rFinal);
+    const maxRVal = Number(tl.mfeR);
     const payload = {
       id: canonicalId,
       source: 'practice',
@@ -3895,6 +3904,10 @@
       avg: Number(tl.avgEntry),
       exit: Number(tl.exitPrice || tl.avgEntry),
       stop: Number.isFinite(stopVal) && stopVal > 0 ? stopVal : null,
+      plan: Number.isFinite(planVal) && planVal > 0 ? planVal : null,
+      rFinal: Number.isFinite(rFinalVal) ? rFinalVal : null,
+      maxR: Number.isFinite(maxRVal) ? maxRVal : null,
+      regimeTag: session.regimeTag || '',
       pnl: Number(tl.pnlU) || 0,
       legs,
       bars: barTuples,
