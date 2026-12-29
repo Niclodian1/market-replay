@@ -864,7 +864,11 @@ function closePosObj(pos, r, exitLogic, reason = '手动平仓', force = false){
   }
   acctAdj(posMargin(pos) * r + pnl);
   if (r >= 1) positions = positions.filter(p => p !== pos);
-  else pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
+  else {
+    if (pos.initialR0 == null && pos.r0 > 0) pos.initialR0 = pos.r0;
+    pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
+    if (pos.r0 != null && pos.r0 > 0) pos.r0 = +(pos.r0 * (1 - r)).toFixed(6);
+  }
   if (wasTrainer && typeof recordEquity === 'function') recordEquity();
   prCheckpoint();
   renderJournal();
@@ -894,7 +898,15 @@ function calcHoldBars(pos, exitTs, stepOverride = null){
   }
   return null;
 }
+function roundJournalPrice(v){
+  const n = Number(v);
+  if (!Number.isFinite(n) || n === 0) return 0;
+  const a = Math.abs(n);
+  const dec = a >= 1000 ? 2 : (a >= 10 ? 3 : (a >= 1 ? 4 : (a >= 0.01 ? 6 : 8)));
+  return +n.toFixed(dec);
+}
 function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null){
+  if (pos.initialR0 == null && pos.r0 > 0) pos.initialR0 = pos.r0;
   const capClosed = posCapital(pos) * r;
   // 加仓效果对照: 仅首仓、同一出场价/比例下的盈亏; 与实际之差 = 加仓贡献
   const noAddPnl = pnlOf({ ...pos, entries: [pos.entries[0]] }, exitPrice) * r;
@@ -906,6 +918,7 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null
   const baseTags = pos.tags
     ? { ...pos.tags, exit: Array.isArray(pos.tags.exit) ? [...pos.tags.exit] : [] }
     : { market: [], entry: [], ma: [], kline: [], struct: [], mom: [], custom: [], pattern: [], exit: [] };
+  const legRBase = pos.r0 > 0 ? pos.r0 * r : null;
   return {
     trade_id: tradeId,
     closed_wall_ts: Date.now(),
@@ -923,7 +936,7 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null
     exact_entry_t: pos.entries?.[0]?.exact_t ?? null,
     exact_exit_t: extra?.exact_exit_t ?? null,
     entry_ts_list: pos.entries.map(e => e.t), entry_prices: pos.entries.map(e => e.price),
-    entry_time: fmtTimeReal(entryTs0), entry: +posAvgEntry(pos).toFixed(2),
+    entry_time: fmtTimeReal(entryTs0), entry: roundJournalPrice(posAvgEntry(pos)),
     exit_time: fmtTimeReal(exitTs), exit_price: exitPrice,
     stop: pos.stop ?? '', initial_stop: pos.initialStop ?? null, opportunity_id: pos.opportunityId ?? null, logic_card_id: pos.logicCardId ?? null, logic: pos.entries[0].logic,
     adds: pos.entries.length - 1, ratio: +r.toFixed(2), partial: r < 1,
@@ -935,9 +948,10 @@ function makeRec(pos, r, exitPrice, exitTs, pnl, exitLogic, reason, extra = null
     pnl_u: +pnl.toFixed(2), pnl_pct_capital: +(pnl/Math.max(capClosed,1e-9)*100).toFixed(2),
     no_add_pnl: +noAddPnl.toFixed(2),
     add_pnl: +(pnl - noAddPnl).toFixed(2),
-    // R 倍数: r0=止损打到的亏损金额(基准), r_final=本笔盈亏/R, max_r/min_r=持仓期间最大/最小到达 R
+    // R 倍数: initial_r0=整仓初始1R风险, r0=平仓前剩余1R风险, r_final=本腿离场价格对应R倍数
+    initial_r0: pos.initialR0 ?? pos.r0 ?? null,
     r0: pos.r0 ?? null,
-    r_final: pos.r0 ? +(pnl / pos.r0).toFixed(2) : null,
+    r_final: legRBase ? +(pnl / legRBase).toFixed(2) : null,
     max_r: pos.maxR != null ? +pos.maxR.toFixed(2) : null,
     min_r: pos.minR != null ? +pos.minR.toFixed(2) : null,
     result: pnl > 0 ? '盈' : (pnl < 0 ? '亏' : '平'),
@@ -2157,7 +2171,11 @@ window.DrillJournalBridge = {
     }
     acctAdj(posMargin(pos) * r + pnl);
     if (r >= 1) positions = positions.filter(p => p !== pos);
-    else pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
+    else {
+      if (pos.initialR0 == null && pos.r0 > 0) pos.initialR0 = pos.r0;
+      pos.entries.forEach(e => { e.capital = +(e.capital * (1 - r)).toFixed(6); });
+      if (pos.r0 != null && pos.r0 > 0) pos.r0 = +(pos.r0 * (1 - r)).toFixed(6);
+    }
     prCheckpoint();
     renderJournal();
     if (wasTrainer && r >= 1 && typeof window.onTradeClosedForTagging === "function") {

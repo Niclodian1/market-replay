@@ -199,7 +199,16 @@ test('MarketShared 统一交易数学与快速下单 UI 引擎一致性校验', 
   };
   assert.equal(MS.posMarginOf(pos), 1000);
   assert.equal(MS.posNotionalOf(pos), 15000);
-  assert.equal(MS.posAvgEntryOf(pos), 101);
+  const expectedAvg = 15000 / (10000 / 100 + 5000 / 103);
+  assert.ok(Math.abs(MS.posAvgEntryOf(pos) - expectedAvg) < 1e-9);
+  assert.ok(Math.abs(MS.posPnlAt(pos, MS.posAvgEntryOf(pos))) < 1e-9, 'long pyramid breakeven must have exact 0 PnL');
+  const shortPyr = {
+    side: '空',
+    stop: 105000,
+    entries: [{ capital: 5000, leverage: 10, price: 100000 }, { capital: 5000, leverage: 10, price: 60000 }],
+  };
+  assert.ok(Math.abs(MS.posAvgEntryOf(shortPyr) - 75000) < 1e-6, 'short pyramid harmonic mean must be 75000, not 80000');
+  assert.ok(Math.abs(MS.posPnlAt(shortPyr, MS.posAvgEntryOf(shortPyr))) < 1e-6, 'short pyramid breakeven must have exact 0 PnL');
   assert.ok(Math.abs(MS.posPnlAt(pos, 105) - (500 + 500 * 10 * (2 / 103))) < 1e-6);
   assert.equal(MS.posBaseOnlyPnlAt(pos, 105), 500);
   const be = MS.posBeState(pos, 108);

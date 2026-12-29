@@ -153,12 +153,15 @@ function fromSessions(sessions){
         ? barsBySym[sym]
         : (hasSingleBars ? s.research.bars : null);
       const pnl = rows.reduce((a,r)=>a+(Number(r.pnl_u)||0),0);
-      const stopPx = Number(t.initial_stop ?? t.stop);
+      const stopPx = Number(t.origin_stop ?? t.initial_stop ?? t.stop);
       const stopVal = validPrice(stopPx) ? stopPx : null;
-      const plan = stopVal && Number.isFinite(Number(t.r0)) && Number(t.r0) > 0 ? Number(t.r0) : null;
+      const rawR0 = Number(t.initial_r0 ?? t.r0);
+      const plan = stopVal && Number.isFinite(rawR0) && rawR0 > 0 ? rawR0 : null;
       const rVals = rows.map(r=>r.max_r).filter(Number.isFinite);
       const maxR = rVals.length ? Math.max(...rVals) : null;
-      const rFinal = Number.isFinite(end.r_final) ? end.r_final : (plan > 0 ? pnl / plan : null);
+      const rFinal = (rows.length > 1 && plan > 0)
+        ? +(pnl / plan).toFixed(3)
+        : (Number.isFinite(end.r_final) ? end.r_final : (plan > 0 ? +(pnl / plan).toFixed(3) : null));
       const dedupeTags = arr => [...new Set((arr || []).map(x => String(x || '').trim()).filter(Boolean))];
       let bestReview = null;
       let bestTagLeg = null;

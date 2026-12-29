@@ -1775,14 +1775,16 @@
 
   function posAvgEntryOf(pos) {
     if (!pos || !Array.isArray(pos.entries)) return 0;
-    let nv = 0;
+    let qty = 0;
     let dn = 0;
     for (const e of pos.entries) {
-      const w = e.capital * e.leverage;
-      nv += e.price * w;
+      const px = Number(e?.price);
+      const w = (Number(e?.capital) || 0) * (Number(e?.leverage) || 0);
+      if (!(px > 0) || !(w > 0)) continue;
+      qty += w / px;
       dn += w;
     }
-    return dn > 0 ? nv / dn : 0;
+    return qty > 0 ? dn / qty : 0;
   }
 
   function posNotionalOf(pos) {
