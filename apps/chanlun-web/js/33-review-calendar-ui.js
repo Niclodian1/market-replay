@@ -155,11 +155,14 @@
   // ==================== Scoped CSS（完整适配深/浅双主题与桌面/移动端） ====================
   const injectStyles = () => {
     const css = `
-      #reviewCalendarRoot { position: fixed; inset: 0; z-index: 225; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(9, 12, 16, 0.58); backdrop-filter: blur(4px); overscroll-behavior: contain; }
-      :root[data-theme="light"] #reviewCalendarRoot { background: rgba(15, 23, 42, 0.34); }
+      #reviewCalendarRoot { position: fixed; inset: 0; z-index: 225; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--scrim, rgba(9, 12, 16, 0.58)); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); overscroll-behavior: contain; opacity: 0; transition: opacity var(--dur-fast, 170ms) var(--ease-out, ease-out); }
+      #reviewCalendarRoot.is-open { opacity: 1; }
+      #reviewCalendarRoot.is-closing { opacity: 0; transition: opacity var(--dur-micro, 130ms) var(--ease-exit, ease-in); pointer-events: none; }
       #reviewCalendarRoot.is-over-cd { z-index: 985; }
       #reviewCalendarRoot[hidden] { display: none !important; }
-      .rc-modal { width: min(1260px, 100%); height: min(90vh, 860px); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); font-size: 12.5px; }
+      .rc-modal { width: min(1260px, 100%); height: min(90vh, 860px); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); color: var(--ink); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow); font-size: 12.5px; opacity: 0; transform: translate3d(0, 10px, 0) scale(0.98); transition: opacity var(--dur-fast, 170ms) var(--ease-out, ease-out), transform var(--dur-normal, 220ms) var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)); }
+      #reviewCalendarRoot.is-open .rc-modal { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      #reviewCalendarRoot.is-closing .rc-modal { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.985); transition: opacity var(--dur-micro, 130ms) var(--ease-exit, ease-in), transform var(--dur-micro, 130ms) var(--ease-exit, ease-in); }
       .rc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); flex-shrink: 0; }
       .rc-title { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 800; letter-spacing: .2px; white-space: nowrap; }
       .rc-month-nav { display: inline-flex; align-items: center; gap: 4px; background: var(--plane); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }

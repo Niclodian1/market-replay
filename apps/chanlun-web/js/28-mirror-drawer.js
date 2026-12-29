@@ -657,10 +657,14 @@
       if (seq !== ST.searchSeq) return;
       const m = matches[i];
       const bars = await loadBarsForSample(m.sample);
-      if (seq !== ST.searchSeq || !bars.length) continue;
+      if (seq !== ST.searchSeq) return;
       const sel = `canvas[data-md-canvas="${isDomainB ? 'b' : 'a'}:${i}"]`;
       const cvs = ST.rootEl?.querySelector(sel);
-      if (cvs) drawL1Canvas(cvs, bars, m.sample, queryBars, { blindMask });
+      const wrap = cvs?.closest('.md-canvas-wrap');
+      if (cvs && bars.length) {
+        drawL1Canvas(cvs, bars, m.sample, queryBars, { blindMask });
+      }
+      wrap?.classList.remove('is-loading');
     }
   }
 
@@ -1325,7 +1329,7 @@
         <span>${esc(dateTxt)}</span>
         ${alignTxt ? `<span>${esc(alignTxt)}</span>` : ''}
       </div>
-      <div class="md-canvas-wrap">
+      <div class="md-canvas-wrap is-loading">
         <canvas class="md-canvas" data-md-canvas="${isDomainB ? 'b' : 'a'}:${idx}"></canvas>
       </div>
       ${matchedHtml || diffHtml ? `<div class="md-card-chips">${matchedHtml}${diffHtml}</div>` : ''}
@@ -1476,11 +1480,16 @@
         ${renderMyExecStats(summary)}
       </section>` : '';
 
-    el.classList.toggle('is-open', ST.open);
     el.classList.toggle('is-over-cd', ST.ctx.mode === 'crypto' || !!root.isCryptoDrillOpen?.());
     const qbsEl = document.getElementById('qbankStudioRoot');
     el.classList.toggle('is-over-qbs', !!(qbsEl && !qbsEl.hidden));
-    el.hidden = false;
+    if (ST.open && el.hidden) {
+      if (root.uiMotion?.openOverlay) root.uiMotion.openOverlay(el);
+      else { el.hidden = false; el.classList.add('is-open'); }
+    } else {
+      el.classList.toggle('is-open', ST.open);
+      el.hidden = !ST.open;
+    }
     syncShellCompareClasses();
 
     drawerHost.innerHTML = `
@@ -1991,8 +2000,10 @@
     ST.compare.open = false;
     ST.compare.match = null;
     if (ST.rootEl) {
-      ST.rootEl.classList.remove('is-open', 'has-compare', 'is-over-cd', 'is-over-qbs');
-      ST.rootEl.hidden = true;
+      const el = ST.rootEl;
+      el.classList.remove('has-compare', 'is-over-cd', 'is-over-qbs');
+      if (root.uiMotion?.closeOverlay) root.uiMotion.closeOverlay(el, { duration: 150 });
+      else { el.classList.remove('is-open', 'is-closing'); el.hidden = true; }
     }
   }
 

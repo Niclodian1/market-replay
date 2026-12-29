@@ -208,7 +208,8 @@
 
     // 命中复用条件：数据版本与视图/筛选签名完全一致且 DOM 仍在，零重建直接展示
     if (!wasOpen && ST.atlasModalSig === nextSig && host.querySelector('#coverageAtlasModal')) {
-      host.hidden = false;
+      if (window.uiMotion?.openOverlay) window.uiMotion.openOverlay(host);
+      else { host.hidden = false; host.classList.add('is-open'); }
       const body = document.getElementById('covAtlasBody');
       if (body) body.scrollTop = 0;
       setBackgroundInert(true);
@@ -247,7 +248,10 @@
     }
     setBackgroundInert(false);
     const host = document.getElementById('coverageAtlasRoot');
-    if (host) host.hidden = true;
+    if (host) {
+      if (window.uiMotion?.closeOverlay) window.uiMotion.closeOverlay(host, { duration: 150, restoreFocus: false });
+      else { host.classList.remove('is-open', 'is-closing'); host.hidden = true; }
+    }
     const opener = ST.openerEl;
     ST.openerEl = null;
     if (opener && opener.isConnected) {
@@ -257,7 +261,12 @@
 
   function renderAtlasShell() {
     const host = ensureAtlasHost();
-    host.hidden = false;
+    if (host.hidden) {
+      if (window.uiMotion?.openOverlay) window.uiMotion.openOverlay(host);
+      else { host.hidden = false; host.classList.add('is-open'); }
+    } else {
+      host.classList.add('is-open');
+    }
     if (host.querySelector('#coverageAtlasModal')) {
       renderAtlasHeader();
       return;
