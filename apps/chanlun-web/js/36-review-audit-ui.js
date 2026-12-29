@@ -2211,14 +2211,26 @@
       cancelSpotPick();
       return;
     }
-    if (!ST.open || ST.collapsed) return;
-    if (root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
+    if (!ST.open) return;
+    if (root.uiDialog?.isOpen?.() || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
       || root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.()
       || root.isReviewCalendarOpen?.() || root.MirrorDrawer?.isOpen?.()
       || root.isLogicStudioOpen?.() || root.isKbdModalOpen?.()
       || root.isSymPaletteOpen?.()
       || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
       || !!document.getElementById('qbankModalBackdrop')) return;
+    if (ST.collapsed) {
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const tg = document.activeElement?.tagName;
+        if (tg !== 'INPUT' && tg !== 'TEXTAREA' && tg !== 'SELECT') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          ST.collapsed = false;
+          renderDock();
+        }
+      }
+      return;
+    }
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
       if (e.key === 'Escape') document.activeElement.blur?.();

@@ -5670,10 +5670,13 @@
 
   // ==================== 键盘快捷键（工坊打开时拦截，绝不污染主站） ====================
 
+  let _cdEscArmedUntil = 0;
+
   function onKeyDown(e) {
     if (!ST.open) return;
-    if (root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.() || root.isReviewCalendarOpen?.()
-      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.() || root.isReviewAuditOpen?.()
+    if (root.uiDialog?.isOpen?.() || root.isEquityCurveModalOpen?.() || root.isCoverageAtlasOpen?.() || root.isReviewCalendarOpen?.()
+      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.()
+      || (root.isReviewAuditExpanded ? root.isReviewAuditExpanded() : root.isReviewAuditOpen?.())
       || root.MirrorDrawer?.isOpen?.() || root.isKbdModalOpen?.() || root.isSymPaletteOpen?.()
       || (document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden)
       || !!document.getElementById('qbankModalBackdrop')) return;
@@ -5687,6 +5690,8 @@
       if (ST.qo.open && inQo) {
         if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); e.target.blur(); qoSubmit(); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); e.target.blur(); qoClose(); }
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopImmediatePropagation(); e.target.blur?.();
       }
       return;
     }
@@ -5733,11 +5738,30 @@
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
+      const openPopPanels = document.querySelectorAll('#cryptoDrillModal .cd-pop-panel:not([hidden])');
+      if (openPopPanels.length) {
+        openPopPanels.forEach(p => {
+          p.hidden = true;
+          const btn = p.closest('.cd-pop')?.querySelector('[data-cd-pop]');
+          btn?.setAttribute('aria-expanded', 'false');
+          btn?.classList.remove('is-pop-open');
+        });
+        return;
+      }
       if (hasActiveDrawingState()) { cancelActiveDrawingState(); return; }
       if (ST.mobSheet) { closeMobSheets(); return; }
       if (root.PosManager?.isOpen?.()) { root.PosManager.toggle(false); return; }
       if (ST.zoomSym) { toggleZoomSym(ST.zoomSym); return; }
       if (ST.drawerOpen) { ST.drawerOpen = false; renderDrawer(); return; }
+      if (hasActiveBlindProgress()) {
+        const now = Date.now();
+        if (now > _cdEscArmedUntil) {
+          _cdEscArmedUntil = now + 2600;
+          root.showToast?.('再按一次 Esc 退出加密复盘（当前盲测进度已自动暂存）', 'info', 2500);
+          return;
+        }
+        _cdEscArmedUntil = 0;
+      }
       closeStudio();
       return;
     }

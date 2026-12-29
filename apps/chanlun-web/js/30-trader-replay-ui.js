@@ -2309,7 +2309,18 @@
 
   function onKeydown(e) {
     if (!ST.open) return;
+    if (root.uiDialog?.isOpen?.() || root.isSymPaletteOpen?.() || root.isKbdModalOpen?.()
+      || root.isTagStudioOpen?.() || root.isPostTradeTagOpen?.() || root.MirrorDrawer?.isOpen?.()
+      || root.isEquityCurveModalOpen?.() || root.isReviewCalendarOpen?.()) return;
     const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        e.target.blur?.();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -2319,7 +2330,6 @@
       closeTraderReplay();
       return;
     }
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (ST.view !== 'replay') return;
 
     if (e.key === ' ') { e.preventDefault(); e.stopImmediatePropagation(); togglePlay(); }

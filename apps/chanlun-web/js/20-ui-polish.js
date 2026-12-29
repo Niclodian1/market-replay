@@ -2055,10 +2055,11 @@
   window.isEquityCurveModalOpen = () => eqmOpen;
   window.isTopModalBlocking = (opts = {}) => {
     const qbankOpen = !!(document.getElementById('qbankStudioRoot') && !document.getElementById('qbankStudioRoot').hidden);
-    const base = eqmOpen
+    const base = _dlgState.open
+      || eqmOpen
       || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
       || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
-      || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
+      || (typeof window.isReviewAuditExpanded === 'function' ? window.isReviewAuditExpanded() : (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen()))
       || (typeof window.isDrillEntryOpen === 'function' && window.isDrillEntryOpen())
       || (typeof window.isTraderReplayOpen === 'function' && window.isTraderReplayOpen())
       || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
@@ -2308,7 +2309,7 @@
         }
       } else if (e.key.toLowerCase() === 't') {
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
-          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
+          || (typeof window.isReviewAuditExpanded === 'function' ? window.isReviewAuditExpanded() : (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen()))
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
@@ -2324,7 +2325,7 @@
       } else if (e.key.toLowerCase() === 'c') {
         if (isHomeView) return;
         if (eqmOpen || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
-          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
+          || (typeof window.isReviewAuditExpanded === 'function' ? window.isReviewAuditExpanded() : (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen()))
           || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())
           || (typeof window.isCoverageAtlasOpen === 'function' && window.isCoverageAtlasOpen())
@@ -2341,7 +2342,7 @@
         if (isHomeView) return;
         if (anyOverlayOpen || eqmOpen
           || (typeof window.isPostTradeTagOpen === 'function' && window.isPostTradeTagOpen())
-          || (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen())
+          || (typeof window.isReviewAuditExpanded === 'function' ? window.isReviewAuditExpanded() : (typeof window.isReviewAuditOpen === 'function' && window.isReviewAuditOpen()))
           || (typeof window.isTagStudioOpen === 'function' && window.isTagStudioOpen())
           || (typeof window.isReviewCalendarOpen === 'function' && window.isReviewCalendarOpen())
           || (typeof window.isCryptoDrillOpen === 'function' && window.isCryptoDrillOpen())

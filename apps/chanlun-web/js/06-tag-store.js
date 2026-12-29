@@ -643,15 +643,40 @@
         }
       }, { passive: true });
 
+      let escArmedUntil = 0;
+      const isDraftDirty = () => {
+        if (!current || !draft) return false;
+        const init = buildDraft(current.pos);
+        if ((draft.note || '').trim() !== (init.note || '').trim()) return true;
+        if (draft.exitSet.size !== init.exitSet.size) return true;
+        for (const v of draft.exitSet) if (!init.exitSet.has(v)) return true;
+        if (draft.entryMap.size !== init.entryMap.size) return true;
+        for (const [k, v] of draft.entryMap.entries()) if (init.entryMap.get(k) !== v) return true;
+        return false;
+      };
+      rootEl._handleEscape = () => {
+        if (!current) return;
+        if (peeking) { setPeeking(false); return; }
+        if (quickAddOpen) { quickAddOpen = false; render(); return; }
+        if (isDraftDirty()) {
+          const now = Date.now();
+          if (now > escArmedUntil) {
+            escArmedUntil = now + 2600;
+            window.showToast?.('标签草稿尚未保存，再按一次 Esc 放弃修改', 'warn', 2500);
+            return;
+          }
+          escArmedUntil = 0;
+        }
+        close(false);
+      };
+      rootEl.tabIndex = -1;
       rootEl.addEventListener('keydown', e => {
         if (!current) return;
         if (window.isTagStudioOpen?.() && document.getElementById('tagStudioRoot')?.classList.contains('is-over-ptag')) return;
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopImmediatePropagation();
-          if (peeking) { setPeeking(false); return; }
-          if (quickAddOpen) { quickAddOpen = false; render(); return; }
-          close(false);
+          rootEl._handleEscape();
           return;
         }
         if (e.target.id === 'ptagQaName' && e.key === 'Enter') {
@@ -672,6 +697,11 @@
         }
       });
       return rootEl;
+    }
+
+    function handleEscape() {
+      if (rootEl?._handleEscape) rootEl._handleEscape();
+      else close(false);
     }
 
     function setPeeking(flag) {
@@ -747,9 +777,7 @@
       el.hidden = false;
       el.classList.add('is-open');
       document.body.classList.add('ptag-open');
-      if (document.activeElement && !el.contains(document.activeElement)) {
-        document.activeElement.blur?.();
-      }
+      try { el.focus({ preventScroll: true }); } catch {}
     }
 
     function pump() {
@@ -1420,6 +1448,7 @@
       openForJournalRec,
       setDeferred,
       setPeeking,
+      handleEscape,
       close,
       refreshCatalog: () => { if (current) render(); },
     };

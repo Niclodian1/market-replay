@@ -512,7 +512,10 @@ function setupPracticeResearch(){
     if(!prDraft)return;prDraft.anchors={};prPick=null;if(prEl('prDecisionError'))prEl('prDecisionError').textContent='';prRenderAnchors();
   });
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&prPick)prEndPick();
+    if(e.key!=='Escape')return;
+    if(prPick){e.preventDefault();prEndPick();return;}
+    const dec=prEl('practiceDecision');
+    if(dec&&!dec.hidden){e.preventDefault();prEl('prCancel')?.click();}
   });
   prEl('chart').addEventListener('pointerup',e=>{
     if(!prPick||e.button!==0||e.target.tagName!=='CANVAS')return;

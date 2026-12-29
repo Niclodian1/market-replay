@@ -808,7 +808,7 @@ function qoTopModalOpen(){
     window.isTrainerConfigOpen?.() ||
     window.isTagStudioOpen?.() ||
     window.isPostTradeTagOpen?.() ||
-    window.isReviewAuditOpen?.() ||
+    (window.isReviewAuditExpanded ? window.isReviewAuditExpanded() : window.isReviewAuditOpen?.()) ||
     window.isDrillEntryOpen?.() ||
     window.isTraderReplayOpen?.() ||
     window.isCryptoDrillOpen?.() ||

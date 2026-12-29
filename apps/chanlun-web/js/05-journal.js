@@ -1473,7 +1473,7 @@ function setupJournal(){
     const lsRoot = document.getElementById('logicStudioRoot');
     if (lsRoot && !lsRoot.hidden) return;
     if (window.isTopModalBlocking?.({ includeOverlays: true })
-      || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || window.isReviewAuditOpen?.() || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
+      || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.() || (window.isReviewAuditExpanded ? window.isReviewAuditExpanded() : window.isReviewAuditOpen?.()) || window.isDrillEntryOpen?.() || window.isTraderReplayOpen?.()
       || window.isEquityCurveModalOpen?.() || window.isCryptoDrillOpen?.() || window.isCoverageAtlasOpen?.() || window.isReviewCalendarOpen?.()) return;
     if (!(typeof inReplay === 'function' && inReplay()) || (typeof TR !== 'undefined' && TR.active && TR.revealed)) return;
     if (!positions.some(p => posLayoutOk(p))) return;
