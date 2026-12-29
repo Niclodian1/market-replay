@@ -1187,7 +1187,12 @@
     'chanlun.shelf.reviews.v1',
     'chanlun.shelf.cfg.v4',
     'chanlun.shelf.on',
+    'chanlun.shelf.on.v1',
     'chanlun.shelf.autonext',
+    'chanlun.shelf.autonext.v1',
+    'chanlun.cover67.indicator.v1',
+    'chanlun.macd3seg.v3',
+    'chanlun.ctx.earn.v1',
     'chan.crypto_drill.prefs.v1',
     'chan.crypto_drill.draft.v1',
     'chan.trader_replay.annotations.v1',
@@ -1362,7 +1367,14 @@
     runs.sort((x, y) => (Number(y?.at) || 0) - (Number(x?.at) || 0));
     const triage = { ...(la.triage || {}) };
     for (const [k, v] of Object.entries(lb.triage || {})) {
-      if (!triage[k] || (Number(v?.updatedAt) || 0) > (Number(triage[k]?.updatedAt) || 0)) {
+      const curV = triage[k];
+      if (typeof v === 'number' || typeof curV === 'number') {
+        const nextN = Math.max(Number(curV) || 0, Number(v) || 0);
+        if (nextN !== curV) {
+          triage[k] = nextN;
+          changed = true;
+        }
+      } else if (!curV || (Number(v?.updatedAt) || 0) > (Number(curV?.updatedAt) || 0)) {
         triage[k] = v;
         changed = true;
       }

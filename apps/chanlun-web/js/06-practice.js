@@ -658,14 +658,23 @@ function setupPracticeResearch(){
         if (Array.isArray(v.qbankCases) && v.qbankCases.length) {
           const localCases = await _readIdbStoreSafe('chan_holding_library', 'cases');
           const localById = new Map(localCases.filter(c => c && c.id).map(c => [c.id, c]));
+          let caseTb = {};
+          try {
+            const prog = JSON.parse(localStorage.getItem('chan.holding.progress.v1') || 'null');
+            if (prog?.tombstones?.cases && typeof prog.tombstones.cases === 'object') caseTb = prog.tombstones.cases;
+          } catch {}
+          const caseTsOf = c => Math.max(Number(c?._editedAt) || 0, Number(c?.updatedAt) || 0);
           const toPut = [];
           for (const inc of v.qbankCases) {
             if (!inc || !inc.id) continue;
+            const incTs = caseTsOf(inc);
+            const tbTs = Number(caseTb[inc.id]) || 0;
+            if (tbTs > 0 && tbTs >= incTs) continue;
             const cur = localById.get(inc.id);
             if (!cur) {
               toPut.push(inc);
               qbAdded++;
-            } else if ((Number(inc.updatedAt) || 0) > (Number(cur.updatedAt) || 0)) {
+            } else if (incTs > caseTsOf(cur)) {
               const mergedCase = { ...cur, ...inc };
               if (cur.bars?.length && !inc.bars?.length) mergedCase.bars = cur.bars;
               if (cur.minutes?.length && !inc.minutes?.length) mergedCase.minutes = cur.minutes;

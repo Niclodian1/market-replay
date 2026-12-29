@@ -736,7 +736,7 @@
     const seenIds = new Set();
     for (const it of primary.items) {
       if (!it || !it.id) continue;
-      const itTs = Number(it.updatedAt || it.createdAt || primary.updatedAt || 0);
+      const itTs = Number(it.updatedAt || it.createdAt || 0);
       if (!it.builtin && (deletedIds[it.id] || 0) > itTs) continue;
       mergedItems.push(it);
       seenIds.add(it.id);
@@ -745,7 +745,7 @@
       if (!it || !it.id || seenIds.has(it.id)) continue;
       if (it.builtin && removedSet.has(it.id)) continue;
       if (!it.builtin) {
-        const itTs = Number(it.updatedAt || it.createdAt || secondary.updatedAt || 0);
+        const itTs = Number(it.updatedAt || it.createdAt || 0);
         if ((deletedIds[it.id] || 0) >= itTs && (deletedIds[it.id] || 0) > 0) continue;
         mergedItems.push(it);
         seenIds.add(it.id);

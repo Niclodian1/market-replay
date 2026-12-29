@@ -337,6 +337,8 @@
       ...(phase === 'drill' ? { drillKind: raw.drillKind || bi?.drillKind || (group === '训练焦点' ? 'focus' : 'struct') } : {}),
       aliases,
       order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : fallbackOrder,
+      ...(Number.isFinite(Number(raw.createdAt)) && Number(raw.createdAt) > 0 ? { createdAt: Number(raw.createdAt) } : {}),
+      ...(Number.isFinite(Number(raw.updatedAt)) && Number(raw.updatedAt) > 0 ? { updatedAt: Number(raw.updatedAt) } : {}),
     };
   }
 
@@ -600,6 +602,7 @@
       ...(phase === 'drill' ? { drillKind: input?.drillKind || (group === '训练焦点' ? 'focus' : 'struct') } : {}),
       aliases: [],
       order: maxOrder + 1,
+      createdAt: now,
       updatedAt: now,
     };
     next.items.push(item);
