@@ -634,7 +634,7 @@ function xToTime(x){
   const cs = candlesFor(activeView);
   const i = idxMap[t0] ?? 0;
   const dt = i > 0 ? t0 - cs[i-1].time : cs[1].time - cs[0].time;
-  const xp = i > 0 ? chart.timeScale().timeToCoordinate(cs[i-1].time) : x0 - (x0 - a.xS);
+  const xp = i > 0 ? chart.timeScale().timeToCoordinate(cs[i-1].time) : (2 * x0 - a.xS);
   if (xp == null || xp === x0) return t0;
   return t0 + (x - x0) / (x0 - xp) * dt;
 }
@@ -664,7 +664,7 @@ function setupMeasure(){
   // capture 阶段拦截 shift+左键, 阻止 lightweight-charts 把它当平移手势
   chartEl.addEventListener('mousedown', e => {
     if (!e.shiftKey || e.button !== 0){
-      if (window._measure){ window._measure = null; refreshChanOverlay(); }   // 普通单击清除测量
+      if (window._measure || measuring){ measuring = false; window._measure = null; refreshChanOverlay(); }   // 普通单击清除测量
       return;
     }
     e.preventDefault(); e.stopPropagation();
@@ -693,11 +693,11 @@ function setupMeasure(){
     const dt = cs.length > 1 ? cs[cs.length-1].time - cs[cs.length-2].time : 86400;   // 一根K线秒数
     const nb = Math.max(0, Math.round(Math.abs(pt.t - m.t1) / dt));
     const dd = Math.abs(dp) >= 1 ? 2 : Math.abs(dp) >= 0.01 ? 4 : 8;   // 自适应精度(微价币可用)
-    m.label = `Δ ${dp >= 0 ? '+' : ''}${Math.abs(dp).toFixed(dd)} (${fmtRet(dp/m.p1*100)})\n${nb}根K线 · ${humanSpan(Math.abs(pt.t - m.t1))}`;
+    m.label = `Δ ${dp >= 0 ? '+' : '-'}${Math.abs(dp).toFixed(dd)} (${fmtRet(dp/m.p1*100)})\n${nb}根K线 · ${humanSpan(Math.abs(pt.t - m.t1))}`;
     refreshChanOverlay();
   });
   window.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && window._measure){ window._measure = null; refreshChanOverlay(); }
+    if (e.key === 'Escape' && (window._measure || measuring)){ measuring = false; window._measure = null; refreshChanOverlay(); }
   });
 }
 

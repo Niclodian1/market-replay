@@ -772,8 +772,8 @@ function renderSimilarPanel(c) {
         if (!target) return;
         current = target;
         tab = target.source === 'live' ? 'workbench' : 'bank';
-        if (typeof startPractice === 'function') startPractice(target);
-        else render();
+        if (typeof start === 'function') start(target);
+        else if (typeof switchTab === 'function') switchTab(tab, target);
       },
     });
     return;

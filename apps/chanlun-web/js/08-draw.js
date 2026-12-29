@@ -39,7 +39,7 @@ function paintDrawButtons(tool){
 }
 function saveDrawingsNow(sym){
   if (!drawingMgr) return;
-  const s = sym || (typeof currentSym !== 'undefined' ? currentSym : 'BTC');
+  const s = (typeof sym === 'string' && sym.trim()) ? sym.trim() : (typeof currentSym !== 'undefined' ? currentSym : 'BTC');
   try {
     const json = drawingMgr.exportJSON();
     localStorage.setItem(drawSymKey(s), json);
@@ -80,7 +80,7 @@ function migrateDrawingsV1(){
   return n;
 }
 function restoreDrawings(sym){
-  const s = sym || (typeof currentSym !== 'undefined' ? currentSym : 'BTC');
+  const s = (typeof sym === 'string' && sym.trim()) ? sym.trim() : (typeof currentSym !== 'undefined' ? currentSym : 'BTC');
   const raw = localStorage.getItem(drawSymKey(s)) ?? (s === 'BTC' ? localStorage.getItem(DRAW_KEY_V2) : null);
   if (raw != null){
     try {
@@ -126,8 +126,8 @@ function setupDrawings(){
   drawingMgr = drawWrap.mgr;
   // 数据变化即持久化(拖动过程防抖; 手势结束/页面隐藏立即落盘)
   drawingMgr.on('change', () => { updateDrawCountUI(); scheduleSaveDrawings(); });
-  drawingMgr.on('gestureEnd', saveDrawingsNow);
-  window.addEventListener('pagehide', saveDrawingsNow);
+  drawingMgr.on('gestureEnd', () => saveDrawingsNow());
+  window.addEventListener('pagehide', () => saveDrawingsNow());
   // 落点完成后组件自动解除工具回到选择态 → 工具条同步高亮
   drawingMgr.on('tool', kind => paintDrawButtons(kind ? (DRAW_KIND_TOOL[kind] || 'none') : 'none'));
   const nMigrated = restoreDrawings();

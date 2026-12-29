@@ -1651,9 +1651,16 @@
     }
   }
 
+  async function exitHomeIfNeeded() {
+    if (root.HomeHub?.isHome?.()) {
+      await root.HomeHub.enterWorkspace?.();
+    }
+  }
+
   async function switchMainSymbolAndClose(sym) {
     closeAtlas();
     if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+    await exitHomeIfNeeded();
     if (typeof switchSymbol === 'function') {
       await switchSymbol(sym);
     } else if (typeof root.switchSymbol === 'function') {
@@ -1767,6 +1774,7 @@
         const ts = Number(actB.dataset.ts);
         closeAtlas();
         if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        await exitHomeIfNeeded();
         if (typeof root.jumpToReplayTarget === 'function') {
           await root.jumpToReplayTarget(sym, tf, ts);
         } else if (typeof enterReplay === 'function') {
@@ -1785,6 +1793,7 @@
         }
         closeAtlas();
         if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        await exitHomeIfNeeded();
         if (typeof root.jumpToReplayTarget === 'function') {
           await root.jumpToReplayTarget(sym, tf, ts);
         } else if (typeof enterReplay === 'function') {
@@ -1796,7 +1805,7 @@
         const sid = actB.dataset.sid;
         const s = (getPracticeStore()?.list?.() || []).find(x => String(x?.id) === String(sid));
         if (!s || !Number.isFinite(Number(s.startTs))) return;
-        if (typeof TR !== 'undefined' && TR.active) {
+        if (typeof TR !== 'undefined' && TR.active && !TR.revealed) {
           root.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn', 2400);
           return;
         }
@@ -1806,6 +1815,8 @@
         }
         closeAtlas();
         if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        await exitHomeIfNeeded();
+        root.ReviewAuditUI?.closeAuditDock?.();
         const steps = s.maxSteps || s.steps;
         if (typeof TR !== 'undefined') TR.maxStep = Math.min(500, Math.max(20, Number(steps) || 200));
         if (typeof enterTrainer === 'function') {
@@ -1895,6 +1906,7 @@
         const maxTs = Number(actB.dataset.max || (minTs + 120 * barSec));
         closeAtlas();
         if (root.isCryptoDrillOpen?.()) root.CryptoDrillUI?.close?.();
+        await exitHomeIfNeeded();
         if (typeof enterTrainer === 'function') {
           await enterTrainer({ rangeHint: { sym, tf, minTs, maxTs } });
         }

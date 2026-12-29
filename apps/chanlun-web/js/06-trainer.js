@@ -1298,22 +1298,22 @@ function showAnswerBanner(extra){
   requestAnimationFrame(() => el.classList.add('banner-in'));
   document.getElementById('trBannerClose')?.addEventListener('click', () => { el.style.display = 'none'; });
   document.getElementById('trRetryBtn')?.addEventListener('click', () => {
-    if (TR.active) { window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
+    if (TR.active && !TR.revealed) { window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
     if (positions.length) { window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
     const steps = TR.maxStep || TR.step || 200;
+    const repeat = {
+      sym: TR.sym || DATA?.meta?.symbol,
+      tf: TR.tf,
+      startTs: TR.startTs,
+      steps,
+      capital0: TR.capital0,
+      id: TR.archiveId,
+      mode: TR.research?.mode,
+      rule: TR.research?.rule,
+    };
+    window.ReviewAuditUI?.closeAuditDock?.();
     TR.maxStep = Math.min(500, Math.max(20, +steps || 200));
-    enterTrainer({
-      repeat: {
-        sym: TR.sym || DATA?.meta?.symbol,
-        tf: TR.tf,
-        startTs: TR.startTs,
-        steps,
-        capital0: TR.capital0,
-        id: TR.archiveId,
-        mode: TR.research?.mode,
-        rule: TR.research?.rule,
-      },
-    });
+    enterTrainer({ repeat });
   });
   document.getElementById('trStartAuditBtn')?.addEventListener('click', () => {
     registerMainAuditAdapter();
@@ -2273,8 +2273,9 @@ function setupTrainer(){
           else window.CryptoDrillUI?.openReviewSession?.(full, { repractice: true });
           return;
         }
-        if (TR.active){ window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
+        if (TR.active && !TR.revealed){ window.showToast?.('⚠ 当前有进行中的练习，请先结束再重练', 'warn'); return; }
         if (positions.length){ window.showToast?.('⚠ 当前有未平仓持仓，请先平仓再开始练习', 'warn'); return; }
+        window.ReviewAuditUI?.closeAuditDock?.();
         const steps = full.maxSteps || full.steps;
         TR.maxStep = Math.min(500, Math.max(20, +steps || 200));
         enterTrainer({ repeat: { sym: full.sym, tf: full.tf, startTs: full.startTs, steps, capital0: full.capital0 || full.capital, id: full.id, mode: full.research?.mode, rule: full.research?.rule } });
