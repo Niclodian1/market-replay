@@ -1015,12 +1015,18 @@
       return false;
     }
 
-    // 预检所需目标时刻是否已在当前周期缓存内；若滑窗已达右边界则异步续载后自动继续
+    // 预检完整 +count 步的目标时刻是否已在当前周期缓存内；若滑窗已达右边界则异步续载后自动继续
     const firstNextEnd = C().computeNextStepClock(ST.cursorEndSec, viewTfSec, d.endCapSec);
+    let targetEnd = firstNextEnd;
+    for (let k = 1; k < count && targetEnd < d.endCapSec; k++) {
+      const nxt = C().computeNextStepClock(targetEnd, viewTfSec, d.endCapSec);
+      if (nxt <= targetEnd) break;
+      targetEnd = nxt;
+    }
     const needFinerTf = (ST.cursorEndSec % viewTfSec !== 0 || (firstNextEnd - ST.cursorEndSec) < viewTfSec)
       ? (ST.cursorEndSec % C().H1_SEC !== 0 ? '15m' : '1H')
       : null;
-    const missingView = !isTfFullyCovered(d, viewTf, firstNextEnd, { revealed: false });
+    const missingView = !isTfFullyCovered(d, viewTf, targetEnd, { revealed: false });
     const missingFiner = needFinerTf && !isTfFullyCovered(d, needFinerTf, firstNextEnd, { revealed: false });
     if (missingView || missingFiner) {
       stopPlay();
@@ -1028,7 +1034,7 @@
       const drillRef = d;
       root.showToast?.(`正在续载 ${missingFiner ? needFinerTf : viewTf} 后续 K 线…`, 'info', 1600);
       const jobs = [];
-      if (missingView) jobs.push(ensureTfCoverage(d, viewTf, firstNextEnd, { revealed: false }));
+      if (missingView) jobs.push(ensureTfCoverage(d, viewTf, targetEnd, { revealed: false }));
       if (missingFiner) jobs.push(ensureTfCoverage(d, needFinerTf, firstNextEnd, { revealed: false }));
       Promise.all(jobs).then(() => {
         _steppingLoad = false;
@@ -1048,6 +1054,7 @@
       const prevEndSec = ST.cursorEndSec;
       const nextEndSec = C().computeNextStepClock(prevEndSec, viewTfSec, d.endCapSec);
       if (nextEndSec <= prevEndSec) break;
+      if (!isTfFullyCovered(d, viewTf, nextEndSec, { revealed: false })) break;
 
       const slices = C().collectStepSliceBars(d.tfStore, d.symbols, prevEndSec, nextEndSec, viewTf);
       if (!slices.length) {
@@ -4696,10 +4703,9 @@
       }
       const mInp = el.querySelector('.qo-margin');
       if (mInp && document.activeElement !== mInp && ST.qo.margin != null) mInp.value = String(ST.qo.margin);
-      const fs = ST.lastFrame?.perSym?.[ST.qo.sym];
-      const entry = qoEntry(fs);
+      const entry = qoEntryPx();
       if (Number.isFinite(entry) && entry > 0 && ST.portfolio) {
-        const prec = fs?.prec ?? 2;
+        const prec = C().calcPrecision(entry);
         const pctEl = el.querySelector('.qo-stop-pct');
         if (pctEl) {
           pctEl.textContent = ST.qo.stop != null
@@ -4708,12 +4714,13 @@
         }
         const mobStopPx = el.querySelector('.qo-mob-stop-px');
         if (mobStopPx) mobStopPx.textContent = ST.qo.stop != null ? fmtPx(ST.qo.stop, prec) : '未设';
-        const eq = ST.portfolio.equity(curPriceMap());
-        const risk = qoRiskAt(entry, ST.qo.stop, ST.qo.side, ST.qo.margin, ST.qo.leverage);
+        const eq = qoAccountEquity();
+        const margin = qoCurrentMargin();
+        const risk = ST.qo.stop != null ? C().riskAt(entry, ST.qo.stop, ST.qo.side, margin, ST.qo.leverage) : null;
         const riskEl = el.querySelector('.qo-risk');
-        if (riskEl) riskEl.innerHTML = ST.isCompact ? qoFmtMobRisk(risk, eq) : qoFmtRisk(risk, eq);
+        if (riskEl) riskEl.innerHTML = ST.isCompact ? MS.QO.fmtMobRiskHtml(risk, eq) : MS.QO.fmtRiskHtml(risk, eq);
         const mobMarginEl = el.querySelector('.qo-mob-margin-val b');
-        if (mobMarginEl && MS?.QO?.fmtCompactMargin) mobMarginEl.textContent = MS.QO.fmtCompactMargin(ST.qo.margin);
+        if (mobMarginEl && MS?.QO?.fmtCompactMargin) mobMarginEl.textContent = MS.QO.fmtCompactMargin(margin);
       }
     };
 
@@ -4859,10 +4866,8 @@
         ST.qo.stop = t.value.trim() && Number.isFinite(v) && v > 0 ? v : null;
         ST.qo.stopMethod = 'manual';
         ST.qo.stopPicked = ST.qo.stop != null;
-        if (ST.qo.riskPct != null) {
-          qoApplyLinkedRiskSizing();
-          syncLiveAutoLevDom();
-        }
+        if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
+        syncLiveAutoLevDom();
         qoDrawLines();
         return;
       }
@@ -4877,10 +4882,8 @@
         if (Number.isFinite(v) && v > 0) {
           ST.qo.targetMargin = v;
           ST.qo.margin = v;
-          if (ST.qo.riskPct != null) {
-            qoApplyLinkedRiskSizing();
-            syncLiveAutoLevDom();
-          }
+          if (ST.qo.riskPct != null) qoApplyLinkedRiskSizing();
+          syncLiveAutoLevDom();
         }
         return;
       }
@@ -6472,19 +6475,22 @@
       },
       getClosedTrades: () => {
         if (!ST.portfolio) return [];
-        return ST.portfolio.closedTrades.slice().reverse().map(tr => ({
-          sym: tr.sym,
-          symLabel: displaySymLabel(tr.sym),
-          side: tr.side,
-          entry: tr.entry,
-          exitPrice: tr.exit_price,
-          ratio: tr.ratio ?? 1,
-          partial: !!tr.partial,
-          pnlU: tr.pnl_u,
-          rFinal: tr.r_final ?? null,
-          exitReason: tr.exit_reason || '',
-          exitTime: tr.exit_time || '',
-        }));
+        return ST.portfolio.closedTrades.map(tr => {
+          const sym = tr.symbol || tr.sym || '';
+          return {
+            sym,
+            symLabel: displaySymLabel(sym),
+            side: tr.side,
+            entry: tr.entry,
+            exitPrice: tr.exit_price,
+            ratio: tr.ratio ?? 1,
+            partial: !!tr.partial,
+            pnlU: tr.pnl_u,
+            rFinal: tr.r_final ?? null,
+            exitReason: tr.exit_reason || '',
+            exitTime: tr.exit_time || '',
+          };
+        });
       },
       actions: {
         pushBe: posId => {

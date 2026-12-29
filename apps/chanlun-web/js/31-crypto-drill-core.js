@@ -1755,12 +1755,14 @@
     const positions = [];
     const closedTrades = [];
     const curve = [];
+    const lastPriceBySym = {};
 
     function equityAt(priceBySym) {
       let eq = balance;
       let cf = cfBalance;
       for (const p of positions) {
-        const px = priceBySym?.[p.sym];
+        const rawPx = priceBySym?.[p.sym];
+        const px = Number.isFinite(rawPx) ? rawPx : lastPriceBySym[p.sym];
         const m = posMarginOf(p);
         eq += m;
         cf += m;
@@ -1829,6 +1831,7 @@
         entries: [{ t, clockEndSec: openClk, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '').trim() }],
       };
       ensurePosRisk(pos);
+      lastPriceBySym[s] = px;
       positions.push(pos);
       return { ok: true, pos };
     }
@@ -1848,6 +1851,7 @@
       const addClk = Number.isFinite(clockEndSec) ? Number(clockEndSec) : null;
       // 浮盈加仓不从可用余额划扣（与 05-journal.js 口径完全一致）
       pos.entries.push({ t, clockEndSec: addClk, step, price: px, capital: useCap, leverage: lev, logic: String(logic || '浮盈加仓').trim() });
+      lastPriceBySym[pos.sym] = px;
       hadAdds = true;
       return { ok: true, pos };
     }
@@ -2092,9 +2096,12 @@
         if (rClose != null && (pos.maxR == null || rClose > pos.maxR)) pos.maxR = rClose;
       }
 
-      const priceBySym = {};
+      const priceBySym = { ...lastPriceBySym };
       for (const s of Object.keys(barBySym || {})) {
-        if (barBySym[s]) priceBySym[s] = barBySym[s].close;
+        if (barBySym[s] && Number.isFinite(barBySym[s].close)) {
+          priceBySym[s] = barBySym[s].close;
+          lastPriceBySym[s] = barBySym[s].close;
+        }
       }
       const { eq, cf } = equityAt(priceBySym);
       if (eq <= 0 && !liquidated) {
@@ -2102,7 +2109,9 @@
         while (positions.length) {
           const p = positions[0];
           const b = barBySym?.[p.sym];
-          const px = b ? b.close : posAvgEntryOf(p);
+          const px = b && Number.isFinite(b.close)
+            ? b.close
+            : (Number.isFinite(lastPriceBySym[p.sym]) ? lastPriceBySym[p.sym] : posAvgEntryOf(p));
           const res = closePosition(p.id, {
             price: px, t: b?.time ?? p.openedTs, clockEndSec: clk, step, ratio: 1,
             reason: '账户爆仓结算', exitTags: ['触发止损'], capLossAtMargin: true,
@@ -2122,7 +2131,9 @@
       while (positions.length) {
         const p = positions[0];
         const b = barBySym?.[p.sym];
-        const px = b ? b.close : posAvgEntryOf(p);
+        const px = b && Number.isFinite(b.close)
+          ? b.close
+          : (Number.isFinite(lastPriceBySym[p.sym]) ? lastPriceBySym[p.sym] : posAvgEntryOf(p));
         const res = closePosition(p.id, {
           price: px, t: b?.time ?? p.openedTs, clockEndSec: clk, step, ratio: 1, reason,
         });

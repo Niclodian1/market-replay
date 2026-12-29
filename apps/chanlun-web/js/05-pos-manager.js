@@ -306,18 +306,18 @@
         </div>`;
     } else if (tab === 'add') {
       bodyHtml = `
-        <div class="pm-f-hint tnum">当前浮盈 <b>${fmtSignedU(uAdd, 0)}</b> · 可加预算 <b class="${availAdd > 0 ? 'is-up' : ''}">${fmtCompactU(availAdd)}</b></div>
+        <div class="pm-f-hint tnum" data-pm-f="addHint:${esc(pid)}">当前浮盈 <b>${fmtSignedU(uAdd, 0)}</b> · 可加预算 <b class="${availAdd > 0 ? 'is-up' : ''}">${fmtCompactU(availAdd)}</b></div>
         <div class="pm-f-grid">
           <label class="pm-field"><span>加仓本金 U</span>
-            <input class="pm-inp tnum" type="number" step="any" min="1" data-pm-in="addCap" data-pid="${esc(pid)}" value="${esc(d.addCap)}" placeholder="${availAdd > 0 ? Math.floor(availAdd) : '暂无可加浮盈'}">
+            <input class="pm-inp tnum" type="number" step="any" min="1" data-pm-in="addCap" data-pm-f="addCapInp:${esc(pid)}" data-pid="${esc(pid)}" value="${esc(d.addCap)}" placeholder="${availAdd > 0 ? Math.floor(availAdd) : '暂无可加浮盈'}">
           </label>
           <label class="pm-field"><span>加仓理由</span>
             <input class="pm-inp" type="text" maxlength="80" data-pm-in="addLogic" data-pid="${esc(pid)}" value="${esc(d.addLogic)}" placeholder="突破加仓 / 回踩加仓">
           </label>
         </div>
         <div class="pm-f-chips">
-          ${availAdd > 0 ? `<button type="button" class="pm-chip" data-pm="fill-add" data-pid="${esc(pid)}" data-val="${Math.max(1, Math.floor(availAdd * 0.5))}">加 50%</button>
-            <button type="button" class="pm-chip" data-pm="fill-add" data-pid="${esc(pid)}" data-val="${Math.max(1, Math.floor(availAdd))}">加满</button>` : ''}
+          ${availAdd > 0 ? `<button type="button" class="pm-chip" data-pm="fill-add" data-pm-f="addHalf:${esc(pid)}" data-pid="${esc(pid)}" data-val="${Math.max(1, Math.floor(availAdd * 0.5))}">加 50%</button>
+            <button type="button" class="pm-chip" data-pm="fill-add" data-pm-f="addFull:${esc(pid)}" data-pid="${esc(pid)}" data-val="${Math.max(1, Math.floor(availAdd))}">加满</button>` : ''}
           ${['突破加仓', '回踩加仓', '顺势加仓'].map(r => `<button type="button" class="pm-chip" data-pm="fill-add-logic" data-pid="${esc(pid)}" data-val="${r}">${r}</button>`).join('')}
         </div>
         <div class="pm-f-acts">
@@ -525,6 +525,20 @@
       if (slEl) slEl.textContent = `SL ${p.stop != null ? fmtPx(p.stop, p.prec) : '未设'}${p.supportsTp && p.tp != null ? ` · TP ${fmtPx(p.tp, p.prec)}` : ''}`;
       const mEl = rootEl.querySelector(`[data-pm-f="margin:${CSS.escape(pid)}"]`);
       if (mEl) mEl.textContent = fmtCompactU(p.margin);
+      if (String(ST.openFormPosId) === pid && ST.openFormTab === 'add') {
+        const availAdd = Math.max(0, Number(p.addBudget?.avail) || 0);
+        const uAdd = Number(p.addBudget?.u ?? p.pnlU) || 0;
+        const hintEl = rootEl.querySelector(`[data-pm-f="addHint:${CSS.escape(pid)}"]`);
+        if (hintEl) {
+          hintEl.innerHTML = `当前浮盈 <b>${fmtSignedU(uAdd, 0)}</b> · 可加预算 <b class="${availAdd > 0 ? 'is-up' : ''}">${fmtCompactU(availAdd)}</b>`;
+        }
+        const halfBtn = rootEl.querySelector(`[data-pm-f="addHalf:${CSS.escape(pid)}"]`);
+        if (halfBtn) halfBtn.dataset.val = String(Math.max(1, Math.floor(availAdd * 0.5)));
+        const fullBtn = rootEl.querySelector(`[data-pm-f="addFull:${CSS.escape(pid)}"]`);
+        if (fullBtn) fullBtn.dataset.val = String(Math.max(1, Math.floor(availAdd)));
+        const capInp = rootEl.querySelector(`[data-pm-f="addCapInp:${CSS.escape(pid)}"]`);
+        if (capInp) capInp.placeholder = availAdd > 0 ? String(Math.floor(availAdd)) : '暂无可加浮盈';
+      }
     }
   }
 
