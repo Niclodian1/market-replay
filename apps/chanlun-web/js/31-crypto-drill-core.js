@@ -1836,6 +1836,22 @@
       return { ok: true, pos };
     }
 
+    function cancelPosition(posId, currentClockEndSec = null) {
+      const idx = positions.findIndex(p => p.id === posId);
+      if (idx < 0) return { ok: false, error: '持仓不存在' };
+      const pos = positions[idx];
+      if (!pos.entries || pos.entries.length !== 1) return { ok: false, error: '已加仓的持仓不可撤单' };
+      if (closedTrades.some(t => t.pid === pos.id)) return { ok: false, error: '已部分平仓的持仓不可撤单' };
+      if (currentClockEndSec != null && pos.openedClockEndSec != null && Number(currentClockEndSec) !== Number(pos.openedClockEndSec)) {
+        return { ok: false, error: '仅支持在开仓当根 K 线内撤单' };
+      }
+      const margin = posMarginOf(pos);
+      balance = +(balance + margin).toFixed(6);
+      cfBalance = +(cfBalance + margin).toFixed(6);
+      positions.splice(idx, 1);
+      return { ok: true, pos, refunded: +margin.toFixed(2) };
+    }
+
     function addPosition(posId, { price, t, clockEndSec = null, step = 0, capital, leverage, logic = '浮盈加仓' }) {
       const pos = positions.find(p => p.id === posId);
       if (!pos) return { ok: false, error: '持仓不存在' };
@@ -2313,6 +2329,7 @@
       equityAt,
       recordCurve,
       openPosition,
+      cancelPosition,
       addPosition,
       updateStopTp,
       pushBreakeven,

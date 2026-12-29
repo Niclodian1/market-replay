@@ -1646,6 +1646,8 @@
         }
         if (ST.qo.open && ST.qo.sym === sym && !ST.drawTool && param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
           host.classList.toggle('cd-stop-hover', qoHitStopLine(sym, param.point.y) != null);
+        } else if (!ST.qo.open && !ST.drawTool && !ST.revealed && param?.point && (param.paneIndex == null || param.paneIndex === 0)) {
+          host.classList.toggle('cd-stop-hover', hitOpenPosLine(sym, param.point.y) != null);
         } else {
           host.classList.remove('cd-stop-hover');
         }
@@ -1751,6 +1753,9 @@
           qoRender();
         },
       });
+
+      // 3b) 持仓中直接拖拽已开仓的止损 / 止盈线（松手即校验方向并更新，Esc 取消）
+      bindOpenPosLineDrag(host, chart, candle, sym, inst);
 
       // 4) 图表单击交互：补标漏单点选 + 点击交易徽标进入重审 + 切焦点 + 开仓点选止损
       chart.subscribeClick(param => {
@@ -1927,12 +1932,15 @@
         try { inst.candle.removePriceLine(pl); } catch {}
       }
       inst.priceLines = [];
-      const addLine = (price, color, title, style = 2, width = 1) => {
+      inst.posLineMeta = [];
+      const addLine = (price, color, title, style = 2, width = 1, meta = null) => {
         if (!Number.isFinite(price) || price <= 0) return;
         try {
-          inst.priceLines.push(inst.candle.createPriceLine({
+          const pl = inst.candle.createPriceLine({
             price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title,
-          }));
+          });
+          inst.priceLines.push(pl);
+          if (meta) inst.posLineMeta.push({ ...meta, price, line: pl });
         } catch {}
       };
 
@@ -1940,10 +1948,164 @@
       for (const p of openPos) {
         const avg = C().posAvgEntryOf(p);
         addLine(avg, pal.entry, `${p.side}#${p.id} ${fmtPx(avg, inst.prec)}`, 2, 1.5);
-        if (Number.isFinite(p.stop)) addLine(p.stop, pal.stop, `止损 ${fmtPx(p.stop, inst.prec)}`, 1, 1.2);
-        if (Number.isFinite(p.tp)) addLine(p.tp, pal.tp, `止盈 ${fmtPx(p.tp, inst.prec)}`, 3, 1.2);
+        if (Number.isFinite(p.stop)) addLine(p.stop, pal.stop, `止损 ${fmtPx(p.stop, inst.prec)}`, 1, 1.2, { posId: p.id, kind: 'stop' });
+        if (Number.isFinite(p.tp)) addLine(p.tp, pal.tp, `止盈 ${fmtPx(p.tp, inst.prec)}`, 3, 1.2, { posId: p.id, kind: 'tp' });
       }
     }
+  }
+
+  function hitOpenPosLine(sym, localY, tol = 9) {
+    const inst = ST.charts[sym];
+    if (!inst?.candle || !Array.isArray(inst.posLineMeta) || !inst.posLineMeta.length) return null;
+    if (!Number.isFinite(localY)) return null;
+    let best = null;
+    let bestDist = tol;
+    for (const m of inst.posLineMeta) {
+      const y = inst.candle.priceToCoordinate(m.price);
+      if (!Number.isFinite(y)) continue;
+      const d = Math.abs(y - localY);
+      if (d <= bestDist) { bestDist = d; best = m; }
+    }
+    return best;
+  }
+
+  function bindOpenPosLineDrag(host, chart, candle, sym, inst) {
+    if (!host || !chart || !candle) return;
+    let drag = null;
+
+    const getBadge = () => document.getElementById(`cdStopDragBadge_${sym}`);
+    const hideBadge = () => {
+      const b = getBadge();
+      if (b) { b.hidden = true; b.classList.remove('is-invalid'); }
+    };
+    const restoreChartInteract = () => {
+      try { chart.applyOptions({ handleScroll: true, handleScale: true }); } catch {}
+    };
+    const cancelDrag = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      host.classList.remove('cd-stop-dragging');
+      hideBadge();
+      restoreChartInteract();
+      try { d.line.applyOptions({ price: d.origPrice }); } catch {}
+      try { if (d.pid != null && host.hasPointerCapture?.(d.pid)) host.releasePointerCapture(d.pid); } catch {}
+      window.removeEventListener('keydown', onEsc, true);
+    };
+    const onEsc = e => {
+      if (e.key === 'Escape' && drag) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cancelDrag();
+      }
+    };
+
+    host.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      if (ST.qo.open || ST.drawTool || ST.revealed || !ST.portfolio?.positions?.length) return;
+      const rect = host.getBoundingClientRect();
+      const localY = e.clientY - rect.top;
+      const tol = e.pointerType === 'touch' ? 18 : 9;
+      const hit = hitOpenPosLine(sym, localY, tol);
+      if (!hit) return;
+      const pos = ST.portfolio.positions.find(p => p.id === hit.posId);
+      if (!pos) return;
+      const curPx = ST.lastFrame?.perSym?.[sym]?.curBar?.close;
+      if (!(curPx > 0)) return;
+      const prec = inst?.prec ?? C().calcPrecision(curPx);
+      e.preventDefault();
+      e.stopPropagation();
+      hidePaneDistTag(inst);
+      drag = {
+        posId: pos.id,
+        side: pos.side,
+        kind: hit.kind,
+        line: hit.line,
+        origPrice: hit.price,
+        curPx,
+        prec,
+        lastPrice: hit.price,
+        lastValid: true,
+        moved: false,
+        startY: e.clientY,
+        pid: e.pointerId,
+      };
+      host.classList.add('cd-stop-dragging');
+      try { chart.applyOptions({ handleScroll: false, handleScale: false }); } catch {}
+      try { host.setPointerCapture?.(e.pointerId); } catch {}
+      window.addEventListener('keydown', onEsc, true);
+    }, true);
+
+    host.addEventListener('pointermove', e => {
+      if (!drag) return;
+      if (Math.abs(e.clientY - drag.startY) >= 3) drag.moved = true;
+      const rect = host.getBoundingClientRect();
+      const localY = Math.max(4, Math.min(rect.height - 4, e.clientY - rect.top));
+      const rawPx = candle.coordinateToPrice(localY);
+      if (!Number.isFinite(rawPx) || rawPx <= 0) return;
+      const snapped = +rawPx.toFixed(drag.prec);
+      const isLong = drag.side !== '空';
+      const valid = drag.kind === 'tp'
+        ? (isLong ? snapped > drag.curPx : snapped < drag.curPx)
+        : (isLong ? snapped < drag.curPx : snapped > drag.curPx);
+      drag.lastPrice = snapped;
+      drag.lastValid = valid;
+      try { drag.line.applyOptions({ price: snapped }); } catch {}
+      const b = getBadge();
+      const pos = ST.portfolio?.positions?.find(p => p.id === drag.posId);
+      if (b && pos) {
+        if (!valid) {
+          b.textContent = drag.kind === 'tp'
+            ? `⚠ 止盈须在现价${isLong ? '上方' : '下方'}`
+            : `⚠ 止损须在现价${isLong ? '下方' : '上方'}`;
+          b.classList.add('is-invalid');
+        } else {
+          const pnlU = C().posPnlAt(pos, snapped);
+          const rVal = C().posRAt(pos, snapped);
+          const rTxt = rVal != null ? ` (${rVal >= 0 ? '+' : ''}${rVal.toFixed(2)}R)` : '';
+          b.textContent = `↕ ${drag.kind === 'tp' ? '止盈' : '止损'} ${fmtPx(snapped, drag.prec)} · ${pnlU >= 0 ? '+' : ''}${Math.round(pnlU)}U${rTxt}`;
+          b.classList.remove('is-invalid');
+        }
+        b.style.top = `${Math.max(8, Math.min(rect.height - 32, localY - 14))}px`;
+        b.hidden = false;
+      }
+    });
+
+    const finishDrag = e => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      host.classList.remove('cd-stop-dragging');
+      hideBadge();
+      restoreChartInteract();
+      try { if (d.pid != null && host.hasPointerCapture?.(d.pid)) host.releasePointerCapture(d.pid); } catch {}
+      window.removeEventListener('keydown', onEsc, true);
+      if (!d.moved) {
+        try { d.line.applyOptions({ price: d.origPrice }); } catch {}
+        return;
+      }
+      ST.qo.dragSuppressUntil = Date.now() + 260;
+      if (!d.lastValid) {
+        try { d.line.applyOptions({ price: d.origPrice }); } catch {}
+        root.showToast?.(`⚠ ${d.kind === 'tp' ? '止盈' : '止损'}方向无效，已恢复原价`, 'warn', 1800);
+        return;
+      }
+      const patch = d.kind === 'tp'
+        ? { tp: d.lastPrice, refPrice: d.curPx }
+        : { stop: d.lastPrice, refPrice: d.curPx };
+      const res = ST.portfolio?.updateStopTp?.(d.posId, patch);
+      if (!res?.ok) {
+        try { d.line.applyOptions({ price: d.origPrice }); } catch {}
+        root.showToast?.(`⚠ ${res?.error || '修改失败'}`, 'warn', 1800);
+        return;
+      }
+      inst._lastLinesSig = '';
+      renderFrame({ fitMode: 'none' });
+      root.showToast?.(`✓ 已更新${d.kind === 'tp' ? '止盈' : '止损'} @ ${fmtPx(d.lastPrice, d.prec)}`, 'ok', 1600);
+    };
+
+    host.addEventListener('pointerup', finishDrag);
+    host.addEventListener('pointercancel', cancelDrag);
   }
 
   let _cdTlCacheKey = '';
@@ -4505,7 +4667,11 @@
       });
     } catch {}
     const levTxt = MS?.fmtLev ? MS.fmtLev(lev) : `${lev}x`;
-    root.showToast?.(`✓ 已${ST.qo.side} ${displaySymLabel(sym)} @ ${fmtPx(entry, prec)} · ${levTxt}`, 'ok', 2000);
+    const openedPosId = res.pos.id;
+    root.showToast?.(`✓ 已${ST.qo.side} ${displaySymLabel(sym)} @ ${fmtPx(entry, prec)} · ${levTxt}`, 'ok', {
+      ms: 4800,
+      action: { label: '↩ 撤单', onClick: () => quickCancelOne(openedPosId) },
+    });
   }
 
   function qoSigOpts() {
@@ -4911,6 +5077,25 @@
 
   const openOrderPopover = qoOpen;
   const closeOrderPopover = qoClose;
+
+  function canCancelPos(pos) {
+    if (!pos || ST.revealed || !ST.portfolio) return false;
+    if (!Array.isArray(pos.entries) || pos.entries.length !== 1) return false;
+    if (pos.openedClockEndSec == null || Number(pos.openedClockEndSec) !== Number(ST.cursorEndSec)) return false;
+    return !ST.portfolio.closedTrades.some(t => t.pid === pos.id);
+  }
+
+  function quickCancelOne(posId) {
+    if (!ST.portfolio || ST.revealed) return false;
+    const res = ST.portfolio.cancelPosition?.(posId, ST.cursorEndSec);
+    if (!res?.ok) {
+      root.showToast?.(`⚠ ${res?.error || '仅支持在开仓当根 K 线内撤单'}`, 'warn', 1800);
+      return false;
+    }
+    renderFrame({ fitMode: 'none' });
+    root.showToast?.(`↩ 已撤单 ${displaySymLabel(res.pos.sym)} #${res.pos.id}，退回保证金 ${Math.round(res.refunded)}U`, 'info', 2000);
+    return true;
+  }
 
   function quickBeOne(posId) {
     if (!ST.portfolio || !ST.lastFrame) return;
@@ -6465,7 +6650,7 @@
             canBe: !!be?.canBe,
             beReady: !!be?.canBe && !be?.protected,
             beProtected: !!be?.protected,
-            canCancel: false,
+            canCancel: canCancelPos(pos),
             addBudget: bd ? { avail: bd.avail || 0, u: bd.u ?? pnlU } : { avail: 0, u: pnlU },
             adds: Math.max(0, (pos.entries?.length || 1) - 1),
             expect: '',
@@ -6493,6 +6678,10 @@
         });
       },
       actions: {
+        cancel: posId => {
+          const p = ST.portfolio?.positions.find(x => String(x.id) === String(posId));
+          if (p) quickCancelOne(p.id);
+        },
         pushBe: posId => {
           const p = ST.portfolio?.positions.find(x => String(x.id) === String(posId));
           if (p) quickBeOne(p.id);
