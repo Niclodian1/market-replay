@@ -258,9 +258,9 @@
     const zeroY = yOf(0).toFixed(1);
     const area = `${padX},${zeroY} ${poly} ${(padX + iw).toFixed(1)},${zeroY}`;
     return `<svg class="tagst-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="累计盈亏曲线">
-      <line x1="${padX}" y1="${zeroY}" x2="${padX + iw}" y2="${zeroY}" stroke="var(--border-strong)" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="${padX}" y1="${zeroY}" x2="${padX + iw}" y2="${zeroY}" stroke="var(--border-strong)" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke"/>
       <polygon points="${area}" fill="${col}" fill-opacity="0.12"/>
-      <polyline points="${poly}" fill="none" stroke="${col}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+      <polyline points="${poly}" fill="none" stroke="${col}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="${xOf(pts.length - 1).toFixed(1)}" cy="${yOf(last).toFixed(1)}" r="2.6" fill="${col}"/>
     </svg>`;
   }
@@ -603,6 +603,15 @@
     }
     const syms = [...symSet].sort();
 
+    const advActiveCnt =
+      (ST.filters.source !== 'all' ? 1 : 0) +
+      (ST.filters.sym ? 1 : 0) +
+      (ST.filters.side ? 1 : 0) +
+      (ST.granularity === 'exit' ? 1 : 0) +
+      (ST.expandMa ? 1 : 0) +
+      (ST.includeAborted ? 1 : 0) +
+      (ST.onlyUsed ? 1 : 0);
+
     return `
       <div class="tagst-filters">
         <div class="seg" title="按 3 层规范体系筛选：Setup 决策 / 自动指纹 / 复盘定性">
@@ -616,20 +625,7 @@
           <button type="button" class="${ST.filters.phase === 'entry' ? 'active' : ''}" data-ts="f-phase" data-val="entry">开仓前</button>
           <button type="button" class="${ST.filters.phase === 'exit' ? 'active' : ''}" data-ts="f-phase" data-val="exit">平仓后</button>
         </div>
-        <select class="tagst-sel" data-ts-ch="source" aria-label="数据来源">
-          <option value="all"${ST.filters.source === 'all' ? ' selected' : ''}>全部来源</option>
-          <option value="trainer"${ST.filters.source === 'trainer' ? ' selected' : ''}>仅盲测练习</option>
-          <option value="replay"${ST.filters.source === 'replay' ? ' selected' : ''}>仅普通复盘</option>
-        </select>
-        <select class="tagst-sel" data-ts-ch="sym" aria-label="品种筛选">
-          <option value="">全部品种</option>
-          ${syms.map(s => `<option value="${esc(s)}"${ST.filters.sym === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
-        </select>
-        <select class="tagst-sel" data-ts-ch="side" aria-label="方向筛选">
-          <option value="">多 / 空</option>
-          <option value="多"${ST.filters.side === '多' ? ' selected' : ''}>做多</option>
-          <option value="空"${ST.filters.side === '空' ? ' selected' : ''}>做空</option>
-        </select>
+        <input id="tagstSearch" class="tagst-search" type="search" value="${esc(ST.filters.query)}" placeholder="搜索品种 / 标签 / 备注…">
         <select class="tagst-sel" data-ts-ch="sortBy" aria-label="排序方式">
           <option value="count"${ST.sortBy === 'count' ? ' selected' : ''}>排序：笔数 ↓</option>
           <option value="winRate"${ST.sortBy === 'winRate' ? ' selected' : ''}>排序：胜率 ↓</option>
@@ -639,12 +635,34 @@
           <option value="avgGivebackR"${ST.sortBy === 'avgGivebackR' ? ' selected' : ''}>排序：回吐 R ↓</option>
           <option value="name"${ST.sortBy === 'name' ? ' selected' : ''}>排序：名称</option>
         </select>
-        <input id="tagstSearch" class="tagst-search" type="search" value="${esc(ST.filters.query)}" placeholder="搜索品种 / 标签 / 备注…">
-        <div class="tagst-checks">
-          <label class="chk" title="按完整持仓合并部分平仓 vs 按每次平仓明细统计"><input type="checkbox" data-ts-ch="granExit"${ST.granularity === 'exit' ? ' checked' : ''}> 逐次平仓</label>
-          <label class="chk" title="将均线标签按 MA20 / MA60 / MA120 分别统计"><input type="checkbox" data-ts-ch="expandMa"${ST.expandMa ? ' checked' : ''}> 展开MA级别</label>
-          <label class="chk" title="包含放弃或中断练习局中的已平仓交易"><input type="checkbox" data-ts-ch="includeAborted"${ST.includeAborted ? ' checked' : ''}> 含放弃局</label>
-          <label class="chk"><input type="checkbox" data-ts-ch="onlyUsed"${ST.onlyUsed ? ' checked' : ''}> 仅看有记录</label>
+        <div class="tagst-more-wrap">
+          <button type="button" class="btn tagst-more-btn${ST.moreFiltersOpen || advActiveCnt > 0 ? ' is-on' : ''}" data-ts="toggle-more-filters" aria-expanded="${ST.moreFiltersOpen ? 'true' : 'false'}">
+            <span>筛选</span>${advActiveCnt > 0 ? `<span class="tagst-more-cnt tnum">${advActiveCnt}</span>` : ''}<span>${ST.moreFiltersOpen ? '▴' : '▾'}</span>
+          </button>
+          <div class="tagst-more-pop"${ST.moreFiltersOpen ? '' : ' hidden'}>
+            <div class="tagst-more-grid">
+              <select class="tagst-sel" data-ts-ch="source" aria-label="数据来源">
+                <option value="all"${ST.filters.source === 'all' ? ' selected' : ''}>全部来源</option>
+                <option value="trainer"${ST.filters.source === 'trainer' ? ' selected' : ''}>仅盲测</option>
+                <option value="replay"${ST.filters.source === 'replay' ? ' selected' : ''}>仅复盘</option>
+              </select>
+              <select class="tagst-sel" data-ts-ch="sym" aria-label="品种筛选">
+                <option value="">全部品种</option>
+                ${syms.map(s => `<option value="${esc(s)}"${ST.filters.sym === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+              </select>
+              <select class="tagst-sel" data-ts-ch="side" aria-label="方向筛选">
+                <option value="">多 / 空</option>
+                <option value="多"${ST.filters.side === '多' ? ' selected' : ''}>做多</option>
+                <option value="空"${ST.filters.side === '空' ? ' selected' : ''}>做空</option>
+              </select>
+            </div>
+            <div class="tagst-checks">
+              <label class="chk" title="按完整持仓合并部分平仓 vs 按每次平仓明细统计"><input type="checkbox" data-ts-ch="granExit"${ST.granularity === 'exit' ? ' checked' : ''}> 逐次平仓</label>
+              <label class="chk" title="将均线标签按 MA20 / MA60 / MA120 分别统计"><input type="checkbox" data-ts-ch="expandMa"${ST.expandMa ? ' checked' : ''}> 展开MA级别</label>
+              <label class="chk" title="包含放弃或中断练习局中的已平仓交易"><input type="checkbox" data-ts-ch="includeAborted"${ST.includeAborted ? ' checked' : ''}> 含放弃局</label>
+              <label class="chk"><input type="checkbox" data-ts-ch="onlyUsed"${ST.onlyUsed ? ' checked' : ''}> 仅看有记录</label>
+            </div>
+          </div>
         </div>
       </div>
       <div class="tagst-stats-content" id="tagstStatsContent">
@@ -1032,14 +1050,27 @@
       if (pos) window.PostTradeTagCard?.openForPosition(pos);
       return;
     }
+    if (ST.moreFiltersOpen && !e.target.closest('.tagst-more-wrap')) {
+      ST.moreFiltersOpen = false;
+      const pop = ST.rootEl?.querySelector('.tagst-more-pop');
+      const btn = ST.rootEl?.querySelector('[data-ts="toggle-more-filters"]');
+      if (pop) pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
     const el = e.target.closest('[data-ts]');
     if (!el) return;
     const act = el.dataset.ts;
     const st = Store();
 
     if (act === 'close') { closeTagStudio(); return; }
+    if (act === 'toggle-more-filters') {
+      ST.moreFiltersOpen = !ST.moreFiltersOpen;
+      renderFull();
+      return;
+    }
     if (act === 'tab') {
       ST.tab = el.dataset.val === 'manage' ? 'manage' : 'stats';
+      ST.moreFiltersOpen = false;
       ST.editingId = null; ST.deletingId = null;
       renderFull();
       return;
@@ -1264,14 +1295,28 @@
     }
     const ch = t.dataset.tsCh;
     if (!ch) return;
-    if (ch === 'source') { ST.filters.source = t.value; ST.detailLimit = 60; renderStatsOnly(); }
-    else if (ch === 'sym') { ST.filters.sym = t.value; ST.detailLimit = 60; renderStatsOnly(); }
-    else if (ch === 'side') { ST.filters.side = t.value; ST.detailLimit = 60; renderStatsOnly(); }
+    const syncMoreBtn = () => {
+      const btn = ST.rootEl?.querySelector('[data-ts="toggle-more-filters"]');
+      if (!btn) return;
+      const cnt =
+        (ST.filters.source !== 'all' ? 1 : 0) +
+        (ST.filters.sym ? 1 : 0) +
+        (ST.filters.side ? 1 : 0) +
+        (ST.granularity === 'exit' ? 1 : 0) +
+        (ST.expandMa ? 1 : 0) +
+        (ST.includeAborted ? 1 : 0) +
+        (ST.onlyUsed ? 1 : 0);
+      btn.classList.toggle('is-on', ST.moreFiltersOpen || cnt > 0);
+      btn.innerHTML = `<span>筛选</span>${cnt > 0 ? `<span class="tagst-more-cnt tnum">${cnt}</span>` : ''}<span>${ST.moreFiltersOpen ? '▴' : '▾'}</span>`;
+    };
+    if (ch === 'source') { ST.filters.source = t.value; ST.detailLimit = 60; renderStatsOnly(); syncMoreBtn(); }
+    else if (ch === 'sym') { ST.filters.sym = t.value; ST.detailLimit = 60; renderStatsOnly(); syncMoreBtn(); }
+    else if (ch === 'side') { ST.filters.side = t.value; ST.detailLimit = 60; renderStatsOnly(); syncMoreBtn(); }
     else if (ch === 'sortBy') { ST.sortBy = t.value; renderStatsOnly(); }
-    else if (ch === 'granExit') { ST.granularity = t.checked ? 'exit' : 'position'; ST.detailLimit = 60; renderStatsOnly(); }
-    else if (ch === 'expandMa') { ST.expandMa = t.checked; renderStatsOnly(); }
-    else if (ch === 'includeAborted') { ST.includeAborted = t.checked; ST.detailLimit = 60; renderStatsOnly(); }
-    else if (ch === 'onlyUsed') { ST.onlyUsed = t.checked; renderStatsOnly(); }
+    else if (ch === 'granExit') { ST.granularity = t.checked ? 'exit' : 'position'; ST.detailLimit = 60; renderStatsOnly(); syncMoreBtn(); }
+    else if (ch === 'expandMa') { ST.expandMa = t.checked; renderStatsOnly(); syncMoreBtn(); }
+    else if (ch === 'includeAborted') { ST.includeAborted = t.checked; ST.detailLimit = 60; renderStatsOnly(); syncMoreBtn(); }
+    else if (ch === 'onlyUsed') { ST.onlyUsed = t.checked; renderStatsOnly(); syncMoreBtn(); }
     else if (ch === 'customTargetSel') {
       const cid = t.dataset.cid;
       if (cid) {

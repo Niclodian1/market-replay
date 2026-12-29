@@ -1758,10 +1758,11 @@
     return true;
   }
 
-  // 全局键盘支持：Esc 逐层关闭（对照窗格 → 标签选择器 → 抽屉）；→ 在 L2 对照中逐根揭示
+  // 全局键盘支持：Esc 逐层关闭；列表 ↑/↓/Enter 切选对照；L2 对照 ←/→/Shift+→/Space 揭帘步进
   window.addEventListener('keydown', e => {
     if (!ST.open) return;
-    if (root.isEquityCurveModalOpen?.() || root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
+    if (root.uiDialog?.isOpen?.() || root.isKbdModalOpen?.() || root.isSymPaletteOpen?.()
+        || root.isEquityCurveModalOpen?.() || root.isPostTradeTagOpen?.() || root.isTagStudioOpen?.()) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'Escape') {
@@ -1770,9 +1771,45 @@
       handleEscape();
       return;
     }
-    if (e.key === 'ArrowRight' && ST.compare.open && !isBlindLocked()) {
-      e.preventDefault();
-      stepCompareReveal(1);
+    if (ST.compare.open && !isBlindLocked()) {
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepCompareReveal(e.shiftKey ? 5 : 1);
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepCompareReveal(e.shiftKey ? -5 : -1);
+        return;
+      }
+      if (e.key === ' ') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepCompareReveal(ST.compare.curtainOn ? 'all' : 'reset');
+        return;
+      }
+    }
+    if (!ST.compare.open && ST.rootEl && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+      const cards = [...ST.rootEl.querySelectorAll('.md-card[data-md="open-cmp"]')];
+      if (!cards.length) return;
+      const curIdx = cards.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const nextIdx = curIdx < 0
+          ? (e.key === 'ArrowDown' ? 0 : cards.length - 1)
+          : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + cards.length) % cards.length;
+        cards[nextIdx].focus({ preventScroll: false });
+        cards[nextIdx].scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+      if (e.key === 'Enter' && curIdx >= 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cards[curIdx].click();
+      }
     }
   });
 

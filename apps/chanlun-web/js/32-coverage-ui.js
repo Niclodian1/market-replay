@@ -78,12 +78,12 @@
   function toneColorForPct(pct) {
     const p = Number(pct) || 0;
     if (p <= 0) return 'var(--muted)';
-    if (p < 5) return '#60a5fa';
-    if (p < 15) return '#818cf8';
-    if (p < 35) return '#8b5cf6';
-    if (p < 60) return '#ec4899';
-    if (p < 85) return '#f97316';
-    return '#f59e0b';
+    if (p < 5) return 'var(--cov-h1, #60a5fa)';
+    if (p < 15) return 'var(--cov-h2, #818cf8)';
+    if (p < 35) return 'var(--cov-h3, #8b5cf6)';
+    if (p < 60) return 'var(--cov-h4, #ec4899)';
+    if (p < 85) return 'var(--mode-trainer, #f97316)';
+    return 'var(--cov-h5-solid, #f59e0b)';
   }
 
   // O(1) Map 缓存品种名称与分类，彻底消除列表渲染中的 116 次 #symSelect querySelector
@@ -753,7 +753,7 @@
       return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
     }).join(' ');
     return `<svg class="cov-sparkline" viewBox="0 0 1000 84" preserveAspectRatio="none" aria-hidden="true">`
-      + `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
+      + `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>`
       + `</svg>`;
   }
 

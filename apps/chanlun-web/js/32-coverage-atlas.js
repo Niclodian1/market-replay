@@ -151,27 +151,24 @@
   }
 
   function renderRowDnaHtml(sc, bucketCount = 32, minFill = 28) {
-    if (!sc || sc.pct <= 0 || !sc.depthSegments || !sc.depthSegments.length) {
-      return '<span class="cov-row-dna is-empty" aria-hidden="true"></span>';
-    }
-    const buckets = C().buildDnaBuckets(sc, bucketCount);
-    if (!buckets || !buckets.length) {
-      return '<span class="cov-row-dna is-empty" aria-hidden="true"></span>';
-    }
-    const n = buckets.length;
+    const nFallback = Math.max(8, Number(bucketCount) || 32);
     const slotW = 10;
     const gap = 2;
     const barW = slotW - gap;
+    const hasData = !!(sc && sc.pct > 0 && sc.depthSegments && sc.depthSegments.length);
+    const buckets = hasData ? C().buildDnaBuckets(sc, nFallback) : null;
+    const n = (buckets && buckets.length) ? buckets.length : nFallback;
     const vbW = n * slotW - gap;
     let rects = '';
     for (let i = 0; i < n; i++) {
-      const b = buckets[i];
+      const x = i * slotW;
+      rects += `<rect class="cov-svg-h0" x="${x}" y="0" width="${barW}" height="100" rx="1.5"/>`;
+      const b = buckets && buckets[i];
       if (!b || b.level <= 0) continue;
       const fill = Math.max(minFill, b.fillPct || 0);
-      rects += `<rect class="cov-svg-h${b.level}" x="${i * slotW}" y="${100 - fill}" width="${barW}" height="${fill}" rx="1.5"/>`;
+      rects += `<rect class="cov-svg-h${b.level}" x="${x}" y="${100 - fill}" width="${barW}" height="${fill}" rx="1.5"/>`;
     }
-    if (!rects) return '<span class="cov-row-dna is-empty" aria-hidden="true"></span>';
-    return `<span class="cov-row-dna is-svg" aria-hidden="true"><svg class="cov-row-dna-svg" viewBox="0 0 ${vbW} 100" preserveAspectRatio="none">${rects}</svg></span>`;
+    return `<span class="cov-row-dna is-svg${hasData ? '' : ' is-empty'}" aria-hidden="true"><svg class="cov-row-dna-svg" viewBox="0 0 ${vbW} 100" preserveAspectRatio="none">${rects}</svg></span>`;
   }
 
   function openAtlas(opts = {}) {

@@ -1132,9 +1132,16 @@ window.enterCaseTrainer = enterCaseTrainer;
 function showQbankPrompt(kindLabel, text, hint, opts = {}){
   const el = document.getElementById('qbankPromptBox');
   if (!el) return;
+  const qs = window.QBankUI?.getQueueStatus?.();
+  const qBadge = qs?.active
+    ? `<span class="qbp-queue tnum">队列 ${qs.pos}/${qs.total}</span>`
+    : '';
+  const qBar = qs?.active
+    ? `<div class="qbp-prog"><i style="width:${Math.round((qs.pos / Math.max(1, qs.total)) * 100)}%"></i></div>`
+    : '';
   el.hidden = false;
-  el.innerHTML = `<div class="qbp-head"><span class="qbp-tag">🧩 题目 · ${prEscape(kindLabel)}</span><span style="display:flex;gap:6px">${opts.canFastFwd ? '<button type="button" class="btn btn-primary qbp-close" id="qbpFastFwd">⏩ 到决策点</button>' : ''}<button type="button" class="btn qbp-close" id="qbpClose">知道了，继续</button></span></div>
-    <div class="qbp-text">${prEscape(text)}</div>${hint ? `<div class="qbp-hint">${prEscape(hint)}</div>` : ''}`;
+  el.innerHTML = `<div class="qbp-head"><span class="qbp-tag">🧩 题目 · ${prEscape(kindLabel)}${qBadge}</span><span style="display:flex;gap:6px">${opts.canFastFwd ? '<button type="button" class="btn btn-primary qbp-close" id="qbpFastFwd">⏩ 到决策点</button>' : ''}<button type="button" class="btn qbp-close" id="qbpClose">知道了，继续</button></span></div>
+    ${qBar}<div class="qbp-text">${prEscape(text)}</div>${hint ? `<div class="qbp-hint">${prEscape(hint)}</div>` : ''}`;
   document.getElementById('qbpClose').onclick = hideQbankPrompt;
   document.getElementById('qbpFastFwd')?.addEventListener('click', qbFastForwardToCheckpoint);
 }
@@ -1206,13 +1213,15 @@ function showAnswerBanner(extra){
   const watN = (TR.marks || []).filter(m => m.kind === 'watch').length;
   const origCase = TR.caseRef || null;
   const qbq = TR.qbQuestion || null;
+  const qsNow = qbq ? window.QBankUI?.getQueueStatus?.() : null;
+  const qBadgeHtml = qsNow?.active ? `<span class="qbp-queue tnum">队列 ${qsNow.pos}/${qsNow.total}</span>` : '';
   const gradeHtml = qbq
-    ? `<span class="tb-item qb-grade-box" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid var(--accent);padding:3px 8px;border-radius:7px">
-        <b>自评：</b>
-        <button class="btn btn-outline" data-qb-grade="right">✅ 答对</button>
-        <button class="btn btn-outline" data-qb-grade="partial">🟡 部分对</button>
-        <button class="btn btn-outline" data-qb-grade="wrong">❌ 答错</button>
-        <label style="font-size:12px"><input type="checkbox" id="qbGradeViolated"> 本次违反了关联规则</label>
+    ? `<span class="tb-item qb-grade-box" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;border:1px solid var(--accent-border);background:var(--surface-2);padding:3px 9px;border-radius:8px">
+        ${qBadgeHtml}<b>自评：</b>
+        <button class="btn btn-outline" data-qb-grade="right">✅ 答对 <kbd>1</kbd></button>
+        <button class="btn btn-outline" data-qb-grade="partial">🟡 部分对 <kbd>2</kbd></button>
+        <button class="btn btn-outline" data-qb-grade="wrong">❌ 答错 <kbd>3</kbd></button>
+        <label style="font-size:12px;display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="qbGradeViolated"> 违纪 <kbd>V</kbd></label>
         <span id="qbGradeMsg" style="font-size:12px"></span>
       </span>
       <span class="tb-item" style="font-size:12px;max-width:520px">参考答案：${prEscape(qbq.answer || '—')}</span>`
@@ -1353,16 +1362,53 @@ function showAnswerBanner(extra){
     if (typeof LazyFeatures !== 'undefined') LazyFeatures.ensure('qbank').then(() => window.QBankUI?.openStudio({ caseId: origCase.id }));
     else window.QBankUI?.openStudio({ caseId: origCase.id });
   };
-  if (qbq) el.querySelectorAll('[data-qb-grade]').forEach(b => b.onclick = () => {
-    if (TR.qbGraded) return;
-    TR.qbGraded = true;
-    const violated = !!document.getElementById('qbGradeViolated')?.checked;
-    const res = window.QBankUI?.gradeQuestion?.(qbq.id, b.dataset.qbGrade, { violated, myPnl: tot });
-    el.querySelectorAll('[data-qb-grade]').forEach(x => { x.disabled = true; x.classList.toggle('btn-primary', x === b); });
-    const msg = document.getElementById('qbGradeMsg');
-    if (msg) msg.innerHTML = res?.nextLabel ? `已记录 · 下次复习 ${prEscape(res.nextLabel)}${res.hasNext ? ' · <button class="btn btn-primary" id="qbNextQ">下一题 ▶</button>' : ''}` : '已记录';
-    document.getElementById('qbNextQ')?.addEventListener('click', () => { endTrainer(); window.QBankUI?.nextInQueue?.(); });
-  });
+  if (qbq) {
+    const applyQbGrade = grade => {
+      TR.qbGraded = grade;
+      const violated = !!document.getElementById('qbGradeViolated')?.checked;
+      const res = window.QBankUI?.gradeQuestion?.(qbq.id, grade, { violated, myPnl: tot });
+      el.querySelectorAll('[data-qb-grade]').forEach(x => {
+        x.classList.toggle('btn-primary', x.dataset.qbGrade === grade);
+      });
+      const msg = document.getElementById('qbGradeMsg');
+      if (msg) {
+        const nextBtn = res?.hasNext
+          ? ' · <button class="btn btn-primary" id="qbNextQ">下一题 <kbd>Space</kbd></button>'
+          : (res?.queue?.total > 0 ? ' · <button class="btn btn-primary" id="qbNextQ">完成本轮 <kbd>Space</kbd></button>' : '');
+        msg.innerHTML = res?.nextLabel ? `已记录 · 下次 ${prEscape(res.nextLabel)}${nextBtn}` : '已记录';
+      }
+      document.getElementById('qbNextQ')?.addEventListener('click', () => { endTrainer(); window.QBankUI?.nextInQueue?.(); });
+    };
+    el.querySelectorAll('[data-qb-grade]').forEach(b => b.onclick = () => applyQbGrade(b.dataset.qbGrade));
+    const violChk = document.getElementById('qbGradeViolated');
+    if (violChk) violChk.onchange = () => { if (TR.qbGraded) applyQbGrade(TR.qbGraded); };
+    window._applyActiveQbGrade = applyQbGrade;
+  } else {
+    window._applyActiveQbGrade = null;
+  }
+  if (!window.__qbRevealKbdBound) {
+    window.__qbRevealKbdBound = true;
+    document.addEventListener('keydown', e => {
+      if (!TR.active || !TR.revealed || !TR.qbQuestion || typeof window._applyActiveQbGrade !== 'function') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+      if (window.uiDialog?.isOpen?.() || window.isSymPaletteOpen?.() || window.isKbdModalOpen?.()
+          || window.isCryptoDrillOpen?.() || window.isTagStudioOpen?.() || window.isPostTradeTagOpen?.()
+          || (window.isReviewAuditExpanded ? window.isReviewAuditExpanded() : window.isReviewAuditOpen?.())) return;
+      const k = String(e.key || '').toLowerCase();
+      if (k === '1') { e.preventDefault(); e.stopImmediatePropagation(); window._applyActiveQbGrade('right'); }
+      else if (k === '2') { e.preventDefault(); e.stopImmediatePropagation(); window._applyActiveQbGrade('partial'); }
+      else if (k === '3') { e.preventDefault(); e.stopImmediatePropagation(); window._applyActiveQbGrade('wrong'); }
+      else if (k === 'v') {
+        const chk = document.getElementById('qbGradeViolated');
+        if (chk) { e.preventDefault(); e.stopImmediatePropagation(); chk.checked = !chk.checked; chk.dispatchEvent(new Event('change')); }
+      } else if ((e.key === ' ' || e.key === 'Enter') && TR.qbGraded) {
+        const nextBtn = document.getElementById('qbNextQ');
+        if (nextBtn) { e.preventDefault(); e.stopImmediatePropagation(); nextBtn.click(); }
+      }
+    }, true);
+  }
   const jb = document.getElementById('trJumpBtn');
   if (jb) jb.onclick = () => {
     if (currentSym !== TR.sym || activeTF !== TR.tf){
