@@ -656,5 +656,43 @@ test('4维练习题描述: 二刷价值 3 档、难度 3 档、围绕关键位�
   assert.deepEqual(merged.toWriteLocal[0].drillEval?.focusTags, ['focus_select']);
 });
 
+test('盲视重审 & 修改标签高亮契约: 步骤条即时变色、未选降权、语义归因、悬停隔离与实心标签胶囊', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const dir = path.dirname(new URL(import.meta.url).pathname);
+  const css = fs.readFileSync(path.join(dir, '../css/main.css'), 'utf8');
+  const uiJs = fs.readFileSync(path.join(dir, '../js/36-review-audit-ui.js'), 'utf8');
+
+  // 1. 顶部当前步骤条在已评时立即按 st-ok / st-warn / st-bad 变实心语义色（不再被 is-active 锁死琥珀色）
+  assert.match(css, /\.ra-step-chip\.is-active\.st-ok\s*\{[^}]*background:\s*#059669/);
+  assert.match(css, /\.ra-step-chip\.is-active\.st-warn\s*\{[^}]*background:\s*#d97706/);
+  assert.match(css, /\.ra-step-chip\.is-active\.st-bad\s*\{[^}]*background:\s*#e11d48/);
+  assert.match(css, /html\[data-theme="light"\]\s+\.ra-step-chip\.is-active\.st-bad/);
+
+  // 2. 态度按钮与 6 选 1 归类卡支持 has-picked 未选降权、桌面悬停隔离 (:hover:not(.is-active/.is-on)) 及浅色主题覆盖
+  assert.ok(uiJs.includes("pickedV ? ' has-picked' : ''"));
+  assert.ok(uiJs.includes("activeClassId ? ' has-picked' : ''"));
+  assert.ok(uiJs.includes('✓ 已选'));
+  assert.match(css, /\.ra-verdicts\.has-picked\s*>\s*\.ra-v-btn:not\(\.is-active\)\s*\{[^}]*opacity:\s*0\.56/);
+  assert.match(css, /\.ra-v-btn:hover:not\(\.is-active\)/);
+  assert.match(css, /html\[data-theme="light"\]\s+\.ra-v-btn\.is-active\.st-ok/);
+  assert.match(css, /html\[data-theme="light"\]\s+\.ra-v-btn\.is-active\.st-bad/);
+  assert.match(css, /\.ra-quad-grid\.has-picked\s*>\s*\.ra-q-btn:not\(\.is-on\)\s*\{[^}]*opacity:\s*0\.58/);
+  assert.match(css, /\.ra-q-btn:hover:not\(\.is-on\)/);
+  assert.match(css, /html\[data-theme="light"\]\s+\.ra-q-btn\.is-on\.tone-cyan/);
+
+  // 3. 归因标签随当前态度语义上色，悬停隔离不覆盖已选状态
+  assert.ok(uiJs.includes('<div class="ra-reason-row${pickedStatusCls}">'));
+  assert.match(css, /\.ra-r-chip:hover:not\(\.is-on\)/);
+  assert.match(css, /\.ra-reason-row\.st-ok\s+\.ra-r-chip\.is-on\s*\{[^}]*background:\s*#059669/);
+  assert.match(css, /\.ra-reason-row\.st-bad\s+\.ra-r-chip\.is-on\s*\{[^}]*background:\s*#e11d48/);
+
+  // 4. 修改标签 (.tg-chip.is-on) 升级为高对比实心语义填充 + 白字，且 slate/amber 清晰可见
+  assert.match(css, /\.tg-chip:hover:not\(\.is-on\)/);
+  assert.match(css, /\.tg-chip\.is-on\s*\{[^}]*background:\s*var\(--tg\)[^}]*color:\s*#fff/);
+  assert.match(css, /\.tg-chip\.is-on\.tone-slate\s*\{[^}]*background:\s*#475569/);
+  assert.match(css, /\.tg-ma-wrap\.is-on\s+\.tg-ma-lv\s*\{[^}]*color:\s*#fff/);
+});
+
 
 

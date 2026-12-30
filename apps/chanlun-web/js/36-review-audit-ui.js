@@ -1429,26 +1429,27 @@
       }
 
       const oddTailCls = (vList.length >= 3 && vList.length % 2 === 1) ? ' has-odd-last' : '';
+      const pickedStatusCls = pickedV ? ` st-${pickedV.status}` : '';
       mainBodyHtml = `
         ${ctxLineHtml}
         <div class="ra-question">${esc(questionTxt)}</div>
-        <div class="ra-verdicts${oddTailCls}">
+        <div class="ra-verdicts${oddTailCls}${pickedV ? ' has-picked' : ''}">
           ${vList.map(v => {
             const active = rec.verdict === v.id;
             const hint = !rec.verdict && !!step.wasWinToLoss && !!c.isMissedTpVerdict?.(v.id);
-            return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}${hint ? ' is-hint' : ''}" data-ra-verdict="${v.id}" title="${esc(v.desc)}">
-              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓</span>' : ''}<kbd>${v.key}</kbd></span>
+            return `<button type="button" class="ra-v-btn st-${v.status}${active ? ' is-active' : ''}${hint ? ' is-hint' : ''}" data-ra-verdict="${v.id}" aria-pressed="${active}" title="${esc(v.desc)}">
+              <span class="ra-v-top"><i>${v.icon}</i><b>${esc(v.label)}</b>${active ? '<span class="ra-v-picked">✓ 已选</span>' : ''}<kbd>${v.key}</kbd></span>
               <span class="ra-v-desc">${esc(v.desc)}</span>
             </button>`;
           }).join('')}
         </div>
         ${reasonPool.length ? `
-          <div class="ra-reason-row">
+          <div class="ra-reason-row${pickedStatusCls}">
             <span class="ra-rr-k">归因</span>
             <div class="ra-rr-chips">
               ${reasonPool.map(r => {
                 const on = (rec.reasons || []).includes(r);
-                return `<button type="button" class="ra-r-chip${on ? ' is-on' : ''}" data-ra-reason="${esc(r)}">${on ? '✓ ' : ''}${esc(r)}</button>`;
+                return `<button type="button" class="ra-r-chip${on ? ' is-on' : ''}" data-ra-reason="${esc(r)}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(r)}</button>`;
               }).join('')}
             </div>
           </div>` : ''}
@@ -1465,11 +1466,11 @@
       const classGridHtml = `
         <div class="ra-quad-row">
           <span class="ra-rr-k">机会归类（选 1 项 · 自动同步题库场景）</span>
-          <div class="ra-quad-grid is-3col">
+          <div class="ra-quad-grid is-3col${activeClassId ? ' has-picked' : ''}">
             ${classDefs.map(tc => {
               const on = activeClassId === tc.id;
               const sug = !activeClassId && recClassId === tc.id;
-              return `<button type="button" class="ra-q-btn tone-${tc.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-tclass="${tc.id}" title="${esc(tc.desc)}${sug ? '（系统推荐）' : ''}">
+              return `<button type="button" class="ra-q-btn tone-${tc.tone}${on ? ' is-on' : ''}${sug ? ' is-sug' : ''}" data-ra-tclass="${tc.id}" aria-pressed="${on}" title="${esc(tc.desc)}${sug ? '（系统推荐）' : ''}">
                 <div class="ra-q-head"><b>${tc.icon} ${esc(tc.label)}</b>${on ? '<span class="ra-v-picked">✓</span>' : (sug ? '<em class="ra-q-sug-tag">推荐</em>' : '')}</div>
                 <span class="ra-q-sub">${esc(tc.desc)}</span>
               </button>`;
